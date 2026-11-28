@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 224 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 226 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -29,6 +29,8 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [AIDeciderBridge](../assets/scripts/ai/REFERENCE.md#aideciderbridge) | [ai](../assets/scripts/ai/README.md) | RefCounted | Links one pawn's [AIBehaviourManager] to its C++ decider ([code]AIDecider[/code], the main path): keeps the decider's row up to date and asks it for each decision. |
 | [AIDecisionChecks](../assets/scripts/diagnostics/REFERENCE.md#aidecisionchecks) | [diagnostics](../assets/scripts/diagnostics/README.md) | RefCounted | Checks on the AI's C++ decisions, for finding faults and for tests: shadow mode, the sampled fact check, and the switch that has every pawn decide in GDScript (F10). |
 | [AIDecisionRecord](../assets/scripts/ai/REFERENCE.md#aidecisionrecord) | [ai](../assets/scripts/ai/README.md) | RefCounted | What one AI decision was made from, and what it chose: a plain record for diagnostics and for checking another decider. |
+| [AIFactColumn](../assets/scripts/ai/REFERENCE.md#aifactcolumn) | [ai](../assets/scripts/ai/README.md) | Resource | One column of an [AIFactTable]: what it holds, how a write changes it, and how it fades. |
+| [AIFactTable](../assets/scripts/ai/REFERENCE.md#aifacttable) | [ai](../assets/scripts/ai/README.md) | RefCounted | Facts about entities, a row per entity and an [AIFactColumn] per fact: the one table behind an AI's memory, its blackboard and any shared table. |
 | [AIGoToLastKnownBehaviour](../assets/scripts/ai/REFERENCE.md#aigotolastknownbehaviour) | [ai](../assets/scripts/ai/README.md) | AIBehaviourBase | Walks to where the target was last seen, once it's out of sight: what Chase and Keep Distance did when they lost it. |
 | [AIGoToLastKnownDefinition](../assets/scripts/ai/REFERENCE.md#aigotolastknowndefinition) | [ai](../assets/scripts/ai/README.md) | AIBehaviourDefinition | The settings of a Go To Last Known behaviour ([AIGoToLastKnownBehaviour]), shared by every pawn whose Go To Last Known uses it. |
 | [AIGoToPointBehaviour](../assets/scripts/ai/REFERENCE.md#aigotopointbehaviour) | [ai](../assets/scripts/ai/README.md) | AIBehaviourBase | Walks to a meeting point: the nearest node in a Godot group, "rally_point" by default. |

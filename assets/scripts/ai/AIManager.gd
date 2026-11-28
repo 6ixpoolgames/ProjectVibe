@@ -51,6 +51,13 @@ var facts_version := 0
 ## The pawn's AI inputs, the numbers its behaviours' conditions read ([AIInputs]). Worked out at each decision; a game writes its
 ## own with [code]inputs.set_input(name, value)[/code].
 var inputs: AIInputs = null
+## The AI's blackboard: facts about itself, one row ([constant BLACKBOARD_ROW]), a column per fact, made when first written
+## ([method AIFactTable.ensure_column]). The [code]self[/code] source of selectors (step 8e); facts move onto it from [member inputs]
+## and the last hit as step 8 goes on.
+var blackboard: AIFactTable = null
+
+## The blackboard's one row.
+const BLACKBOARD_ROW := 0
 
 var _requests: Array = [] # the request inbox: [what, arguments], in the order asked
 var _warned_client_request := false
@@ -64,6 +71,9 @@ func _init() -> void:
 	set_process(false)
 	set_physics_process(false)
 	inputs = AIInputs.new(self)
+	blackboard = AIFactTable.new()
+	blackboard.forget_dead = false # the row is the AI itself, never forgotten
+	blackboard.add_row(BLACKBOARD_ROW)
 	# A component added or removed: look again next time one is asked for.
 	child_entered_tree.connect(_on_components_changed)
 	child_exiting_tree.connect(_on_components_changed)

@@ -9,6 +9,8 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIBehaviourModifier](#aibehaviourmodifier)
 - [AIDeciderBridge](#aideciderbridge)
 - [AIDecisionRecord](#aidecisionrecord)
+- [AIFactColumn](#aifactcolumn)
+- [AIFactTable](#aifacttable)
 - [AIInputs](#aiinputs)
 - [AIManager](#aimanager)
 - [AIMemory](#aimemory)
@@ -375,6 +377,117 @@ Design: scaling spec 6.2.
 - `entry_for(behaviour_name: StringName) -> Dictionary`: The entry for this behaviour, or an empty Dictionary.
 - `to_dict() -> Dictionary`: Everything as plain values (text, numbers, arrays, dictionaries), ready for JSON.
 
+## AIFactColumn
+
+`res://assets/scripts/ai/AIFactColumn.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+One column of an [`AIFactTable`](#aifacttable): what it holds, how a write changes it, and how it fades.
+
+A designer resource. A fact table has a row per known entity and a column per fact about it: `awareness`, `last_known`, `threat`, or a game's own (`weak_to_fire`). Columns are data, so a game's own column needs no code. The write rule says what a write does with the value already there; a number column can fade, worked out when read from the tick it was last written. Design: pawn spec 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table".
+
+```gdscript
+var awareness := AIFactColumn.number(&"awareness", AIFactColumn.WriteRule.ADD, 0.0, 1.0)
+awareness.fade = my_fade_profile
+awareness.fade_delay_ticks = 300
+```
+
+### Settings and properties
+
+- `name: StringName` = `&""`: The column's name, which selectors and code use: `awareness`, `last_known`.
+- `type: int` = `0`: What it holds.
+- `write_rule: int` = `2`: What a write does with the value already there. A rule that doesn't suit the type is a mistake: the table warns and overwrites.
+- `default_number: float` = `0.0`: What a new row gets, for a number column.
+- `min_value: float` = `0.0`: The lowest a number column goes, after any write.
+- `max_value: float` = `inf`: The highest a number column goes, after any write. INF for no cap.
+- `fade: FadeProfile`: A number column fades after its last write: its written value times this profile's value. Empty: no fade.
+- `fade_delay_ticks: int` = `0`: Ticks (at 60 a second) the value holds after its last write before the fade starts.
+- `held_by: StringName` = `&""`: A ticks column holding a deadline: while the current tick is at or before it, this column doesn't fade (memory's "still in view"). Empty: never held.
+- `alternative_when: StringName` = `&""`: Another column that picks a second fade: while its value is 1 or more (a flag: true), `alternative_fade` and `alternative_fade_delay_ticks` are used instead (a fade for certain rows, another for uncertain ones). Empty: one fade.
+- `alternative_fade: FadeProfile`: The fade used while `alternative_when` is 1 or more.
+- `alternative_fade_delay_ticks: int` = `0`: The delay used while `alternative_when` is 1 or more, in ticks at 60 a second.
+- `recorded: bool` = `false`: Written to replays (step 8c), on disk only. Never sent to clients: memory stays on the server.
+
+### Constants
+
+- `Type.NUMBER = 0`: a float
+- `Type.TICKS = 1`: a tick, -1 for never; selectors read it as ticks since
+- `Type.POSITION = 2`: a point in the world
+- `Type.FLAG = 3`: true or false
+- `Type.TAGS = 4`: owned tags as bits, one word per tag category
+- `Type.ENTITY = 5`: an entity number, -1 for none
+- `WriteRule.ADD = 0`: adds to the value now (faded), kept within min_value and max_value. Numbers only
+- `WriteRule.KEEP_LARGER = 1`: keeps the larger of the value now (faded) and the one written. Numbers and ticks
+- `WriteRule.OVERWRITE = 2`: replaces it. Any type
+- `WriteRule.ADD_TAGS = 3`: adds the written tags to those already there. Tags only
+- `WriteRule.MARK_TICK = 4`: writes the current tick, whatever value is given: "when did this last happen". Ticks only
+
+### Functions
+
+- `number(column_name: StringName, rule: int = 2, default_value: float = 0.0, cap: float = inf) -> AIFactColumn` *(static)*: A number column, for code.
+- `of_type(column_name: StringName, column_type: int, rule: int = 2) -> AIFactColumn` *(static)*: A column of any type, for code.
+- `rule_suits_type() -> bool`: True if the write rule suits the type.
+- `fades() -> bool`: True if it fades: a number column with a fade.
+
+## AIFactTable
+
+`res://assets/scripts/ai/AIFactTable.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Facts about entities, a row per entity and an [`AIFactColumn`](#aifactcolumn) per fact: the one table behind an AI's memory, its blackboard and any shared table.
+
+Rows are keyed by entity number ([`EntityNumber`](../entities/REFERENCE.md#entitynumber)), the same on every machine, and keep the entity's node while it lives. Columns are packed arrays grouped by type, never a dictionary per row. A write applies the column's write rule; a fading number column is worked out when read, from the tick it was last written, held while its `AIFactColumn.held_by` deadline lasts. Rows stay in the order they were made; readers break ties by entity number. Row indexes stay valid until a row is removed (`forget()`, `remove_row()`), so use them within one tick.
+
+**Sources:** an AI's own memory, its blackboard (`AIManager.blackboard`, one row), and shared tables (a squad's, the world's) registered by name (`register_shared()`), with no autoload. Design: pawn spec 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table". GDScript until the design settles, then a C++ twin (step 8j).
+
+```gdscript
+var table := AIFactTable.new()
+var awareness := table.add_column(AIFactColumn.number(&"awareness", AIFactColumn.WriteRule.ADD, 0.0, 1.0))
+var row := table.add_row(EntityNumber.of(enemy), enemy)
+table.write_number(row, awareness, 0.25, tick)
+table.number_at(row, awareness, tick)            # faded, if the column fades
+table.forget(tick)                               # rows whose entity is gone or dead, or whose forget column faded out
+```
+
+### Settings and properties
+
+- `forget_when_faded: StringName` = `&""`: A number column (its name): a row goes when this has faded to 0 (and isn't held). Empty: rows only go when their entity is gone or dead, or are removed.
+- `forget_dead: bool` = `true`: On, `forget()` also removes rows whose entity is dead (it has `is_dead()` and it's true).
+- `version: int` = `0`: Goes up by one with every change (a write, a row or column added or removed), so a reader that keeps a copy knows to look again.
+
+### Functions
+
+- `register_shared(table_name: StringName, table: AIFactTable) -> void` *(static)*: Registers a table under a name, so any AI can read it (`squad:target/threat` once selectors exist). Replaces one of the same name.
+- `shared(table_name: StringName) -> AIFactTable` *(static)*: The shared table of this name, or null.
+- `unregister_shared(table_name: StringName) -> void` *(static)*: Removes a shared table's name. The table itself lives on while anything holds it.
+- `add_column(column: AIFactColumn) -> int`: Adds a column and returns its index. A column of the same name already there is kept (with a warning if its type differs) and its index returned. Existing rows get the column's default.
+- `ensure_column(column_name: StringName, column_type: int) -> int`: Adds a column with the type's defaults if there's none of this name (the blackboard's facts, made when first written), and returns its index.
+- `column_index(column_name: StringName) -> int`: The index of the column of this name, or -1.
+- `get_column(index: int) -> AIFactColumn`: The column at an index.
+- `column_count() -> int`: How many columns there are.
+- `row_count() -> int`: How many rows there are.
+- `row_of(entity_number: int) -> int`: The row of this entity number, or -1.
+- `add_row(entity_number: int, node: Object = null) -> int`: The row of this entity number, made with every column's default if it isn't there. node: the entity's node, kept while it lives (for `node_at()` and for forgetting it once it's gone).
+- `entity_at(row: int) -> int`: The entity number of a row.
+- `node_at(row: int) -> Object`: The node of a row's entity, or null if it had none or it's been freed.
+- `remove_row(row: int) -> void`: Removes a row. The rows after it move up one place.
+- `clear() -> void`: Removes every row; the columns stay.
+- `forget(tick: int) -> PackedInt64Array`: Removes rows whose entity is gone, or dead (with `forget_dead`), or whose `forget_when_faded` column has faded to 0 and isn't held. Returns the entity numbers removed, in row order.
+- `write_number(row: int, column: int, value: float, tick: int) -> void`: Writes a number with the column's rule. A fading column's fade starts again from the value written.
+- `write_ticks(row: int, column: int, value: int, tick: int) -> void`: Writes a ticks column with its rule (mark the tick writes the current tick, whatever value is given).
+- `write_entity(row: int, column: int, entity_number: int) -> void`: Writes an entity column (an entity number, -1 for none).
+- `write_position(row: int, column: int, value: Vector3) -> void`: Writes a position column.
+- `write_flag(row: int, column: int, value: bool) -> void`: Writes a flag column.
+- `write_tags(row: int, column: int, words: PackedInt64Array) -> void`: Writes a tags column: added to those there with the add tags rule, else replacing them. words: one per tag category, as `OwnedTags.get_words()` gives.
+- `write(row: int, column: int, value: Variant, tick: int) -> void`: Writes any column from a Variant of its type (number, tick, Vector3, bool, tag words or entity number).
+- `number_at(row: int, column: int, tick: int) -> float`: A number column's value at this tick: faded since its last write if the column fades, unless its held_by deadline lasts.
+- `written_number_at(row: int, column: int) -> float`: A number column's value as last written, unfaded.
+- `written_tick_at(row: int, column: int) -> int`: The tick a fading column was last written at, or -1 (never, or it doesn't fade).
+- `ticks_at(row: int, column: int) -> int`: A ticks column's tick, or -1 for never.
+- `entity_value_at(row: int, column: int) -> int`: An entity column's entity number, or -1 for none.
+- `position_at(row: int, column: int) -> Vector3`: A position column's point.
+- `flag_at(row: int, column: int) -> bool`: A flag column's value.
+- `tags_at(row: int, column: int) -> PackedInt64Array`: A tags column's words, one per tag category.
+- `value_at(row: int, column: int, tick: int) -> Variant`: Any column's value at this tick as a Variant of its type.
+
 ## AIInputs
 
 `res://assets/scripts/ai/AIInputs.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
@@ -461,6 +574,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `current_target: Node3D` = `null`: What the AI is focused on, picked by the target selector. Null when there's none.
 - `facts_version: int` = `0`: Goes up by one whenever a fact the C++ decider works inputs out from changes: the target, the last hit, the swing coming at it ([`AIDeciderBridge`](#aideciderbridge) copies them again before the next decision).
 - `inputs: AIInputs` = `null`: The pawn's AI inputs, the numbers its behaviours' conditions read ([`AIInputs`](#aiinputs)). Worked out at each decision; a game writes its own with `inputs.set_input(name, value)`.
+- `blackboard: AIFactTable` = `null`: The AI's blackboard: facts about itself, one row (`BLACKBOARD_ROW`), a column per fact, made when first written (`AIFactTable.ensure_column()`). The `self` source of selectors (step 8e); facts move onto it from `inputs` and the last hit as step 8 goes on.
 - `controller: AIController`: The AI's hands, or null if it has no AIController. The pawn's ControllerManager puts it in charge while no player has the pawn.
 - `state_manager: AIStateManager`: The pawn's state manager, or null.
 - `behaviour_manager: AIBehaviourManager`: The pawn's behaviour manager, or null.
@@ -479,6 +593,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `WhilePossessed.OFF = 0`: nothing runs
 - `WhilePossessed.MEMORY_ONLY = 1`: sensing and memory run; states and behaviours pause. The default
 - `WhilePossessed.FULL = 2`: everything runs. The running behaviour's steps wait, and run once the AI controller is in charge again
+- `BLACKBOARD_ROW = 0`: The blackboard's one row.
 
 ### Functions
 

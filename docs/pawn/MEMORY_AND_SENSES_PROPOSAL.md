@@ -2,7 +2,7 @@
 
 # Step 8: memory and senses (proposal)
 
-**Status:** agreed with the owner (2026-11-28), with four additions from the review: the column flags and a column design step 9 reuses (8b), recorded columns in replay (8c), and attitude and hostility (8h). Being built: **8a built** (F11, `AIReadoutView`, in diagnostics).
+**Status:** agreed with the owner (2026-11-28), with four additions from the review: the column flags and a column design step 9 reuses (8b), recorded columns in replay (8c), and attitude and hostility (8h). Being built: **8a built** (F11, `AIReadoutView`, in diagnostics); **8b built** (`AIFactTable`, `AIFactColumn`, the blackboard), not yet used by live memory (option C, below).
 
 The design is already agreed in [pawn spec 16.6](PAWN_SPEC.md); the reasons are in [REDESIGN_LOG.md](REDESIGN_LOG.md), "Memory and senses". This proposal is about **how to build it**:
 - the parts and their order;
@@ -38,7 +38,7 @@ Ten parts, in order. Each part:
 | Part | What | Replaces | Behaviour |
 |---|---|---|---|
 | **8a** | **A debug readout above each AI pawn:** its state, its target, its top memory rows (awareness, certainty), and its top three behaviour scores. A debug module, outside shipping code (spec 13 #10). It reads today's data and switches to the new columns as they land | tuning blind | none |
-| **8b** | **The fact table:** columns, write rules, fades, sources and the `self` source. Memory moves onto it with today's fields as columns, **keyed by entity number**. The column description is the one step 9's entity table reuses, with its flags (below) | the store's fixed fields | ties by entity number; otherwise the same |
+| **8b** | **The fact table:** columns, write rules, fades, sources and the `self` source. Built and tested on its own, **keyed by entity number**, with today's memory as columns giving today's awareness; live memory moves onto it in 8d (option C, below). The column description is the one step 9's entity table reuses, with its flags (below) | (in 8d) the store's fixed fields | none until 8d |
 | **8c** | **Recorded columns in replay:** one generic channel writes the columns marked `recorded` that changed, from the state store and from fact tables. The viewer and the compare tool list fields from the column list in the header. Health and owned tags first; the AI's state, target and top scores through `self` columns | nothing (new data in replays) | none |
 | **8d** | **Stimuli:** senses send them and memory applies them. Sight moves out of memory into its sense, and the **certainty** column comes in | the store's sight check, `SightSense`'s copy of the rule, the certain flag | "certain" becomes certainty reaching 1 (below) |
 | **8e** | **Selectors,** and **states as conditions** over them. The AI's own facts (game inputs, `action_ready`, the incoming attack) move to the `self` source | `AIInputs`, `AIAwarenessState` | the same states from the same facts |
@@ -61,11 +61,11 @@ Two rules, from the earlier discussion:
    A game's own column needs no code in either language.
 2. **GDScript first, C++ once it settles.** Parts 8b to 8i are built and changed in GDScript only, while the design is still moving. 8j ports the settled shape in one go, and the comparison tests catch any drift afterwards.
 
-**The cost:**
-- From 8b to 8j, AI pawns decide in GDScript. This already happens today for a pawn whose memory is in GDScript.
-- The mass battle will be slower for that stretch: deciding, applying stimuli and the target loop all move to GDScript.
-- The sight job's visibility work stays in C++ on workers throughout.
-- I'd measure at 8b, so you see the size of the dip before going on. If it's too slow to work with, 8j can move earlier, straight after 8f.
+**Option C** (the owner, 2026-11-28, found while starting 8b): the sensing job and the pawn grid only run with the C++ memory store, which reads the job's results itself. Moving memory to GDScript in 8b would have moved sight onto the main thread too. So:
+- **8b and 8c don't change live memory.** The fact table is built and tested on its own; memory keeps its C++ store.
+- **8d switches memory once,** straight onto stimuli. The sensing job gains a call that hands each candidate's visibility and line of sight to GDScript (the hand-off stimuli need anyway), so workers keep the expensive part.
+- **From 8d to 8j, AI pawns decide in GDScript,** and the mass battle is slower for that stretch. Measured at 8d. If it's too slow to work with, 8j can move earlier, straight after 8f.
+- Manual testing works as today until 8d; the owner is fine without it until the pass ends.
 
 **What stays C++ throughout:** the pawn grid, the sensing job, line of sight (`SightGeometry`), and the visibility rule (`ai_sight_rules.h`, with its GDScript fallback).
 
@@ -84,12 +84,13 @@ Two rules, from the earlier discussion:
 | `name` | `awareness`, `last_known`, `threat`, or a game's own (`weak_to_fire`) |
 | `type` | number, ticks, position, true or false, tags, or entity |
 | `default` | what a new row gets |
-| `write_rule` | **add up to a cap**, **keep the larger**, **overwrite**, **add tags**, or **mark the tick** (writes the current tick: "when did this last happen") |
-| `cap` | for add up to a cap |
-| `fade` | a `FadeProfile` and a delay, worked out when read, from the tick it was last written (a fading column keeps a second array of written ticks). Optionally chosen by another column (a fade for certain rows and another for uncertain ones, as today) |
+| `write_rule` | **add**, **keep the larger**, **overwrite**, **add tags**, or **mark the tick** (writes the current tick: "when did this last happen") |
+| `min_value`, `max_value` | a number column stays within them after any write (add up to a cap is add with a `max_value`) |
+| `fade` | a `FadeProfile` and a delay, worked out when read, from the tick it was last written (a fading column keeps a second array of written ticks). Optionally chosen by another column (`alternative_when`: a fade for certain rows and another for uncertain ones, as today) |
+| `held_by` | a ticks column holding a deadline: no fade while it lasts (memory's "in view") |
 | `recorded` | written to replays (8c), on disk. Off by default |
-| `replicated` | sent to clients, with a condition (everyone, the owner, nobody). Memory columns are always nobody: the AI runs on the server only |
-| `saved` | kept in a save. Room for it only: save/load gets its own design |
+| `replicated` | sent to clients, with a condition (everyone, the owner, nobody). Memory columns are always nobody: the AI runs on the server only. Not in `AIFactColumn`: added with the entity table (step 9), the first columns it matters for |
+| `saved` | kept in a save. Not in `AIFactColumn` yet: save/load gets its own design |
 
 **One column design** (pawn spec 16, step 9): the name, type, encoding and the three flags are one description, shared by fact tables, step 9's entity table and the state store's columns (`TickStateComponent` entries). 8b builds it for fact tables in a form step 9 takes over, so the entity table doesn't redo it. The flags are separate on purpose: recording a field for debugging must never add bytes for clients.
 
@@ -105,13 +106,13 @@ Two rules, from the earlier discussion:
 
 | Column | Type | Rule | Fade |
 |---|---|---|---|
-| `awareness` | number | add up to 1 | a delay, then linear. Chosen by certainty: uncertain 300 + 300 ticks, certain 0 + 1200 |
+| `awareness` | number | add, up to 1 | a delay, then linear. Chosen by certainty: uncertain 300 + 300 ticks, certain 0 + 1200 |
 | `last_known` | position | overwrite | — |
 | `last_seen` | ticks | mark the tick | — |
 | `threat` | number | add (no cap) | — |
 | `certain` (8b only, gone in 8d) | true or false | overwrite | — |
 
-"In view" (awareness held while sighted continuously, 30 ticks) stays a rule of the table: a row checked on its last pass doesn't fade.
+"In view" (awareness held while sighted continuously, 30 ticks) is a column: `in_view_until`, a deadline a sighting sets to 30 ticks on and a check that misses clears, which `awareness` is `held_by`. As built, the test (`ai_fact_table_selftest`) runs the same sightings through today's store and these columns and gets the same awareness.
 
 ### Recorded columns in replay (8c)
 
@@ -308,7 +309,7 @@ These are dials for the humanoid default, not tuning. They're chosen so the samp
 
 All agreed by the owner (2026-11-28), as written. 10 to 13 came from the review.
 
-1. **The twin plan:** GDScript first, with pawns deciding in GDScript from 8b until the C++ port in 8j, and a measurement at 8b to judge the dip. Or port each part as it lands.
+1. **The twin plan:** GDScript first, with pawns deciding in GDScript from 8b until the C++ port in 8j, and a measurement at 8b to judge the dip. Or port each part as it lands. *(Changed to option C while starting 8b: live memory switches in 8d, measured there.)*
 2. **The order of the parts,** and whether the readout (8a) comes first.
 3. **Certainty replaces the certain flag:** a target out of sight long enough stops being certain.
 4. **The target's switch margin** (0.3 every time) replaces the fading bonus.
