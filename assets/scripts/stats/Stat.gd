@@ -42,6 +42,9 @@ var value := 0.0:
 ## On, this stat also has a [member current] value that goes up and down during play, such as Health. [member value] is then its
 ## most.
 @export var changes_during_play := false
+## With [member changes_during_play], [member current] is also written to replays (step 8c of the memory and senses proposal), so a
+## replay shows Health going down. On disk only; nothing more is sent to clients.
+@export var recorded := true
 ## With [member changes_during_play], levels that send an event when [member current] falls to them ([StatThreshold]), checked by
 ## [method StatusManager.change_current]. Health's: at 0 [code]event.health.depleted[/code], at 25% [code]event.health.low[/code].
 @export var thresholds: Array[StatThreshold] = []

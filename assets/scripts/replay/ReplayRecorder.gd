@@ -80,7 +80,7 @@ func _init() -> void:
 	# REFACTOR: the same list of base channels as ReplayReader._init, written out twice. One list on ReplayChannel is one place to add
 	# a channel. Extensible. See CHANGELOG.md.
 	for channel: ReplayChannel in [ReplayMotionChannel.new(), ReplayInputChannel.new(), ReplaySpawnChannel.new(),
-			ReplayWorldChannel.new(), ReplayGameplayChannel.new()]:
+			ReplayWorldChannel.new(), ReplayGameplayChannel.new(), ReplayColumnChannel.new()]:
 		_channels.append(channel)
 
 

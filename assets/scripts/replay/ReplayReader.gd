@@ -33,7 +33,7 @@ var _cache_order: Array[int] = []
 # on ReplayChannel is one place to add a channel. Extensible. See CHANGELOG.md.
 func _init() -> void:
 	for channel: ReplayChannel in [ReplayMotionChannel.new(), ReplayInputChannel.new(), ReplaySpawnChannel.new(),
-			ReplayWorldChannel.new(), ReplayGameplayChannel.new(), ReplayDiagnosticsChannel.new()]:
+			ReplayWorldChannel.new(), ReplayGameplayChannel.new(), ReplayDiagnosticsChannel.new(), ReplayColumnChannel.new()]:
 		_channels[channel.channel_id] = channel
 
 
@@ -129,7 +129,9 @@ func get_ticks() -> Array[int]:
 	return ticks
 
 
-## The state at a tick: [code]{tick (the nearest recorded one at or before it), pawns, terrains, sources, events, diagnostics}[/code]. Before the first tick gives the first, after the last gives the last.
+## The state at a tick: [code]{tick (the nearest recorded one at or before it), pawns, terrains, sources, events, diagnostics}[/code].
+## Each pawn: its spawn record (name, scene, team) with [code]motion[/code], [code]input[/code] and [code]columns[/code] (its
+## recorded fields, [ReplayColumnChannel]). Before the first tick gives the first, after the last gives the last.
 func get_frame(tick: int) -> Dictionary:
 	if _blocks.is_empty():
 		return {"tick": -1, "pawns": {}, "terrains": {}, "sources": {}, "events": [], "diagnostics": []}
@@ -143,11 +145,13 @@ func get_frame(tick: int) -> Dictionary:
 	var motion: Dictionary = states.get(ReplayMotionChannel.ID, {})
 	var input: Dictionary = states.get(ReplayInputChannel.ID, {})
 	var world: Dictionary = states.get(ReplayWorldChannel.ID, {})
+	var columns: Dictionary = states.get(ReplayColumnChannel.ID, {}).get("pawns", {})
 	var pawns := {}
 	for id: int in spawns.get("pawns", {}):
 		var info: Dictionary = (spawns.pawns[id] as Dictionary).duplicate()
 		info["motion"] = motion.get(id)
 		info["input"] = input.get(id)
+		info["columns"] = columns.get(id, {})
 		pawns[id] = info
 	return {"tick": ticks[at], "pawns": pawns, "terrains": world.get("terrains", {}), "sources": world.get("sources", {}),
 		"events": block.events[at], "diagnostics": states.get(ReplayDiagnosticsChannel.ID, {}).get("frames", [])}

@@ -11,10 +11,14 @@
 ## "Walk:phase"               # a property on a node below the parent
 ## ":rotation:y @angle_u16"   # part of a property on the parent, with an encoding from StateEncoding
 ## "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
+## "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 ## [/codeblock]
 ## Design: state store spec 6, netcode spec 5, 6.
 extends Node
 class_name TickStateComponent
+
+## A pushed entry marked [code]recorded[/code] was pushed, so a replay channel reads it again.
+signal recorded_value_pushed
 # REFACTOR: two jobs in one class: recording and replaying this machine's own state, and placing an entity it follows from server
 # data (follow_server_at, the follow cache, extrapolation, about 300 lines). A separate follower part would make each easier to read
 # and extend (reusable, extensible). See CHANGELOG.md.
@@ -65,6 +69,7 @@ var record_only_when_changed := false:
 		if _handle >= 0:
 			_store.set_carry_forward(_handle, value)
 
+
 ## Stored for a property that didn't exist that tick (the store's [constant StateStoreGD.MISSING]).
 const MISSING := &"__tick_state_missing__"
 ## In the follow cache, a value this component hasn't written, or can't be sure of any more.
@@ -81,6 +86,7 @@ class Prop:
 	var encoding: StringName
 	var declared: StringName     # the encoding as written ("auto" until a value settles encoding)
 	var pushed := false          # recorded from push_value(), not read every tick
+	var recorded := false        # also written to replays (ReplayColumnChannel)
 	var node = null              # untyped, because it can be freed while we hold it
 
 	func read() -> Variant:
@@ -98,6 +104,8 @@ var _syncs: Array[Prop] = []
 var _custom_paths: Array[NodePath] = []
 var _custom_nodes: Array = []    # matches _custom_paths; entries may be null or freed
 var _warned: Dictionary = {}
+var _any_recorded := false # an entry is marked recorded; worked out when the list is read
+var _any_recorded_gathered := false # one of them is read every tick, not pushed
 var _live_values: Array = []     # following: what the entity had before the replay began, to give back when it ends
 var _authoritative_ticks := PackedInt64Array() # following: ring buffer of what the server said, one slot per tick
 var _authoritative_values: Array = []
@@ -205,6 +213,11 @@ func _build_state_list() -> void:
 		if "velocity" in _root:
 			listed.append("velocity")
 	_states = _parse_list(listed)
+	_any_recorded = false
+	_any_recorded_gathered = false
+	for p in _states:
+		_any_recorded = _any_recorded or p.recorded
+		_any_recorded_gathered = _any_recorded_gathered or (p.recorded and not p.pushed)
 	_encodings_cache.clear()
 	_position_index = -1
 	_velocity_index = -1
@@ -278,6 +291,24 @@ func push_value(key: String, value: Variant) -> void:
 	if quantize_each_tick and rounded != value and _bind(p):
 		p.write(rounded)
 	_store.push(_handle, i, rounded)
+	if p.recorded:
+		recorded_value_pushed.emit()
+
+
+## The state entries marked [code]recorded[/code] and their values now, read from their nodes: key -> value. Entries whose node isn't
+## there (yet) are left out. For replays ([ReplayColumnChannel]).
+func get_recorded_values() -> Dictionary:
+	var values := {}
+	for p in _states:
+		if p.recorded and _bind(p):
+			values[p.key] = p.read()
+	return values
+
+
+## True if any state entry is marked [code]recorded[/code]; with [param gathered_only], only entries read every tick (not pushed),
+## which a replay channel must then read every tick to see a change.
+func has_recorded(gathered_only := false) -> bool:
+	return _any_recorded_gathered if gathered_only else _any_recorded
 
 
 ## Something changed this entity since the last commit (see [member record_only_when_changed]), so the next commit reads its nodes.
@@ -1010,9 +1041,18 @@ func _parse_list(entries: Array[String]) -> Array[Prop]:
 ## Reads one entry's text. Doesn't look at nodes yet; _bind does that once ticks are running.
 func _parse_entry(entry: String) -> Prop:
 	var text := entry.strip_edges()
-	var pushed := text.ends_with(" pushed")
-	if pushed:
-		text = text.trim_suffix(" pushed")
+	# Trailing words, in either order: "pushed" and "recorded".
+	var pushed := false
+	var recorded := false
+	while true:
+		if text.ends_with(" pushed"):
+			pushed = true
+			text = text.trim_suffix(" pushed").strip_edges()
+		elif text.ends_with(" recorded"):
+			recorded = true
+			text = text.trim_suffix(" recorded").strip_edges()
+		else:
+			break
 	var parts := text.split("@", false, 1)
 	var key := parts[0].strip_edges() if parts.size() > 0 else ""
 	if key == "":
@@ -1022,6 +1062,7 @@ func _parse_entry(entry: String) -> Prop:
 	p.entry = entry
 	p.key = key
 	p.pushed = pushed
+	p.recorded = recorded
 	p.encoding = StateEncoding.AUTO
 	if parts.size() > 1:
 		var named := StringName(parts[1].strip_edges())

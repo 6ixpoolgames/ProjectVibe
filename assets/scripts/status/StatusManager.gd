@@ -108,7 +108,7 @@ func _ready() -> void:
 		if stat.changes_during_play:
 			stat.current = stat.value
 			if pawn:
-				entries.append("%s:current pushed" % String(pawn.get_path_to(stat)))
+				entries.append("%s:current pushed%s" % [String(pawn.get_path_to(stat)), " recorded" if stat.recorded else ""])
 				recorded.append(stat)
 	if pawn == null:
 		return

@@ -26,7 +26,7 @@ Records every pawn every tick to a file while the game runs, and plays it back a
 
 - **`ReplayRecorder`** is a GameMode module (`GameMode.replay_recorder`). Once a tick it gives new pawns a replay id and asks each channel for that tick's bytes. Every `block_seconds` (1 s) it closes a block, which opens with a keyframe, and hands it to the writer.
 - **`ReplayWriter`** compresses each block with zstd and writes it on a thread of its own, so ticks never wait for the disk.
-- **Channels** are the kinds of data, each with an id, a name and a version. `ReplayChannel` is the base; `ReplayEntityChannel` (a record per pawn: `ReplayMotionChannel`, `ReplayInputChannel`) and `ReplayEventChannel` (events: `ReplaySpawnChannel`, `ReplayWorldChannel`, `ReplayGameplayChannel`, `ReplayDiagnosticsChannel`) build on it. The same class writes and reads its bytes.
+- **Channels** are the kinds of data, each with an id, a name and a version. `ReplayChannel` is the base; `ReplayEntityChannel` (a record per pawn: `ReplayMotionChannel`, `ReplayInputChannel`) and `ReplayEventChannel` (events: `ReplaySpawnChannel`, `ReplayWorldChannel`, `ReplayGameplayChannel`, `ReplayDiagnosticsChannel`) build on it. `ReplayColumnChannel` (7) records whatever is marked `recorded`, field by field. The same class writes and reads its bytes.
 - **`ReplayReader`** opens a file and gives the state at any tick: each live pawn's motion and input, chunks and sources, and events.
 - **`ReplayViewer`** (`assets/scenes/replay/replay_viewer.tscn`) plays and scrubs a recording.
 
@@ -39,6 +39,8 @@ It works with `TickDriver` (its `after_tick` signal, which never fires during a 
 **Watch a recording.** Open `replay_viewer.tscn` and run it: it opens the newest recording in `user://replays/host`. `-- --client` picks the client folder, `-- --file=<path>` one file. Space plays, ← → step, `[ ]` pick a pawn, F follows it, L shows labels.
 
 **Turn recording off for a match.** Untick `enabled` on the recorder, or in the start menu's match options.
+
+**Record a value without a channel.** Mark it `recorded`: a `TickStateComponent` entry (`"Health:current pushed recorded"`, `"velocity recorded"`; one read every tick is compared every tick), a stat (`Stat.recorded`), or a blackboard column (`AIFactColumn.recorded`). It goes in the columns channel (7) and shows in the viewer. Disk only: nothing more is sent to clients.
 
 **Record your own data.** Extend `ReplayEventChannel` (for events) or `ReplayEntityChannel` (for a record per pawn), give it an id of 100 or more, and add it before recording starts:
 ```gdscript
@@ -60,7 +62,7 @@ Add it to the reader too (`ReplayReader.add_channel`) to read it back; a reader 
 
 **Safeguards** stop a recording with a warning and leave the file readable: `max_recording_seconds`, `max_file_megabytes`, `min_free_megabytes` (checked at the start and every minute), `max_folder_megabytes` (the oldest recordings go first, never the one being written; a file another instance has open is skipped), and the writer's queue (`max_queued_blocks` waiting, or a failed write). 0 switches a limit off. `get_stopped_reason()` says which one fired.
 
-**What each channel writes.** Motion (1, version 2): column by column per tick (ids, position changes in whole millimetres, yaws, velocities, flags), zstd shrinks columns of similar numbers far better than mixed records; it is packed in C++ (`ReplayMotionPacker`) when the library is loaded, with the same bytes as the GDScript. Input (2): 20 bytes per changed pawn. Spawns (3), world (4), gameplay (5) and diagnostics (6) are event channels: a snapshot on a keyframe, then events.
+**What each channel writes.** Motion (1, version 2): column by column per tick (ids, position changes in whole millimetres, yaws, velocities, flags), zstd shrinks columns of similar numbers far better than mixed records; it is packed in C++ (`ReplayMotionPacker`) when the library is loaded, with the same bytes as the GDScript. Input (2): 20 bytes per changed pawn. Spawns (3), world (4), gameplay (5) and diagnostics (6) are event channels: a snapshot on a keyframe, then events. Columns (7): each pawn's recorded fields when they change, all of them on a keyframe, with field names written as they first appear and again at each keyframe: state store entries marked `recorded` (Health's current value by default, `Stat.recorded`), the owned tags in `status` and `ai.state` (`recorded_tag_categories`), and blackboard columns marked `recorded`. The viewer lists the selected pawn's fields and the compare tool compares them, with no code per field.
 
 **Gameplay events** (data in brackets): `hit` (attacker, ability, damage), `hit_blocked` (by, reason: parried, invulnerable or dead), `died` (killer), `ability_started` (ability), `ability_cancelled` (ability, by), `step_started` (ability, step), `step_finished` (ability, step, reason: done, failed or cancelled), `ai_state`, `ai_behaviour` and `ai_target` (from, to, reason), `frozen` and `unfrozen` (the AI switch-off), `possessed` and `released` (peer), `fell` (report). Replay ids are 0 for none.
 

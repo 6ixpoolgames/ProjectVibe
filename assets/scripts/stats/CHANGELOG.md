@@ -14,6 +14,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 None at the moment.
 
+## 2026-11-28
+
+- **`Stat.recorded`** (step 8c of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md), on by default: a stat that changes during play has its current value written to replays (the StatusManager marks its state entry `recorded`).
+
 ## 2026-11-25
 
 - **Refactor rows closed:** "A test-only helper" moved with `set_detectability` to the status manager (its row is in `status/CHANGELOG.md`); "One place for the current value rule" is done, since every write to a stat's current value goes through `StatusManager`.

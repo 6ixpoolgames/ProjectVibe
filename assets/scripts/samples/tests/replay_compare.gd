@@ -5,7 +5,7 @@
 ## can be judged. Two sessions that start the same and play the same give equal files tick for tick.
 ##
 ## What it compares, per tick: which pawns exist, and each one's name, scene, team, motion (position in whole millimetres, yaw and
-## velocity as stored, flags) and input; and the tick's events (spawns, world, gameplay), leaving out diagnostics, which are timings.
+## velocity as stored, flags), input and recorded fields (the columns channel: Health, status and AI state tags, blackboard columns); and the tick's events (spawns, world, gameplay), leaving out diagnostics, which are timings.
 ## The motion is what the recording keeps, so a difference smaller than its precision (a millimetre, half floats) isn't seen; the
 ## determinism check's fingerprints see every column exactly.
 ##
@@ -140,10 +140,17 @@ func _report_first(tick: int, frame_a: Dictionary, frame_b: Dictionary, ids: Arr
 			continue
 		print("  pawn %d (%s):" % [id, _name_of(info_a)])
 		for key in info_a:
-			if key == "motion" and info_a.motion is Dictionary and info_b.motion is Dictionary:
-				for field in info_a.motion:
-					if info_a.motion[field] != info_b.motion.get(field):
-						print("      motion.%s  A %s  B %s" % [field, info_a.motion[field], info_b.motion.get(field)])
+			if (key == "motion" or key == "columns") and info_a[key] is Dictionary and info_b.get(key) is Dictionary:
+				# Field by field; columns (recorded fields) can be in one and not the other.
+				var fields_a: Dictionary = info_a[key]
+				var fields_b: Dictionary = info_b[key]
+				var fields := fields_a.keys()
+				for field in fields_b:
+					if not fields_a.has(field):
+						fields.append(field)
+				for field in fields:
+					if fields_a.get(field) != fields_b.get(field):
+						print("      %s.%s  A %s  B %s" % [key, field, fields_a.get(field), fields_b.get(field)])
 			elif info_a[key] != info_b.get(key):
 				print("      %s  A %s  B %s" % [key, info_a[key], info_b.get(key)])
 	if ids.size() > _details:

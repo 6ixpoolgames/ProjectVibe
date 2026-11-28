@@ -322,6 +322,12 @@ func _panel_text(frame: Dictionary) -> String:
 		var input: Variant = info.get("input")
 		if input != null:
 			lines.append("  input: move %s, look %.0f°, held %d" % [_vector(input.move_input), rad_to_deg(input.look_yaw), input.held_actions])
+		# Recorded fields (the columns channel), whatever they are, sorted by name: no viewer code for a new one.
+		var columns: Dictionary = info.get("columns", {})
+		var names := columns.keys()
+		names.sort()
+		for field: String in names:
+			lines.append("  %s: %s" % [field, _field_text(columns[field])])
 	# The slowest frame at this tick, from the diagnostics channel, if the recording has it.
 	if not frame.diagnostics.is_empty():
 		var record: Dictionary = frame.diagnostics.reduce(func(a: Dictionary, b: Dictionary) -> Dictionary: return a if a.frame_ms >= b.frame_ms else b)
@@ -349,6 +355,18 @@ func _panel_text(frame: Dictionary) -> String:
 		if shown >= 18:
 			break
 	return "\n".join(lines)
+
+
+# A recorded field's value for the panel: numbers to two places, tag lists joined.
+static func _field_text(value: Variant) -> String:
+	match typeof(value):
+		TYPE_FLOAT:
+			return "%.2f" % value
+		TYPE_VECTOR3:
+			return _vector(value)
+		TYPE_PACKED_STRING_ARRAY:
+			return ", ".join(value) if not (value as PackedStringArray).is_empty() else "-"
+	return str(value)
 
 
 static func _vector(value: Vector3) -> String:

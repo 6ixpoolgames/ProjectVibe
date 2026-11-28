@@ -22,6 +22,9 @@
 class_name AIFactTable
 extends RefCounted
 
+## A column marked [member AIFactColumn.recorded] was added or written, so a replay channel reads it again.
+signal recorded_changed
+
 ## A number column (its name): a row goes when this has faded to 0 (and isn't held). Empty: rows only go when their entity is gone or
 ## dead, or are removed.
 var forget_when_faded: StringName = &"":
@@ -139,6 +142,8 @@ func add_column(column: AIFactColumn) -> int:
 	_alternative_column.append(-1)
 	_link_columns()
 	version += 1
+	if column.recorded:
+		recorded_changed.emit()
 	return index
 
 
@@ -287,7 +292,7 @@ func write_number(row: int, column: int, value: float, tick: int) -> void:
 	var written := _written_slot[column]
 	if written >= 0:
 		_written[written][row] = tick
-	version += 1
+	_changed(column)
 
 
 ## Writes a ticks column with its rule (mark the tick writes the current tick, whatever value is given).
@@ -300,25 +305,25 @@ func write_ticks(row: int, column: int, value: int, tick: int) -> void:
 		AIFactColumn.WriteRule.KEEP_LARGER:
 			value = maxi(values[row], value)
 	values[row] = value
-	version += 1
+	_changed(column)
 
 
 ## Writes an entity column (an entity number, -1 for none).
 func write_entity(row: int, column: int, entity_number: int) -> void:
 	_ints[_slot[column]][row] = entity_number
-	version += 1
+	_changed(column)
 
 
 ## Writes a position column.
 func write_position(row: int, column: int, value: Vector3) -> void:
 	_positions[_slot[column]][row] = value
-	version += 1
+	_changed(column)
 
 
 ## Writes a flag column.
 func write_flag(row: int, column: int, value: bool) -> void:
 	_flags[_slot[column]][row] = 1 if value else 0
-	version += 1
+	_changed(column)
 
 
 ## Writes a tags column: added to those there with the add tags rule, else replacing them. words: one per tag category, as
@@ -333,7 +338,7 @@ func write_tags(row: int, column: int, words: PackedInt64Array) -> void:
 	for i in _tag_words:
 		var word := words[i] if i < words.size() else 0
 		values[start + i] = (values[start + i] | word) if adding else word
-	version += 1
+	_changed(column)
 
 
 ## Writes any column from a Variant of its type (number, tick, Vector3, bool, tag words or entity number).
@@ -461,6 +466,13 @@ func _link_columns() -> void:
 			alternative = -1
 		_alternative_column[index] = alternative
 	_forget_column = column_index(forget_when_faded) if forget_when_faded != &"" else -1
+
+
+# After a write: the version, and the replay's signal for a recorded column.
+func _changed(column: int) -> void:
+	version += 1
+	if _columns[column].recorded:
+		recorded_changed.emit()
 
 
 func _warn_once(key: StringName, message: String) -> void:

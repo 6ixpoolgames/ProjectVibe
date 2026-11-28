@@ -2,7 +2,7 @@
 
 # Step 8: memory and senses (proposal)
 
-**Status:** agreed with the owner (2026-11-28), with four additions from the review: the column flags and a column design step 9 reuses (8b), recorded columns in replay (8c), and attitude and hostility (8h). Being built: **8a built** (F11, `AIReadoutView`, in diagnostics); **8b built** (`AIFactTable`, `AIFactColumn`, the blackboard), not yet used by live memory (option C, below).
+**Status:** agreed with the owner (2026-11-28), with four additions from the review: the column flags and a column design step 9 reuses (8b), recorded columns in replay (8c), and attitude and hostility (8h). Being built: **8a built** (F11, `AIReadoutView`, in diagnostics); **8b built** (`AIFactTable`, `AIFactColumn`, the blackboard), not yet used by live memory (option C, below); **8c built** (`ReplayColumnChannel`, `recorded` on state entries and `Stat`).
 
 The design is already agreed in [pawn spec 16.6](PAWN_SPEC.md); the reasons are in [REDESIGN_LOG.md](REDESIGN_LOG.md), "Memory and senses". This proposal is about **how to build it**:
 - the parts and their order;
@@ -121,11 +121,11 @@ Two rules, from the earlier discussion:
 **Proposal:**
 - **One generic channel** (`ReplayColumnChannel`) writes, each tick, the `recorded` columns that changed, per entity. Pushed columns already know when they were pushed, so there's no scan.
 - **Its sources:** the state store's columns (through each `TickStateComponent` entry's `recorded` flag) and fact tables (memory and `self`), both through one small column interface.
-- **The header lists the columns** (name, type, encoding), so old files stay readable and new columns need no reader code.
+- **The column list** (field names) goes in the stream as each first appears and again at every keyframe, so old files stay readable and new columns need no reader code. *(As built: not the header, since columns can be made mid-match; each value carries its type.)*
 - **The viewer** lists the selected pawn's recorded fields from that list; **the compare tool** compares them. Neither needs code for a new column.
 - **`Stat.recorded`:** on by default for stats that change during play (Health), off for the rest. It records `current`.
 - **Owned tags:** changes recorded as tag lists, filtered by a tag query on the recorder (default: `status.*` and the AI state tags).
-- **The AI's readout:** its state, target and top three scores become `self` columns marked `recorded`, so the 8a readout and the replay read the same data.
+- **The AI's readout:** its state, target and top three scores become `self` columns marked `recorded`, so the 8a readout and the replay read the same data. *(As built: the state is recorded through its `ai.state` tag, and the target and behaviour already are, as gameplay events. The top scores wait for the AI deciding in GDScript, from 8d: while C++ decides, GDScript doesn't work them out, and doing it only for the replay would cost every pawn every decision.)*
 - **Cost:** disk only, change-only. Health changes on hits and heals; tags rarely. The AI columns change on decisions (about 6 a pawn a second): an estimated 15 KB/s before compression at 100 pawns.
 
 ### Stimuli (8d)

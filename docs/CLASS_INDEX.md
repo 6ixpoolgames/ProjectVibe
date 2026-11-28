@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 226 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 227 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -167,6 +167,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [ReleaseStep](../assets/scripts/steps/REFERENCE.md#releasestep) | [steps](../assets/scripts/steps/README.md) | InputStep | Stops the [HoldStep]s running on its timeline that hold [member action] (every one with it empty) as it starts, and is done on its first tick (pawn spec 16.7's Release). |
 | [RepeatStep](../assets/scripts/steps/REFERENCE.md#repeatstep) | [steps](../assets/scripts/steps/README.md) | Step | Runs another step of its timeline again each time it ends, [member times] times in all (0: until stopped), then is done (pawn spec 16.7's Repeat). Stopping it stops the step it repeats. |
 | [ReplayChannel](../assets/scripts/replay/REFERENCE.md#replaychannel) | [replay](../assets/scripts/replay/README.md) | RefCounted | The base for one kind of data in a replay file (replay spec section 3). |
+| [ReplayColumnChannel](../assets/scripts/replay/REFERENCE.md#replaycolumnchannel) | [replay](../assets/scripts/replay/README.md) | ReplayChannel | Replay channel 7, "columns": each pawn's recorded values, field by field, whatever they are (step 8c of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md). |
 | [ReplayDiagnosticsChannel](../assets/scripts/replay/REFERENCE.md#replaydiagnosticschannel) | [replay](../assets/scripts/replay/README.md) | ReplayEventChannel | Replay channel 6, "diagnostics": how each frame went, recorded alongside the game. |
 | [ReplayEntityChannel](../assets/scripts/replay/REFERENCE.md#replayentitychannel) | [replay](../assets/scripts/replay/README.md) | ReplayChannel | A replay channel with one record per pawn (replay spec section 3). |
 | [ReplayEventChannel](../assets/scripts/replay/REFERENCE.md#replayeventchannel) | [replay](../assets/scripts/replay/README.md) | ReplayChannel | A replay channel of events: things that happen at a moment (replay spec section 3). |

@@ -5,6 +5,7 @@
 Every class in `assets/scripts/replay/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [ReplayChannel](#replaychannel)
+- [ReplayColumnChannel](#replaycolumnchannel)
 - [ReplayDiagnosticsChannel](#replaydiagnosticschannel)
 - [ReplayEntityChannel](#replayentitychannel)
 - [ReplayEventChannel](#replayeventchannel)
@@ -45,6 +46,41 @@ To add a kind of data, extend this (or [`ReplayEntityChannel`](#replayentitychan
 - `write_tick(_tick: int, _out: StreamPeerBuffer, _keyframe: bool) -> void`: This tick's data, written into out. keyframe: write everything, not just what changed.
 - `read_tick(_tick: int, _data: StreamPeerBuffer, _keyframe: bool, _state: Dictionary) -> void`: Reading: one tick's bytes, applied to state. A keyframe's state starts empty.
 - `copy_state(state: Dictionary) -> Dictionary`: Reading: a copy of state that `read_tick()` can change without changing the original. Shallow by default; override it when read_tick changes a nested Dictionary or Array in place.
+
+## ReplayColumnChannel
+
+`res://assets/scripts/replay/ReplayColumnChannel.gd`, extends [`ReplayChannel`](#replaychannel)
+
+Replay channel 7, "columns": each pawn's recorded values, field by field, whatever they are (step 8c of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md).
+
+A field is anything marked to be recorded, from three places:
+- **State store entries** marked `recorded` in the pawn's [`TickStateComponent`](../netcode/REFERENCE.md#tickstatecomponent), named by their key (`StatusManager/Health:current`). Stats that change during play are, by default (`Stat.recorded`).
+- **The pawn's owned tags** in `recorded_tag_categories`, as one field, `tags`: their names, sorted.
+- **Blackboard columns** marked `AIFactColumn.recorded`, named `blackboard/<column>`.
+
+A field is written when it changes; a keyframe writes every field of every pawn. Field names go in the file as they first appear (columns can be made mid-match) and again at every keyframe, so a reader starting at any block knows them and a new field needs no reader code. Disk only: nothing here is sent to clients.
+
+A tick's bytes: new names (u16 count; each id u16, name UTF-8), then pawns (u16 count; each replay id u32, field count u16, and per field its id u16, a type u8 and the value: a number as float32, an integer as s64, a Vector3 as 3 float32, a bool as u8, names as u16 count and UTF-8 each, anything else as put_var without objects). Reading: `state.pawns[replay id]` is `{field name: value}`.
+
+Cost while recording: nothing per pawn per tick. The sources say when a recorded value changes (a recorded entry pushed, an owned tag in a recorded category gained or lost, a recorded blackboard column written), and only those pawns are read, at the next tick. A recorded state entry that isn't pushed, or a recorded blackboard column that fades, is read every tick for its pawn. Design: the proposal's "Recorded columns in replay".
+
+### Settings and properties
+
+- `recorded_tag_categories: StringName[]` = `[...]`: Owned tags in these categories (the tag or any under it) are recorded, in the `tags` field.
+
+### Constants
+
+- `ID = 7`
+
+### Functions
+
+- `pawn_added(pawn: Pawn, id: int) -> void`
+- `pawn_removed(_pawn: Pawn, id: int) -> void`
+- `end() -> void`
+- `write_tick(tick: int, out: StreamPeerBuffer, keyframe: bool) -> void`
+- `read_tick(_tick: int, data: StreamPeerBuffer, _keyframe: bool, state: Dictionary) -> void`
+- `copy_state(state: Dictionary) -> Dictionary`
+- `fields_of(pawn: Pawn, tick: int) -> Dictionary`: The fields a pawn has now and their values: what a keyframe would write for it.
 
 ## ReplayDiagnosticsChannel
 
@@ -228,7 +264,7 @@ Design: replay spec 2.
 - `get_first_tick() -> int`: The first tick recorded, or -1 for an empty recording.
 - `get_last_tick() -> int`: The last tick recorded, or -1 for an empty recording.
 - `get_ticks() -> int[]`: Every tick recorded, in order. Usually every tick from first to last, but a client's ticks can jump.
-- `get_frame(tick: int) -> Dictionary`: The state at a tick: `{tick (the nearest recorded one at or before it), pawns, terrains, sources, events, diagnostics}`. Before the first tick gives the first, after the last gives the last.
+- `get_frame(tick: int) -> Dictionary`: The state at a tick: `{tick (the nearest recorded one at or before it), pawns, terrains, sources, events, diagnostics}`. Each pawn: its spawn record (name, scene, team) with `motion`, `input` and `columns` (its recorded fields, [`ReplayColumnChannel`](#replaycolumnchannel)). Before the first tick gives the first, after the last gives the last.
 - `get_events(from_tick: int, to_tick: int) -> Array`: Every event from from_tick to to_tick, both included, oldest first. Each is {tick, channel, kind, id, data}.
 - `get_diagnostics(from_tick: int, to_tick: int) -> Array`: Every diagnostics frame from from_tick to to_tick, both included, as [tick, frame record], oldest first. Empty for a recording without the diagnostics channel.
 

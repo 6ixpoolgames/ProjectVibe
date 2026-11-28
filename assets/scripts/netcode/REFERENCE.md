@@ -234,6 +234,7 @@ Add it as a child of the entity and list property names in the inspector: `input
 "Walk:phase"               # a property on a node below the parent
 ":rotation:y @angle_u16"   # part of a property on the parent, with an encoding from StateEncoding
 "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
+"Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 ```
 
 Design: state store spec 6, netcode spec 5, 6.
@@ -256,6 +257,10 @@ Design: state store spec 6, netcode spec 5, 6.
 - `skip_input_capture: bool` = `false`: Server: don't record each tick's input (it never replays), unless clients predicting this entity need it. Client inputs still queue. NetworkEntity sets it.
 - `record_only_when_changed: bool` = `false`: On: the store copies this entity's last row forward on ticks nothing marked it changed (`mark_changed()`), reading none of its nodes. For an entity that only changes when it runs: a pawn marks itself on its runs and is marked by what reaches it between them.
 
+### Signals
+
+- `recorded_value_pushed()`: A pushed entry marked `recorded` was pushed, so a replay channel reads it again.
+
 ### Constants
 
 - `RollbackMode.RESIMULATE = 0`
@@ -276,6 +281,8 @@ Design: state store spec 6, netcode spec 5, 6.
 - `_store_gather(handle: int, tick: int) -> void`: Called by the tick driver for a tick the store couldn't read by itself (an entry not matched yet, or a node gone): gathers the row in GDScript, with MISSING for what isn't there, then tries to hand the reading back to the store.
 - `get_store_handle() -> int`: This entity's handle in the state store, or -1. The tick driver uses it to commit a rollback's re-run.
 - `push_value(key: String, value: Variant) -> void`: A pushed entry's new value (see the class description), recorded from this tick's commit on. The owner's setter calls it. Rounded to the entry's encoding, and written back to the property if rounding changed it, as a commit would. Unknown keys are ignored.
+- `get_recorded_values() -> Dictionary`: The state entries marked `recorded` and their values now, read from their nodes: key -> value. Entries whose node isn't there (yet) are left out. For replays ([`ReplayColumnChannel`](../replay/REFERENCE.md#replaycolumnchannel)).
+- `has_recorded(gathered_only: bool = false) -> bool`: True if any state entry is marked `recorded`; with `gathered_only`, only entries read every tick (not pushed), which a replay channel must then read every tick to see a change.
 - `mark_changed() -> void`: Something changed this entity since the last commit (see `record_only_when_changed`), so the next commit reads its nodes.
 - `set_recording(on: bool) -> void`: Off stops recording (a paused entity: NetworkEntity.set_paused); rows already recorded stay. On by default.
 - `_rollback_load(tick: int) -> bool`: Rollback step 1: put the entity back to how it ended this tick. False if nothing is saved for it; it then sits the replay out.

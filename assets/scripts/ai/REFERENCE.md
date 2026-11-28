@@ -453,6 +453,10 @@ table.forget(tick)                               # rows whose entity is gone or 
 - `forget_dead: bool` = `true`: On, `forget()` also removes rows whose entity is dead (it has `is_dead()` and it's true).
 - `version: int` = `0`: Goes up by one with every change (a write, a row or column added or removed), so a reader that keeps a copy knows to look again.
 
+### Signals
+
+- `recorded_changed()`: A column marked `AIFactColumn.recorded` was added or written, so a replay channel reads it again.
+
 ### Functions
 
 - `register_shared(table_name: StringName, table: AIFactTable) -> void` *(static)*: Registers a table under a name, so any AI can read it (`squad:target/threat` once selectors exist). Replaces one of the same name.

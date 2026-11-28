@@ -144,6 +144,9 @@ func _scene_and_run() -> void:
 	var leaving_gone_tick := -1
 	var arriving_tick := -1
 	var bytes_after_one_second := 0
+	var damaged_tick := -1
+	var noted_tick := -1
+	var morale_column := -1
 	for i in RUN_TICKS:
 		await get_tree().physics_frame
 		match i:
@@ -164,6 +167,18 @@ func _scene_and_run() -> void:
 			70:
 				# A held action and a move direction on the standing pawn, written straight onto it, which the input channel records.
 				standing.controller_manager.held_actions = 5
+			75:
+				# Claude 2026-11-28 (step 8c): Health and a status tag, which the columns channel records.
+				standing.status_manager.change_current(&"Health", -10.0)
+				standing.owned_tags.add(Tags.STATUS.HIT_IMMUNE)
+				damaged_tick = TickDriver.tick
+			80:
+				var morale := AIFactColumn.number(&"morale")
+				morale.recorded = true
+				morale_column = standing.ai.blackboard.add_column(morale)
+				standing.ai.blackboard.add_column(AIFactColumn.number(&"not_recorded"))
+				standing.ai.blackboard.write_number(AIManager.BLACKBOARD_ROW, morale_column, 0.4, TickDriver.tick)
+				noted_tick = TickDriver.tick
 			90:
 				bytes_after_one_second = _recorder.get_bytes_written()
 	var standing_id := _recorder.get_replay_id(standing)
@@ -185,7 +200,7 @@ func _scene_and_run() -> void:
 	var header := reader.get_header()
 	# Claude 2026-11-16: the base's five, the test's own (120), and diagnostics (6) in debug builds, where its module adds it.
 	var channel_ids: Array = header.get("channels", []).map(func(info: Dictionary) -> int: return info.id)
-	_check(header.get("tick_rate") == 60 and header.get("role") == "host" and [1, 2, 3, 4, 5, 120].all(func(id: int) -> bool: return channel_ids.has(id)),
+	_check(header.get("tick_rate") == 60 and header.get("role") == "host" and [1, 2, 3, 4, 5, 7, 120].all(func(id: int) -> bool: return channel_ids.has(id)),
 		"the header has the tick rate, role and channels (%s)" % str(channel_ids))
 	_check(reader.get_last_tick() - reader.get_first_tick() + 1 == ticks and not reader.is_cut_short(),
 		"every tick is there (%d of %d), and nothing is cut short" % [reader.get_last_tick() - reader.get_first_tick() + 1, ticks])
@@ -193,6 +208,7 @@ func _scene_and_run() -> void:
 	_test_motion_and_input(reader, standing_id, falling_id)
 	_test_spawns(reader, leaving_id, leaving_gone_tick, arriving_id, arriving_tick)
 	_test_events(reader, falling_id)
+	_test_columns(reader, standing_id, damaged_tick, noted_tick)
 	_test_damaged(path, reader)
 	_test_unknown_channel(path)
 	await _test_viewer(path, reader)
@@ -237,6 +253,21 @@ func _test_motion_and_input(reader: ReplayReader, standing_id: int, falling_id: 
 	var falling_frame: Variant = reader.get_frame(last).pawns.get(falling_id, {}).get("motion")
 	_check(falling_frame != null and (falling_frame.flags & ReplayMotionChannel.FLAG_DEAD) != 0 and falling_frame.position.y < -20.0,
 		"the falling pawn is dead below the kill floor at the end")
+
+
+# Claude 2026-11-28 (step 8c): the columns channel. Health before and after the damage, the status tag, the recorded blackboard column
+# (and not the other), written by the next tick's record, all still there in a later block, whose keyframe wrote them again.
+func _test_columns(reader: ReplayReader, standing_id: int, damaged_tick: int, noted_tick: int) -> void:
+	var before: Dictionary = reader.get_frame(damaged_tick - 1).pawns.get(standing_id, {}).get("columns", {})
+	var after: Dictionary = reader.get_frame(noted_tick + 1).pawns.get(standing_id, {}).get("columns", {})
+	var later: Dictionary = reader.get_frame(reader.get_last_tick()).pawns.get(standing_id, {}).get("columns", {})
+	var health := "StatusManager/Health:current"
+	_check(before.get(health) == 100.0 and after.get(health) == 90.0, "Health's current value is recorded (%s, then %s)" % [before.get(health), after.get(health)])
+	_check(not (before.get("tags", PackedStringArray()) as PackedStringArray).has("status.hit_immune")
+		and (after.get("tags", PackedStringArray()) as PackedStringArray).has("status.hit_immune"), "and the status tags (%s)" % str(after.get("tags")))
+	_check(is_equal_approx(after.get("blackboard/morale", -1.0), 0.4) and not after.has("blackboard/not_recorded"),
+		"and a blackboard column marked recorded, not one that isn't")
+	_check(later.get(health) == 90.0 and is_equal_approx(later.get("blackboard/morale", -1.0), 0.4), "still there blocks later, from the keyframes")
 
 
 func _test_spawns(reader: ReplayReader, leaving_id: int, gone_tick: int, arriving_id: int, arrived_tick: int) -> void:
@@ -378,6 +409,14 @@ func _test_viewer(path: String, reader: ReplayReader) -> void:
 		"and shows a ghost for each pawn at a tick (%d of %d)" % [viewer.get_visible_ghost_count(), want])
 	viewer.show_tick(reader.get_last_tick())
 	_check(viewer.get_shown_tick() == reader.get_last_tick(), "and can jump to the end")
+	# Claude 2026-11-28 (step 8c): the selected pawn's recorded fields are listed, with no viewer code of their own.
+	var frame := reader.get_frame(reader.get_last_tick())
+	for id: int in frame.pawns:
+		if (frame.pawns[id].get("columns", {}) as Dictionary).has("blackboard/morale"):
+			viewer._selected = id
+	var panel := viewer._panel_text(frame)
+	_check(panel.contains("StatusManager/Health:current: 90.00") and panel.contains("blackboard/morale: 0.40") and panel.contains("tags: status.hit_immune"),
+		"and lists the selected pawn's recorded fields")
 	viewer.free()
 
 
