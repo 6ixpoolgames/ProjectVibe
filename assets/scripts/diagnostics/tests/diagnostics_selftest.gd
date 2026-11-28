@@ -188,6 +188,22 @@ func _test_panels(manager: DiagnosticsManager, pawn: Pawn) -> void:
 	_check(panels.is_shown(KEY_F9) and manager.get_node_or_null(^"NavDebugView") is NavDebugView, "F9 shows the nav view")
 	panels.toggle(KEY_F9)
 	_check(not panels.is_shown(KEY_F9), "and hides it again")
+	# Claude 2026-11-28: Shift+F1, every key binding, from InputMap.
+	var shift_f1 := InputEventKey.new()
+	shift_f1.physical_keycode = KEY_F1
+	shift_f1.shift_pressed = true
+	shift_f1.pressed = true
+	var f1_was_shown := panels.is_shown(KEY_F1)
+	panels._unhandled_input(shift_f1)
+	panels._refresh_left = 0.0
+	panels._process(0.0)
+	var bindings := panels.get_text(DiagnosticsPanels.BINDINGS_PANEL)
+	_check(panels.is_shown(DiagnosticsPanels.BINDINGS_PANEL) and panels.is_shown(KEY_F1) == f1_was_shown,
+		"Shift+F1 shows the key bindings, leaving F1's panel as it was")
+	_check(bindings.contains("move_forward") and not bindings.contains("ui_accept") and bindings.contains("Godot's own ui_"),
+		"listing the game's input actions and their keys, Godot's ui_ actions only counted")
+	panels._unhandled_input(shift_f1)
+	_check(not panels.is_shown(DiagnosticsPanels.BINDINGS_PANEL), "and Shift+F1 again hides them")
 
 
 func _process(_delta: float) -> void:

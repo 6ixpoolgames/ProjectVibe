@@ -4,7 +4,7 @@ does now, this says how it got here and why. -->
 
 # Diagnostics changelog
 
-Diagnostics is this folder: `PerfScopes`, `DiagnosticsManager`, `DiagnosticsFrameHistory`, `DiagnosticsLogger`, `DiagnosticsPanels`, `MoveSanityCheck`, `ProjectileTraceView` (F5) and `NavDebugView` (whose history is in [navigation's changelog](../navigation/CHANGELOG.md)), plus `replay/ReplayDiagnosticsChannel` (in [replay's changelog](../replay/CHANGELOG.md)). Design: [docs/diagnostics/DIAGNOSTICS_SPEC.md](../../../docs/diagnostics/DIAGNOSTICS_SPEC.md). Overview: [README.md](README.md).
+Diagnostics is this folder: `PerfScopes`, `DiagnosticsManager`, `DiagnosticsFrameHistory`, `DiagnosticsLogger`, `DiagnosticsPanels`, `MoveSanityCheck`, `ProjectileTraceView` (F5), `AIReadoutView` (F11) and `NavDebugView` (whose history is in [navigation's changelog](../navigation/CHANGELOG.md)), plus `replay/ReplayDiagnosticsChannel` (in [replay's changelog](../replay/CHANGELOG.md)). Design: [docs/diagnostics/DIAGNOSTICS_SPEC.md](../../../docs/diagnostics/DIAGNOSTICS_SPEC.md). Overview: [README.md](README.md).
 
 ## Refactor candidates
 
@@ -17,7 +17,13 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Split the manager | `DiagnosticsManager` | One 700-line class measures frames, writes the session log, takes captures, feeds the editor's monitors, starts recordings and sets the window title. A session log writer and a capture taker of their own would each be easier to read and to swap | M |
 | Always-on recordings belong to the recorder | `DiagnosticsManager._on_possessed`, `_set_role` | A replay rule living in diagnostics: a game without the manager gets no always-on recordings. An `always_on` setting on `ReplayRecorder` keeps the rule with the recorder | S |
 | The window title in shipped games | `DiagnosticsManager._update_title` | A debugging convenience (role and process id, to tell instances apart) that also renames a release build's window, since diagnostics ship. A setting, or debug builds only, keeps a game's own title | S |
+| The diagnostics keys are fixed | `DiagnosticsPanels._unhandled_input` | F1 to F12 are physical keycodes, so they can't be rebound and aren't in Godot's InputMap with the game's bindings. Input actions (`debug_*`, in `project.godot`) make them rebindable and listed with the rest; game input already goes through InputMap | S |
 | "Late" and "very late" as settings | `DiagnosticsManager._summary`; the F4 panel's text; `replay/ReplayViewer`'s strip colours | Fixed at 20 and 34 ms (60 and 30 fps) in three places, while spikes follow the tick rate and `spike_over_budget`. A game aiming at another frame rate can't set them | S |
+
+## 2026-11-28
+
+- **Shift+F1, every key binding** (the owner's request): a panel listing each input action in Godot's InputMap with what it's bound to, read when shown, so actions a level adds while it runs (the samples' kill and parry keys) are listed; Godot's own `ui_` actions are counted, not listed. The diagnostics keys stay fixed keycodes for now, a refactor row above. Test: `diagnostics_selftest`.
+- **`AIReadoutView`, F11** (pawn spec 13 #10; step 8a of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md): a readout over each AI pawn near the camera, where its AI runs: its state and running behaviour; its target (marked >) and the pawns it's most aware of, with distance, awareness, C when certain and threat; and its top three behaviour scores, the running one marked *. Scores are each candidate's score with modifiers after the hard rules, before availability and jitter, so it reads the same whichever decider ran; a behaviour with a `score()` of its own shows `script`. The nearest 24 within 40 m, refreshed every 0.1 s; debug builds only; hidden, it costs nothing. It reads today's memory and switches to the fact table's columns as step 8 lands them. The arena sample's F3 readout stays (samples are test beds). Test: `ai_readout_view_selftest`.
 
 ## 2026-11-27
 

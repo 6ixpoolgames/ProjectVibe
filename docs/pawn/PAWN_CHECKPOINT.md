@@ -149,7 +149,7 @@ All fixed in the cleanup pass after this checkpoint:
 |---|---|
 | 4 | Turning on the spot without an ability: who turns the pawn? `facing` in step 9 is the natural place to settle it |
 | 7 | Which component plays animations. This is animation v0's question |
-| 10 | A debug readout above each AI pawn (state, awareness, top scores). Useful early in step 8 |
+| 10 | A debug readout above each AI pawn. *Built in step 8a: F11, `AIReadoutView`* |
 | 11 | Spreading AI work: per-pawn offsets (today) or a central budgeted queue. It overlaps the significance manager (step 9) |
 | 12 | A cap on sensing rays per pass |
 | 13 | A switch that turns stealth off for a game |

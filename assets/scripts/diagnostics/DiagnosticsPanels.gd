@@ -1,9 +1,9 @@
 # Written by Claude (claude-opus-5-5), 2026-11-16. History: diagnostics/CHANGELOG.md.
 ## The on-screen panels, one key each, for reading [DiagnosticsManager]'s numbers.
 ##
-## A small fixed-width font in two columns so they never overlap: F1, F2 and F4 down the top right, F6, F7 and F8 up from the bottom
-## left. F1 help, F2 frame graph, F4 timings (up to [constant SCOPES_LISTED] scopes), F6 spikes, F7 pawn inspector (Ctrl + left click
-## a pawn), F8 log, F5 projectile trace ([ProjectileTraceView]) and F9 nav view ([NavDebugView]), both debug builds only, F12 capture ([method DiagnosticsManager.capture]). The
+## A small fixed-width font in two columns so they never overlap: F1, Shift+F1, F2 and F4 down the top right, F6, F7 and F8 up from the bottom
+## left. F1 help, Shift+F1 every key binding (Godot's InputMap), F2 frame graph, F4 timings (up to [constant SCOPES_LISTED] scopes), F6 spikes, F7 pawn inspector (Ctrl + left click
+## a pawn), F8 log, F5 projectile trace ([ProjectileTraceView]), F9 nav view ([NavDebugView]) and F11 AI readouts ([AIReadoutView]), debug builds only, F12 capture ([method DiagnosticsManager.capture]). The
 ## diagnostics README lists what each shows.
 ## Design: diagnostics spec.
 class_name DiagnosticsPanels
@@ -15,6 +15,8 @@ const FONT_SIZE := 12
 const WIDTH := 470.0
 ## The most scopes the timings panel lists.
 const SCOPES_LISTED := 14
+## The key bindings panel's place in the panel list. Shift+F1 shows it; it needs an id of its own, and no keyboard here sends KEY_HELP.
+const BINDINGS_PANEL := KEY_HELP
 
 var manager: DiagnosticsManager
 
@@ -27,6 +29,7 @@ var _font: Font
 var _note := "" # a line shown in the help panel, such as where the last capture went
 var _nav_view: NavDebugView = null # F9, made the first time it's shown
 var _trace_view: ProjectileTraceView = null # F5, made the first time it's shown
+var _readout_view: AIReadoutView = null # F11, made the first time it's shown
 
 
 # The frame graph: one thin bar per frame, newest on the right.
@@ -84,7 +87,7 @@ func _ready() -> void:
 	_left.alignment = BoxContainer.ALIGNMENT_END
 	_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_left)
-	for key: Key in [KEY_F1, KEY_F2, KEY_F4]:
+	for key: Key in [KEY_F1, BINDINGS_PANEL, KEY_F2, KEY_F4]:
 		_add_panel(key, _right)
 	for key: Key in [KEY_F6, KEY_F7, KEY_F8]:
 		_add_panel(key, _left)
@@ -130,6 +133,8 @@ func is_shown(key: Key) -> bool:
 		return _nav_view != null and _nav_view.shown # the nav view isn't a panel
 	if key == KEY_F5:
 		return _trace_view != null and _trace_view.shown # nor is the projectile trace
+	if key == KEY_F11:
+		return _readout_view != null and _readout_view.shown # nor are the AI readouts
 	return _panels.has(key) and _panels[key][0].visible
 
 
@@ -162,6 +167,13 @@ func toggle(key: Key) -> void:
 			manager.add_child(_trace_view)
 		_trace_view.set_shown(not _trace_view.shown)
 		return
+	if key == KEY_F11:
+		if _readout_view == null:
+			_readout_view = AIReadoutView.new()
+			_readout_view.name = "AIReadoutView"
+			manager.add_child(_readout_view)
+		_readout_view.set_shown(not _readout_view.shown)
+		return
 	if _panels.has(key):
 		_panels[key][0].visible = not _panels[key][0].visible
 		_refresh_left = 0.0
@@ -183,9 +195,15 @@ func get_text(key: Key) -> String:
 	return label.text
 
 
+# REFACTOR: the diagnostics keys are fixed keycodes here, not input actions, so they can't be rebound or listed with the game's own
+# bindings (diagnostics/CHANGELOG.md).
 func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	var listed := key and key.pressed and not key.echo and key.physical_keycode in [KEY_F1, KEY_F2, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F12]
+	if key and key.pressed and not key.echo and key.physical_keycode == KEY_F1 and key.shift_pressed:
+		toggle(BINDINGS_PANEL)
+		get_viewport().set_input_as_handled()
+		return
+	var listed := key and key.pressed and not key.echo and key.physical_keycode in [KEY_F1, KEY_F2, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12]
 	if listed and not (key.physical_keycode == KEY_F5 and key.shift_pressed): # Shift+F5 is the net test bench's
 		toggle(key.physical_keycode)
 		get_viewport().set_input_as_handled()
@@ -218,6 +236,8 @@ func _process(delta: float) -> void:
 	_refresh_left = REFRESH_SECONDS
 	if is_shown(KEY_F1):
 		_set_text(KEY_F1, _help_text())
+	if is_shown(BINDINGS_PANEL):
+		_set_text(BINDINGS_PANEL, _bindings_text())
 	if is_shown(KEY_F2) or is_shown(KEY_F4):
 		var summary := manager.get_summary(1.0)
 		if is_shown(KEY_F2):
@@ -240,16 +260,38 @@ func _set_text(key: Key, text: String) -> void:
 
 
 func _help_text() -> String:
-	var lines := PackedStringArray(["F1 diagnostics keys",
+	var lines := PackedStringArray(["F1 diagnostics keys   Shift+F1 every key binding",
 		"  F2 frame graph   F4 timings   F6 spikes",
 		"  F7 pawn inspector (Ctrl + click a pawn)   F8 log",
 		"  F12 capture (screenshot, history, spikes, log, replay tick)",
 		"  F5 projectile trace: paths, intersects, ends (debug builds)",
 		"  F9 nav view: nav mesh, links, markers (debug builds)",
 		"  F10 AI decisions: all in GDScript, and back to C++ (debug builds)",
+		"  F11 AI readouts: state, target, memory, top scores over AI pawns (debug builds)",
 		"log: %s" % manager.get_log_path().get_file()])
 	if _note != "":
 		lines.append(_note)
+	return "\n".join(lines)
+
+
+# Every input action in Godot's InputMap and what it's bound to, read now, so actions a level adds while it runs are listed too;
+# then the diagnostics keys, which are fixed. Godot's own ui_ actions are counted, not listed.
+func _bindings_text() -> String:
+	var lines := PackedStringArray(["Shift+F1 key bindings (InputMap)"])
+	var hidden := 0
+	var actions := InputMap.get_actions()
+	actions.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
+	for action in actions:
+		if String(action).begins_with("ui_"):
+			hidden += 1
+			continue
+		var bound := PackedStringArray()
+		for event in InputMap.action_get_events(action):
+			bound.append(event.as_text().replace(" (Physical)", ""))
+		lines.append("  %-22s %s" % [action, ", ".join(bound) if not bound.is_empty() else "(none)"])
+	if hidden > 0:
+		lines.append("  and %d of Godot's own ui_ actions" % hidden)
+	lines.append("Diagnostics (fixed keys): F1 to F12 as F1 lists, Shift+F1 this")
 	return "\n".join(lines)
 
 

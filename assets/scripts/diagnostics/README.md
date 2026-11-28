@@ -29,7 +29,7 @@ Measures how every frame went and what it cost, keeps session logs and captures 
 - **`DiagnosticsLogger`** catches the engine's warnings and errors from any thread, for the log and the replay.
 - **`MoveSanityCheck`**, in every build, runs after each tick (`check_moves`): from the state store alone (its first pass is `StateStore.find_long_moves`, 0.03 ms a tick at 300 pawns), it warns once about any entity that moved further than its velocity explains and didn't teleport (`Pawn.teleport`). It catches code that sets a position directly; it doesn't judge speeds.
 - **`AIDecisionChecks`** checks the AI's C++ decisions: shadow mode (GDScript decides, C++ beside it, compared), a sampled check in debug builds that the facts written into a pawn's C++ row are current, and the switch that moves every pawn's decisions to GDScript (F10). All static; tests and `mass_battle_measure` (`--ai-shadow`, `--ai-gdscript`) use it too.
-- **`DiagnosticsPanels`** are the on-screen panels. **`ProjectileTraceView`** (F5) draws each projectile's planned path and what it met. **`NavDebugView`** draws navigation in the world (its history is in [navigation's changelog](../navigation/CHANGELOG.md)).
+- **`DiagnosticsPanels`** are the on-screen panels. **`ProjectileTraceView`** (F5) draws each projectile's planned path and what it met. **`AIReadoutView`** (F11) puts a readout over each AI pawn near the camera, for tuning the AI. **`NavDebugView`** draws navigation in the world (its history is in [navigation's changelog](../navigation/CHANGELOG.md)).
 
 It works with `replay/` (channel 6, `ReplayDiagnosticsChannel`, and the viewer's strip), `TickDriver` (its profile and load ladder), `NetworkSession` (its counters and connections) and `AIActivationManager` (how many AI pawns run every tick, 2nd and 4th).
 
@@ -40,6 +40,7 @@ It works with `replay/` (channel 6, `ReplayDiagnosticsChannel`, and the viewer's
 | Key | What it shows |
 |---|---|
 | F1 | The keys, and the session log's name |
+| Shift+F1 | Every key binding: each input action in Godot's InputMap with its keys and buttons, read when shown, so actions a level adds are listed (Godot's own `ui_` actions are only counted). The diagnostics keys themselves are fixed, not input actions |
 | F2 | Frame graph: a bar per frame, physics, scripts and the rest, with lines at 1/60 and 1/30 s |
 | F4 | Timings: the last second's averages, the tick, the load step, the server's tick rate, and the most expensive scopes |
 | F6 | Spikes: the newest frames over budget, and what took the time |
@@ -48,6 +49,7 @@ It works with `replay/` (channel 6, `ReplayDiagnosticsChannel`, and the viewer's
 | F5 | Projectile trace: each projectile's planned path, where it flew, what it met (green hit, grey met but not hit, orange the world) and where it ended; kept 3 s after it's gone (debug builds only) |
 | F9 | Nav view: the nav mesh, links and markers around the camera (debug builds only) |
 | F10 | AI decisions: every pawn in GDScript, and back to C++ (`AIDecisionChecks`; debug builds only) |
+| F11 | AI readouts: over each AI pawn near the camera (the nearest 24 within 40 m, where the AI runs), its state and behaviour, its target and the pawns it's most aware of (distance, awareness, C when certain, threat), and its top three behaviour scores, the running one marked * (`AIReadoutView`; debug builds only) |
 | F12 | Capture: a folder with a screenshot, the history as a table, the spikes, the log and where the replay is |
 
 **Time your own code.**
@@ -72,7 +74,7 @@ Names are dotted, general first. Name animation work `animation.something` and i
 
 **Profiling.** `python tools/profiling/profile_mass_battle.py` plays the mass battle several times (3 by default, size 25, 60 s each, the first 15 s of marching left out), averages each run's rows and then the runs, and prints the phases and every scope as a tree, each with its spread across runs, ms a tick, calls a tick and µs a call. It saves a summary in `build/profiles/`, and `--compare <that file>` shows what changed since. A spread over 5% between runs, or rows at load step 2, gets a note. A scope is listed inside the one it's timed in: by its name, with a few known exceptions written in the tool.
 
-**Always on.** The manager starts a replay when play starts (hosting, joining, or a player taking a pawn offline) and none is running, so recordings exist for bug reports. It ships in release builds: the project setting's `.release` override lists it, and a game can leave it out of either list. The panels ship too; F5, F9 and F10 are debug-only. Its window title also names the role and process id.
+**Always on.** The manager starts a replay when play starts (hosting, joining, or a player taking a pawn offline) and none is running, so recordings exist for bug reports. It ships in release builds: the project setting's `.release` override lists it, and a game can leave it out of either list. The panels ship too; F5, F9, F10 and F11 are debug-only. Its window title also names the role and process id.
 
 **What the panels show.** F1 the keys and the session log's name; F2 the last seconds, a bar per frame split into physics, scripts and rest, lines at 1/60 and 1/30 s; F4 the last second's averages, the tick and up to 14 scopes; F6 the newest spikes; F7 a pawn's flags, abilities, effects, AI and input; F8 warnings and errors with counts; F12 a capture. "Late" is over 20 ms, "very late" over 34 ms.
 
@@ -94,4 +96,4 @@ Names are dotted, general first. Name animation work `animation.something` and i
 
 ## Tests
 
-`diagnostics/tests/diagnostics_selftest`: PerfScopes, the history, spikes, warnings, the session log, summaries, the editor's monitors, the replay channel, captures, the panels, and always-on recordings. `diagnostics/tests/nav_debug_view_selftest`: the F9 nav view. Run them with `bash tools/run_tests.sh diagnostics nav_debug_view`.
+`diagnostics/tests/diagnostics_selftest`: PerfScopes, the history, spikes, warnings, the session log, summaries, the editor's monitors, the replay channel, captures, the panels, and always-on recordings. `diagnostics/tests/nav_debug_view_selftest`: the F9 nav view. `diagnostics/tests/ai_readout_view_selftest`: the F11 AI readouts. Run them with `bash tools/run_tests.sh diagnostics nav_debug_view ai_readout_view`.

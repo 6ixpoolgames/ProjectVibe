@@ -5,6 +5,7 @@
 Every class in `assets/scripts/diagnostics/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [AIDecisionChecks](#aidecisionchecks)
+- [AIReadoutView](#aireadoutview)
 - [DiagnosticsFrameHistory](#diagnosticsframehistory)
 - [DiagnosticsLogger](#diagnosticslogger)
 - [DiagnosticsManager](#diagnosticsmanager)
@@ -45,6 +46,38 @@ Shadow mode (`set_check_against_gdscript()`): every pawn that decides in C++ dec
 - `before_cpp_decision(bridge: AIDeciderBridge) -> void` *(static)*: Called before each C++ decision while `active`: the fact check, at every decision in shadow mode and sampled otherwise.
 - `after_cpp_decision(bridge: AIDeciderBridge) -> void` *(static)*: Called after each C++ decision in shadow mode: every input C++ just worked out against GDScript's own, slot by slot (the hit and swing facts, a game's inputs, the group points and the memory-based ones all show up here). Counted with the stale facts.
 - `compare(manager: AIBehaviourManager, cpp_choice: int, tick: int) -> void` *(static)*: Shadow mode: compares C++'s choice with GDScript's (what runs now), counts it, and puts C++'s copy of the state right after a disagreement.
+
+## AIReadoutView
+
+`res://assets/scripts/diagnostics/AIReadoutView.gd`, extends [`Node3D`](https://docs.godotengine.org/en/stable/classes/class_node3d.html)
+
+A debug view on F11: a readout above each AI pawn near the camera, for tuning the AI.
+
+F11 shows and hides it in any level, through [`DiagnosticsPanels`](#diagnosticspanels), which makes it the first time. Debug builds only: in a release build it does nothing. For the `max_readouts` AI pawns nearest the camera, within `radius`, whose AI runs on this machine (the server or offline), a label over each one reads (`describe()`): its state and running behaviour; its target, how far and how aware of it; the other pawns it's most aware of; and the behaviours that score highest now. The text is refreshed every `refresh_seconds`; the labels follow their pawns every frame. Hidden, it costs nothing. Pawn spec 13 #10; step 8a of the memory and senses proposal (docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md).
+
+The scores are what a decision sorts by before it asks availability: each candidate's score with modifiers, without jitter. A behaviour with a score() of its own shows `script`, since asking it here would run game code.
+
+### Settings and properties
+
+- `shown: bool` = `false`: Shown or not; `set_shown()` changes it.
+- `radius: float` = `40.0`: How far from the camera, in metres, a pawn gets a readout.
+- `max_readouts: int` = `24`: The most readouts at once, nearest the camera first.
+- `refresh_seconds: float` = `0.1`: Seconds between text refreshes.
+- `memory_rows: int` = `3`: How many memory rows a readout lists, the target first.
+- `scores_listed: int` = `3`: How many behaviour scores a readout lists.
+- `height_above_eyes: float` = `0.7`: How far above the pawn's eyes the readout sits, in metres.
+
+### Constants
+
+- `IDLE_COLOR = Color(0.95, 0.95, 0.9, 1)`
+- `ALERT_COLOR = Color(1, 0.85, 0.35, 1)`
+- `COMBAT_COLOR = Color(1, 0.45, 0.4, 1)`
+
+### Functions
+
+- `set_shown(value: bool) -> void`: Shows or hides it. Debug builds only.
+- `get_pawns() -> Pawn[]`: The pawns with a readout now, nearest the camera first.
+- `describe(pawn: Pawn) -> String`: The text a pawn's readout shows now. Empty for a pawn whose AI doesn't run here.
 
 ## DiagnosticsFrameHistory
 
@@ -143,7 +176,7 @@ Design: diagnostics spec.
 
 The on-screen panels, one key each, for reading [`DiagnosticsManager`](#diagnosticsmanager)'s numbers.
 
-A small fixed-width font in two columns so they never overlap: F1, F2 and F4 down the top right, F6, F7 and F8 up from the bottom left. F1 help, F2 frame graph, F4 timings (up to `SCOPES_LISTED` scopes), F6 spikes, F7 pawn inspector (Ctrl + left click a pawn), F8 log, F5 projectile trace ([`ProjectileTraceView`](#projectiletraceview)) and F9 nav view ([`NavDebugView`](#navdebugview)), both debug builds only, F12 capture (`DiagnosticsManager.capture()`). The diagnostics README lists what each shows. Design: diagnostics spec.
+A small fixed-width font in two columns so they never overlap: F1, Shift+F1, F2 and F4 down the top right, F6, F7 and F8 up from the bottom left. F1 help, Shift+F1 every key binding (Godot's InputMap), F2 frame graph, F4 timings (up to `SCOPES_LISTED` scopes), F6 spikes, F7 pawn inspector (Ctrl + left click a pawn), F8 log, F5 projectile trace ([`ProjectileTraceView`](#projectiletraceview)), F9 nav view ([`NavDebugView`](#navdebugview)) and F11 AI readouts ([`AIReadoutView`](#aireadoutview)), debug builds only, F12 capture (`DiagnosticsManager.capture()`). The diagnostics README lists what each shows. Design: diagnostics spec.
 
 ### Settings and properties
 
@@ -155,6 +188,7 @@ A small fixed-width font in two columns so they never overlap: F1, F2 and F4 dow
 - `FONT_SIZE = 12`
 - `WIDTH = 470.0`
 - `SCOPES_LISTED = 14`: The most scopes the timings panel lists.
+- `Key.BINDINGS_PANEL = 4194373`: The key bindings panel's place in the panel list. Shift+F1 shows it; it needs an id of its own, and no keyboard here sends KEY_HELP.
 
 ### Functions
 
