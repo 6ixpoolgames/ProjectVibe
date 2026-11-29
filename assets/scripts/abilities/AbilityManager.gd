@@ -781,6 +781,10 @@ func _moves_readiness(ability: AbilityBase) -> bool:
 	return ability.trigger_bit != 0 or ability.locks_out_mask != 0 or ability.uses_charges()
 
 
+var _settings_batches := 0 # begin_settings_change calls not yet ended
+var _settings_changed_in_batch := false
+
+
 func _collect_abilities() -> void:
 	_abilities.clear()
 	_add_default_hit_ability()
@@ -861,7 +865,25 @@ func _collect_abilities() -> void:
 ## An ability's settings changed while playing ([method AbilityBase.use_definition]): its masks, priority order and lists are worked
 ## out again.
 func settings_changed() -> void:
+	if _settings_batches > 0:
+		_settings_changed_in_batch = true
+		return
 	_collect_abilities()
+
+
+## Starts a batch of settings changes (several abilities given new definitions or their own settings): until
+## [method end_settings_change], [method settings_changed] only notes them, and the end gathers the abilities once, not once per
+## change, which costs a pawn about a millisecond each time.
+func begin_settings_change() -> void:
+	_settings_batches += 1
+
+
+## Ends a batch begun with [method begin_settings_change]; the last end gathers the abilities again if anything changed.
+func end_settings_change() -> void:
+	_settings_batches = maxi(0, _settings_batches - 1)
+	if _settings_batches == 0 and _settings_changed_in_batch:
+		_settings_changed_in_batch = false
+		_collect_abilities()
 
 
 # Which abilities on an action have start requirements (so owned-tag changes move readiness_version: the AI only presses actions),

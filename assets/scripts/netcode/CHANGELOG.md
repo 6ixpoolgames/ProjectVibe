@@ -22,6 +22,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Size the lag compensation record from the rewind cap | `HIT_HISTORY_SIZE` in `NetworkEntity` | A fixed 64 ticks, while how far back lag compensation goes is a setting (`rewind_cap_seconds`). A cap above about 1 s, or a higher tick rate, silently rewinds nothing | S |
 | A public way to sync a body's collision now | `NetworkEntity.rewind_to`, `restore_after_rewind` | They call `TickStateComponent._sync_collision`, a private function of another class | S |
 
+## 2026-11-29
+
+- **`TickStateComponent` builds its state list and joins the store once per spawn.** Parts add their entries as they get ready (`StatusManager`, `OwnedTags`, `AbilityManager`, then the pawn); each `add_state_properties` parsed the whole list again and joined the store again. While the root isn't ready, entries are only added, and the list is built and joined when the root's `ready` arrives; added later, it's at once, as before. Parsed entries are kept by their text (`_parsed`) and copied for each component, since every pawn of a type lists the same ones. A goblin's spawn went from about 4.7 to 2.6 ms entering the tree.
+
 ## 2026-11-28
 
 - **`recorded` on state entries** (step 8c of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md): a trailing word, like `pushed` and in either order, marks an entry to be written to replays (`ReplayColumnChannel`). `TickStateComponent.get_recorded_values()`, `has_recorded()`, and the signal `recorded_value_pushed`, sent when a recorded pushed entry is pushed. Recording only: the store's layout and what reaches clients don't change.

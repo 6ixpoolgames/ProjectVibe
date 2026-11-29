@@ -17,6 +17,7 @@ The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was red
 
 ## 2026-11-29
 
+- **`AbilityManager.begin_settings_change()` and `end_settings_change()`**: a batch of settings changes (`use_definition`, `make_definition_unique`) gathers the abilities once at the end instead of once per change, which costs a pawn about a millisecond each time. The arena samples batch their per-pawn cooldown changes with it: that was 6.4 ms of every spawn in the mass battle (two full gatherings and two definition copies per goblin), and the spikes moved its load ladder. The mass battle's spawn went from about 10.2 to 6.2 ms (building the scene 0.7, entering the tree 3.1, the sample's listeners 2.6).
 - **Allies by the team attitude table** (step 8h of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md): `HitDefinition.allows`, the melee swing's and the projectile's incoming-attack warnings, and the shot's line of fire through teammates treat as allies the teams the table says are friendly (`TeamRegistry.is_friendly`); by default that's the same team, as before.
 
 ## 2026-11-28

@@ -14,6 +14,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 |---|---|---|---|
 | More than 64 levels in a category | `TagRegistry` | The tag spec gives a category that outgrows its word a second one. Every caller's mask is one int today, so that waits until a category nears 64 levels; past it, tags get no bit with a warning | M |
 
+## 2026-11-29
+
+- **`bit_of` and `mask_of` remember their answers** by the tag as given, emptied when declarations, redirects or deprecations change or on `reset`. They cleaned the name each time (split, strip, join, a new StringName), and an ability's masks are worked out as a pawn spawns: about 0.4 ms of a goblin's spawn.
+
 ## 2026-11-28
 
 - **`TagQuery.version`** goes up each time a list is assigned, so code that keeps a query's answer (the controller manager's input-block check, per-pawn cost proposal cut A2) knows when to ask again.

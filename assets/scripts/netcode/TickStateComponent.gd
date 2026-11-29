@@ -95,9 +95,27 @@ class Prop:
 	func write(value: Variant) -> void:
 		node.set_indexed(property, value)
 
+	# A copy without the node, for another component: parsing is the same for every pawn of a type, binding isn't.
+	func copied() -> Prop:
+		var copy := Prop.new()
+		copy.entry = entry
+		copy.key = key
+		copy.node_path = node_path
+		copy.property = property
+		copy.base_name = base_name
+		copy.encoding = encoding
+		copy.declared = declared
+		copy.pushed = pushed
+		copy.recorded = recorded
+		return copy
+
+
+# Entries already parsed, by their text: every pawn of a type lists the same ones, and parsing them was a large part of a spawn.
+static var _parsed := {} # entry text -> Prop, never bound
 
 var _driver: Node = null
 var _root: Node = null
+var _settle_waiting := false # entries were added before the root was ready: the list is built and joined once, when it is
 var _inputs: Array[Prop] = []
 var _states: Array[Prop] = []
 var _syncs: Array[Prop] = []
@@ -172,7 +190,6 @@ func _ready() -> void:
 	_inputs = _parse_list(input_properties)
 	_syncs = _parse_list(sync_properties)
 	_encodings_cache.clear()
-	_build_state_list() # add_state_properties() uses it too
 	_custom_ticks.resize(history_size)
 	_custom_ticks.fill(-1)
 	_state_custom.resize(history_size)
@@ -182,7 +199,13 @@ func _ready() -> void:
 	_authoritative_ticks.resize(history_size)
 	_authoritative_ticks.fill(-1)
 	_authoritative_values.resize(history_size)
-	_join_store()
+	# The root's other parts add their entries as they get ready, before the root is (add_state_properties); building the list and
+	# joining the store once, when the root is ready, saves doing it again for each of them.
+	if _root.is_node_ready():
+		_build_state_list()
+		_join_store()
+	else:
+		_settle_when_root_ready()
 
 
 ## Adds state entries for parts that arrive after the scene was made (abilities from PawnInitializer), written as in [member state_properties]. False if refused.
@@ -196,10 +219,25 @@ func add_state_properties(entries: Array[String]) -> bool:
 		if not added.has(entry):
 			added.append(entry)
 	state_properties = added
-	if is_node_ready():
-		_build_state_list()
-		_join_store() # a new list is a new layout
+	if is_node_ready() and not _settle_waiting:
+		if _root.is_node_ready():
+			_build_state_list()
+			_join_store() # a new list is a new layout
+		else:
+			_settle_when_root_ready()
 	return true
+
+
+func _settle_when_root_ready() -> void:
+	_settle_waiting = true
+	_root.ready.connect(_settle, CONNECT_ONE_SHOT)
+
+
+# The root is ready, with every part's entries added: the list, once, and the store's layout for it.
+func _settle() -> void:
+	_settle_waiting = false
+	_build_state_list()
+	_join_store()
 
 
 # Builds _states from state_properties, and finds position and velocity among them.
@@ -1040,6 +1078,16 @@ func _parse_list(entries: Array[String]) -> Array[Prop]:
 
 ## Reads one entry's text. Doesn't look at nodes yet; _bind does that once ticks are running.
 func _parse_entry(entry: String) -> Prop:
+	var known: Prop = _parsed.get(entry)
+	if known:
+		return known.copied()
+	var parsed := _parse_entry_text(entry)
+	if parsed:
+		_parsed[entry] = parsed.copied()
+	return parsed
+
+
+func _parse_entry_text(entry: String) -> Prop:
 	var text := entry.strip_edges()
 	# Trailing words, in either order: "pushed" and "recorded".
 	var pushed := false

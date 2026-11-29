@@ -31,6 +31,11 @@ static var _deprecated: Dictionary = {}    # StringName tag -> true
 static var _frozen := false                # true once bits are handed out; after that, new tags are appended
 static var _loaded_files := false
 static var _warned: Dictionary = {}
+# Answers already worked out, by the tag as given (a String or StringName; both look up the same entry): bit_of and mask_of clean the
+# name each time (split, strip, join), which made spawning a pawn slow, and a tag's bits never change once handed out. Emptied by
+# _forget_answers whenever the declarations or redirects change.
+static var _bit_answers: Dictionary = {}
+static var _mask_answers: Dictionary = {}
 ## Goes up by one on every [method reset], so code that caches bits (a [TagQuery], [OwnedTags]) knows to work them out again.
 static var generation := 0
 
@@ -40,6 +45,7 @@ static var generation := 0
 ## Adds tags to the declared list. Call before the registry is first used (at startup);
 ## the declarations files are read automatically, so most games never call this.
 static func declare(tags: Array) -> void:
+	_forget_answers()
 	for t in tags:
 		var tag := normalize(t)
 		if tag == &"":
@@ -52,12 +58,14 @@ static func declare(tags: Array) -> void:
 
 ## Adds renames: each old name is read as its new name from then on. Most games put them in a declarations file instead.
 static func declare_redirects(redirects: Dictionary) -> void:
+	_forget_answers()
 	for old_name in redirects:
 		_redirects[StringName(old_name)] = StringName(redirects[old_name])
 
 
 ## Marks tags deprecated: they still work, with a warning. Most games put them in a declarations file instead.
 static func declare_deprecated(tags: Array) -> void:
+	_forget_answers()
 	for t in tags:
 		_deprecated[_clean(t)] = true
 
@@ -75,6 +83,7 @@ static func reset(read_declarations_files := true) -> void:
 	_warned.clear()
 	_frozen = false
 	_loaded_files = not read_declarations_files
+	_forget_answers()
 	generation += 1
 
 
@@ -82,13 +91,18 @@ static func reset(read_declarations_files := true) -> void:
 
 ## The tag's own bit within its category's word, or -1 if it has none (empty tag, or past the 64 limit).
 static func bit_of(tag) -> int:
+	var known: Variant = _bit_answers.get(tag)
+	if known != null:
+		return known
 	var t := normalize(tag)
 	if t == &"":
 		return -1
 	_ensure_ready()
 	if not _bit_of.has(t):
 		_add_late(t, "not declared")
-	return _bit_of.get(t, -1)
+	var bit: int = _bit_of.get(t, -1)
+	_bit_answers[tag] = bit
+	return bit
 
 
 ## Like [method bit_of], but never adds the tag: -1 for one that has no bit yet. For queries, which never add tags.
@@ -105,6 +119,9 @@ static func own_bit(tag) -> int:
 
 ## The tag's bit plus its parents' bits. This is what an ability stores as its category_mask, and a nav marker as its mask.
 static func mask_of(tag) -> int:
+	var known: Variant = _mask_answers.get(tag)
+	if known != null:
+		return known
 	var t := normalize(tag)
 	if t == &"":
 		return 0
@@ -113,6 +130,7 @@ static func mask_of(tag) -> int:
 	for level in String(t).split("."):
 		path = level if path == "" else path + "." + level
 		mask |= own_bit(StringName(path))
+	_mask_answers[tag] = mask
 	return mask
 
 
@@ -352,6 +370,11 @@ static func _warn_if_mixed(tags: Array) -> void:
 		if category_of(t) != first:
 			_warn_once(StringName("mixed:" + ",".join(PackedStringArray(tags))), "[TagRegistry] a tag list mixes categories (%s); a mask holds one category's tags." % [tags])
 			return
+
+
+static func _forget_answers() -> void:
+	_bit_answers.clear()
+	_mask_answers.clear()
 
 
 static func _warn_once(key: StringName, message: String) -> void:

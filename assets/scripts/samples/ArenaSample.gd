@@ -367,14 +367,18 @@ func _lengthen_cooldowns(pawn: Pawn) -> void:
 		if child is TickStateComponent:
 			tick_state = child
 	var new_entries: Array[String] = []
+	# Claude 2026-11-29: one gathering of the abilities for all the changes, not one each; this was 6.4 ms of every spawn in the
+	# mass battle, and the spikes moved its load ladder.
+	pawn.ability_manager.begin_settings_change()
+	var cooldowns := _debug_cooldowns() # Claude 2026-11-10: a function, so the faction arena can change the list
 	for ability in pawn.ability_manager.get_abilities():
-		var cooldowns := _debug_cooldowns() # Claude 2026-11-10: a function, so the faction arena can change the list
 		if not cooldowns.has(String(ability.name)):
 			continue
 		if ability.cooldown_ticks <= 0:
 			new_entries.append("%s:ready_at" % pawn.get_path_to(ability))
 		ability.make_definition_unique() # the sample's own numbers, on this pawn only
 		ability.cooldown_ticks = cooldowns[String(ability.name)]
+	pawn.ability_manager.end_settings_change()
 	if tick_state and not new_entries.is_empty():
 		tick_state.add_state_properties(new_entries)
 

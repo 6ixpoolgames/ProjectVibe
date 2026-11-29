@@ -256,6 +256,8 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `health_ran_out(hit: HitInfo) -> void`: Death starts and `died` goes out, on the authority, as if Health had reached 0: for code that kills a pawn some other way. hit is what did it, or null. Nothing if already dead. Health reaching 0 sends `event.health.depleted`, which does the same.
 - `revive() -> void`: Brings a dead pawn back with full Health, on the server, and sends `event.revived` (charges refill). Death ends on its next tick.
 - `settings_changed() -> void`: An ability's settings changed while playing (`AbilityBase.use_definition()`): its masks, priority order and lists are worked out again.
+- `begin_settings_change() -> void`: Starts a batch of settings changes (several abilities given new definitions or their own settings): until `end_settings_change()`, `settings_changed()` only notes them, and the end gathers the abilities once, not once per change, which costs a pawn about a millisecond each time.
+- `end_settings_change() -> void`: Ends a batch begun with `begin_settings_change()`; the last end gathers the abilities again if anything changed.
 
 ## DashAbility
 
