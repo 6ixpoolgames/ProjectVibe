@@ -7,7 +7,7 @@ Scripts run from the project folder. Each subfolder has its own notes: [docs/](d
 | Script | What it's for |
 |---|---|
 | `run_tests.sh` | The test runner: suites, the commit set, the full suite (see its header) |
-| `test_lock.py` | The run lock, the logbook and the notes board, for several people or Claude instances on one machine |
+| `test_lock.py` | Working in parallel: the run lock and its queue, the logbook, messages, who's active and what each worktree changes, claims on shared files, the integration lock ([docs/agents/WORKING_IN_PARALLEL.md](../docs/agents/WORKING_IN_PARALLEL.md)) |
 | `godot_run.sh` | Runs Godot under the run lock: measures, profiles, imports, samples |
 
 ## Coordinating runs (`test_lock.py`)
@@ -33,10 +33,19 @@ A headless Godot running with nobody holding the lock (someone not using it) cou
 
 **The logbook** (`.git/test_runs/logbook.md`) gets a line as each run starts and ends: who, mode, what, the result, how long, and the tree it ran on (commit plus a hash of every uncommitted change). `python tools/test_lock.py recent [suite]` marks runs made on the tree as it is now, so a suite another instance just passed on these exact files needn't run again.
 
-**The notes board:** `python tools/test_lock.py note "editing dialogue/; no Godot from me for 10 min"` for anything the others should know (a protocol bump, a long run coming, files about to change).
+**Messages:** `note "text"` for everyone, `note --to <name> "text"` for one instance; `inbox` shows what's new for you and marks it read. A run that takes the lock prints your unread messages as it starts.
+
+**Who's here:** `hello --doing "what you're on"` says you're active (every command also counts as a heartbeat); `who` lists the instances, what each worktree changes since `master`, and any file changed in more than one worktree, a merge conflict coming.
+
+**Claims:** `claim <paths> --why "..."` before editing a shared file (a claimed folder covers what's in it), `unclaim` when it's committed; `check-commit` warns about staged files someone else claimed or another worktree changes (`--strict` makes it fail).
+
+**The queue:** waiting runs are served first come, first served. A shared run may start past waiting shared runs but never past a waiting exclusive one, so an exclusive run isn't starved; `status` shows the queue.
+
+**The integration lock:** `acquire --lock integrate --what "merge work/<name>"` before merging into `master`, `release --lock integrate` after: one merge at a time. Other named locks work the same way.
 
 **Network test runs no longer mind edits mid-run:** `NetRun` and `mass_battle_net_measure` give every machine of one run the same build id, so the handshake compares that instead of the project's files.
 
 ## History
 
+- **2026-11-30 (later):** the queue, `hello` and `who` (worktree changes and overlaps), addressed notes and `inbox`, claims and `check-commit`, named locks (`integrate`), and the instructions for parallel work (`docs/agents/WORKING_IN_PARALLEL.md`). The owner's call: worktrees, one per instance, with the main checkout for merging.
 - **2026-11-30:** the run lock, logbook and notes (`test_lock.py`, `godot_run.sh`, the lock in `run_tests.sh`), after two instances' runs overlapped in one checkout and a network test's late joiner was refused for a content mismatch caused by the other instance's file edits. The owner's rule on what may overlap: only timing-sensitive runs need to be alone (plus imports, the same suite twice, and the C++ build).

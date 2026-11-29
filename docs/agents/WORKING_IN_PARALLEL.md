@@ -4,7 +4,7 @@
 
 Several Claude instances may work on this project at the same time, each on its own area. This page is how they keep out of each other's way: each in its own worktree, Godot runs taken in turn through a run lock, messages through a shared inbox, shared files claimed before they're edited, and one merge at a time. Read it at the start of a session, after `CLAUDE.md`.
 
-**Status (2026-11-30):** live now: the run lock and its waiting, the logbook, notes, `status`, `recent`, and network test runs that don't mind edits mid-run. Landing next (the same day): the queue, `hello` and `who`, addressed notes and `inbox`, claims and `check-commit`, the integration lock, and the move to worktrees. Until the move, both instances still share the main checkout: stage only your own files.
+**Status (2026-11-30):** all of this is live: the run lock and its queue, the logbook, `hello` and `who`, notes and `inbox`, claims and `check-commit`, the integration lock, and network test runs that don't mind edits mid-run. Next: each instance moves into its own worktree (see "Setting up"); until it has, it stages only its own files in the main checkout.
 
 ## Who's who
 

@@ -1,25 +1,33 @@
 # Written by Claude (claude-opus-5-5), 2026-11-30. History: tools/README.md.
-"""Coordinates Godot runs between people and Claude instances working in one checkout: a run lock, a logbook and a notes board.
+"""Coordinates several people or Claude instances working on this project at once: the run lock and its queue, a logbook, messages,
+who's active and what each worktree changes, claims on shared files, and the integration lock. docs/agents/WORKING_IN_PARALLEL.md
+says how to work with it; tools/README.md has the detail.
 
-Two instances started tests at once in the same folder: their Godot processes overlapped (against the project's one-Godot rule), and
-a network test's late-joining client was refused because the other instance's file edits changed the content hash mid-run. Every
-Godot run goes through this lock now (tools/run_tests.sh and tools/godot_run.sh call it), and the logbook says who ran what, on
-which tree, with what result, so a suite another instance just passed on the same tree needn't run again.
+  python tools/test_lock.py hello --doing "units content"      say you're here and what you're on (also a heartbeat)
+  python tools/test_lock.py status                            locks, the queue, Godot running, claims, the latest logbook lines
+  python tools/test_lock.py who                               who's active, what each worktree changes, files two of them change
+  python tools/test_lock.py note [--to NAME] "text"           a message, for everyone or for one instance
+  python tools/test_lock.py inbox                             what's new for you since you last looked
+  python tools/test_lock.py claim PATH... --why "reason"      before editing a shared file; unclaim PATH... when committed
+  python tools/test_lock.py check-commit [--strict]           what you've staged that someone claimed, or another worktree changes
+  python tools/test_lock.py recent [SUITE]                    recent results, marked when they ran on the tree as it is now
+  python tools/test_lock.py acquire [--lock integrate] --mode exclusive|shared --what "..." [--suites "..."] [--wait S] [--pid N]
+  python tools/test_lock.py release [--lock integrate] --result "..." [--pid N]
+Who you are comes from --who or TEST_LOCK_WHO.
 
-  python tools/test_lock.py acquire --who NAME --mode exclusive|shared --what "commit set" [--wait 1800] [--pid N]
-  python tools/test_lock.py release --who NAME --result "27 passed" [--pid N]
-  python tools/test_lock.py status                 who holds it, Godot processes running, the latest logbook lines, the notes
-  python tools/test_lock.py note --who NAME "editing dialogue/, no Godot for 10 min"
-  python tools/test_lock.py recent [SUITE]         recent results, marked when they ran on the tree as it is now
+The run lock (the default lock; run_tests.sh and godot_run.sh take it). Exclusive runs alone: anything timing-sensitive (measures,
+profiles, stress runs, real-time suites, the network suites, whose timing checks are flaky under load), imports (they write Godot's
+.godot caches), and anything run with tools/godot_run.sh unless it says --shared. Shared runs (fixed-frame-rate, single-process
+suites, "full" and "commit" included) may overlap each other, but never two naming the same suite ("full" and "commit" overlap each
+other): some suites keep a fixed scratch folder in user://. A headless Godot running with no holder (someone not using the lock)
+counts as busy; a Godot editor only gets a warning. Rebuilding the C++ library needs no Godot running at all (a running Godot holds
+the DLL): take the run lock exclusive for it. Waiting runs queue first come, first served; a shared run may start past waiting
+shared runs, never past a waiting exclusive one, so an exclusive run isn't starved. A run whose process ended is dropped as stale.
 
-Modes. Exclusive runs alone: anything timing-sensitive (measures, profiles, stress runs, real-time suites, the network suites, whose
-timing checks are flaky under load), imports (they write Godot's .godot caches), and anything run with tools/godot_run.sh unless
-it says --shared. Shared runs (fixed-frame-rate, single-process suites, "full" and "commit" included) may overlap each other, but
-never two naming the same suite ("full" and "commit" overlap each other): some suites keep a fixed scratch folder in user://. A
-headless Godot running with no holder (someone not using the lock) counts as busy; a Godot editor only gets a warning. Rebuilding
-the C++ library needs no Godot running at all (a running Godot holds the DLL): take the lock exclusive for it.
-State lives in the git common folder's test_runs/ (.git/test_runs here; never committed): lock.json, logbook.md, notes.md. Every
-worktree of the repository shares it, so instances in separate worktrees still take turns with Godot on one machine.
+Other locks (--lock NAME) are always exclusive and ignore Godot: --lock integrate is taken to merge a branch into master.
+
+State lives in the git common folder's test_runs/ (.git/test_runs here; never committed), shared by every worktree of the
+repository: lock.json (and lock-NAME.json), queue.json, logbook.md, notes.md, reads.json, instances.json, claims.json.
 """
 import argparse
 import ctypes
@@ -46,15 +54,31 @@ def _state_folder():
 
 
 STATE = _state_folder()
-LOCK_FILE = os.path.join(STATE, 'lock.json')
-GUARD = os.path.join(STATE, 'lock.guard')  # a directory: making one is atomic, so it guards lock.json's read-change-write
+GUARD = os.path.join(STATE, 'lock.guard')  # a directory: making one is atomic, so it guards every read-change-write below
+QUEUE = os.path.join(STATE, 'queue.json')
 LOGBOOK = os.path.join(STATE, 'logbook.md')
 NOTES = os.path.join(STATE, 'notes.md')
+READS = os.path.join(STATE, 'reads.json')
+INSTANCES = os.path.join(STATE, 'instances.json')
+CLAIMS = os.path.join(STATE, 'claims.json')
+RUN_LOCK = 'run'
 POLL_SECONDS = 10
+ACTIVE_MINUTES = 30  # an instance not heard from for longer shows as quiet in "who"
+
+
+def lock_file(name):
+    return os.path.join(STATE, 'lock.json' if name == RUN_LOCK else 'lock-%s.json' % name)
 
 
 def now_text():
     return datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def seconds_since(text):
+    try:
+        return time.time() - time.mktime(time.strptime(text, '%Y-%m-%d %H:%M:%S'))
+    except (ValueError, TypeError):
+        return 1e9
 
 
 def pid_alive(pid):
@@ -97,14 +121,20 @@ def godot_processes():
     return found
 
 
+def git(*args, cwd=ROOT):
+    try:
+        return subprocess.run(['git'] + list(args), cwd=cwd, capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+
+
 def tree_fingerprint():
     """The commit and a hash of every uncommitted change: two runs with the same fingerprint ran on the same files."""
     try:
-        head = subprocess.run(['git', 'rev-parse', '--short', 'HEAD'], cwd=ROOT, capture_output=True, text=True).stdout.strip()
+        head = git('rev-parse', '--short', 'HEAD').strip()
         diff = subprocess.run(['git', 'diff', 'HEAD'], cwd=ROOT, capture_output=True).stdout
         untracked = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard'], cwd=ROOT, capture_output=True).stdout
-        digest = hashlib.sha1(diff + b'\0' + untracked).hexdigest()[:8]
-        return '%s+%s' % (head, digest)
+        return '%s+%s' % (head, hashlib.sha1(diff + b'\0' + untracked).hexdigest()[:8])
     except OSError:
         return '?'
 
@@ -119,7 +149,10 @@ class Guard:
                 return self
             except FileExistsError:
                 if time.time() - started > 30:  # a guard left by a process that died mid-write
-                    os.rmdir(GUARD)
+                    try:
+                        os.rmdir(GUARD)
+                    except OSError:
+                        pass
                     continue
                 time.sleep(0.1)
 
@@ -127,17 +160,20 @@ class Guard:
         os.rmdir(GUARD)
 
 
-def read_holders():
+def read_json(path, empty):
     try:
-        with open(LOCK_FILE, encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
-        return []
+        return empty
 
 
-def write_holders(holders):
-    with open(LOCK_FILE, 'w', encoding='utf-8') as f:
-        json.dump(holders, f, indent=1)
+def write_json(path, value):
+    os.makedirs(STATE, exist_ok=True)
+    temporary = path + '.new'
+    with open(temporary, 'w', encoding='utf-8') as f:
+        json.dump(value, f, indent=1)
+    os.replace(temporary, path)  # all at once, so nobody reads half a file
 
 
 def log(line):
@@ -149,15 +185,40 @@ def log(line):
         f.write(line + '\n')
 
 
-def live_holders():
-    """The holders whose process is still running; dead ones are dropped and logged."""
-    holders = read_holders()
+def seen(who, doing=None):
+    """Notes that this instance is active (and what it's on, when it says), and which worktree it's in."""
+    if not who or who == 'unnamed':
+        return
+    instances = read_json(INSTANCES, {})
+    entry = instances.get(who, {})
+    entry['last_seen'] = now_text()
+    entry['worktree'] = ROOT
+    if doing is not None:
+        entry['doing'] = doing
+    instances[who] = entry
+    write_json(INSTANCES, instances)
+
+
+# --- Locks and the queue ---
+
+
+def live_holders(name):
+    """The lock's holders whose process is still running; dead ones are dropped and logged."""
+    holders = read_json(lock_file(name), [])
     alive = [h for h in holders if pid_alive(int(h.get('pid', 0)))]
     for gone in holders:
         if gone not in alive:
             log('%s  %-12s  stale    %s (its process ended without releasing)' % (now_text(), gone.get('who', '?'), gone.get('what', '')))
     if len(alive) != len(holders):
-        write_holders(alive)
+        write_json(lock_file(name), alive)
+    return alive
+
+
+def live_queue():
+    queue = read_json(QUEUE, [])
+    alive = [q for q in queue if pid_alive(int(q.get('pid', 0)))]
+    if len(alive) != len(queue):
+        write_json(QUEUE, alive)
     return alive
 
 
@@ -169,7 +230,9 @@ def overlap(a, b):
     return a & b
 
 
-def blocked_by(mode, holders, godots, suites=''):
+def blocked_by(name, mode, suites, holders, godots):
+    if name != RUN_LOCK:
+        return 'held by %s (%s)' % (holders[0]['who'], holders[0]['what']) if holders else ''
     if any(h['mode'] == 'exclusive' for h in holders):
         return 'an exclusive run by %s (%s)' % (holders[0]['who'], holders[0]['what'])
     if mode == 'exclusive' and holders:
@@ -186,67 +249,296 @@ def blocked_by(mode, holders, godots, suites=''):
 
 def acquire(args):
     pid = args.pid or os.getppid()
+    name = args.lock
+    mode = args.mode if name == RUN_LOCK else 'exclusive'
+    ticket = '%d-%s' % (pid, time.time())
+    with Guard():
+        queue = live_queue()
+        queue.append({'ticket': ticket, 'who': args.who, 'pid': pid, 'lock': name, 'mode': mode, 'what': args.what,
+                      'suites': args.suites, 'since': now_text()})
+        write_json(QUEUE, queue)
+        seen(args.who)
+    show_unread(args.who)
     deadline = time.time() + args.wait
     said = ''
     while True:
-        godots = godot_processes()
+        godots = godot_processes() if name == RUN_LOCK else []
         with Guard():
-            holders = live_holders()
-            why = blocked_by(args.mode, holders, godots, args.suites)
+            queue = live_queue()
+            holders = live_holders(name)
+            mine = [i for i, q in enumerate(queue) if q['ticket'] == ticket]
+            # Without its own entry (dropped as stale while it slept), everyone waiting counts as ahead of it.
+            ahead = queue[:mine[0]] if mine else queue
+            ahead = [q for q in ahead if q['lock'] == name]
+            why = blocked_by(name, mode, args.suites, holders, godots)
+            # First come, first served: nobody starts past a waiting exclusive run, and an exclusive run waits its turn.
+            if not why and ahead and (mode == 'exclusive' or any(q['mode'] == 'exclusive' for q in ahead)):
+                why = 'queued behind %s (%s)' % (ahead[0]['who'], ahead[0]['what'])
             if not why:
-                holders.append({'who': args.who, 'pid': pid, 'mode': args.mode, 'what': args.what, 'suites': args.suites, 'since': now_text(),
-                                'tree': tree_fingerprint()})
-                write_holders(holders)
-                log('%s  %-12s  start    %-9s  %s  [tree %s]' % (now_text(), args.who, args.mode, args.what, holders[-1]['tree']))
+                holders.append({'who': args.who, 'pid': pid, 'mode': mode, 'what': args.what, 'suites': args.suites,
+                                'since': now_text(), 'tree': tree_fingerprint()})
+                write_json(lock_file(name), holders)
+                write_json(QUEUE, [q for q in queue if q['ticket'] != ticket])
+                label = mode if name == RUN_LOCK else name
+                log('%s  %-12s  start    %-9s  %s  [tree %s]' % (now_text(), args.who, label, args.what, holders[-1]['tree']))
                 break
-        if time.time() >= deadline:
-            print('test_lock: busy: %s. Gave up after %d s.' % (why, args.wait))
-            return 3
+            if time.time() >= deadline:
+                write_json(QUEUE, [q for q in queue if q['ticket'] != ticket])
+                print('test_lock: busy: %s. Gave up after %d s.' % (why, args.wait))
+                return 3
         if why != said:
             print('test_lock: waiting: %s' % why, flush=True)
             said = why
         time.sleep(POLL_SECONDS)
-    if any(not headless for _, headless in godots):
+    if name == RUN_LOCK and any(not headless for _, headless in godots):
         print('test_lock: note: a Godot editor or game is open; timings may be off, and project.godot must not be edited.')
     return 0
 
 
 def release(args):
     pid = args.pid or os.getppid()
+    name = args.lock
     with Guard():
-        holders = read_holders()
+        holders = read_json(lock_file(name), [])
         mine = [h for h in holders if h['who'] == args.who and int(h['pid']) == pid]
         if not mine:
             return 0
         held = mine[0]
         holders.remove(held)
-        write_holders(holders)
-        took = int(time.time() - time.mktime(time.strptime(held['since'], '%Y-%m-%d %H:%M:%S')))
-        log('%s  %-12s  end      %-9s  %s: %s (%d s)  [tree %s]' % (now_text(), args.who, held['mode'], held['what'], args.result, took, held['tree']))
+        write_json(lock_file(name), holders)
+        label = held['mode'] if name == RUN_LOCK else name
+        log('%s  %-12s  end      %-9s  %s: %s (%d s)  [tree %s]' % (now_text(), args.who, label, held['what'], args.result,
+                                                                    int(seconds_since(held['since'])), held['tree']))
+        seen(args.who)
     return 0
 
 
-def status(_args):
-    holders = live_holders() if os.path.exists(STATE) else []
-    print('Holding the lock:' if holders else 'Nobody holds the lock.')
-    for h in holders:
-        print('  %s  %s  since %s: %s' % (h['who'], h['mode'], h['since'], h['what']))
-    godots = godot_processes()
-    if godots:
-        print('Godot running: ' + ', '.join('%d (%s)' % (pid, 'headless' if headless else 'editor or game') for pid, headless in godots))
-    for path, title in [(LOGBOOK, 'Logbook, newest last'), (NOTES, 'Notes')]:
-        if os.path.exists(path):
-            lines = [l.rstrip() for l in open(path, encoding='utf-8') if l.strip() and not l.startswith(('#', 'Written by'))]
-            print('%s:' % title)
-            for line in lines[-12:]:
-                print('  ' + line)
-    return 0
+# --- Messages ---
+
+
+def read_notes():
+    """Every note as (line number, time, who, to or '', text). Lines are 'time  who  [@to  ]text'."""
+    notes = []
+    if not os.path.exists(NOTES):
+        return notes
+    for number, line in enumerate(open(NOTES, encoding='utf-8')):
+        line = line.rstrip('\n')
+        if len(line) < 21 or not line[:4].isdigit():
+            continue
+        stamp, rest = line[:19], line[19:].strip()
+        who, _, text = rest.partition('  ')
+        text = text.strip()
+        to = ''
+        if text.startswith('@'):
+            to, _, text = text[1:].partition('  ')
+        notes.append((number, stamp, who.strip(), to.strip(), text.strip()))
+    return notes
+
+
+def unread_for(who):
+    marker = int(read_json(READS, {}).get(who, -1))
+    return [n for n in read_notes() if n[0] > marker and n[2] != who and n[3] in ('', who)]
+
+
+def show_unread(who):
+    unread = unread_for(who)
+    if unread:
+        print('test_lock: %d unread message(s) for %s (python tools/test_lock.py inbox to mark them read):' % (len(unread), who))
+        for n in unread[-5:]:
+            print('  %s  %s%s: %s' % (n[1], n[2], ' to you' if n[3] else '', n[4]))
 
 
 def note(args):
     os.makedirs(STATE, exist_ok=True)
-    with open(NOTES, 'a', encoding='utf-8') as f:
-        f.write('%s  %-12s  %s\n' % (now_text(), args.who, ' '.join(args.text)))
+    text = ' '.join(args.text).replace('\n', ' ')
+    with Guard():
+        with open(NOTES, 'a', encoding='utf-8') as f:
+            f.write('%s  %-12s  %s%s\n' % (now_text(), args.who, ('@%s  ' % args.to) if args.to else '', text))
+        seen(args.who)
+    return 0
+
+
+def inbox(args):
+    unread = unread_for(args.who)
+    if not unread:
+        print('Nothing new for %s.' % args.who)
+    for n in unread:
+        print('%s  %s%s: %s' % (n[1], n[2], ' (to you)' if n[3] else '', n[4]))
+    notes = read_notes()
+    if notes:
+        with Guard():
+            reads = read_json(READS, {})
+            reads[args.who] = notes[-1][0]
+            write_json(READS, reads)
+            seen(args.who)
+    return 0
+
+
+# --- Who's here, and what they change ---
+
+
+def worktrees():
+    """Every worktree as (path, branch)."""
+    found = []
+    path = branch = None
+    for line in git('worktree', 'list', '--porcelain').splitlines() + ['']:
+        if line.startswith('worktree '):
+            path = os.path.normpath(line[len('worktree '):])
+        elif line.startswith('branch '):
+            branch = line[len('branch '):].replace('refs/heads/', '')
+        elif not line and path:
+            found.append((path, branch or '(detached)'))
+            path = branch = None
+    return found
+
+
+def changed_files(path, branch):
+    """What a worktree changes: committed on its branch since master, and uncommitted."""
+    files = set()
+    if branch not in ('master', '(detached)'):
+        files.update(f for f in git('diff', '--name-only', 'master...HEAD', cwd=path).splitlines() if f)
+    for line in git('status', '--porcelain', cwd=path).splitlines():
+        if len(line) > 3:
+            files.add(line[3:].strip().strip('"').split(' -> ')[-1])
+    return files
+
+
+def owner_of_worktree(path, instances):
+    names = [who for who, e in instances.items() if os.path.normpath(e.get('worktree', '')) == path]
+    return ', '.join(sorted(names)) or '?'
+
+
+def changes_by_worktree():
+    instances = read_json(INSTANCES, {})
+    return [(path, branch, owner_of_worktree(path, instances), changed_files(path, branch)) for path, branch in worktrees()]
+
+
+def overlaps(changes):
+    """Files changed in more than one worktree: {file: [owners]}."""
+    by_file = {}
+    for _, _, owner, files in changes:
+        for f in files:
+            by_file.setdefault(f, []).append(owner)
+    return {f: owners for f, owners in by_file.items() if len(owners) > 1}
+
+
+def hello(args):
+    with Guard():
+        seen(args.who, args.doing)
+    show_unread(args.who)
+    return 0
+
+
+def who(_args):
+    instances = read_json(INSTANCES, {})
+    print('Instances:' if instances else 'No instance has said hello yet.')
+    for name, e in sorted(instances.items()):
+        quiet = seconds_since(e.get('last_seen')) > ACTIVE_MINUTES * 60
+        print('  %-12s  %s, last seen %s%s, in %s' % (name, e.get('doing', '?'), e.get('last_seen', '?'), ' (quiet)' if quiet else '',
+                                                    e.get('worktree', '?')))
+    changes = changes_by_worktree()
+    print('Worktrees:')
+    for path, branch, owner, files in changes:
+        print('  %s  [%s]  %s: %d file(s) changed' % (path, branch, owner, len(files)))
+    shared = overlaps(changes)
+    if shared:
+        print('Changed in more than one worktree (a merge conflict coming; talk first):')
+        for f, owners in sorted(shared.items()):
+            print('  %s  (%s)' % (f, ', '.join(owners)))
+    return 0
+
+
+# --- Claims ---
+
+
+def claimed_by_others(path, me, claims):
+    path = path.replace('\\', '/')
+    return [c for c in claims if c['who'] != me and (path == c['path'] or path.startswith(c['path'].rstrip('/') + '/'))]
+
+
+def claim(args):
+    with Guard():
+        claims = read_json(CLAIMS, [])
+        for path in args.paths:
+            path = path.replace('\\', '/')
+            taken = claimed_by_others(path, args.who, claims)
+            if taken:
+                print('%s is claimed by %s (%s): ask them first.' % (path, taken[0]['who'], taken[0]['why']))
+                continue
+            claims = [c for c in claims if not (c['who'] == args.who and c['path'] == path)]
+            claims.append({'who': args.who, 'path': path, 'why': args.why, 'since': now_text()})
+            print('claimed %s' % path)
+        write_json(CLAIMS, claims)
+        seen(args.who)
+    return 0
+
+
+def unclaim(args):
+    with Guard():
+        paths = {p.replace('\\', '/') for p in args.paths}
+        claims = [c for c in read_json(CLAIMS, []) if not (c['who'] == args.who and (c['path'] in paths or not paths))]
+        write_json(CLAIMS, claims)
+        seen(args.who)
+    return 0
+
+
+def check_commit(args):
+    staged = [f for f in git('diff', '--cached', '--name-only').splitlines() if f]
+    claims = read_json(CLAIMS, [])
+    here = os.path.normpath(ROOT)
+    others = [c for c in changes_by_worktree() if c[0] != here]
+    warnings = []
+    for f in staged:
+        for c in claimed_by_others(f, args.who, claims):
+            warnings.append('%s is claimed by %s (%s)' % (f, c['who'], c['why']))
+        for path, branch, owner, files in others:
+            if f in files:
+                warnings.append('%s is also changed in %s (%s, %s)' % (f, path, owner, branch))
+    for w in warnings:
+        print('WARNING: ' + w)
+    if not warnings:
+        print('%d staged file(s): none claimed by others or changed in another worktree.' % len(staged))
+    return 1 if warnings and args.strict else 0
+
+
+# --- Reading ---
+
+
+def status(_args):
+    names = sorted(['run'] + [f[5:-5] for f in os.listdir(STATE) if f.startswith('lock-') and f.endswith('.json')]) if os.path.isdir(STATE) else ['run']
+    with Guard():
+        locks = {name: live_holders(name) for name in names}
+        queue = live_queue()
+    for name, holders in locks.items():
+        label = 'the run lock' if name == RUN_LOCK else 'the %s lock' % name
+        if holders:
+            print('Holding %s:' % label)
+            for h in holders:
+                print('  %s  %s  since %s: %s' % (h['who'], h['mode'], h['since'], h['what']))
+        elif name == RUN_LOCK:
+            print('Nobody holds the run lock.')
+    if queue:
+        print('Waiting, in order:')
+        for q in queue:
+            print('  %s  %s  %s since %s: %s' % (q['who'], q['lock'], q['mode'], q['since'], q['what']))
+    godots = godot_processes()
+    if godots:
+        print('Godot running: ' + ', '.join('%d (%s)' % (pid, 'headless' if headless else 'editor or game') for pid, headless in godots))
+    claims = read_json(CLAIMS, [])
+    if claims:
+        print('Claims:')
+        for c in claims:
+            print('  %s  %s since %s: %s' % (c['path'], c['who'], c['since'], c['why']))
+    if os.path.exists(LOGBOOK):
+        lines = [l.rstrip() for l in open(LOGBOOK, encoding='utf-8') if l[:4].isdigit()]
+        print('Logbook, newest last:')
+        for line in lines[-8:]:
+            print('  ' + line)
+    notes = read_notes()
+    if notes:
+        print('Latest notes (inbox for what\'s new for you):')
+        for n in notes[-5:]:
+            print('  %s  %s%s: %s' % (n[1], n[2], (' to ' + n[3]) if n[3] else '', n[4]))
     return 0
 
 
@@ -265,25 +557,44 @@ def recent(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
-    a = sub.add_parser('acquire')
-    a.add_argument('--who', default=os.environ.get('TEST_LOCK_WHO', 'unnamed'))
+    me = os.environ.get('TEST_LOCK_WHO', 'unnamed')
+
+    def command(name, **kwargs):
+        p = sub.add_parser(name, **kwargs)
+        p.add_argument('--who', default=me)
+        return p
+
+    a = command('acquire')
+    a.add_argument('--lock', default=RUN_LOCK)
     a.add_argument('--mode', choices=['exclusive', 'shared'], default='exclusive')
     a.add_argument('--what', default='a Godot run')
     a.add_argument('--suites', default='', help='for a shared run: the suite names or patterns it runs, space-separated')
     a.add_argument('--wait', type=int, default=int(os.environ.get('TEST_LOCK_WAIT', '1800')))
     a.add_argument('--pid', type=int, default=0, help='the process that holds the lock (default: the caller)')
-    r = sub.add_parser('release')
-    r.add_argument('--who', default=os.environ.get('TEST_LOCK_WHO', 'unnamed'))
+    r = command('release')
+    r.add_argument('--lock', default=RUN_LOCK)
     r.add_argument('--result', default='done')
     r.add_argument('--pid', type=int, default=0)
-    sub.add_parser('status')
-    n = sub.add_parser('note')
-    n.add_argument('--who', default=os.environ.get('TEST_LOCK_WHO', 'unnamed'))
+    command('status')
+    command('who')
+    h = command('hello')
+    h.add_argument('--doing', default=None)
+    n = command('note')
+    n.add_argument('--to', default='')
     n.add_argument('text', nargs='+')
-    c = sub.add_parser('recent')
-    c.add_argument('suite', nargs='?', default='')
+    command('inbox')
+    c = command('claim')
+    c.add_argument('paths', nargs='+')
+    c.add_argument('--why', default='')
+    u = command('unclaim')
+    u.add_argument('paths', nargs='*')
+    k = command('check-commit')
+    k.add_argument('--strict', action='store_true')
+    e = command('recent')
+    e.add_argument('suite', nargs='?', default='')
     args = parser.parse_args()
-    return {'acquire': acquire, 'release': release, 'status': status, 'note': note, 'recent': recent}[args.command](args)
+    return {'acquire': acquire, 'release': release, 'status': status, 'who': who, 'hello': hello, 'note': note, 'inbox': inbox,
+            'claim': claim, 'unclaim': unclaim, 'check-commit': check_commit, 'recent': recent}[args.command](args)
 
 
 if __name__ == '__main__':
