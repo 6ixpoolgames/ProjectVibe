@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 267 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 268 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -116,6 +116,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [GameModeSingleton](../assets/scripts/singletons/REFERENCE.md#gamemodesingleton) | [singletons](../assets/scripts/singletons/README.md) | Node | The shell of the game's rules: holds the game's modules. Autoload "GameMode". |
 | [GameplayEventData](../assets/scripts/entities/REFERENCE.md#gameplayeventdata) | [entities](../assets/scripts/entities/README.md) | RefCounted | What a gameplay event carries: its tag, who caused it, who it's for, a number and an object (pawn spec 16.9). |
 | [GrantTagStep](../assets/scripts/steps/REFERENCE.md#granttagstep) | [steps](../assets/scripts/steps/README.md) | Step | Gives the pawn tags while it runs: "aiming", "in cover", "taunting", for other behaviours, abilities and conditions to read. |
+| [GuardModifier](../assets/scripts/effects/REFERENCE.md#guardmodifier) | [effects](../assets/scripts/effects/README.md) | ParryModifier | Guarding: while its effect lasts, hits from the front take less damage, and a push under the threshold doesn't push. An [EffectModifier]. |
 | [HearingSense](../assets/scripts/ai/REFERENCE.md#hearingsense) | [ai](../assets/scripts/ai/README.md) | AISenseBase | Hearing: footsteps and noises from other teams' pawns, within a range that grows with how loud they are. |
 | [HitDefinition](../assets/scripts/abilities/REFERENCE.md#hitdefinition) | [abilities](../assets/scripts/abilities/README.md) | Definition | Who a hit may hit and what it does, for a swing and a projectile alike (ability spec 13.2). |
 | [HitInfo](../assets/scripts/abilities/REFERENCE.md#hitinfo) | [abilities](../assets/scripts/abilities/README.md) | RefCounted | What one hit was, handed from the attacker to the target's [method AbilityManager.receive_hit]. |
@@ -164,7 +165,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [NetworkEntity](../assets/scripts/netcode/REFERENCE.md#networkentity) | [netcode](../assets/scripts/netcode/README.md) | Node | Makes an entity exist across the network (netcode spec sections 7, 10, 13). |
 | [NetworkSessionSingleton](../assets/scripts/singletons/REFERENCE.md#networksessionsingleton) | [singletons](../assets/scripts/singletons/README.md) | Node | The multiplayer session (autoload "NetworkSession"): connects machines, spawns entities on all of them, and moves inputs and snapshots between them. Offline it does nothing and entities play as single player. |
 | [OwnedTags](../assets/scripts/tags/REFERENCE.md#ownedtags) | [tags](../assets/scripts/tags/README.md) | Node | The tags an entity owns right now, counted: what a [TagQuery] asks about ("is it in combat, dead, out of ammo?"). Tag spec 3. |
-| [ParryAbility](../assets/scripts/abilities/REFERENCE.md#parryability) | [abilities](../assets/scripts/abilities/README.md) | AbilityBase | A parry stance: while it runs, a hit from the front does nothing to this pawn, and the attacker is pushed back instead. |
+| [ParryAbility](../assets/scripts/abilities/REFERENCE.md#parryability) | [abilities](../assets/scripts/abilities/README.md) | AbilityBase | Parry and guard on one button: a perfect parry, then a parry, then a guard while the button is held. |
 | [ParryDefinition](../assets/scripts/abilities/REFERENCE.md#parrydefinition) | [abilities](../assets/scripts/abilities/README.md) | AbilityDefinition | A parry's settings. |
 | [ParryModifier](../assets/scripts/effects/REFERENCE.md#parrymodifier) | [effects](../assets/scripts/effects/README.md) | EffectModifier | Parrying: while its effect lasts, hits from the front are blocked and the attacker gets a reply. An [EffectModifier]. |
 | [PathFollower](../assets/scripts/navigation/REFERENCE.md#pathfollower) | [navigation](../assets/scripts/navigation/README.md) | RefCounted | Follows one nav path for one pawn: finds it through NavServer, keeps its corners, and says which way to walk each tick. |
