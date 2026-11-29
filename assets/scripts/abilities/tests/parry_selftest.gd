@@ -105,15 +105,19 @@ func _test_parry_back() -> void:
 		if reason == ReceiveHitAbility.BLOCKED_PARRIED:
 			parried_back.append(hit))
 	var pushed := []
+	var held := [] # Claude 2026-11-30: a push a guard held (the guard follows the parry window, pawn spec 8.20)
 	for pawn: Pawn in [one, two]:
 		pawn.ability_manager.ability_started.connect(func(ability: AbilityBase) -> void:
 			if ability is KnockbackAbility:
 				pushed.append(pawn))
+		pawn.ability_manager.hit_received.connect(func(hit: HitInfo) -> void:
+			if hit.knockback_blocked:
+				held.append(hit))
 	one.ability_manager.receive_hit(_hit(two, one, 20))
 	await _ticks(2)
 	_check(one.status_manager.get_health() == 100.0 and not parried_back.is_empty() and pushed.is_empty(), "a parry's push is parried back by the parrying attacker")
 	await _ticks(30)
-	_check(pushed.size() == 1, "until a stance ends and a push lands (%d pushed)" % pushed.size())
+	_check(pushed.size() + held.size() == 1, "until a parry window ends: then the last push lands, or the guard after it holds it (%d pushed, %d held)" % [pushed.size(), held.size()])
 	one.queue_free()
 	two.queue_free()
 	await _ticks(2)

@@ -15,6 +15,7 @@ script = ExtResource("3_ojv3b")
 speed = 9.0
 ticks = 14
 hop_speed = 3.0
+interrupt_priority = 35
 
 [resource]
 script = ExtResource("4_ti1t2")

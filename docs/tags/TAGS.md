@@ -30,6 +30,7 @@ What an ability is: its category and groups. Lockouts, cancels and the AI's acti
 | &nbsp;&nbsp;&nbsp;&nbsp;`ability.movement.sprint` | Sprinting. | `movement.sprint` |
 | &nbsp;&nbsp;&nbsp;&nbsp;`ability.movement.walk` | Walking. | `movement.walk` |
 | `ability.receive_hit` | Taking a hit: the ability that decides what a hit does to its pawn. Nothing locks it out. |  |
+| `ability.unparryable` | An attack a parry can't deflect; a guard still takes it. In the attack's extra_categories. |  |
 | `ability.utility` | Doing something other than moving or fighting. | `utility` |
 | &nbsp;&nbsp;&nbsp;&nbsp;`ability.utility.heal` | Healing. | `utility.heal` |
 | &nbsp;&nbsp;&nbsp;&nbsp;`ability.utility.interact` | Using something in the world: a door, a lever, an item. | `utility.interact` |
@@ -123,6 +124,7 @@ A condition a pawn is in right now.
 | &nbsp;&nbsp;&nbsp;&nbsp;`status.combo.2` | A combo's second hit landed: a third can follow. |  |
 | &nbsp;&nbsp;&nbsp;&nbsp;`status.combo.3` | A combo's third hit landed. |  |
 | `status.dead` | The pawn is dead. |  |
+| `status.guarding` | Guarding: hits from the front take less damage, and weak ones don't push. |  |
 | `status.has_ammo` | An ability with limited uses has some left. |  |
 | &nbsp;&nbsp;&nbsp;&nbsp;`status.has_ammo.ranged` | A ranged attack has shots left. |  |
 | `status.hit_immune` | Hits are ignored completely, not even noticed: set pieces, scenery. |  |

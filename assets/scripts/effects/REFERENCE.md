@@ -12,6 +12,7 @@ Every class in `assets/scripts/effects/`, from its doc comments. The overview is
 - [StatChangeEffector](#statchangeeffector)
 - [AbilityModifier](#abilitymodifier)
 - [EffectModifier](#effectmodifier)
+- [GuardModifier](#guardmodifier)
 - [ModifierTotals](#modifiertotals)
 - [ParryModifier](#parrymodifier)
 - [ResistanceModifier](#resistancemodifier)
@@ -59,6 +60,7 @@ A Resource, saved as a .tres and tuned in one place however many abilities use i
 - `make_damage(amount: float, damage_tags: StringName[] = [...]) -> Effect` *(static)*: An instant effect that takes this much Health, for hits made in code (a trap, a test). Tagged effect.damage.physical unless given tags.
 - `make_invulnerable(ticks: int) -> Effect` *(static)*: An effect that makes the pawn invulnerable for this many ticks (at 60 a second): it grants status.invulnerable. A Dash's default.
 - `make_parrying(front_degrees: float = 120.0, reply: Effect[] = []) -> Effect` *(static)*: An effect that parries until removed, with this front and reply: it grants status.parrying and holds a [`ParryModifier`](#parrymodifier). A Parry's default (120 degrees, no reply). Effects made in code are recognised by name, so make one per front and reply, and keep it.
+- `make_guarding(front_degrees: float = 120.0, threshold: int = 50, damage_reduction: float = 0.7) -> Effect` *(static)*: A held effect that guards (status.guarding, a [`GuardModifier`](#guardmodifier)): for a guard made in code, or a Parry with no effects of its own.
 - `make_knockback(speed: float, ticks: int, hop: float = 0.0) -> Effect` *(static)*: An instant effect that pushes the pawn along the hit's direction, for hits made in code. ticks are written for 60 a second.
 
 ## EffectApplication
@@ -104,6 +106,7 @@ It sends the pawn `event.reaction.knockback` with the push ([`KnockbackEventData
 
 - `speed: float` = `6.0`: How fast the push is at its start, in metres per second. It fades to nothing over its ticks.
 - `ticks: int` = `10`: How many ticks the push lasts, written for 60 a second (converted with `TickDriver.ticks_at_rate()`).
+- `interrupt_priority: int` = `-1`: How hard this push interrupts what the pawn is doing: the Knockback ability's interrupt priority for it, so a heavy blow staggers through what a light one can't, and breaks a guard ([`GuardModifier`](#guardmodifier)) at or past its threshold; a regular parry deflects it only up to its `ParryModifier.max_interrupt_priority`. -1: the Knockback ability's own (30).
 - `hop_speed: float` = `0.0`: How fast it lifts the pawn upward, in metres per second, for a small hop. 0: stays on the ground. A pawn already airborne isn't lifted.
 
 ### Functions
@@ -180,6 +183,23 @@ A modifier overrides `add_held()`, adding what it does to the pawn's [`ModifierT
 
 - `add_held(_totals: ModifierTotals, _stacks: int) -> void`: Adds what it does to the pawn's totals, stacks times. Called whenever the pawn's list of effects changes, on every machine.
 
+## GuardModifier
+
+`res://assets/scripts/effects/modifiers/GuardModifier.gd`, extends [`ParryModifier`](#parrymodifier)
+
+Guarding: while its effect lasts, hits from the front take less damage, and a push under the threshold doesn't push. An [`EffectModifier`](#effectmodifier).
+
+A parry's front ([`ParryModifier`](#parrymodifier)) with a guard's numbers instead of a deflect: put it in an effect that grants status.guarding, such as a parry's running effect, which lasts as long as the button is held. The hit ability ([`ReceiveHitAbility`](../abilities/REFERENCE.md#receivehitability)) asks it about a hit from within `ParryModifier.front_degrees` that no parry deflected: the hit's damage effects lose `damage_reduction`, and its knockback is held if its strength (`HitInfo.knockback_priority()`) is under `threshold`. A stronger push breaks the guard: it lands, and its Knockback interrupts the guard. Hits from the sides and back land in full. Pawn spec 8.20.
+
+### Settings and properties
+
+- `threshold: int` = `50`: The strongest push it holds is one under this; at or past it the push lands, interrupting the guard (HeavySmash, 55, breaks a guard).
+- `damage_reduction: float` = `0.7`: What it takes off a hit's damage effects (0.7: 70%), on top of the pawn's resistances; a guard that breaks still takes it off.
+
+### Functions
+
+- `add_held(totals: ModifierTotals, _stacks: int) -> void`
+
 ## ModifierTotals
 
 `res://assets/scripts/effects/modifiers/ModifierTotals.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
@@ -194,6 +214,7 @@ The pawn's [`StatusManager`](../status/REFERENCE.md#statusmanager) makes one whe
 - `ability_bonuses: Array` = `[...]`: One list per AbilityModifier.Number, of [ability tag bit, amount] pairs.
 - `resistance_bits: Array` = `[]`: [effect tag bit, amount] pairs: how much of each kind of effect the pawn shrugs off.
 - `parries: ParryModifier[]` = `[]`: The parries held now ([`ParryModifier`](#parrymodifier)), which the hit ability asks.
+- `guards: GuardModifier[]` = `[]`: The guards held now ([`GuardModifier`](#guardmodifier)), which the hit ability asks.
 
 ### Functions
 
@@ -211,11 +232,13 @@ Put it in an effect that grants status.parrying, such as a parry's running effec
 ### Settings and properties
 
 - `front_degrees: float` = `120.0`: How wide the front is, in degrees, centred on where the pawn faces. 120: an attacker up to 60 degrees to either side is parried.
+- `max_interrupt_priority: int` = `-1`: The strongest push it deflects: a hit whose knockback interrupts harder (`HitInfo.knockback_priority()`) gets through, to the guard if there is one. -1: any (a perfect parry). An attack tagged ability.unparryable is never deflected.
 - `reply_effects: Effect[]` = `[]`: What the attacker gets when a hit is parried, in a hit from this pawn (a push-back). Empty: the hit is only blocked.
 
 ### Functions
 
 - `add_held(totals: ModifierTotals, _stacks: int) -> void`
+- `deflects(hit: HitInfo, default_priority: int) -> bool`: True if it deflects this hit (not its direction: see `faces()`): not unparryable, and its push within `max_interrupt_priority`. default_priority: a push's strength when it keeps the Knockback ability's own.
 - `faces(pawn: Pawn, point: Vector3) -> bool`: True if a point is in front of the pawn, within the front. A point right on top of the pawn counts as in front.
 
 ## ResistanceModifier

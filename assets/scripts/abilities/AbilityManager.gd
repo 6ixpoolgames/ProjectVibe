@@ -318,7 +318,11 @@ func start_from_event(ability: AbilityBase, event: GameplayEventData) -> bool:
 		return false
 	ability.trigger_data = event
 	ability.prepare_from_event(event)
+	# An event may say how hard what it starts interrupts (a push's strength), in place of the ability's own number.
+	var strength: Variant = event.get(&"interrupt_priority")
+	ability.event_interrupt_priority = int(strength) if strength != null else -1
 	var started := start_ability(ability)
+	ability.event_interrupt_priority = -1
 	ability.trigger_data = null
 	if started and ability == _death:
 		died.emit(pawn, event.optional_object as HitInfo)
@@ -517,7 +521,15 @@ func press_priority_now(ability: AbilityBase) -> int:
 
 ## Its interrupt_priority right now, with what effects add.
 func interrupt_priority_now(ability: AbilityBase) -> int:
-	return ability.settings.interrupt_priority + _bonus(ability, AbilityModifier.Number.INTERRUPT_PRIORITY)
+	var own := ability.event_interrupt_priority if ability.event_interrupt_priority >= 0 else ability.settings.interrupt_priority
+	return own + _bonus(ability, AbilityModifier.Number.INTERRUPT_PRIORITY)
+
+
+## The interrupt priority of the first ability this event starts (the Knockback ability's, for a push); 0 with none. The hit ability
+## reads a push's strength with it when the push doesn't say its own.
+func event_interrupt_priority(event_tag: StringName) -> int:
+	var answering: Array = _by_event.get(event_tag, [])
+	return (answering[0] as AbilityBase).settings.interrupt_priority if not answering.is_empty() else 0
 
 
 ## Its interrupt_threshold now, with what effects add; for a stepped ability, the strictest of its running steps'.

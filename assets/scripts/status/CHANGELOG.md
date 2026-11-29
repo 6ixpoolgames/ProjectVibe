@@ -15,6 +15,7 @@ This folder holds the status manager (pawn spec 16.8). Overview: [README.md](REA
 
 ## 2026-11-30
 
+- **Guards:** `get_guards()` (held `GuardModifier`s, for the hit ability), and a hit a guard took (`HitInfo.damage_reduction`) loses that share of its damage effects on top of resistances.
 - **`remove_granting(tag)`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): removes every effect granting a tag or one inside it; how an ability uses up a combo window. **Starting values:** a unit's `PawnDefinition.starting_values` set its stats' bases at ready, before the first value is taken.
 
 ## 2026-11-29

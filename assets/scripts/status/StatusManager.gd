@@ -71,6 +71,7 @@ var _touched_stats := {} # stat names the modifiers have changed, so they go bac
 var _ability_bonuses: Array = [[], [], []] # per AbilityModifier.Number: [ability tag bit, amount] pairs
 var _resistance_bits: Array = [] # [effect tag bit, amount] pairs, from resistances and held ResistanceModifiers
 var _parries: Array[ParryModifier] = [] # held ParryModifiers, for the hit ability
+var _guards: Array[GuardModifier] = [] # held GuardModifiers, for the hit ability
 var _warned := {}
 
 
@@ -239,6 +240,9 @@ func apply_effect(effect: Effect, source: Pawn = null, source_ability: AbilityBa
 		if _is_invulnerable():
 			return false
 		resistance = resistance_to(effect)
+		# A guard that took the hit takes its share off damage on top of resistances (multiplied: 0.5 and 0.7 leave 15%).
+		if hit and hit.damage_reduction > 0.0 and effect.has_tag(Tags.EFFECT.DAMAGE):
+			resistance = 1.0 - (1.0 - resistance) * (1.0 - hit.damage_reduction)
 		if resistance >= 1.0:
 			return false # immune
 	var application := EffectApplication.new()
@@ -473,6 +477,13 @@ func get_parries() -> Array[ParryModifier]:
 	return _parries
 
 
+## The guards held now ([GuardModifier]), which the hit ability asks about a hit no parry deflected.
+func get_guards() -> Array[GuardModifier]:
+	if _dirty:
+		_refresh()
+	return _guards
+
+
 ## True if any held AbilityModifier changes ability numbers now. Lets the AbilityManager skip asking.
 func has_ability_bonuses() -> bool:
 	if _dirty:
@@ -558,6 +569,7 @@ func _refresh() -> void:
 		pawn.ability_manager.readiness_changed() # priority boosts can change what may start (AIInputs.action_ready)
 	_resistance_bits = totals.resistance_bits
 	_parries = totals.parries
+	_guards = totals.guards
 	_stat_changes = totals.stat_changes
 	_apply_stat_changes()
 	_set_owned_tags()

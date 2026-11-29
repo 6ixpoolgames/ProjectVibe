@@ -25,6 +25,10 @@ var direction := Vector3.ZERO
 var effects: Array[Effect] = []
 ## The effects that go on the attacker once the hit lands (its hit definition's attacker_effects).
 var attacker_effects: Array[Effect] = []
+## Set by the hit ability when a guard takes the hit: what it takes off the hit's damage effects (0.7: 70%), on top of resistances.
+var damage_reduction := 0.0
+## Set by the hit ability when a guard holds the push: its knockbacks don't push.
+var knockback_blocked := false
 ## Filled in when the hit lands: how much Health it took, after resistances. 0 before then.
 var damage_dealt := 0.0
 
@@ -44,6 +48,23 @@ static func make(attacker_pawn: Pawn, by: AbilityBase, target_pawn: Pawn, push_d
 	hit.effects = target_effects
 	hit.attacker_effects = self_effects
 	return hit
+
+
+## How hard the hit's push is: the highest interrupt priority among its knockbacks ([member KnockbackEffector.interrupt_priority]),
+## default_priority for one that keeps the Knockback ability's own; -1 for a hit with no push. Parries and guards compare it.
+func knockback_priority(default_priority: int) -> int:
+	var strongest := -1
+	for effect in effects:
+		for effector in effect.effectors if effect else []:
+			if effector is KnockbackEffector:
+				var own: int = (effector as KnockbackEffector).interrupt_priority
+				strongest = maxi(strongest, own if own >= 0 else default_priority)
+	return strongest
+
+
+## True if the attack that made it is tagged [code]ability.unparryable[/code] (in its category or extra_categories).
+func is_unparryable() -> bool:
+	return is_instance_valid(ability) and ability.category_mask & TagRegistry.own_bit(Tags.ABILITY.UNPARRYABLE) != 0
 
 
 ## Hands the hit to its target's AbilityManager (a pawn with no abilities can't be hit) and tells the ability it landed.

@@ -12,6 +12,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 None at the moment.
 
+
+## 2026-11-30
+
+- **`GuardModifier`** (a `ParryModifier`'s front with a guard's `threshold` and `damage_reduction`, collected apart, `StatusManager.get_guards`), `ParryModifier.max_interrupt_priority` and `deflects()`, `KnockbackEffector.interrupt_priority` (and it skips a push a guard held), `Effect.make_guarding()`. `StatusManager.apply_effect` takes a guard's share off damage effects on top of resistances. Pawn spec 8.20, abilities changelog 2026-11-30.
+
 ## 2026-11-25
 
 - **Refactor row closed:** "Threat through a signal". `EffectManager` is gone; since the status manager (pawn spec 16.10 step 3a) damage reaches the AI as an event, so effects don't know the AI.

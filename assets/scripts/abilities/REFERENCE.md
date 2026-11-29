@@ -80,6 +80,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `charges_version: int` = `0`: Goes up by one whenever its charges change (spent, back, refilled, its most changed), so a readout or the AI can tell without asking every tick.
 - `steps: AbilityStep[]` = `[]`: Its [`AbilityStep`](#abilitystep) children in tree order, found by `collect_steps()`. Empty: no steps.
 - `step_runner: StepTimeline` = `<unknown>`: The [`StepTimeline`](../steps/REFERENCE.md#steptimeline) that runs its steps (pawn spec 16.7), built by `collect_steps()`.
+- `event_interrupt_priority: int` = `-1`: While it starts from an event that says how hard it interrupts (a push's `KnockbackEventData.interrupt_priority`): that number instead of its own; -1 otherwise. Set and cleared by `AbilityManager.start_from_event()`.
 - `timeline: TimelineEntry[]`: The entries its timeline runs (ability spec 6.2): its definition's `AbilityDefinition.step_timeline`, else its kind's default (`default_timeline()`), else its steps one after another in tree order; plus a manual entry for each step none names.
 - `timeline_state: PackedInt32Array`: Its timeline's state (`StepTimeline.state`), rolled back as one value.
 - `pawns_hit_this_run: PackedInt64Array` = `PackedInt64Array()`: The pawns it has hit this run, by entity id (instance id for a pawn not spawned through the session), so each is hit once across all its sweeps (ability spec 8). Rolls back (pushed). At most `MAX_HITS_PER_RUN`; cleared when it starts.
@@ -253,6 +254,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `is_action_running(action: StringName) -> bool`: True while any ability on this action runs. Cheap, for asking every tick: looks only at abilities with a timer going.
 - `press_priority_now(ability: AbilityBase) -> int`: An ability's priority now: its own plus what effects add (AbilityModifier, pawn spec 8.11), without the jitter offset.
 - `interrupt_priority_now(ability: AbilityBase) -> int`: Its interrupt_priority right now, with what effects add.
+- `event_interrupt_priority(event_tag: StringName) -> int`: The interrupt priority of the first ability this event starts (the Knockback ability's, for a push); 0 with none. The hit ability reads a push's strength with it when the push doesn't say its own.
 - `interrupt_threshold_now(ability: AbilityBase) -> int`: Its interrupt_threshold now, with what effects add; for a stepped ability, the strictest of its running steps'.
 - `interrupt_rule(starting: AbilityBase, running: AbilityBase) -> Dictionary`: What happens if starting tries to start while running runs, by this pawn's numbers now (effects included). Ignores cooldowns and can_start.
   
@@ -345,11 +347,15 @@ Plain data, made on the server only, where hits are decided. A hit carries effec
 - `direction: Vector3` = `Vector3(0, 0, 0)`: Flat, length 1: from the attacker toward the target. Knockback pushes this way.
 - `effects: Effect[]` = `[]`: The effects that go on the target, in order.
 - `attacker_effects: Effect[]` = `[]`: The effects that go on the attacker once the hit lands (its hit definition's attacker_effects).
+- `damage_reduction: float` = `0.0`: Set by the hit ability when a guard takes the hit: what it takes off the hit's damage effects (0.7: 70%), on top of resistances.
+- `knockback_blocked: bool` = `false`: Set by the hit ability when a guard holds the push: its knockbacks don't push.
 - `damage_dealt: float` = `0.0`: Filled in when the hit lands: how much Health it took, after resistances. 0 before then.
 
 ### Functions
 
 - `make(attacker_pawn: Pawn, by: AbilityBase, target_pawn: Pawn, push_direction: Vector3, on_tick: int, target_effects: Effect[], self_effects: Effect[]) -> HitInfo` *(static)*: A hit by this ability on this target, carrying the ability's on-hit effects (or those given): what a swing and a projectile both make. attacker can be null (a projectile whose shooter is gone).
+- `knockback_priority(default_priority: int) -> int`: How hard the hit's push is: the highest interrupt priority among its knockbacks (`KnockbackEffector.interrupt_priority`), default_priority for one that keeps the Knockback ability's own; -1 for a hit with no push. Parries and guards compare it.
+- `is_unparryable() -> bool`: True if the attack that made it is tagged `ability.unparryable` (in its category or extra_categories).
 - `deliver() -> void`: Hands the hit to its target's AbilityManager (a pawn with no abilities can't be hit) and tells the ability it landed.
 - `planned_damage() -> float`: The Health this hit's effects take before resistances, from their StatChangeEffectors. For readouts that show a hit before it lands.
 
@@ -464,6 +470,7 @@ A [`KnockbackEffector`](../effects/REFERENCE.md#knockbackeffector) sends it to t
 
 - `push_velocity: Vector3` = `Vector3(0, 0, 0)`: The push at its start, flat, in metres per second.
 - `push_ticks: int` = `0`: How many ticks the push lasts, at the match's rate.
+- `interrupt_priority: int` = `-1`: How hard the push interrupts what the pawn is doing (the Knockback ability's interrupt priority for this push); -1: the Knockback ability's own.
 - `hop_speed: float` = `0.0`: How fast it lifts a grounded pawn, in metres per second. 0: no hop.
 
 ## MeleeAttackAbility
@@ -489,16 +496,17 @@ A swing is a [`WindupStep`](#windupstep) with a [`TurnToFaceStep`](#turntofacest
 
 `res://assets/scripts/abilities/ParryAbility.gd`, extends [`AbilityBase`](#abilitybase)
 
-A parry stance: while it runs, a hit from the front does nothing to this pawn, and the attacker is pushed back instead.
+Parry and guard on one button: a perfect parry, then a parry, then a guard while the button is held.
 
-This ability is the stance: it runs for duration (21 ticks, then a 90-tick cooldown), turns the pawn toward where it looks and holds it still. Parrying is its running effect's job: an effect granting status.parrying, holding a [`ParryModifier`](../effects/REFERENCE.md#parrymodifier) with the front's width and what the attacker gets (by default 120 degrees and nothing back), on the pawn while the stance lasts. Hits from the sides and back land as usual, and a knockback or a dash cancels the stance. A client sees its own stance at once; the parried hit's result arrives in snapshots. Design: pawn spec 8.15, 16.7.
+Pressed, it starts its start effects, both timed: a perfect parry for 4 ticks (status.parrying, a [`ParryModifier`](../effects/REFERENCE.md#parrymodifier) that deflects any attack from the front but an unparryable one) and a parry for the window (duration, 21 ticks; one that deflects pushes up to 60, everything today). Its running effect is the guard (status.guarding, a [`GuardModifier`](../effects/REFERENCE.md#guardmodifier)), held while it runs: its Parry step for the window, then its Guard step while the button is held, up to guard_max_ticks. A deflected hit does nothing and the attacker is pushed back; a guarded one loses 70% of its damage and doesn't push unless its push breaks the guard (50). It turns the pawn toward where it looks and holds it still; a knockback that gets through or a dash ends it, then a 90-tick cooldown. A client sees its own parry and guard at once; a hit's result arrives in snapshots. Design: pawn spec 8.15, 16.7.
 
 ### Functions
 
 - `make_default_definition() -> AbilityDefinition`: Its kind's defaults: a new [`ParryDefinition`](#parrydefinition).
+- `default_timeline() -> TimelineEntry[]`: The timeline for the steps it made: the parry window, then the guard.
 - `tick(dt: float) -> void`
-- `guard() -> ParryModifier`: Its parry: the first [`ParryModifier`](../effects/REFERENCE.md#parrymodifier) in its running effects, or null. The debug drawing reads the front's width from it.
-- `default_running_effects_now() -> Effect[]`: With no running effects of its own, a Parry parries 120 degrees wide, with nothing back.
+- `guard() -> ParryModifier`: Its parry's front: the first [`ParryModifier`](../effects/REFERENCE.md#parrymodifier) (a guard is one) in its start or running effects, or null. The debug drawing reads the front's width from it.
+- `default_running_effects_now() -> Effect[]`: With no running effects of its own, a Parry guards 120 degrees wide, from a push of 50.
 
 ## RangedAttackAbility
 
@@ -525,7 +533,7 @@ pawn.ability_manager.can_start(&"primary")
 
 Taking a hit: an instant action, started by `event.hit.taken`, that decides what a hit does to its pawn (pawn spec 16.7).
 
-The AbilityManager sends the event as a hit is delivered (on the server, after simulate), and this starts with the hit as its trigger data, in its own category, which nothing locks out. Its start requirements decide whether a hit counts at all: by default a pawn that owns status.hit_immune ignores it. Otherwise the hit arrives (`AbilityManager.hit_arrived`, so the AI notes the attack) and is either blocked (`AbilityManager.hit_blocked`: the pawn is dead, invulnerable, or parrying and facing the attacker, whose reply goes back on the next tick) or lands: the status manager applies its effects, `AbilityManager.hit_received` goes out, then the attacker gets its effects. A game changes what hits do by extending it. The manager adds one to a pawn without.
+The AbilityManager sends the event as a hit is delivered (on the server, after simulate), and this starts with the hit as its trigger data, in its own category, which nothing locks out. Its start requirements decide whether a hit counts at all: by default a pawn that owns status.hit_immune ignores it. Otherwise the hit arrives (`AbilityManager.hit_arrived`, so the AI notes the attack) and is either blocked (`AbilityManager.hit_blocked`: the pawn is dead, invulnerable, or parrying and facing the attacker with a parry that deflects this hit, whose reply goes back on the next tick) or lands, a guard facing it first taking its share off ([`GuardModifier`](../effects/REFERENCE.md#guardmodifier)): the status manager applies its effects, `AbilityManager.hit_received` goes out, then the attacker gets its effects. A game changes what hits do by extending it. The manager adds one to a pawn without.
 
 ### Constants
 
@@ -754,7 +762,14 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 
 ### Settings and properties
 
+- `guard_max_ticks: int` = `300`: How long the button may be held as a guard after the parry, in ticks at 60 a second (its Guard step). Let go, and the guard ends.
 - `turn_degrees_per_second: float` = `900.0`: How fast it turns toward where the pawn looks while it runs, in degrees per second. 0: it doesn't turn.
+
+### Constants
+
+- `PERFECT_PARRY = "res://assets/scripts/resources/effects/parry_perfect.tres"`
+- `PARRY_WINDOW = "res://assets/scripts/resources/effects/parry_stance.tres"`
+- `GUARD = "res://assets/scripts/resources/effects/guard_stance.tres"`
 
 ### Functions
 

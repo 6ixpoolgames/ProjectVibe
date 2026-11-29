@@ -107,8 +107,9 @@ func _test_parry() -> void:
 	parry.name = "Parry"
 	defender.ability_manager.add_child(parry)
 	defender.ability_manager.settings_changed()
-	_check(parry.guard() != null and is_equal_approx(parry.guard().front_degrees, 120.0) and parry.guard().reply_effects.is_empty(),
-		"a Parry with no running effects of its own parries 120 degrees wide, with nothing back")
+	# Claude 2026-11-30: a Parry's defaults are the three phases now (perfect parry, parry, guard; pawn spec 8.20).
+	_check(parry.guard() != null and is_equal_approx(parry.guard().front_degrees, 120.0) and parry.guard().max_interrupt_priority == -1,
+		"a Parry made in code has its kind's three phases: first a perfect parry, 120 degrees wide, that deflects any push")
 	# A stance of its own: parrying with a push back.
 	var push: Array[Effect] = [Effect.make_knockback(10.0, 15)]
 	var stance := Effect.make_parrying(90.0, push)

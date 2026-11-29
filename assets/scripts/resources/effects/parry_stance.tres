@@ -8,11 +8,12 @@
 [sub_resource type="Resource" id="Front"]
 script = ExtResource("2_parry")
 reply_effects = Array[ExtResource("3_effect")]([ExtResource("4_push_back")])
+max_interrupt_priority = 60
 
 [resource]
 script = ExtResource("3_effect")
 effect_name = &"parry stance"
 granted_tags = Array[StringName]([&"status.parrying"])
 is_harmful = false
-lasts_until_removed = true
+duration_ticks = 21
 modifiers = Array[ExtResource("1_modifier")]([SubResource("Front")])

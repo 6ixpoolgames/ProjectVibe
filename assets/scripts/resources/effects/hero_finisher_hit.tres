@@ -15,6 +15,7 @@ script = ExtResource("3_knockback")
 speed = 13.5
 ticks = 14
 hop_speed = 4.5
+interrupt_priority = 35
 
 [resource]
 script = ExtResource("4_effect")

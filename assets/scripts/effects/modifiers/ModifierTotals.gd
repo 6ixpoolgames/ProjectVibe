@@ -15,6 +15,8 @@ var ability_bonuses: Array = [[], [], []]
 var resistance_bits: Array = []
 ## The parries held now ([ParryModifier]), which the hit ability asks.
 var parries: Array[ParryModifier] = []
+## The guards held now ([GuardModifier]), which the hit ability asks.
+var guards: Array[GuardModifier] = []
 
 
 ## Adds to a stat: added counts once per stack, multiplied is applied once per stack.

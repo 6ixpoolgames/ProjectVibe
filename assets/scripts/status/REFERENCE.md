@@ -95,4 +95,5 @@ pawn.status_manager.remove_with_tag(Tags.EFFECT.DEBUFF)  # a cleanse
 - `resistance_to(effect: Effect) -> float`: This pawn's resistance to an effect (see `resistances`), not capped: 1 or more means immune.
 - `ability_bonus(ability: AbilityBase, number: int) -> int`: What held AbilityModifiers add to this ability's number now (AbilityModifier.Number). The AbilityManager asks.
 - `get_parries() -> ParryModifier[]`: The parries held now ([`ParryModifier`](../effects/REFERENCE.md#parrymodifier)), for the hit ability to ask. Don't change the list.
+- `get_guards() -> GuardModifier[]`: The guards held now ([`GuardModifier`](../effects/REFERENCE.md#guardmodifier)), which the hit ability asks about a hit no parry deflected.
 - `has_ability_bonuses() -> bool`: True if any held AbilityModifier changes ability numbers now. Lets the AbilityManager skip asking.

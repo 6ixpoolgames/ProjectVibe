@@ -50,6 +50,8 @@ class ABILITY:
 
 	## The hit ability (ReceiveHitAbility): its own category, which nothing locks out (pawn spec 16.7).
 	const RECEIVE_HIT := &"ability.receive_hit"
+	## An attack a parry can't deflect (a guard still takes it): put it in the attack's extra_categories.
+	const UNPARRYABLE := &"ability.unparryable"
 
 
 ## What an effect is: resistances, immunities and removing effects by kind go by these.
@@ -96,6 +98,8 @@ class STATUS:
 	const INVULNERABLE := &"status.invulnerable"
 	## Hits are ignored completely, not even noticed: set pieces, scenery.
 	const HIT_IMMUNE := &"status.hit_immune"
+	## Guarding: hits from the front take less damage, and those whose knockback is under the guard's threshold don't push.
+	const GUARDING := &"status.guarding"
 	## Combo windows (pawn spec 8.20): granted by a timed effect a swing applies to itself after its hit, required by the follow-up,
 	## used up when it starts. Under a hit's tag, stances of a game's own (status.combo.2.stance_x) gate follow-ups more narrowly.
 	const COMBO := &"status.combo"

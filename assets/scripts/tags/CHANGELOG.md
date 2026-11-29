@@ -17,6 +17,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-30
 
+- **`ability.unparryable`** (an attack a parry can't deflect, in its extra_categories) and **`status.guarding`**. `Tags.ABILITY.UNPARRYABLE`, `Tags.STATUS.GUARDING`.
 - **`status.combo`, `.1`, `.2`, `.3`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): combo windows, granted by effects. `Tags.STATUS.COMBO*`. `effect.buff.combo` now also names a combo window.
 
 ## 2026-11-29

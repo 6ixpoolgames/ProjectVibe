@@ -10,12 +10,23 @@ extends EffectModifier
 
 ## How wide the front is, in degrees, centred on where the pawn faces. 120: an attacker up to 60 degrees to either side is parried.
 @export_range(0.0, 360.0, 1.0) var front_degrees := 120.0
+## The strongest push it deflects: a hit whose knockback interrupts harder ([method HitInfo.knockback_priority]) gets through, to the
+## guard if there is one. -1: any (a perfect parry). An attack tagged ability.unparryable is never deflected.
+@export_range(-1, 1000, 1, "or_greater") var max_interrupt_priority := -1
 ## What the attacker gets when a hit is parried, in a hit from this pawn (a push-back). Empty: the hit is only blocked.
 @export var reply_effects: Array[Effect] = []
 
 
 func add_held(totals: ModifierTotals, _stacks: int) -> void:
 	totals.parries.append(self)
+
+
+## True if it deflects this hit (not its direction: see [method faces]): not unparryable, and its push within
+## [member max_interrupt_priority]. default_priority: a push's strength when it keeps the Knockback ability's own.
+func deflects(hit: HitInfo, default_priority: int) -> bool:
+	if hit.is_unparryable():
+		return false
+	return max_interrupt_priority < 0 or hit.knockback_priority(default_priority) <= max_interrupt_priority
 
 
 ## True if a point is in front of the pawn, within the front. A point right on top of the pawn counts as in front.

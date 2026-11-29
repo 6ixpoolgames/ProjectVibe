@@ -10,5 +10,8 @@ extends GameplayEventData
 var push_velocity := Vector3.ZERO
 ## How many ticks the push lasts, at the match's rate.
 var push_ticks := 0
+## How hard the push interrupts what the pawn is doing (the Knockback ability's interrupt priority for this push); -1: the Knockback
+## ability's own.
+var interrupt_priority := -1
 ## How fast it lifts a grounded pawn, in metres per second. 0: no hop.
 var hop_speed := 0.0

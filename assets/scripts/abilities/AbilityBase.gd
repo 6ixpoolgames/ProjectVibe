@@ -147,6 +147,9 @@ var charges_version := 0
 var steps: Array[AbilityStep] = []
 ## The [StepTimeline] that runs its steps (pawn spec 16.7), built by [method collect_steps].
 var step_runner := StepTimeline.new()
+## While it starts from an event that says how hard it interrupts (a push's [member KnockbackEventData.interrupt_priority]): that
+## number instead of its own; -1 otherwise. Set and cleared by [method AbilityManager.start_from_event].
+var event_interrupt_priority := -1
 var _made_default_steps := false # true when it had no steps of its own and made its kind's defaults (collect_steps)
 ## The entries its timeline runs (ability spec 6.2): its definition's [member AbilityDefinition.step_timeline], else its kind's default
 ## ([method default_timeline]), else its steps one after another in tree order; plus a manual entry for each step none names.

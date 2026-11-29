@@ -152,6 +152,21 @@ static func make_parrying(front_degrees := 120.0, reply: Array[Effect] = []) -> 
 	return effect
 
 
+## A held effect that guards (status.guarding, a [GuardModifier]): for a guard made in code, or a Parry with no effects of its own.
+static func make_guarding(front_degrees := 120.0, threshold := 50, damage_reduction := 0.7) -> Effect:
+	var effect := Effect.new()
+	effect.effect_name = StringName("guarding_%d_%d" % [roundi(front_degrees), threshold])
+	effect.is_harmful = false
+	effect.lasts_until_removed = true
+	effect.granted_tags = [Tags.STATUS.GUARDING]
+	var guard := GuardModifier.new()
+	guard.front_degrees = front_degrees
+	guard.threshold = threshold
+	guard.damage_reduction = damage_reduction
+	effect.modifiers = [guard]
+	return effect
+
+
 ## An instant effect that pushes the pawn along the hit's direction, for hits made in code. ticks are written for 60 a second.
 static func make_knockback(speed: float, ticks: int, hop := 0.0) -> Effect:
 	var effect := Effect.new()

@@ -5,7 +5,8 @@
 ## trigger data, in its own category, which nothing locks out. Its start requirements decide whether a hit counts at all: by default a
 ## pawn that owns status.hit_immune ignores it. Otherwise the hit arrives ([signal AbilityManager.hit_arrived], so the AI notes the
 ## attack) and is either blocked ([signal AbilityManager.hit_blocked]: the pawn is dead, invulnerable, or parrying and facing the
-## attacker, whose reply goes back on the next tick) or lands: the status manager applies its effects, [signal AbilityManager.hit_received]
+## attacker with a parry that deflects this hit, whose reply goes back on the next tick) or lands, a guard facing it first taking its
+## share off ([GuardModifier]): the status manager applies its effects, [signal AbilityManager.hit_received]
 ## goes out, then the attacker gets its effects. A game changes what hits do by extending it. The manager adds one to a pawn without.
 class_name ReceiveHitAbility
 extends AbilityBase
@@ -34,6 +35,8 @@ func resolve(hit: HitInfo) -> void:
 	if reason != &"":
 		manager.hit_blocked.emit(hit, reason)
 		return
+	if pawn.owned_tags and pawn.owned_tags.has(Tags.STATUS.GUARDING) and pawn.status_manager:
+		_guard(hit)
 	if pawn.status_manager:
 		pawn.status_manager.take_hit(hit)
 	manager.hit_received.emit(hit)
@@ -59,15 +62,31 @@ func blocked_by(hit: HitInfo) -> StringName:
 	return &""
 
 
-# The first held parry whose front the attacker is in, or null. A hit with no attacker (a trap) or from the pawn itself isn't parried.
+# The first held parry whose front the attacker is in and that deflects this hit (its push within the parry's limit, and not
+# unparryable), or null. A hit with no attacker (a trap) or from the pawn itself isn't parried.
 func _parry_facing(hit: HitInfo) -> ParryModifier:
 	var attacker := hit.attacker
 	if not is_instance_valid(attacker) or attacker == pawn:
 		return null
+	var default_priority := manager.event_interrupt_priority(Tags.EVENT.REACTION_KNOCKBACK)
 	for parry in pawn.status_manager.get_parries():
-		if parry.faces(pawn, attacker.global_position):
+		if parry.faces(pawn, attacker.global_position) and parry.deflects(hit, default_priority):
 			return parry
 	return null
+
+
+# A held guard whose front the attacker is in takes its share off the hit's damage, and holds its push if the push is under its
+# threshold; a stronger push breaks it (the push lands, and its Knockback interrupts the guard). The strongest reduction counts.
+func _guard(hit: HitInfo) -> void:
+	var attacker := hit.attacker
+	if not is_instance_valid(attacker) or attacker == pawn:
+		return
+	var push := hit.knockback_priority(manager.event_interrupt_priority(Tags.EVENT.REACTION_KNOCKBACK))
+	for guard in pawn.status_manager.get_guards():
+		if guard.faces(pawn, attacker.global_position):
+			hit.damage_reduction = maxf(hit.damage_reduction, guard.damage_reduction)
+			if push < guard.threshold:
+				hit.knockback_blocked = true
 
 
 # The parry's reply: a hit of its own on the attacker, delivered on the next tick so two pawns parrying each other can't trade replies

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="Effect" load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/effects/modifiers/EffectModifier.gd" id="1_modifier"]
+[ext_resource type="Script" path="res://assets/scripts/effects/modifiers/GuardModifier.gd" id="2_guard"]
+[ext_resource type="Script" path="res://assets/scripts/effects/Effect.gd" id="3_effect"]
+
+[sub_resource type="Resource" id="Front"]
+script = ExtResource("2_guard")
+
+[resource]
+script = ExtResource("3_effect")
+effect_name = &"guard"
+granted_tags = Array[StringName]([&"status.guarding"])
+is_harmful = false
+lasts_until_removed = true
+modifiers = Array[ExtResource("1_modifier")]([SubResource("Front")])
