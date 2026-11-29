@@ -19,7 +19,7 @@ A Godot 4.7 base for real-time 3D games (GDScript, with hot paths in a C++ GDExt
    - `.tscn`, `.tres` and `project.godot` changes are listed in the commit message and the chat summary (scene files can't hold comments).
 10. **Comments are the reference.** `##` doc comments become each system's `REFERENCE.md` and the wiki: a class gets a one-line summary and a short paragraph; a member or function gets one or two lines. Plain `#` comments only give a non-obvious why. Longer explanations go in the system's README. Godot markup: `[br]`, `[codeblock]`, `[method x]`, `[member x]`.
 11. **Privacy:** the repository and wiki are public. No local paths (the user folder has the owner's name), keys, codes or emails. Machine-specific notes go in `CLAUDE.local.md` (not committed). Run `python tools/docs/check_privacy.py` before every commit and push.
-12. **Git:** work on `master`. Commit and push only when asked; push only to `vibe`, never to `origin`. Never commit `native/thirdparty/recastnavigation`, `bin/~navcore*` or `.so` files.
+12. **Git:** each instance works in its own worktree and branch and merges into `master` through the integration lock (`docs/agents/WORKING_IN_PARALLEL.md`). Commit and push only when asked; push only to `vibe`, never to `origin`. Never commit `native/thirdparty/recastnavigation`, `bin/~navcore*` or `.so` files.
 
 ## Working
 
