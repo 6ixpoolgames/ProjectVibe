@@ -225,7 +225,7 @@ func _ready() -> void:
 	# pushed when they change. It's recorded only when it runs or something marks it (mark_state_changed), so a pawn on a load step
 	# costs the store almost nothing on the ticks it skips.
 	if _tick_state:
-		var entries: Array[String] = ["tick_step pushed", "team pushed", "pitch @angle_u16 pushed", "_last_run_tick", "_last_run_slept"]
+		var entries: Array[String] = ["tick_step pushed", "team pushed", "pitch @angle_u16 pushed", "_last_run_tick owner_only", "_last_run_slept owner_only"]
 		_tick_state.add_state_properties(entries)
 		_tick_state.record_only_when_changed = true
 	# A player's pawn runs every tick, so a player taking it changes when it next runs. unbind(2) drops the signal's arguments.

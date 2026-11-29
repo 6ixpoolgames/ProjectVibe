@@ -35,6 +35,9 @@ func _ready() -> void:
 	_test_cut_into_parts() # Claude 2026-11-16 (audit double-check)
 	_test_unusable_inputs_dont_count()
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
+	_test_redundancy_follows_loss() # Claude 2026-11-30 (netcode GDScript pass)
+	_test_flood_disconnects()
+	await _test_velocity_worked_out_for_followers()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -264,7 +267,8 @@ func _test_delta_round_trip() -> void:
 	var decode := func(bytes: PackedByteArray) -> Array:
 		var parsed: Variant = session._codec.read_world(bytes, 0, 1) if session._codec != null else NetPackets.read_world(NetPackets.reader(bytes), 1)
 		return parsed[0] if parsed is Array and parsed.size() == 1 else []
-	var item: Array = decode.call(session._delta_entity_bytes(entity, second, first))
+	var none := PackedInt32Array()
+	var item: Array = decode.call(session._entity_bytes(entity, second, first, none)[0]) # Claude 2026-11-30: _entity_bytes, was _delta_entity_bytes
 	_check(item.size() > 1 and item[0] & NetworkSessionSingleton.DELTA_ID_BIT and item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT == 9003, "delta: the entity's id carries the delta bit")
 	var delta: Array = item[1] if item.size() > 1 else []
 	_check(delta.size() == 3 + 4 and delta[0] == second - first, "delta: ticks back, two masks, then the four changed values (%s)" % str(delta))
@@ -275,10 +279,20 @@ func _test_delta_round_trip() -> void:
 	session._keep_baseline(9003, first, state.get_state_values(first))
 	var rebuilt: Variant = session._rebuild_from_delta(entity, second, delta)
 	_check(rebuilt != null and rebuilt == state.get_state_values(second), "delta: with the baseline, the client rebuilds exactly what the server had")
-	var unchanged: Array = decode.call(session._delta_entity_bytes(entity, third, second))
+	var unchanged_made: Array = session._entity_bytes(entity, third, second, none)
+	var unchanged: Array = decode.call(unchanged_made[0])
 	session._keep_baseline(9003, second, state.get_state_values(second))
 	_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session._rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
 		"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline")
+	_check(unchanged_made[1] and not session._entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
+
+	# Claude 2026-11-30 (replication conditions): entries a client isn't sent are never a change, and missing in full.
+	var hidden := PackedInt32Array([2, 30])
+	var hidden_delta: Array = decode.call(session._entity_bytes(entity, second, first, hidden)[0])[1]
+	_check(hidden_delta.size() == 3 + 2 and hidden_delta[1] == (1 << 29) and hidden_delta[2] == (1 << 2), "hidden entries: left out of a delta, only 29 and 32 sent (%s)" % str(hidden_delta))
+	var hidden_full: Array = decode.call(session._entity_bytes(entity, second, -1, hidden)[0])
+	_check(hidden_full.size() > 1 and not (hidden_full[0] & NetworkSessionSingleton.DELTA_ID_BIT) and is_same(hidden_full[1][2], TickStateComponent.MISSING)
+		and is_same(hidden_full[1][30], TickStateComponent.MISSING) and hidden_full[1][32] == -4, "hidden entries: missing in a full entry, the rest as they are")
 
 	# A delta that doesn't fit is refused, not half applied.
 	_check(session._rebuild_from_delta(entity, second, delta.slice(0, delta.size() - 1)) == null, "delta: a value missing: refused")
@@ -286,7 +300,8 @@ func _test_delta_round_trip() -> void:
 	_check(session._rebuild_from_delta(entity, second, [second - first, 0]) == null, "delta: a mask missing: refused")
 	_check(session._rebuild_from_delta(entity, second, [second - first, "x", 0]) == null, "delta: a mask that isn't a number: refused")
 	_check(session._rebuild_from_delta(entity, second, [second - first, 0, 1 << 3, 9]) == null, "delta: a change to an entry past the end of the list: refused")
-	_check(session._delta_entity_bytes(entity, second, first - 5000).is_empty(), "delta: a baseline tick the server no longer has: sent in full instead")
+	var gone: Array = decode.call(session._entity_bytes(entity, second, first - 5000, none)[0])
+	_check(gone.size() > 1 and not (gone[0] & NetworkSessionSingleton.DELTA_ID_BIT), "delta: a baseline tick the server no longer has: sent in full instead")
 	session._baselines.erase(9003)
 	root.free()
 
@@ -307,6 +322,23 @@ func _test_cut_into_parts() -> void:
 	_check(parts[0].bytes.size() == 1000 and parts[2].bytes.size() == big.size(), "parts: each part holds its entities' bytes")
 	var none: Array[PackedByteArray] = []
 	_check(session._cut_into_parts(none, PackedInt32Array()).size() == 1, "parts: no entities is still one part, so the snapshot arrives")
+	# Claude 2026-11-30: more than 255 parts' worth (a client joining 300 pawns, each in full): no part grows past its size; the rest
+	# are left out and named, for the next snapshot to send first.
+	var many: Array[PackedByteArray] = []
+	var many_ids := PackedInt32Array()
+	var kilobyte := PackedByteArray()
+	kilobyte.resize(1000)
+	for i in 300:
+		many.append(kilobyte)
+		many_ids.append(i + 1)
+	var left_out := {}
+	var capped := session._cut_into_parts(many, many_ids, left_out)
+	var biggest := 0
+	for part in capped:
+		biggest = maxi(biggest, part.bytes.size())
+	_check(capped.size() == NetworkSessionSingleton.MAX_SNAPSHOT_PARTS and biggest <= NetworkSessionSingleton.SNAPSHOT_PART_BYTES,
+		"parts: at most %d parts, none past its size (%d parts, biggest %d bytes)" % [NetworkSessionSingleton.MAX_SNAPSHOT_PARTS, capped.size(), biggest])
+	_check(left_out.size() == 300 - NetworkSessionSingleton.MAX_SNAPSHOT_PARTS and left_out.has(300) and not left_out.has(1), "parts: the rest are left out, named for the next snapshot (%d)" % left_out.size())
 
 
 # Claude 2026-11-16 (networking T1.0): N2: input that can't be used doesn't count towards a client's timing (time dilation): an empty packet, one claiming a
@@ -414,3 +446,67 @@ func _test_actions_frozen_online() -> void:
 	print("  (and one about 'made_up_offline')")
 	_check(InputActions.mask_of(&"made_up_offline") == 2, "offline, it's still added at the end, with a warning")
 	TestActions.reset()
+
+
+# Claude 2026-11-30 (the GDScript netcode pass, D): a client carries more inputs a packet while the server reports missed inputs.
+func _test_redundancy_follows_loss() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var before_rose: int = session._missed_rose_usec
+	session._missed_rose_usec = -1
+	_check(session.get_input_redundancy() == session.input_redundancy, "redundancy: the usual number on a clean link (%d)" % session.get_input_redundancy())
+	session._missed_rose_usec = Time.get_ticks_usec()
+	_check(session.get_input_redundancy() == maxi(session.input_redundancy, session.input_redundancy_on_loss), "redundancy: raised just after the server missed an input")
+	session._missed_rose_usec = Time.get_ticks_usec() - int((session.loss_redundancy_seconds + 1.0) * 1000000.0)
+	_check(session.get_input_redundancy() == session.input_redundancy, "redundancy: and back once the link has been clean a while")
+	session._missed_rose_usec = before_rose
+
+
+# Claude 2026-11-30 (F): a client over the packet limits second after second is disconnected; one bad second only drops packets.
+func _test_flood_disconnects() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var limit := session.max_packets_per_second
+	var seconds := session.flood_disconnect_seconds
+	session.max_packets_per_second = 1
+	session.flood_disconnect_seconds = 2
+	var peer := 777
+	var info := session._new_peer(true)
+	session._peers[peer] = info
+	var packet := PackedByteArray([NetPackets.Type.INPUT, 0])
+	@warning_ignore("integer_division")
+	var now_second := Time.get_ticks_msec() / 1000
+	info.limit_second = now_second
+	info.limit_packets = 0
+	_check(session._within_limits(peer, packet) and not session._within_limits(peer, packet), "flood: over the limit, a packet is dropped")
+	_check(session._peers.has(peer), "flood: one second over doesn't disconnect")
+	# The next second begins: the one before was over, so two in a row once this one goes over too.
+	info.limit_second = now_second - 1
+	info.over_limit_this_second = true
+	info.seconds_over_limit = 1
+	var disconnects: int = session.stats["flood_disconnects"]
+	session._within_limits(peer, packet)
+	session._within_limits(peer, packet)
+	_check(not session._peers.has(peer) and session.stats["flood_disconnects"] == disconnects + 1, "flood: over for two seconds in a row, it's disconnected")
+	session._peers.erase(peer)
+	session.max_packets_per_second = limit
+	session.flood_disconnect_seconds = seconds
+
+
+# Claude 2026-11-30 (A): a client that isn't sent an entity's velocity (owner_only) works it out from the positions it draws between.
+func _test_velocity_worked_out_for_followers() -> void:
+	var body := CharacterBody3D.new()
+	body.name = "Follower"
+	var state := TickStateComponent.new()
+	state.name = "TickStateComponent"
+	state.state_properties = ["position", "velocity owner_only"]
+	body.add_child(state)
+	add_child(body)
+	for i in 3:
+		await get_tree().physics_frame
+	_check(state.get_hidden_entries(false) == PackedInt32Array([1]) and state.get_hidden_entries(true).is_empty(), "owner_only: hidden from a client that only draws it, not from one that simulates it")
+	var t: int = TickDriver.tick + 10
+	state.receive_authoritative_values(t, [Vector3(0, 0, 0), TickStateComponent.MISSING])
+	state.receive_authoritative_values(t + 2, [Vector3(1, 0, 0), TickStateComponent.MISSING])
+	state.follow_server_at(t + 1.0)
+	var expected := 1.0 / (2.0 * TickDriver.get_tick_dt())
+	_check(absf(body.velocity.x - expected) < 0.01 and absf(body.position.x - 0.5) < 0.01, "a follower's velocity comes from the two positions (%.2f m/s, %.2f expected)" % [body.velocity.x, expected])
+	body.free()

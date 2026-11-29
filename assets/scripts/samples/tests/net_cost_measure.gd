@@ -124,10 +124,12 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 # its changes. Returns the bytes, and counts them.
 func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 	var state := entity.state
-	var now := state.get_state_values(tick)
+	# Claude 2026-11-30: as a client that only draws the pawn gets it: owner_only entries left out (NetworkSession._without).
+	var hidden := state.get_hidden_entries(false)
+	var now := NetworkSessionSingleton._without(state.get_state_values(tick), hidden)
 	var encodings := state.get_state_encodings()
 	var sync := [state.get_sync_values(), state.get_sync_encodings(), [], [], state.get_custom_values(tick)]
-	var then := state.get_state_values(tick - _interval) if state.has_state(tick - _interval) else []
+	var then := NetworkSessionSingleton._without(state.get_state_values(tick - _interval), hidden) if state.has_state(tick - _interval) else []
 	var entry: Array
 	var full := then.size() != now.size()
 	if full:
@@ -144,6 +146,9 @@ func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 		return bytes
 	if now == then:
 		_unchanged_entities += 1
+		# Claude 2026-11-30: left out of the snapshot (NetworkSession.skip_unchanged_entities), apart from its refresh now and then.
+		if NetworkSession.skip_unchanged_entities:
+			return PackedByteArray()
 		_unchanged_bytes += bytes.size()
 		return bytes
 	var names := _entry_names_of(state)

@@ -46,6 +46,8 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 ```
 `joined`, `refused`, `player_connected` and `player_leaving` say what happened. A joining player gets nothing by itself: the game spawns or hands over a pawn (`set_entity_owner`).
 
+**Something only some clients need:** add `owner_only` to a state entry (`"velocity owner_only"`) and only clients that simulate the entity get it (its owner, and any predicting it); `server_only` sends it to none. Others get it as missing; a velocity they aren't sent is worked out from positions.
+
 **Something only the server decides** (health, team): list it under Sync properties. It isn't rolled back; clients show the latest.
 
 **Check a hit fairly.** On the server, `LagCompensation.hitscan(...)` or `melee_spheres(...)` with the attacker's `view_ticks_behind` (a client sends `NetworkSession.get_view_ticks_behind()` with its attack).
@@ -92,6 +94,10 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `is_predicted` | `NetworkEntity` | off | Other clients simulate it ahead instead of drawing it from snapshots |
 | `keep_history_offline` | `NetworkEntity` | off | Offline, also keep input history, for a single-player rewind (state is recorded either way) |
 | `history_size` | `TickStateComponent` | 64 | Ticks of history kept (about 1 s) |
+| `skip_unchanged_entities` | `NetworkSession` | on | Leave an entity out of a client's snapshot while nothing it gets changed |
+| `packet_compression` | `NetworkSession` | range coder | ENet's compression of every packet, the same on both ends |
+| `input_redundancy_on_loss` | `NetworkSession` | 6 | Inputs a packet while the server has been missing this client's inputs lately |
+| `flood_disconnect_seconds` | `NetworkSession` | 5 | Seconds in a row over the packet limits before a client is disconnected |
 
 ## Tests
 

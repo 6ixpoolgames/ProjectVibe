@@ -113,6 +113,27 @@ const MARGIN_LONG_WINDOW := 300
 ## How many inputs each input packet carries, the newest and some past ones, in case some are lost. Each extra one adds about
 ## 1.7 KB/s of upload. At 3, three packets in a row must be lost for an input to go missing.
 @export var input_redundancy: int = 3
+## How many while the server has been missing this client's inputs lately ([member loss_redundancy_seconds]): more repeats on a
+## lossy link, and back to [member input_redundancy] once it's clean (Overwatch does the same). At most 16.
+@export_range(1, 16, 1) var input_redundancy_on_loss: int = 6
+## How long after the server last reported a missed input the higher redundancy stays, in seconds.
+@export var loss_redundancy_seconds: float = 3.0
+## Leaves an entity out of a client's snapshot while nothing about it changed since what that client has (its state, as that client
+## gets it, and its server-only values), as Quake 3 does. It's sent again at least every [member unchanged_refresh_ticks], so its
+## baseline stays fresh. Never for the client's own entities or ones others predict (they carry input).
+@export var skip_unchanged_entities: bool = true
+## The longest an unchanged entity is left out of a client's snapshots, in ticks. Below [constant DELTA_MAX_BASELINE_AGE], or it
+## would come back in full.
+@export_range(2, 47, 1) var unchanged_refresh_ticks: int = 24
+## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). By
+## default the range coder, ENet's own: in the mass battle it took 44% off the bytes on the wire, as zstd did, for less CPU.
+@export var packet_compression: PacketCompression = PacketCompression.RANGE_CODER
+## Server: a client over [member max_packets_per_second] or [member max_bytes_per_second] for this many seconds in a row is
+## disconnected (0: only its packets are dropped).
+@export var flood_disconnect_seconds: int = 5
+
+## How ENet compresses packets ([member packet_compression]).
+enum PacketCompression { NONE, RANGE_CODER, FASTLZ, ZLIB, ZSTD }
 ## On the server, when a client's input goes missing, the last one repeats in full for this many ticks. Most losses are a tick or
 ## two. An entity can use its own number instead (ControllerManager.missing_input_hold_ticks).
 @export var missing_input_hold_ticks: int = ControllerManager.MISSING_INPUT_HOLD_TICKS
@@ -147,7 +168,8 @@ var stats := {"bytes_sent": 0, "bytes_received": 0, "packets_sent": 0, "packets_
 		"corrections": 0, "correction_total": 0.0, "correction_worst": 0.0, "jump_total": 0.0, "jump_worst": 0.0, "resyncs": 0,
 		"bad_packets": 0, "packets_over_limit": 0, "rejected_inputs": 0, "snapshots_encoded": 0, "schema_mismatches": 0, "interpolation_underruns": 0, "margin_total": 0, "margin_reports": 0,
 		"margin_lowest": NO_MARGIN, "speed_lowest": 1.0, "speed_highest": 1.0, "snapshots_sent": 0, "snapshot_bytes": 0, "snapshot_bytes_received": 0,
-		"snapshot_parts_received": 0, "deltas_without_baseline": 0, "largest_packet_sent": 0, "largest_packet_received": 0}
+		"snapshot_parts_received": 0, "deltas_without_baseline": 0, "largest_packet_sent": 0, "largest_packet_received": 0,
+		"entities_left_out": 0, "entities_without_room": 0, "flood_disconnects": 0}
 ## The stats that only ever count up, which diagnostics turns into rates and averages per frame. Diagnostics' network summary also
 ## reads several by name (DiagnosticsManager._net_summary), so a rename goes there too.
 const COUNTING_STATS: Array[String] = ["bytes_sent", "bytes_received", "snapshots_encoded", "snapshots_sent", "snapshot_bytes", "snapshots_received",
@@ -180,6 +202,8 @@ const MAX_INPUTS_PER_PACKET := 16
 ## Snapshots are split into parts of at most this many bytes of entities, each its own packet, so none goes over ENet's packet size
 ## (1392 bytes) and the loss of one piece doesn't lose the whole snapshot.
 const SNAPSHOT_PART_BYTES := 1100
+## The most parts one snapshot to one client may have (the part number is a byte). What doesn't fit waits for the next snapshot.
+const MAX_SNAPSHOT_PARTS := 255
 ## An entity's id with this bit set means its state list is a delta: [ticks back to the baseline, the change masks, the changed
 ## values]. Ids never get this high.
 const DELTA_ID_BIT := 1 << 31
@@ -213,6 +237,10 @@ class PeerRecord:
 	var limit_second := -1            # the second its packet counts below are for
 	var limit_packets := 0
 	var limit_bytes := 0
+	var over_limit_this_second := false
+	var seconds_over_limit := 0       # seconds in a row it went over a limit (flood_disconnect_seconds)
+	var simulates: Dictionary = {}    # entity id -> whether its baseline was made for a client that simulates it (owner_only entries)
+	var left_out: Dictionary = {}     # entity id -> true, for those the last snapshot had no room for: sent first in the next
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -274,6 +302,9 @@ var _reconcile_values: Dictionary = {} # entity id -> {"state": Dictionary, "inp
 var _reconcile_tick := -1
 var _input_margin := NO_MARGIN         # client: the worst margin the server last reported
 var _missed_inputs := 0                # client: how many of its inputs the server has lacked
+var _missed_rose_usec := -1            # client: when that count last went up (get_input_redundancy)
+var _extras_sent := {}                 # server: entity id -> its sync and custom lists as last sent
+var _extras_changed_at := {}           # server: entity id -> the snapshot tick those last changed
 var _last_feedback_usec := 0
 var _last_snapshot_usec := 0
 var _last_snapshot_tick := -1
@@ -362,6 +393,7 @@ func host(port: int, max_clients: int = 32) -> Error:
 	var error := peer.create_server(port, max_clients)
 	if error != OK:
 		return error
+	_set_compression(peer)
 	multiplayer.multiplayer_peer = peer
 	_mode = Mode.SERVER
 	_driver.active = true
@@ -380,11 +412,19 @@ func join(address: String, port: int) -> Error:
 	var error := peer.create_client(address, port)
 	if error != OK:
 		return error
+	_set_compression(peer)
 	multiplayer.multiplayer_peer = peer
 	_mode = Mode.CLIENT
 	_links[1] = _new_link() # the server's connection, from the moment of trying
 	_driver.active = false # nothing ticks until the clock is set
 	return OK
+
+
+func _set_compression(peer: ENetMultiplayerPeer) -> void:
+	var modes := [ENetConnection.COMPRESS_NONE, ENetConnection.COMPRESS_RANGE_CODER, ENetConnection.COMPRESS_FASTLZ,
+		ENetConnection.COMPRESS_ZLIB, ENetConnection.COMPRESS_ZSTD]
+	if peer.host:
+		peer.host.compress(modes[packet_compression])
 
 
 ## Ends the session and removes everything it spawned. Safe to call at any time.
@@ -768,8 +808,11 @@ func refresh_entities() -> void:
 func _forget_entity(entity_id: int) -> void:
 	_entities.erase(entity_id)
 	_baselines.erase(entity_id)
+	_extras_sent.erase(entity_id)
+	_extras_changed_at.erase(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
 		info.baselines.erase(entity_id)
+		info.simulates.erase(entity_id)
 	_entity_list_dirty = true
 
 
@@ -852,14 +895,32 @@ func _within_limits(peer: int, bytes: PackedByteArray) -> bool:
 	@warning_ignore("integer_division") # whole numbers on purpose
 	var second := Time.get_ticks_msec() / 1000
 	if int(info.limit_second) != second:
+		# A new second: one over a limit counts towards a disconnect, a clean one starts the count again.
+		info.seconds_over_limit = info.seconds_over_limit + 1 if info.over_limit_this_second and second == int(info.limit_second) + 1 \
+			else (1 if info.over_limit_this_second else 0)
+		info.over_limit_this_second = false
 		info.limit_second = second
 		info.limit_packets = 0
 		info.limit_bytes = 0
 	info.limit_packets += 1
 	info.limit_bytes += bytes.size()
-	if max_packets_per_second > 0 and int(info.limit_packets) > max_packets_per_second:
-		return false
-	return max_bytes_per_second <= 0 or int(info.limit_bytes) <= max_bytes_per_second
+	var within := (max_packets_per_second <= 0 or int(info.limit_packets) <= max_packets_per_second) \
+		and (max_bytes_per_second <= 0 or int(info.limit_bytes) <= max_bytes_per_second)
+	if not within:
+		info.over_limit_this_second = true
+		if flood_disconnect_seconds > 0 and info.seconds_over_limit >= flood_disconnect_seconds:
+			_disconnect_flooding(peer)
+	return within
+
+
+# A client over the packet limits for flood_disconnect_seconds in a row: dropped, as one that missed the handshake is.
+func _disconnect_flooding(peer: int) -> void:
+	stats["flood_disconnects"] = int(stats.get("flood_disconnects", 0)) + 1
+	_peers.erase(peer)
+	if _links.has(peer):
+		_links[peer]["reason"] = "dropped: over the packet limits for %d s" % flood_disconnect_seconds
+	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		multiplayer.multiplayer_peer.disconnect_peer(peer)
 
 
 ## Acts on one arrived packet, after [member packet_filter]. NetDebugModule hands it to its fake network to deliver what it held back.
@@ -1351,7 +1412,7 @@ func _send_inputs(tick: int) -> void:
 		# from ACK packets. -1 if none yet.
 		buffer.put_32(_newest_read_tick)
 		var count := 0
-		for t in range(tick, tick - mini(input_redundancy, MAX_INPUTS_PER_PACKET), -1):
+		for t in range(tick, tick - mini(get_input_redundancy(), MAX_INPUTS_PER_PACKET), -1):
 			if entity.state.get_input_values(t).is_empty():
 				break
 			count += 1
@@ -1360,6 +1421,14 @@ func _send_inputs(tick: int) -> void:
 		for i in count:
 			NetPackets.write_list(buffer, entity.state.get_input_values(tick - i), encodings)
 		_send(1, buffer.data_array, false)
+
+
+## Client: how many inputs each packet carries now: [member input_redundancy_on_loss] while the server reported a missed input in the
+## last [member loss_redundancy_seconds], else [member input_redundancy].
+func get_input_redundancy() -> int:
+	if _missed_rose_usec >= 0 and Time.get_ticks_usec() - _missed_rose_usec < int(loss_redundancy_seconds * 1000000.0):
+		return maxi(input_redundancy, input_redundancy_on_loss)
+	return input_redundancy
 
 
 ## Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first),
@@ -1564,7 +1633,15 @@ func _send_snapshots(tick: int) -> void:
 	var missed_by_peer: Dictionary = {}
 	for entity: NetworkEntity in get_entities():
 		missed_by_peer[entity.owner_peer] = int(missed_by_peer.get(entity.owner_peer, 0)) + entity.missed_inputs
-	# Key: (entity id, baseline tick); baseline -1 is "in full".
+	# Each entity's server-only values (sync and custom) as sent now, and the tick they last changed: an entity is left out of a
+	# client's snapshot only if these didn't change since its baseline either.
+	for entity: NetworkEntity in in_snapshot:
+		var extras := [entity.state.get_sync_values(), entity.state.get_custom_values(tick)]
+		var sent: Variant = _extras_sent.get(entity.entity_id)
+		if sent == null or sent != extras:
+			_extras_sent[entity.entity_id] = extras
+			_extras_changed_at[entity.entity_id] = tick
+	# Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is "in full". Holds [bytes, unchanged].
 	var encoded: Dictionary = {}
 	stats["snapshots_encoded"] += 1
 	# The server's load, the same for every client and part, worked out once.
@@ -1578,21 +1655,48 @@ func _send_snapshots(tick: int) -> void:
 		var chunks: Array[PackedByteArray] = []
 		var ids := PackedInt32Array()
 		for entity: NetworkEntity in in_snapshot:
+			# A client that simulates it (its owner, or anyone when it's predicted) gets every entry; one that only draws it, not the
+			# owner_only ones. Others predicting it need its input too, so it's never left out for them.
+			var predicted := entity.is_predicted or default_predicted
+			var simulates := predicted or entity.owner_peer == peer
 			var baseline: int = baselines.get(entity.entity_id, -1) if delta_snapshots_enabled else -1
 			if baseline >= tick or tick - baseline > DELTA_MAX_BASELINE_AGE:
 				baseline = -1
-			var key := Vector2i(entity.entity_id, baseline)
+			# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full.
+			if info.simulates.get(entity.entity_id, simulates) != simulates:
+				baseline = -1
+			info.simulates[entity.entity_id] = simulates
+			var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
 			if not encoded.has(key):
-				var bytes := _delta_entity_bytes(entity, tick, baseline) if baseline >= 0 else PackedByteArray()
-				if bytes.is_empty():
-					var full := Vector2i(entity.entity_id, -1)
-					if not encoded.has(full):
-						encoded[full] = _encode_entities(_snapshot_entry(entity, tick, entity.entity_id, entity.state.get_state_values(tick), entity.state.get_state_encodings()))
-					bytes = encoded[full]
-				encoded[key] = bytes
-			chunks.append(encoded[key])
+				encoded[key] = _entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates))
+			var made: Array = encoded[key]
+			# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
+			if made[1] and skip_unchanged_entities and not simulates and tick - baseline < unchanged_refresh_ticks \
+					and int(_extras_changed_at.get(entity.entity_id, tick)) <= baseline:
+				stats["entities_left_out"] = int(stats.get("entities_left_out", 0)) + 1
+				continue
+			chunks.append(made[0])
 			ids.append(entity.entity_id)
-		var parts := _cut_into_parts(chunks, ids)
+		# Those the last snapshot had no room for go first, so a snapshot too big for its parts never leaves the same ones out twice.
+		if not info.left_out.is_empty():
+			var first_chunks: Array[PackedByteArray] = []
+			var first_ids := PackedInt32Array()
+			var rest_chunks: Array[PackedByteArray] = []
+			var rest_ids := PackedInt32Array()
+			for k in ids.size():
+				if info.left_out.has(ids[k]):
+					first_chunks.append(chunks[k])
+					first_ids.append(ids[k])
+				else:
+					rest_chunks.append(chunks[k])
+					rest_ids.append(ids[k])
+			first_chunks.append_array(rest_chunks)
+			first_ids.append_array(rest_ids)
+			chunks = first_chunks
+			ids = first_ids
+		info.left_out = {}
+		var parts := _cut_into_parts(chunks, ids, info.left_out)
+		stats["entities_without_room"] = int(stats.get("entities_without_room", 0)) + info.left_out.size()
 		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
 		var part_ids: Array[PackedInt32Array] = []
 		for part in parts:
@@ -1638,21 +1742,33 @@ func _encode_entities(entries: Array) -> PackedByteArray:
 	return _codec.write_world(entries) if _codec != null else NetPackets.write_world(entries)
 
 
-## An entity encoded as its changes since baseline, or empty if it must go in full (no state list, nothing saved for that tick, or a list
-## too long). The state list becomes ticks back, masks, changed values; the id gets [constant DELTA_ID_BIT]; each mask covers [constant DELTA_MASK_BITS] entries.
-func _delta_entity_bytes(entity: NetworkEntity, tick: int, baseline: int) -> PackedByteArray:
-	var now := entity.state.get_state_values(tick)
-	if now.is_empty() or not entity.state.has_state(baseline):
-		return PackedByteArray()
-	var then := entity.state.get_state_values(baseline)
-	if then.size() != now.size():
-		return PackedByteArray()
-	var encodings := entity.state.get_state_encodings()
-	# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest compares them).
-	var lists: Array = _codec.delta_state(now, then, encodings, tick - baseline, DELTA_MASK_BITS) if _codec != null 			else delta_state_lists(now, then, encodings, tick - baseline)
-	if lists.is_empty():
-		return PackedByteArray()
-	return _encode_entities(_snapshot_entry(entity, tick, entity.entity_id | DELTA_ID_BIT, lists[0], lists[1]))
+## An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too
+## long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is
+## true for a delta with no changed state entry.
+func _entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array:
+	var now := _without(entity.state.get_state_values(tick), hidden)
+	if baseline >= 0 and not now.is_empty() and entity.state.has_state(baseline):
+		var then := _without(entity.state.get_state_values(baseline), hidden)
+		if then.size() == now.size():
+			var encodings := entity.state.get_state_encodings()
+			# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest compares them).
+			var lists: Array = _codec.delta_state(now, then, encodings, tick - baseline, DELTA_MASK_BITS) if _codec != null \
+				else delta_state_lists(now, then, encodings, tick - baseline)
+			if not lists.is_empty():
+				var unchanged: bool = (lists[0] as Array).size() == 1 + ceili(now.size() / float(DELTA_MASK_BITS))
+				return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id | DELTA_ID_BIT, lists[0], lists[1])), unchanged]
+	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, now, entity.state.get_state_encodings())), false]
+
+
+# A state list with the entries at hidden as null (written as missing; null against null is no change).
+static func _without(values: Array, hidden: PackedInt32Array) -> Array:
+	if hidden.is_empty() or values.is_empty():
+		return values
+	var out := values.duplicate()
+	for i in hidden:
+		if i < out.size():
+			out[i] = null
+	return out
 
 
 ## The change check for a delta: returns the values and encodings to send, laid out as ticks_back, masks, then each changed value. Empty if
@@ -1777,13 +1893,21 @@ static func _apply_record_patch(base: Variant, patch: Array) -> Variant:
 
 
 ## Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at
-## least one part, so an empty snapshot still arrives; at most 255.
-func _cut_into_parts(chunks: Array[PackedByteArray], ids: PackedInt32Array) -> Array[SnapshotPart]:
+## least one part, so an empty snapshot still arrives; at most [constant MAX_SNAPSHOT_PARTS]. Entities that don't fit in those are left
+## out, and their ids put in left_out: the next snapshot sends them first.
+func _cut_into_parts(chunks: Array[PackedByteArray], ids: PackedInt32Array, left_out: Dictionary = {}) -> Array[SnapshotPart]:
 	var parts: Array[SnapshotPart] = []
 	var part := SnapshotPart.new()
 	for i in chunks.size():
 		var chunk := chunks[i]
-		if not part.ids.is_empty() and part.bytes.size() + chunk.size() > SNAPSHOT_PART_BYTES and parts.size() < 254:
+		if not part.ids.is_empty() and part.bytes.size() + chunk.size() > SNAPSHOT_PART_BYTES:
+			if parts.size() + 1 >= MAX_SNAPSHOT_PARTS:
+				# No part left. Putting the rest in the last one made a packet of hundreds of KB, cut into ENet fragments: one lost
+				# fragment lost it all, its entities were never acknowledged, so they went in full again every snapshot and were lost
+				# again (a joining client of the 300-pawn mass battle never got about 150 pawns).
+				for k in range(i, chunks.size()):
+					left_out[ids[k]] = true
+				break
 			parts.append(part)
 			part = SnapshotPart.new()
 		part.bytes.append_array(chunk)
@@ -1836,6 +1960,8 @@ func _on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		# The first part of a new snapshot: what the header says applies once per snapshot.
 		_note_snapshot_timing(tick)
 		_newest_snapshot_tick = tick
+		if missed > _missed_inputs:
+			_missed_rose_usec = Time.get_ticks_usec()
 		_missed_inputs = missed
 		stats["snapshots_received"] += 1
 		_update_dilation(margin, margin_long)

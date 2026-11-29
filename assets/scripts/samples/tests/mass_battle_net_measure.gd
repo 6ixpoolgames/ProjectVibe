@@ -22,6 +22,8 @@
 ##                   --dedicated), as a game's server would run. Its section in the output is "server"
 ##   --spawn-distance=N  Claude 2026-11-16: passed on to the sample: the factions start N m from the middle (300). 40 is the quick
 ##                   peak-capacity test: they meet within seconds
+##   --compression=X Claude 2026-11-30: ENet's packet compression on every machine (none, range, fastlz, zlib, zstd; none by default);
+##                   each machine's totals then add the bytes ENet really sent and received, after compressing
 ## Anything else is passed on to every machine, so the sample's own settings work too: --near-middle, --tick-rate=30, --no-record.
 ##
 ## Each row, per machine, is diagnostics v0's summary over those seconds (DiagnosticsManager.get_summary):
@@ -55,6 +57,9 @@ var _pass_on := PackedStringArray() # settings for the machines that the coordin
 var _ended := false # client: its connection has ended
 var _host_window := false # Claude 2026-11-16
 var _dedicated := false # Claude 2026-11-17: a dedicated server instead of a host (--dedicated)
+var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
+var _wire_sent := 0 # bytes ENet sent and received, after compressing, counted at each row
+var _wire_received := 0
 
 
 func _ready() -> void:
@@ -75,6 +80,9 @@ func _ready() -> void:
 			_host_window = true
 		elif argument == "--dedicated": # Claude 2026-11-17
 			_dedicated = true
+		elif argument.begins_with("--compression="): # Claude 2026-11-30
+			_compression = argument.trim_prefix("--compression=")
+			_pass_on.append(argument)
 		else:
 			_pass_on.append(argument)
 	if _role == "":
@@ -159,6 +167,13 @@ func _play() -> void:
 	add_child(arena)
 	await get_tree().physics_frame
 	arena._port = _port # the sample's own setting, normally from its --port=; set here because its command line is read a frame later
+	# Claude 2026-11-30: every packet over 10 KB this machine sends or receives is named in its rows (type, size, reliable), to trace
+	# the large packet a joining client sees.
+	if NetworkSession.packet_filter == null:
+		NetworkSession.packet_filter = _BigPacketLog.new(_row)
+	var modes := {"none": 0, "range": 1, "fastlz": 2, "zlib": 3, "zstd": 4}
+	if _compression != "":
+		NetworkSession.packet_compression = modes.get(_compression, 0)
 	if _role == "host":
 		arena._host()
 	elif _role == "server": # Claude 2026-11-17: a dedicated server
@@ -180,6 +195,8 @@ func _play() -> void:
 			next_row += _every * 1000
 			@warning_ignore("integer_division") # whole seconds on purpose
 			_print_row((Time.get_ticks_msec() - started) / 1000, diagnostics.get_summary(_every))
+			_count_wire_bytes()
+	_count_wire_bytes()
 	_print_totals()
 	NetworkSession.leave()
 	await get_tree().physics_frame
@@ -202,6 +219,14 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 		_row("       net: not connected")
 
 
+# Claude 2026-11-30: what ENet put on the wire since the last count (after compression; pop_statistic starts its count again).
+func _count_wire_bytes() -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet and enet.host:
+		_wire_sent += int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
+		_wire_received += int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
+
+
 func _print_totals() -> void:
 	var stats: Dictionary = NetworkSession.stats
 	# Claude 2026-11-16 (audit): the average as diagnostics works it out (DiagnosticsManager.average_snapshot_kb): a client's average
@@ -212,6 +237,7 @@ func _print_totals() -> void:
 		stats.bytes_sent / 1048576.0, stats.bytes_received / 1048576.0,
 		stats.snapshots_sent if host else stats.snapshots_received, "sent" if host else "received", average,
 		stats.largest_packet_sent / 1024.0, stats.largest_packet_received / 1024.0])
+	_row("        on the wire (ENet, compression %s): %.1f MB sent, %.1f MB received" % [_compression if _compression != "" else "none", _wire_sent / 1048576.0, _wire_received / 1048576.0])
 	if _role == "client":
 		_row("        corrections %d (worst %.2f m), resyncs %d, interpolation underruns %d" % [stats.corrections, stats.correction_worst, stats.resyncs, stats.interpolation_underruns])
 
@@ -225,3 +251,50 @@ func _on_connection_ended(peer: int, reason: String, details: Dictionary) -> voi
 ## One line for the coordinator to pick out of this machine's log.
 func _row(text: String) -> void:
 	print(ROW_MARK + text)
+
+
+# Claude 2026-11-30: names packets over 10 KB, sent or received, and holds nothing back (a NetworkSession.packet_filter).
+class _BigPacketLog:
+	var _say: Callable
+	var _named := {}
+	func _init(say: Callable) -> void:
+		_say = say
+	func hold_outgoing(peer: int, bytes: PackedByteArray, reliable: bool) -> bool:
+		_note("sent to %d" % peer, bytes, reliable)
+		return false
+	func hold_incoming(peer: int, bytes: PackedByteArray) -> bool:
+		_note("received from %d" % peer, bytes, not NetPackets.is_unreliable(bytes[0]))
+		return false
+	func release_due(_now_usec: int) -> void:
+		pass
+	func clear() -> void:
+		pass
+	func _note(where: String, bytes: PackedByteArray, reliable: bool) -> void:
+		if bytes.size() <= 10240:
+			return
+		var names: Array = NetPackets.Type.keys()
+		var type := int(bytes[0])
+		var type_name: String = names[type - 1] if type >= 1 and type <= names.size() else str(type)
+		var extra := ""
+		if type == NetPackets.Type.WORLD_MESSAGE and bytes.size() >= 5:
+			extra = ", channel hash %d" % bytes.decode_u32(1)
+		if type == NetPackets.Type.SNAPSHOT and bytes.size() > 20 and not _named.has(bytes.size()):
+			# What's in it: each entity, and its biggest values by their encoded size (said once per packet size).
+			_named[bytes.size()] = true
+			var reader := NetPackets.reader(bytes)
+			reader.seek(20)
+			var count := bytes.decode_u16(18)
+			var parsed: Variant = NetPackets.read_world(reader, count)
+			if parsed is Array:
+				for item: Array in parsed:
+					var entity: NetworkEntity = NetworkSession.get_entity(item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT)
+					var sizes: Array = []
+					var entries: Array = []
+					if entity and entity.state:
+						for prop in entity.state._states:
+							entries.append(prop.entry)
+					for k in (item[1] as Array).size():
+						sizes.append([var_to_bytes(item[1][k]).size(), entries[k] if k < entries.size() else str(k)])
+					sizes.sort_custom(func(x: Array, y: Array) -> bool: return x[0] > y[0])
+					extra += " || entity %s (%s): %d state values, biggest %s" % [item[0], entity.get_parent().name if entity else "?", (item[1] as Array).size(), str(sizes.slice(0, 4))]
+		_say.call("big packet %s: %s, %d bytes, %s%s, at tick %d" % [where, type_name, bytes.size(), "reliable" if reliable else "unreliable", extra, TickDriver.tick])

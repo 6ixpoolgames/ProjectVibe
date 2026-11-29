@@ -12,7 +12,12 @@
 ## ":rotation:y @angle_u16"   # part of a property on the parent, with an encoding from StateEncoding
 ## "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
 ## "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
+## "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
+## "_debug_counter server_only"       # rolled back and recorded, never sent
 ## [/codeblock]
+## Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an
+## entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it
+## isn't sent is worked out from the positions it draws between.
 ## Design: state store spec 6, netcode spec 5, 6.
 extends Node
 class_name TickStateComponent
@@ -72,6 +77,10 @@ var record_only_when_changed := false:
 
 ## Stored for a property that didn't exist that tick (the store's [constant StateStoreGD.MISSING]).
 const MISSING := &"__tick_state_missing__"
+
+## Which clients a state entry goes to in snapshots: everyone; only those that simulate the entity (its owner and any predicting it,
+## the entry word [code]owner_only[/code]); or none ([code]server_only[/code]). The server and the history keep it either way.
+enum SendTo { EVERYONE, OWNER_ONLY, SERVER_ONLY }
 ## In the follow cache, a value this component hasn't written, or can't be sure of any more.
 const UNWRITTEN := &"__tick_state_unwritten__"
 
@@ -87,6 +96,7 @@ class Prop:
 	var declared: StringName     # the encoding as written ("auto" until a value settles encoding)
 	var pushed := false          # recorded from push_value(), not read every tick
 	var recorded := false        # also written to replays (ReplayColumnChannel)
+	var send_to := SendTo.EVERYONE # which clients get it in snapshots
 	var node = null              # untyped, because it can be freed while we hold it
 
 	func read() -> Variant:
@@ -103,6 +113,7 @@ class Prop:
 		copy.node_path = node_path
 		copy.property = property
 		copy.base_name = base_name
+		copy.send_to = send_to
 		copy.encoding = encoding
 		copy.declared = declared
 		copy.pushed = pushed
@@ -145,6 +156,9 @@ var _encodings_cache := {}
 var _replay_base_tick := -1      # following: the server tick the replay is currently estimating from; -1 is none
 var _position_index := -1        # following: where "position" and "velocity" are in the state list; -1 is not listed
 var _velocity_index := -1
+var _hidden_from_followers := PackedInt32Array() # state entries not sent to a client that only draws it (owner_only and server_only)
+var _hidden_from_all := PackedInt32Array()       # state entries sent to no client (server_only)
+var _derived_velocity: Variant = null            # following without a sent velocity: from the last pair of positions
 
 # The state store this entity is recorded in, and its handle there (-1: not in it). The store reads the nodes itself once every entry
 # is bound (_bind_in_store); until then, and whenever a node goes away, _store_gather writes the row from GDScript.
@@ -257,6 +271,13 @@ func _build_state_list() -> void:
 		_any_recorded = _any_recorded or p.recorded
 		_any_recorded_gathered = _any_recorded_gathered or (p.recorded and not p.pushed)
 	_encodings_cache.clear()
+	_hidden_from_followers = PackedInt32Array()
+	_hidden_from_all = PackedInt32Array()
+	for i in _states.size():
+		if _states[i].send_to != SendTo.EVERYONE:
+			_hidden_from_followers.append(i)
+		if _states[i].send_to == SendTo.SERVER_ONLY:
+			_hidden_from_all.append(i)
 	_position_index = -1
 	_velocity_index = -1
 	_state_index.clear()
@@ -548,6 +569,7 @@ func _place_between(before: int, after: int, older: Array, newer: Array, weight:
 		_follow_before = before
 		_follow_after = after
 		_follow_moving.clear()
+		_derive_velocity(before, after, older, newer)
 		for i in _states.size():
 			var value: Variant = older[i]
 			if is_same(value, MISSING):
@@ -568,6 +590,22 @@ func _place_between(before: int, after: int, older: Array, newer: Array, weight:
 		var p := _states[i]
 		if _bind(p):
 			p.write(StateEncoding.blend(older[i], newer[i], weight, p.encoding))
+
+
+## A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it
+## (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
+func _derive_velocity(before: int, after: int, older: Array, newer: Array) -> void:
+	if _velocity_index < 0 or _position_index < 0 or not is_same(older[_velocity_index], MISSING):
+		return
+	var from: Variant = older[_position_index]
+	var to: Variant = newer[_position_index]
+	if typeof(from) != typeof(to) or not (from is Vector3 or from is Vector2) or _driver == null:
+		return
+	var seconds: float = (after - before) * _driver.get_tick_dt()
+	_derived_velocity = (to - from) / seconds if seconds > 0.0 else to - to
+	var p := _states[_velocity_index]
+	if _bind(p) and typeof(p.read()) == typeof(_derived_velocity):
+		p.write(_derived_velocity)
 
 
 ## On a new pair of snapshots, forgets what was last written once [member follow_refresh_seconds] has passed. Entity numbers spread entities' turns, so they don't all refresh on one tick.
@@ -614,6 +652,12 @@ func _find_authoritative(from_tick: int, step: int) -> int:
 # --- Network data --------------------------------------------------------------------------------
 # What NetworkSession reads and writes. Lists are in declared order, which the handshake's hash guarantees
 # is the same on every machine.
+
+## The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the
+## server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
+func get_hidden_entries(simulates: bool) -> PackedInt32Array:
+	return _hidden_from_all if simulates else _hidden_from_followers
+
 
 ## The saved state for a tick as a plain list (a copy), or empty if it's gone.
 func get_state_values(tick: int) -> Array:
@@ -919,6 +963,8 @@ func _extrapolate(ticks: float) -> void:
 	var saved: Array = _authoritative_values[_replay_base_tick % history_size]
 	var from_position: Variant = saved[_position_index]
 	var velocity: Variant = saved[_velocity_index]
+	if is_same(velocity, MISSING) and _derived_velocity != null:
+		velocity = _derived_velocity # not sent to this client: the one worked out from positions
 	if typeof(from_position) != typeof(velocity) or not (from_position is Vector3 or from_position is Vector2):
 		return
 	if velocity is Vector3 and not extrapolate_vertical:
@@ -1089,9 +1135,10 @@ func _parse_entry(entry: String) -> Prop:
 
 func _parse_entry_text(entry: String) -> Prop:
 	var text := entry.strip_edges()
-	# Trailing words, in either order: "pushed" and "recorded".
+	# Trailing words, in any order: "pushed", "recorded", and who it's sent to ("owner_only", "server_only").
 	var pushed := false
 	var recorded := false
+	var send_to := SendTo.EVERYONE
 	while true:
 		if text.ends_with(" pushed"):
 			pushed = true
@@ -1099,6 +1146,12 @@ func _parse_entry_text(entry: String) -> Prop:
 		elif text.ends_with(" recorded"):
 			recorded = true
 			text = text.trim_suffix(" recorded").strip_edges()
+		elif text.ends_with(" owner_only"):
+			send_to = SendTo.OWNER_ONLY
+			text = text.trim_suffix(" owner_only").strip_edges()
+		elif text.ends_with(" server_only"):
+			send_to = SendTo.SERVER_ONLY
+			text = text.trim_suffix(" server_only").strip_edges()
 		else:
 			break
 	var parts := text.split("@", false, 1)
@@ -1108,6 +1161,7 @@ func _parse_entry_text(entry: String) -> Prop:
 		return null
 	var p := Prop.new()
 	p.entry = entry
+	p.send_to = send_to
 	p.key = key
 	p.pushed = pushed
 	p.recorded = recorded

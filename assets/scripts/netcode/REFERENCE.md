@@ -239,9 +239,11 @@ Add it as a child of the entity and list property names in the inspector: `input
 ":rotation:y @angle_u16"   # part of a property on the parent, with an encoding from StateEncoding
 "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
 "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
+"_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
+"_debug_counter server_only"       # rolled back and recorded, never sent
 ```
 
-Design: state store spec 6, netcode spec 5, 6.
+Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
 
 ### Settings and properties
 
@@ -270,6 +272,9 @@ Design: state store spec 6, netcode spec 5, 6.
 - `RollbackMode.RESIMULATE = 0`
 - `RollbackMode.FOLLOW_SERVER = 1`
 - `MISSING = &"__tick_state_missing__"`: Stored for a property that didn't exist that tick (the store's `StateStoreGD.MISSING`).
+- `SendTo.EVERYONE = 0`
+- `SendTo.OWNER_ONLY = 1`
+- `SendTo.SERVER_ONLY = 2`
 - `UNWRITTEN = &"__tick_state_unwritten__"`: In the follow cache, a value this component hasn't written, or can't be sure of any more.
 
 ### Functions
@@ -312,10 +317,12 @@ Design: state store spec 6, netcode spec 5, 6.
   
   With nothing newer it moves on its velocity up to `extrapolation_cap_seconds`, then holds; with no data it stays put.
 - `_place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
+- `_derive_velocity(before: int, after: int, older: Array, newer: Array) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
 - `_refresh_follow_if_due(tick: int) -> void`: On a new pair of snapshots, forgets what was last written once `follow_refresh_seconds` has passed. Entity numbers spread entities' turns, so they don't all refresh on one tick.
 - `_blends(a: Variant, b: Variant) -> bool` *(static)*: True if a value differs between the two snapshots in a way blend() moves smoothly (same-type vectors and floats).
 - `_forget_follow() -> void`: Something else wrote the properties, so the next placement writes everything.
 - `_find_authoritative(from_tick: int, step: int) -> int`: The nearest tick with server data, starting at from_tick and looking one way (step is 1 or -1). -1 if there's none near.
+- `get_hidden_entries(simulates: bool) -> PackedInt32Array`: The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
 - `get_state_values(tick: int) -> Array`: The saved state for a tick as a plain list (a copy), or empty if it's gone.
 - `get_input_values(tick: int) -> Array`: The saved input for a tick as a plain list, or empty if it's gone.
 - `get_sync_values() -> Array`: The current server-only values, as a plain list.

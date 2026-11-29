@@ -16,6 +16,7 @@ None at the moment.
 
 ## 2026-11-30
 
+- **Entries sent only to clients that simulate the pawn** (`owner_only`, netcode changelog 2026-11-30): `velocity` and `ControllerManager:previous_held_actions` in `pawn.tscn`, `_last_run_tick` and `_last_run_slept` in `Pawn._ready`. A client that only draws the pawn works out its velocity from positions.
 - **`Pawn.definition` and `Pawn.faction`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): the unit it was built from and its side. The definition's eye height is set as it enters the tree, before its parts read it.
 
 ## 2026-11-29
