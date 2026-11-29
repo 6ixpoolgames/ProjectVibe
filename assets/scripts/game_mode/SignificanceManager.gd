@@ -1,7 +1,9 @@
 # Written by Claude (claude-opus-5-5), 2026-11-07. History: game_mode/CHANGELOG.md.
-## Switches AI pawns off when the ground around them isn't loaded, back on when it is, and sets how often the rest run.
+## How much each AI pawn matters now, and so how much work it gets (Unreal's significance manager): switched off where the ground
+## around it isn't loaded, run less often the farther it is from the viewers, and every pawn's most (the load ladder) by how loaded the
+## ticks are.
 ##
-## A module of GameMode (GameMode.ai_activation_manager), server or offline only. An AI pawn runs only while every chunk within
+## A module of GameMode (GameMode.significance_manager), server or offline only. An AI pawn runs only while every chunk within
 ## [member edge_margin] of it is built; a pawn that keeps the world loaded ([method Pawn.is_keeping_world_loaded]) is always left on,
 ## and a possession is checked at once. A pawn that's off stops its NetworkEntity and TickState and is left out of snapshots. Pawns
 ## register with [method add_pawn] and [method remove_pawn] (Pawn does both) and need a [code]set_frozen(frozen)[/code].
@@ -11,9 +13,7 @@
 ## every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one
 ## chunk share a rate. A pawn a player has always runs every tick. A game can listen to [signal ai_deactivated] and
 ## [signal ai_activated] to simulate switched-off pawns more cheaply. Design: pawn spec 8.21, scaling spec 7.1.
-# REFACTOR: two jobs in one module, switching pawns off and choosing their tick step, and the name says only the first. Splitting the
-# step rule into its own module (or renaming this one) would let a game swap either alone (names say what things do, extensible).
-class_name AIActivationManager
+class_name SignificanceManager
 extends GameModeModule
 
 ## Sent when a pawn is switched off, because the ground around it isn't loaded.
@@ -54,20 +54,53 @@ func _init() -> void:
 	process_physics_priority = -150
 
 
+## The load ladder's rule: how often every AI pawn may run, from how loaded the ticks are. Empty: the base's numbers.
+@export var load_ladder: LoadLadder
+
+## The load ladder on or off: a match option ([member LoadLadder.enabled]).
+var load_ladder_enabled: bool:
+	get:
+		return load_ladder.enabled if load_ladder else true
+	set(value):
+		if load_ladder == null:
+			load_ladder = LoadLadder.new()
+		load_ladder.enabled = value
+
+
 func _on_module_added(game_mode: GameModeSingleton) -> void:
-	game_mode.ai_activation_manager = self
+	game_mode.significance_manager = self
+	# A Resource export can't default to a new one in the inspector, so the base's numbers are made here when it's empty.
+	if load_ladder == null:
+		load_ladder = LoadLadder.new()
 	_session = get_node_or_null("/root/NetworkSession")
 	# With the tick driver, the checks run before each tick, so which pawns are checked when doesn't depend on how many ticks a frame
 	# runs (deterministic, as the landing schedule is).
 	_driver = get_node_or_null("/root/TickDriver")
 	if _driver and not _driver.before_tick.is_connected(_on_before_tick):
 		_driver.before_tick.connect(_on_before_tick)
+	if _driver:
+		_driver.load_ladder = load_ladder # the driver measures; this module's rule decides the step
+	# Every pawn once it's ready (its parts set up), and at once every pawn already there (EntityRegistry).
+	EntityRegistry.subscribe(self, EntityRegistry.Order.SIGNIFICANCE, true, true)
+
+
+## [EntityRegistry]: a pawn joined and is ready, so it's watched.
+func entity_joined(entity: Node) -> void:
+	add_pawn(entity as Node3D)
+
+
+## [EntityRegistry]: a pawn left.
+func entity_left(entity: Node) -> void:
+	remove_pawn(entity as Node3D)
 
 
 func _on_module_removed(game_mode: GameModeSingleton) -> void:
-	game_mode.ai_activation_manager = null
+	game_mode.significance_manager = null
+	EntityRegistry.unsubscribe(self)
 	if _driver and _driver.before_tick.is_connected(_on_before_tick):
 		_driver.before_tick.disconnect(_on_before_tick)
+	if _driver and _driver.load_ladder == load_ladder:
+		_driver.load_ladder = null
 	for pawn: Node3D in _inactive.keys():
 		if is_instance_valid(pawn):
 			_set_active(pawn, true)
@@ -79,7 +112,7 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 
 ## The settings a start menu may offer (GameModeModule.get_match_options).
 func get_match_options() -> PackedStringArray:
-	return PackedStringArray(["steps_by_distance", "full_rate_within_chunks", "every_4th_tick_beyond_chunks"])
+	return PackedStringArray(["steps_by_distance", "full_rate_within_chunks", "every_4th_tick_beyond_chunks", "load_ladder_enabled"])
 
 
 ## Starts watching a pawn. Adding the same one twice does nothing.

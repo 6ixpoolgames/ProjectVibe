@@ -35,7 +35,7 @@ static var use_native := true
 ## The pawn this is a part of, or null.
 var pawn: Pawn = null
 
-# The grid every pawn shares, built from SharedPawnTable's table, or null without the C++ library. See _shared_grid.
+# The grid every pawn shares, built from SharedEntityTable's table, or null without the C++ library. See _shared_grid.
 static var _grid: Object = null
 # The sensing job every pawn shares, or null without it (see _shared_job); the managers whose full pass is next tick, collected
 # during this tick; and the tick driver whose after_tick starts the job.
@@ -99,6 +99,17 @@ func get_senses() -> Array[AISenseBase]:
 
 
 ## [method AIManager.think] calls this each tick the pawn's AI runs.
+## The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping
+## pawn wakes for it.
+func next_pass_after(tick: int) -> int:
+	if pawn == null or _senses.is_empty():
+		return tick + 100000000
+	var offset := pawn.entity_number()
+	var full := TickDriver.ticks_at_rate(sense_interval_ticks)
+	var refresh := TickDriver.ticks_at_rate(refresh_interval_ticks)
+	return mini(Pawn.next_fire_after(tick, offset, full), Pawn.next_fire_after(tick, offset, refresh))
+
+
 func tick_sensing(tick: int) -> void:
 	if pawn == null or pawn.ai == null or pawn.ai.memory == null or _senses.is_empty():
 		return
@@ -191,10 +202,10 @@ func get_range() -> float:
 	return longest
 
 
-# The shared grid, from SharedPawnTable (which the swing hit checks share), or null without the C++ library. Pawns join its table themselves.
+# The shared grid, from SharedEntityTable (which the swing hit checks share), or null without the C++ library. Pawns join its table themselves.
 static func _shared_grid() -> Object:
 	if _grid == null:
-		_grid = SharedPawnTable.get_grid()
+		_grid = SharedEntityTable.get_grid()
 	return _grid
 
 

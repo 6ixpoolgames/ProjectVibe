@@ -1,6 +1,6 @@
 # Step 9: entities (proposal)
 
-**Status:** proposed (2026-11-29), not yet discussed. Pawn spec 16.10 step 9; its outline is agreed in 16.2 ("one join point", "linger is general", "sleeping until the next deadline", `facing`) and 16.9 ("the entity registry and the entity table", "tags on any entity", "the significance manager"). This works the outline down to parts, in build order, with what's there today, and lists the decisions for the owner at the end.
+**Status:** agreed with the owner (2026-11-29), "the most forward facing version, so we can be done with this for a while", with the decisions below (each marked *Decided*). **Built (2026-11-29):** 9a to 9h, each with an *As built* note below; the parts' history is in the entities, pawn, game_mode, netcode, tags and native changelogs. Pawn spec 16.10 step 9; its outline is agreed in 16.2 ("one join point", "linger is general", "sleeping until the next deadline", `facing`) and 16.9 ("the entity registry and the entity table", "tags on any entity", "the significance manager"). This works the outline down to parts, in build order, with what's there today, and lists the decisions for the owner at the end.
 
 The goal: anything in the world that matters to gameplay (a pawn, a projectile, a door, a dropped item) is an **entity**. It joins once, it has one number, and the systems that care about it find it in one table, without each one reaching into nodes.
 
@@ -30,12 +30,12 @@ The goal: anything in the world that matters to gameplay (a pawn, a projectile, 
 | **9b** | **The entity table:** `PawnTable` becomes `EntityTable` (and `SharedPawnTable` becomes `SharedEntityTable`). It holds any entity that joins, keyed by entity number, with `team` and `dead` as pushed columns and the body optional | 9a | the grid, sensing and hits unchanged (their suites); a projectile in the table; C++ reads `dead` and the entity number from the table |
 | **9c** | **One column architecture:** the column types and flags shared by the entity table and the fact tables, in one C++ header and one GDScript enum. The state store follows in its own refactor | 9b | both tables' suites; a column defined once and used in both |
 | **9d** | **Owned tags on any entity:** `OwnedTags` works under any entity, not just a pawn. An entity's owned tags are a pushed tags column in the table, so C++ can read them (sight seeing hostile acts, step 8's open item) | 9b, 9c | tags on a projectile and a door; the tags column follows `OwnedTags`; rollback unchanged |
-| **9e** | **General linger:** any entity lingers, hidden, not ticking and not colliding, until everything that still needs it ends (`linger_until(tick)` keeps the latest): projectiles, effects it applied, scheduled actions it booked | 9a | a pawn despawned with a poison running, a projectile in flight, a booked hit; it goes the tick after the last ends |
+| **9e** | **General linger:** any entity says whether it lingers or is freed when despawned (a flag); one that lingers stays, hidden, not ticking and not colliding, until the latest `linger_until(tick)` passes; `stop_lingering()` ends it at once | 9a | a pawn with a projectile in flight lingers and goes after it; one with the flag off goes at once; `stop_lingering()` frees it |
 | **9f** | **The significance manager:** `AIActivationManager` and the load ladder's overload rule in one GameMode module, `SignificanceManager`. The tick driver measures load and applies steps; the module decides them | 9a | today's activation and ladder tests, unchanged; the mass battle profile reports the same steps |
 | **9g** | **`facing`:** a unit Vector3 replaces `yaw` as the stored direction, sent as yaw and pitch. `yaw` stays as a read and write shortcut for the flat case | — | rollback and snapshots of facing; a flyer facing up; the 149 uses read the same |
 | **9h** | **Sleeping until the next deadline:** an idle pawn's `due_tick` jumps to its components' earliest deadline, and anything that could change it (input, a hit, a push, possession) wakes it | 9a, 9f | a still pawn wakes for its cooldown, a hit and a push; the determinism check; a measurement with idle crowds |
 
-Order: 9a to 9f first; they're the foundation step 10 (units, spawning by definition) builds on. 9g and 9h stand on their own and can wait (decisions 4 and 5).
+Order: 9a to 9h, all in this step (decisions 4 and 5): 9a to 9f are the foundation step 10 (units, spawning by definition) builds on; 9g and 9h stand on their own.
 
 ## The shapes
 
@@ -47,6 +47,7 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
   - **Subscribers** register with a priority, which is the fixed order they hear in: the entity table, the tick driver, the crowd mover, the significance manager, the team registry. A GameMode module subscribes when it starts and unsubscribes when it stops. A subscriber says which entities it wants (pawns only, or any), so the crowd mover never sees a door.
   - `PawnInitializer` stays in `Pawn._enter_tree`, before joining: it fills in the pawn's parts, which isn't a service hearing about an entity.
   - The standard idea is Unreal's world registration of actors and components, or an ECS world's "entity created" hook.
+- *As built:* `EntityRegistry` in `assets/scripts/entities/` (with `SharedEntityTable` and `EntityTableGD`). Subscribers implement `entity_joined` and `entity_left` and subscribe with an order (`EntityRegistry.Order`), pawns only, and once ready; AI activation is the once-ready one, as the pawn added it in `_ready` before. A late subscriber hears about everything already joined, which replaced the crowd mover's and the team registry's scans of the tree. Leaving goes in the reverse order, so AI activation lets go before the tick driver.
 
 ### The entity table (9b)
 
@@ -57,6 +58,7 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
   - **The body** stays optional: an entity without a collision shape has none, and hit searches skip it.
   - **`team` and `dead`** become pushed columns. `Pawn.team`'s setter and the Death ability's `dead` already change in one place each, so they push there. C++ stops reading them from nodes.
   - **The same API** as today: `require_column`, `enable_column`, `add_column`, `add_pushed_column`, `set_value`, and the change guard for worker jobs. The rename is mechanical.
+- *As built:* C++ `EntityTable` and its twin `EntityTableGD`, compared on 3000 random steps (`entity_table_selftest`). Fixed slots, generations and a 64-tick reuse delay (decision 1); the grid keeps live pawns only and breaks ties by key. A pawn renamed after joining is re-keyed, since its offline number is its path's hash. Cost per entity on the owner's machine: a refresh 0.22 µs in C++ and 1.9 µs in GDScript, joining 0.9 µs and 4 µs.
 
 ### One column architecture (9c)
 
@@ -70,6 +72,7 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
     - replicated and saved, for later: step 8b reserved them.
   - **Where:** in a C++ header (`column_types.h`) and in `AIFactColumn.Type`, which the entity table's `add_column` takes too.
   - **Not yet:** the state store keeps its entries until the store refactor (its own spec), which the memory notes plan "with dynamic columns". This makes sure that refactor has one column design to adopt, not two.
+- *As built:* `native/src/column_types.h`, which `AIFactTable`'s types now come from; `EntityTable.add_typed_column` (and the twin's) takes them, tags columns included. The pawn table's Variant-typed `add_column` stays for a game's own columns.
 
 ### Owned tags on any entity (9d)
 
@@ -78,15 +81,18 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
   - `OwnedTags` works under any entity: `entity` (a `Node3D`) is the holder, and `pawn` stays as a typed shortcut, null outside a pawn.
   - Rollback stays as it is: entities with a `TickStateComponent` push their loose tags, as pawns do.
   - **A tags column:** an entity's owned tags, as words, are a pushed tags column in the entity table, updated when they change (`OwnedTags.changed`). That lets C++ sight notice tags ("attacking"), which step 8 left open for hostile acts.
+- *As built:* `OwnedTags.entity` and the `owned_tags` column (`SharedEntityTable.OWNED_TAGS`, pushed by `OwnedTags` when a tag starts or stops being owned). Sight reading it is still to come, with hostile acts seen.
 
 ### General linger (9e)
 
 - **Today:** a pawn with projectiles in flight. Its hiding is pawn code.
-- **Proposal:**
-  - **`linger_until(tick)` on any entity,** through its `NetworkEntity` (the latest tick wins), as today.
-  - **What can hold an entity:** a projectile it fired (as today), an effect it applied that's still running on someone (its end tick), and an action it booked on the tick scheduler (a delayed hit).
-  - **While it lingers:** an entity has a `lingering_started` signal (there today) and a default behaviour: hidden, not ticking, collision off. A pawn keeps its own version, and other kinds get the default.
-  - **Why:** a poisoned target keeps the poisoner's number as its source. Today the poisoner can vanish while the damage it causes is still being dealt.
+- **Proposal** *(decided, decision 6)*:
+  - **A flag per entity,** `NetworkEntity.linger_on_despawn`: on, a despawn while something still needs it (a `linger_until(tick)` ahead) makes it linger; off, it's freed at once whatever is pending. Defaults: on for pawns, off for anything else.
+  - **`linger_until(tick)` on any entity,** through its `NetworkEntity` (the latest tick wins), as today; a projectile it fired calls it.
+  - **`stop_lingering()`,** callable any time: a lingering entity is freed now (a game that needs it gone, a test).
+  - **While it lingers:** the `lingering_started` signal (there today) and a default behaviour: hidden, not ticking, collision off. A pawn keeps its own version, and other kinds get the default.
+  - **Effects don't hold their source:** an effect keeps its source's entity number, which works with the source gone. Nothing tracks what else might still need an entity.
+- *As built, as the owner put it:* "just a flag `lingers`: any entity that has it true will need to manually call the function to force free itself". `NetworkEntity.lingers` (off by default) and `stop_lingering()`; nothing polls a deadline. A pawn turns its flag on with `linger_until(tick)` (a projectile it fired) and, once lingering, calls `stop_lingering()` after its last projectile's end.
 
 ### The significance manager (9f)
 
@@ -95,6 +101,7 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
   - `SignificanceManager`, a GameMode module that takes over `AIActivationManager` and the ladder's rule. The tick driver keeps measuring tick cost and applying each pawn's step; the module decides the steps.
   - **The standard idea:** Unreal's significance manager, in which each object gets a significance from its distance to viewers and from load, and systems scale their work by it.
   - **Behaviour stays the same:** the rules move as they are, so the tests and the profile show the same steps. Later rules (an entity's importance, a game's own) then have one home.
+- *As built:* `SignificanceManager` (renamed from `AIActivationManager`, path changed in `project.godot`) and `LoadLadder`, a resource it owns and sets as `TickDriver.load_ladder`. `load_step_override` stays on the tick driver; without the module the step stays at 1.
 
 ### `facing` (9g)
 
@@ -103,6 +110,7 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
   - **Storage:** a unit Vector3, `facing`, is stored and rolled back. On the network it's sent as yaw and pitch, quantized. The octahedral encoding is the alternative if pitch needs more precision.
   - **Shortcut:** `yaw` stays as a read and write shortcut (setting it keeps pitch 0), so most of the 149 uses don't change.
   - **Flyers:** they set `facing` directly.
+- *As built:* stored as `yaw` and a new `pitch` (rolled back, pushed, `@angle_u16`), with `facing` the unit vector they give, readable and settable: a direction has no roll, so the two cover every facing, and a pawn that never looks up or down sends nothing more (delta snapshots skip it). Visuals still turn by `yaw` only; pitching the model waits for a flyer.
 
 ### Sleeping until the next deadline (9h)
 
@@ -112,6 +120,7 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
   - **What wakes it:** anything that could change it, through one call (`wake()`). That's input from a controller, a hit or event (`send_event`), a push, possession, and a teleport.
   - **The standard term:** physics engines call this sleeping (a body at rest skips simulation until something touches it). It's apart from frozen (switched off by significance) and paused (the whole game), as the owner asked to keep them apart.
   - **Who it helps:** idle crowds, such as towns, guards and bodies, not a battle where every pawn is busy. It would need measuring with a scene of idle pawns first.
+- *As built:* `Pawn.sleep_until_next_deadline` (on by default) over the existing light sleep. Deadlines: `StatusManager.next_deadline()`, `AbilityManager.next_deadline()`, `AIManager.next_deadline(tick)` (an AI with no behaviour running: its next sensing pass or decision), the next check tick and the load step. Only a pawn with nobody or the AI controller in charge sleeps past one tick. `wake()` from events and hits, teleports, decisions and inbox requests, new effects, abilities started, and any input written to the controller manager or the AI controller. The run after a sleep counts one step (`_last_run_slept`, rolled back), which the knockback test caught.
 
 ## What it touches
 
@@ -129,12 +138,9 @@ Order: 9a to 9f first; they're the foundation step 10 (units, spawning by defini
 
 ## Decisions for the owner
 
-1. **Slot order in the entity table.**
-   - **Today:** slots are kept in key order, so they shift when an entity joins. Ties in searches go by slot, which is deterministic on every machine.
-   - **The state store refactor's direction:** slots never move, freed slots are reused after the history's depth, with generation counters.
-   - **Proposal:** keep key order (by entity number) now, because ties then don't depend on join history. Adopt stable slots with generations when the store refactor does, for both at once.
-2. **C++ only.** The pawn table has no GDScript twin, and without the library sensing falls back to physics queries. Proposal: the entity table stays C++ only. A GDScript twin would be one more copy to keep in step for little use, while the library is the main path on every platform built so far.
-3. **The registry's home.** Proposal: a static class, `EntityRegistry`, because every entity uses it whichever game modules run, as with `EntityNumber`. The alternative is a GameMode module, which would make joining depend on the game mode being there.
-4. **`facing` now or later.** Proposal: later, after step 10. Nothing in t0 flies, and the shortcut keeps it cheap whenever it comes. Its place is the network encoding, which the netcode track touches anyway.
-5. **Sleeping now or later.** Proposal: later, measured first with an idle crowd. The battle wouldn't show a gain, and waking has to be complete, or a sleeping pawn misses a hit. That risk is worth taking only with a scene that pays for it.
-6. **What lingers.** Proposal: projectiles, effects still running and booked actions. Sounds are left out until there's a sound system.
+1. **Slot order in the entity table.** *Decided: fixed slots.* Slots never move: a freed slot waits out the history's depth, then is reused, with a generation counter, so a reference (slot, generation) to a gone entity is known to be stale. Searches break ties by entity number, not slot, so the order doesn't depend on join history. This is the state store refactor's direction, taken now.
+2. **C++ only or a twin.** *Decided: with a GDScript twin* (`EntityTableGD`), compared with the C++ table for answers and for cost.
+3. **The registry's home.** *Decided: a static class,* `EntityRegistry` (the owner: "it's different from game modes").
+4. **`facing` now or later.** *Decided: now.* (Claude had suggested waiting because nothing in t0 flies; no real reason to.)
+5. **Sleeping now or later.** *Decided: now.*
+6. **What lingers.** *Decided: a flag on each entity,* linger or be freed when despawned, with a forced `stop_lingering()`; projectiles extend the linger with `linger_until`, nothing else is tracked.

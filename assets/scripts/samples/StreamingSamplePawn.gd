@@ -66,11 +66,11 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	var game_mode: Node = get_node_or_null("/root/GameMode")
-	if game_mode and game_mode.ai_activation_manager:
-		game_mode.ai_activation_manager.remove_pawn(self)
+	if game_mode and game_mode.significance_manager:
+		game_mode.significance_manager.remove_pawn(self)
 
 
-## GameMode's AIActivationManager calls this. Everything about the pawn stays as it is, and it simply stops moving.
+## GameMode's SignificanceManager calls this. Everything about the pawn stays as it is, and it simply stops moving.
 # Claude 2026-11-16 (pawn M1): renamed from set_simulation_active(active), the other way round.
 func set_frozen(frozen: bool) -> void:
 	set_physics_process(not frozen)
@@ -123,12 +123,12 @@ func _update_ai_activity() -> void:
 	if not is_inside_tree():
 		return
 	var game_mode: Node = get_node_or_null("/root/GameMode")
-	if game_mode == null or game_mode.ai_activation_manager == null:
+	if game_mode == null or game_mode.significance_manager == null:
 		return
 	if is_player_controlled:
-		game_mode.ai_activation_manager.remove_pawn(self)
+		game_mode.significance_manager.remove_pawn(self)
 	else:
-		game_mode.ai_activation_manager.add_pawn(self)
+		game_mode.significance_manager.add_pawn(self)
 
 
 func _update_source() -> void:

@@ -168,8 +168,8 @@ func _ready() -> void:
 		"" if _pawn_collision else ", no pawn-pawn collision", ", skipping still moves" if _skip_still_moves else ""])
 	# Claude 2026-11-16 (pawn spec 8.21): --no-steps runs every AI pawn every tick (no distance steps, no load ladder), for comparing.
 	if not _steps:
-		if GameMode.ai_activation_manager:
-			GameMode.ai_activation_manager.steps_by_distance = false
+		if GameMode.significance_manager:
+			GameMode.significance_manager.steps_by_distance = false
 		TickDriver.load_step_override = 1
 	print("--- %s ---" % ("AI pawns step by distance and load (each row: load step, and AI pawns at every tick/2nd/4th)" if _steps else "every AI pawn every tick (--no-steps)"))
 	print(" time   pawns frozen dead   input+AI  simulate  record  other   tick ms  budget%  physics a step (worst frame)  outside ticks  dropped/s")

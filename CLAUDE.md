@@ -11,7 +11,7 @@ A Godot 4.7 base for real-time 3D games (GDScript, with hot paths in a C++ GDExt
 5. **Legacy files may change** (`assets/legacy/`, `docs/legacy/`): the owner keeps a copy elsewhere, so they can be changed or removed when that helps. Removing one that old scenes still need is the owner's call.
 6. **Keep test code out of shipping code.** Test hooks go in `tests/` or `samples/` (see `docs/TEST_AND_DEBUG_CODE.md`). Samples are test beds: what they do for convenience isn't a rule of the base.
 7. **Few autoloads:** only truly universal services (`singletons/`). Game rules and per-game defaults are GameMode modules.
-8. **Twins stay in step:** where C++ and GDScript do the same job (the AI decider, the AI fact table and memory's writer, packet encoding, the state store, `StateEncoding.quantize`, the crowd mover, the visual placement), a change goes in both and the comparison tests must pass. C++ is the main path; GDScript is the backup.
+8. **Twins stay in step:** where C++ and GDScript do the same job (the AI decider, the AI fact table and memory's writer, the entity table, packet encoding, the state store, `StateEncoding.quantize`, the crowd mover, the visual placement), a change goes in both and the comparison tests must pass. C++ is the main path; GDScript is the backup.
 9. **Sign changes, keep history out of code:**
    - A new script starts with `# Written by Claude (<model id>), <date>. History: <system>/CHANGELOG.md.`
    - Comments describe the code as it is now, with no dates. What changed and why goes in the system's `CHANGELOG.md` (newest first), in the same change. Tests, samples and tools may keep dated notes.
@@ -37,6 +37,7 @@ Each system's README has the detail. Specs are in `docs/` (pawn, netcode, naviga
 | Folder (`assets/scripts/`) | What it is |
 |---|---|
 | `singletons/` | The autoloads: `TickDriver` (the tick everything runs on, the load ladder, rollback), `NetworkSession`, `GameMode`, `NavMarkerManager` |
+| `entities/` | The one join point (`EntityRegistry`) and the shared entity table (`SharedEntityTable`, C++ `EntityTable`, twin `EntityTableGD`) |
 | `pawn/` | The body every character is; runs its parts in a fixed order each tick |
 | `controllers/` | Who drives a pawn: input commands, the controller manager, the player's step host, the thin AI controller |
 | `player/`, `camera/` | The player's side: input, the world cursor, one camera per player, the spectator |
@@ -56,7 +57,7 @@ Each system's README has the detail. Specs are in `docs/` (pawn, netcode, naviga
 | `terrain/`, `streaming/`, `world/` | Chunked low-poly terrain, chunk streaming, putting a level together |
 | `jobs/`, `platform/`, `tags/`, `resources/`, `ui/`, `visuals/` | Worker threads, run environment, tag bits, designer resources, menus, toy visuals |
 
-Samples (`assets/scenes/samples/`, scripts in `assets/scripts/samples/`): `pawn_sample` (the main scene), `arena_sample`, `faction_arena_sample`, `mass_battle_sample`, `net_sample`, and one per system. Native classes (`native/src/`): `NavServer`, `AIFactTable`, `AIMemoryWriter`, `AIPawnGrid`, `AISensingJob`, `AIDecider`, `SightGeometry`, `PawnTable`, `JobScheduler`, `StateStore`, `NetCodec`, `CrowdBatch`, `ReplayMotionPacker`, `VisualPlacement`.
+Samples (`assets/scenes/samples/`, scripts in `assets/scripts/samples/`): `pawn_sample` (the main scene), `arena_sample`, `faction_arena_sample`, `mass_battle_sample`, `net_sample`, and one per system. Native classes (`native/src/`): `NavServer`, `AIFactTable`, `AIMemoryWriter`, `AIPawnGrid`, `AISensingJob`, `AIDecider`, `SightGeometry`, `EntityTable`, `JobScheduler`, `StateStore`, `NetCodec`, `CrowdBatch`, `ReplayMotionPacker`, `VisualPlacement`.
 
 ## Legacy
 

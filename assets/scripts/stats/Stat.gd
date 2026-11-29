@@ -97,10 +97,9 @@ func _ready() -> void:
 		_push_to_table()
 
 
-# This stat's value into the pawn table's table_column, for the pawn it belongs to. Nothing happens without the C++ library (no
-# table) or outside a pawn.
+# This stat's value into the entity table's table_column, for the pawn it belongs to. Nothing happens outside a pawn.
 func _push_to_table() -> void:
 	var manager := get_parent() as StatusManager
-	var table := SharedPawnTable.get_table()
+	var table := SharedEntityTable.get_table()
 	if manager and manager.pawn and table:
 		table.set_value(manager.pawn, table_column, value)

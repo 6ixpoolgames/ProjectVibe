@@ -1,10 +1,10 @@
 // Written by Claude (claude-opus-5-5), 2026-11-09. History: native/CHANGELOG.md.
 // AIPawnGrid: a shared grid of pawns for "who's near me" questions: AI sensing's (pawn spec 10.4 and 10.11) and swing hit checks.
 //
-// GDScript: SharedPawnTable.get_grid() makes the one grid over the PawnTable; AISensingManager queries it (or hands it to
+// GDScript: SharedEntityTable.get_grid() makes the one grid over the EntityTable; AISensingManager queries it (or hands it to
 // AISensingJob), and HitQuery asks find_touching for a swing's or a projectile's hits when nothing is rewound.
 //
-// Built from the PawnTable (scaling spec step 1). It's rebuilt at most once a tick, on the first query of that tick, after the
+// Built from the EntityTable (scaling spec step 1). It's rebuilt at most once a tick, on the first query of that tick, after the
 // table has read its rows, and then every pawn's query reads it. Pawns are in the table's slot order, which is by entity id, so
 // equally distant pawns come back in the same order on every machine and every run.
 //
@@ -14,7 +14,7 @@
 #pragma once
 
 #include "change_guard.h"
-#include "pawn_table.h"
+#include "entity_table.h"
 
 #include <godot_cpp/classes/ref.hpp> // godot-cpp 10: Ref<T> isn't pulled in by ref_counted.hpp
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -33,8 +33,8 @@ class AIPawnGrid : public RefCounted {
 
 public:
 	// The table it reads. Pawns join and leave the table, not the grid.
-	void set_table(const Ref<PawnTable> &table);
-	Ref<PawnTable> get_table() const;
+	void set_table(const Ref<EntityTable> &table);
+	Ref<EntityTable> get_table() const;
 
 	// Size of a grid cell, in metres. Roughly the usual sense range divided by 3 works well.
 	void set_cell_size(double size);
@@ -50,7 +50,7 @@ public:
 	// max_results. They go in the first entries of found (the caller's own scratch), and the count is returned.
 	void prepare(int64_t tick);
 
-	// Swing hit checks, instead of a physics sphere query per spot. The pawns whose bodies (PawnTable::Body) a sphere of radius at
+	// Swing hit checks, instead of a physics sphere query per spot. The pawns whose bodies (EntityTable::Body) a sphere of radius at
 	// any of centres touches, every team, never exclude, in the order a physics query per centre would list them as new: centre by
 	// centre, then by slot. The grid only finds who's near; each is then tested
 	// exactly at its node's position now, since pawns that already ran this tick have moved since the table was read. A pawn on no
@@ -69,7 +69,7 @@ private:
 	void rebuild();
 	int64_t cell_key(int64_t x, int64_t z) const { return (x << 32) ^ (z & 0xFFFFFFFF); }
 
-	Ref<PawnTable> _table;
+	Ref<EntityTable> _table;
 	std::unordered_map<int64_t, std::vector<uint32_t>> _cells; // cell -> table slots
 	std::vector<std::pair<double, uint32_t>> _found; // reused by query
 	double _cell_size = 8.0;

@@ -93,8 +93,8 @@ func _run() -> void:
 				values[j] += 1.0
 	_row("plain loop, inline work, no call (a tick)", float(Time.get_ticks_usec() - started) / _ticks, _pawns * 6)
 	# 4. Calls into C++: a cheap getter on a C++ object, untyped (Variant dispatch) and typed.
-	if ClassDB.class_exists(&"PawnTable"):
-		var untyped: Object = ClassDB.instantiate(&"PawnTable")
+	if ClassDB.class_exists(&"EntityTable"):
+		var untyped: Object = ClassDB.instantiate(&"EntityTable")
 		var total := 0
 		started = Time.get_ticks_usec()
 		for i in _ticks:
@@ -104,7 +104,7 @@ func _run() -> void:
 		# Typed, so GDScript can call it directly: compiled from source here, since naming the class in this file would stop it
 		# parsing where the library isn't loaded.
 		var typed_script := GDScript.new()
-		typed_script.source_code = "extends RefCounted\nfunc run(table: PawnTable, ticks: int, pawns: int) -> int:\n\tvar total := 0\n\tfor i in ticks:\n\t\tfor j in pawns:\n\t\t\ttotal += table.get_count()\n\treturn total\n"
+		typed_script.source_code = "extends RefCounted\nfunc run(table: EntityTable, ticks: int, pawns: int) -> int:\n\tvar total := 0\n\tfor i in ticks:\n\t\tfor j in pawns:\n\t\t\ttotal += table.get_count()\n\treturn total\n"
 		if typed_script.reload() == OK:
 			var runner: Object = typed_script.new()
 			started = Time.get_ticks_usec()

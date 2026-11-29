@@ -46,7 +46,7 @@ flowchart LR
   end
   subgraph modules[GameMode modules]
     SPN[SpawnManager]
-    ACT[AIActivationManager]
+    ACT[SignificanceManager]
     POS[PossessionCoordinator]
     CROWD[CrowdMover]
     REC[ReplayRecorder]

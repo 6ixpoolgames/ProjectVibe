@@ -21,7 +21,7 @@
 ##     fights whatever it meets on the way, and mills about once it's there.
 ##   - A CentreSource in the middle, a StreamingSource the C key switches on and off. With it on, the spawners' ground (160 m in from
 ##     300 m out) meets the middle's (160 m out), so the whole way is loaded. With it off there's a gap in the middle, and the AI
-##     switch-off (AIActivationManager) freezes every AI pawn there, unless a hero or a player is near enough to keep the ground loaded.
+##     switch-off (SignificanceManager) freezes every AI pawn there, unless a hero or a player is near enough to keep the ground loaded.
 ##   - Heroes (hero_red.tscn, hero_blue.tscn, hero_ally.tscn): a bigger figure on a 1.5 times bigger capsule, 1000 Health, 15% slower,
 ##     hitting 1.5 times as hard with a little more reach, and keeps the world loaded itself (its PawnStreamingSource's keeps_world_loaded). H switches every hero's
 ##     source on and off, apart from the centre's.

@@ -376,6 +376,6 @@ func _on_request(peer: int, bytes: PackedByteArray) -> void:
 
 
 ## Server: a player has gone. Letting go sets the pawn's owner to 0, so NetworkSession doesn't remove it with
-## the rest of what they owned. AIActivationManager switches it off if its ground unloads, like any pawn with no player.
+## the rest of what they owned. SignificanceManager switches it off if its ground unloads, like any pawn with no player.
 func _on_player_leaving(peer: int) -> void:
 	release_for(peer)

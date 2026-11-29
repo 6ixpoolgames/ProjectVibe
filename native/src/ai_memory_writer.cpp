@@ -178,8 +178,8 @@ Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &
 		if (source != nullptr && !bool(source->get(seen_name))) {
 			continue;
 		}
-		// SightSense._sense_one.
-		const int64_t entity = int64_t(target->call(entity_number_name));
+		// SightSense._sense_one. The entity number is the table's key, the same as EntityNumber.of, without a call into GDScript.
+		const int64_t entity = candidate.key;
 		const int64_t row = _table->row_of(entity);
 		const int64_t checked = row >= 0 ? _table->ticks_at(row, _last_checked) : 0;
 		const int64_t since = row >= 0 ? tick - checked : sight.sense_interval;

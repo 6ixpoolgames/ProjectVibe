@@ -29,6 +29,7 @@ func _ready() -> void:
 	await _test_visual_smoothing()
 	await _test_resting() # Claude 2026-11-09
 	await _test_skipping_still_moves() # Claude 2026-11-16
+	await _test_facing() # Claude 2026-11-29 (step 9g)
 	await _measure_a_crowd()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -431,12 +432,12 @@ func _test_resting() -> void:
 	var floor_body := _make_floor()
 	var pawn := _make_pawn(Vector3(0.0, 0.2, 0.0))
 	# Claude 2026-11-16 (wider audit): taken out of the tree and put back, a pawn is watched by the AI switch-off again.
-	var watched: int = GameMode.ai_activation_manager.get_watched_count()
+	var watched: int = GameMode.significance_manager.get_watched_count()
 	var pawn_parent := pawn.get_parent()
 	pawn_parent.remove_child(pawn)
-	_check(GameMode.ai_activation_manager.get_watched_count() == watched - 1, "(a pawn taken out of the tree leaves the AI switch-off's list)")
+	_check(GameMode.significance_manager.get_watched_count() == watched - 1, "(a pawn taken out of the tree leaves the AI switch-off's list)")
 	pawn_parent.add_child(pawn)
-	_check(GameMode.ai_activation_manager.get_watched_count() == watched, "a pawn put back into the tree is watched by the AI switch-off again")
+	_check(GameMode.significance_manager.get_watched_count() == watched, "a pawn put back into the tree is watched by the AI switch-off again")
 	# Claude 2026-11-16 (wider audit): a corpse lying still sleeps, and wakes when it's revived.
 	var corpse := _make_pawn(Vector3(6.0, 0.2, 0.0))
 	await _ticks(40)
@@ -579,6 +580,26 @@ func _make_floor() -> StaticBody3D:
 
 
 # Claude 2026-11-07: skip leaves out default parts by name, through the pawn's own skip_default_parts.
+# Claude 2026-11-29 (step 9g of docs/pawn/ENTITIES_PROPOSAL.md): facing is yaw and pitch as one unit vector; setting it sets both, and
+# pitch is rolled back with the rest of the pawn's state.
+func _test_facing() -> void:
+	var pawn := _make_pawn(Vector3(40, 0.1, 40))
+	await get_tree().physics_frame
+	_check(pawn.facing.is_equal_approx(Vector3.FORWARD), "yaw 0, pitch 0 faces Godot's forward, -Z (%s)" % pawn.facing)
+	pawn.yaw = PI * 0.5
+	_check(pawn.facing.is_equal_approx(Vector3.LEFT), "yaw a quarter turn faces -X, as the model turns (%s)" % pawn.facing)
+	pawn.facing = Vector3(1, 1, 0)
+	_check(is_equal_approx(pawn.pitch, PI * 0.25) and pawn.facing.is_equal_approx(Vector3(1, 1, 0).normalized()), "setting facing up and to +X sets yaw and pitch (%.3f)" % pawn.pitch)
+	pawn.facing = Vector3.ZERO
+	_check(pawn.facing.is_equal_approx(Vector3(1, 1, 0).normalized()), "a zero vector changes nothing")
+	pawn.pitch = 5.0
+	_check(is_equal_approx(pawn.pitch, PI * 0.5), "pitch stays within straight up")
+	var tick_state: TickStateComponent = pawn.get_node("TickState") if pawn.has_node("TickState") else null
+	_check(tick_state != null and tick_state.state_properties.has("pitch @angle_u16 pushed"), "pitch is rolled back, pushed when it changes")
+	pawn.queue_free()
+	await get_tree().physics_frame
+
+
 func _make_pawn(at: Vector3, skip: Array[StringName] = []) -> Pawn:
 	var pawn: Pawn = load(PAWN_SCENE).instantiate()
 	pawn.position = at

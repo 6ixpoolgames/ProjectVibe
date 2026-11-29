@@ -714,13 +714,13 @@ func _test_ai_pawn_rules() -> void:
 	await _frames(5)
 	await _physics_frames(10)
 	_check(terrain.get_loaded_chunks().is_empty(), "an AI pawn alone with the bool off loads nothing")
-	_check(not GameMode.ai_activation_manager.is_active(player), "and it's switched off, so it doesn't fall")
+	_check(not GameMode.significance_manager.is_active(player), "and it's switched off, so it doesn't fall")
 	_check(player.global_position.y > 29.9, "(it's still at %.1f m)" % player.global_position.y)
 	player.ai_loads_chunks = true
 	await _until_done(streamer)
 	await _physics_frames(30)
 	_check(terrain.has_chunk(Vector2i.ZERO), "with the bool on, it loads chunks")
-	_check(GameMode.ai_activation_manager.is_active(player), "and it's back on")
+	_check(GameMode.significance_manager.is_active(player), "and it's back on")
 	_check(player.global_position.y < 29.0, "and now it falls to the ground")
 
 	# Taking over a pawn: the rule follows who controls it.
@@ -737,7 +737,7 @@ func _test_ai_pawn_rules() -> void:
 	walker.speed = 6.0
 	walker.set_route(PackedVector3Array([Vector3(400.0, 0.0, 16.0)]))
 	await _physics_frames(240)
-	_check(not GameMode.ai_activation_manager.is_active(walker), "an AI pawn with the bool off goes off at the edge of the loaded ground")
+	_check(not GameMode.significance_manager.is_active(walker), "an AI pawn with the bool off goes off at the edge of the loaded ground")
 	_check(walker.ticks_without_ground == 0, "before it ever stands over nothing (%d ticks)" % walker.ticks_without_ground)
 	_check(walker.worst_below_ground < 0.5, "and it hasn't dropped through")
 	var stopped_at := walker.global_position
@@ -748,7 +748,7 @@ func _test_ai_pawn_rules() -> void:
 	# A player arrives, so ground comes back and the pawn carries on from where it was.
 	player.global_position = stopped_at + Vector3(0.0, 3.0, 4.0) # beside it, so it doesn't land on it
 	await _physics_frames(30)
-	_check(GameMode.ai_activation_manager.is_active(walker), "when a player's source brings the ground back, it comes back on")
+	_check(GameMode.significance_manager.is_active(walker), "when a player's source brings the ground back, it comes back on")
 	await _physics_frames(30)
 	_check(walker.global_position.x > stopped_at.x + 1.0, "and carries on walking (%.1f m further)" % (walker.global_position.x - stopped_at.x))
 	walker.free()

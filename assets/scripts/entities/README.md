@@ -1,20 +1,46 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-11-24: the entities system's overview. -->
-
 # Entities
 
-What every entity shares, whatever it is (pawn spec 16.9).
+Anything that matters to gameplay is an **entity**: a pawn, a projectile, a crate a game adds. It joins once, has one number, and the systems that care about it find it in one table. Design: [docs/pawn/ENTITIES_PROPOSAL.md](../../../docs/pawn/ENTITIES_PROPOSAL.md) (pawn spec 16.10, step 9). History: [CHANGELOG.md](CHANGELOG.md). Every class and function: [REFERENCE.md](REFERENCE.md).
 
-**Status:** built, tier 0 (pawn redesign step 1): the entity number. Next: the entity registry and the entity table (step 9).
+## The parts
 
-- **`EntityNumber`**: one number for every entity, the same on every machine and in every replay. Its network entity id when it has one, else a hash of its path in the scene tree (a level's own pawns, offline). `Pawn.entity_number()` keeps a pawn's own; `EntityNumber.of(node)` works it out for anything, -1 (`EntityNumber.NONE`) for none.
+| Class | What it does |
+|---|---|
+| `EntityRegistry` | The one join point. An entity calls `join` as it enters the tree and `leave` as it exits. The entity table hears first, then each subscriber by its order; leaving goes in the reverse order |
+| `SharedEntityTable` | Makes the one shared table (C++ `EntityTable` with the library, else the twin `EntityTableGD`) and the grid of pawns built on it (`AIPawnGrid`) |
+| `EntityTableGD` | The GDScript twin of the C++ `EntityTable`: the same functions and rules |
 
-- **`GameplayEventData`**: what a gameplay event carries: its tag, instigator, target, magnitude and an optional object (Unreal's FGameplayEventData). Send one with `pawn.send_event(tag, data)`; listen on `pawn.gameplay_event_received`.
+## Joining
 
-## How to use it
+```gdscript
+func _enter_tree() -> void:
+    EntityRegistry.join(self)
 
-**Name an entity across machines.** `pawn.entity_number()`, or `EntityNumber.of(thing)`. Use it for anything another machine or a replay must agree on: random rolls (`DeterministicRandom`), stagger, hit lists, hit order, ties. Instance ids differ between runs, so keep them for bookkeeping that stays on one machine.
+func _exit_tree() -> void:
+    EntityRegistry.leave(self)
+```
 
-## How it works
+Pawns and projectiles do this already. A game's own entity (a door, a dropped item) does the same and gets a row, kind `OTHER`.
 
-- A path hash is from 0 to 2^31 - 1, and network ids count up from 0, so the two rarely meet; two pawns in one scene never share a path, as they can share a name.
-- A pawn's path hash is kept until it enters the tree again. A pawn that gains a network id later (spawned and then registered) switches to it.
+**Subscribers**, in order (`EntityRegistry.Order`):
+
+1. the tick driver, which registers pawns as tick participants;
+2. the crowd mover, for its members;
+3. AI activation, once the pawn is ready;
+4. the team counts.
+
+A subscriber is any object with `entity_joined(entity)` and `entity_left(entity)`. It may ask for pawns only, and to hear of an entity only once it's ready. One that subscribes late hears at once about every entity already joined.
+
+## The entity table
+
+- **A row per entity,** keyed by its entity number (`EntityNumber.of`). A pawn renamed offline, whose number is its path's hash, is re-keyed.
+- **Core columns:** key, kind (`PAWN`, `PROJECTILE`, `OTHER`), position, team and dead, read once a tick at the first `refresh(tick)`. Optional columns (velocity, yaw, grounded, detectability, a game's own) are off until required or enabled. Pushed ones change only through `set_value`.
+- **Fixed slots.** A slot never moves. A freed slot waits `reuse_delay` ticks (64, the rollback history's depth), then is reused with its generation raised, so a `(slot, generation)` reference knows when its entity is gone. Readers skip empty slots, and break ties by key, never by slot.
+- **Twins.** `entity_table_selftest` runs every rule on both twins, and a long run of random changes that must agree.
+- **Cost, on the owner's machine:** a refresh costs 0.22 µs per entity in C++ and 1.9 µs in GDScript; joining costs 0.9 µs in C++ and 4 µs in GDScript.
+- **The grid** (`AIPawnGrid`, C++ only) holds live pawns only. Without the C++ table, sensing and hits fall back to physics queries.
+
+## Tests
+
+- `entity_registry_selftest`
+- `entity_table_selftest`

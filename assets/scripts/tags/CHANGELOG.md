@@ -16,6 +16,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-29
 
+- **`OwnedTags` on any entity** (9d, step 9 of docs/pawn/ENTITIES_PROPOSAL.md): `entity` is its holder (any `Node3D`), `pawn` a typed shortcut; rollback uses the entity's own `TickStateComponent`. Its words go into the entity table's `owned_tags` column (`SharedEntityTable.push_tags`) each time a tag starts or stops being owned, so C++ can read them.
 - **`bit_of` and `mask_of` remember their answers** by the tag as given, emptied when declarations, redirects or deprecations change or on `reset`. They cleaned the name each time (split, strip, join, a new StringName), and an ability's masks are worked out as a pawn spawns: about 0.4 ms of a goblin's spawn.
 
 ## 2026-11-28

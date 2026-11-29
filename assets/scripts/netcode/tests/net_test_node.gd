@@ -185,8 +185,8 @@ func _ready() -> void:
 		GameMode.possession_coordinator.refused.connect(func(peer: int, _pawn: Pawn, why: String) -> void: result["possession_log"].append(["refused", driver.tick, peer, why]))
 		# Claude 2026-11-07: which pawns were switched off for having no ground.
 		result["switched_off"] = []
-		if GameMode.ai_activation_manager:
-			GameMode.ai_activation_manager.ai_deactivated.connect(func(pawn: Node3D) -> void: result["switched_off"].append(pawn.get_meta(&"network_entity").entity_id))
+		if GameMode.significance_manager:
+			GameMode.significance_manager.ai_deactivated.connect(func(pawn: Node3D) -> void: result["switched_off"].append(pawn.get_meta(&"network_entity").entity_id))
 	session.joined.connect(func() -> void:
 		result["joined"] = true
 		result["peer_when_joined"] = session.get_local_peer())
@@ -787,9 +787,9 @@ func _build_new_terrain() -> void:
 		_streamer.unload_margin = float(settings.get("unload-margin", 32))
 		add_child(_streamer)
 	var game_mode: Node = get_node_or_null("/root/GameMode")
-	if game_mode and game_mode.ai_activation_manager:
-		game_mode.ai_activation_manager.ai_deactivated.connect(func(_pawn: Node3D) -> void: result["ai_deactivated"] = int(result.get("ai_deactivated", 0)) + 1)
-		game_mode.ai_activation_manager.ai_activated.connect(func(_pawn: Node3D) -> void: result["ai_activated"] = int(result.get("ai_activated", 0)) + 1)
+	if game_mode and game_mode.significance_manager:
+		game_mode.significance_manager.ai_deactivated.connect(func(_pawn: Node3D) -> void: result["ai_deactivated"] = int(result.get("ai_deactivated", 0)) + 1)
+		game_mode.significance_manager.ai_activated.connect(func(_pawn: Node3D) -> void: result["ai_activated"] = int(result.get("ai_activated", 0)) + 1)
 
 
 func _build_terrain() -> void:

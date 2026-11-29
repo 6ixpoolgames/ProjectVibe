@@ -13,6 +13,10 @@ The GDScript batch (`_move_batch`) repeats what `CrowdBatch` does on purpose, as
 |---|---|---|---|
 | The nav tier on the body | `CrowdMover._move_batch_cpp` | The tier comes from the path the controller in charge follows (`PathFollower.nav_tier`), so a pawn with no path gets tier 0; a tier is the body's, by its radius. Fine while t0 builds only tier 0 | S |
 
+## 2026-11-29
+
+- **`CrowdMover` hears of pawns through `EntityRegistry`** (9a, step 9 of docs/pawn/ENTITIES_PROPOSAL.md), including those already there when it starts, instead of each pawn adding itself and the module scanning the tree.
+
 ## 2026-11-25
 
 - CrowdMover reads the nav tier from the follower's settings (`follower.settings.nav_tier`).

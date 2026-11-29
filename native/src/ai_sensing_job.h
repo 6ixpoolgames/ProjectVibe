@@ -21,7 +21,7 @@
 #include "ai_pawn_grid.h"
 #include "ai_sight_rules.h"
 #include "job_scheduler.h"
-#include "pawn_table.h"
+#include "entity_table.h"
 #include "sight_geometry.h"
 
 #include <godot_cpp/classes/ref.hpp> // godot-cpp 10: Ref<T> isn't pulled in by ref_counted.hpp
@@ -45,6 +45,7 @@ public:
 	// seen at all; it's still listed, because a check that sees nothing is recorded too).
 	struct Candidate {
 		uint64_t id = 0; // instance id
+		int64_t key = 0; // its entity number, from the entity table
 		Vector3 position;
 		Vector3 aim;
 		double visibility = 0.0;
@@ -107,11 +108,11 @@ private:
 	Ref<AIPawnGrid> _grid;
 	// The table this job added itself to as a reader (change_guard.h), kept so it can take
 	// itself off again even if the grid is given another table.
-	Ref<PawnTable> _guarded_table;
+	Ref<EntityTable> _guarded_table;
 	void add_guards(); // adds this job as a reader of the table, grid and geometry
 	void remove_guards(); // takes it off them again
 	Ref<SightGeometry> _geometry;
-	const PawnTable *_table = nullptr; // the grid's table, set by start(); the grid holds the reference
+	const EntityTable *_table = nullptr; // the grid's table, set by start(); the grid holds the reference
 	int _kind = -1;
 	int _detectability = -1; // the table's detectability column
 

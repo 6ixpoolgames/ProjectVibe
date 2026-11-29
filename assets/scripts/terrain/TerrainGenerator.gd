@@ -243,7 +243,7 @@ func has_chunk(key: Vector2i) -> bool:
 
 ## True if every chunk within margin metres of this position is completely built. Quick, because AI checks it often:
 ## a position in the middle of a chunk only needs that one chunk.
-# AIActivationManager uses it.
+# SignificanceManager uses it.
 func has_ground_around(world_position: Vector3, margin: float) -> bool:
 	var origin := _terrain_origin()
 	var x := (world_position.x - origin.x) / chunk_size

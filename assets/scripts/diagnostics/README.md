@@ -31,7 +31,7 @@ Measures how every frame went and what it cost, keeps session logs and captures 
 - **`AIDecisionChecks`** checks the AI's C++ decisions: shadow mode (GDScript decides, C++ beside it, compared), a sampled check in debug builds that the facts written into a pawn's C++ row are current, and the switch that moves every pawn's decisions to GDScript (F10). All static; tests and `mass_battle_measure` (`--ai-shadow`, `--ai-gdscript`) use it too.
 - **`DiagnosticsPanels`** are the on-screen panels. **`ProjectileTraceView`** (F5) draws each projectile's planned path and what it met. **`AIReadoutView`** (F11) puts a readout over each AI pawn near the camera, for tuning the AI. **`NavDebugView`** draws navigation in the world (its history is in [navigation's changelog](../navigation/CHANGELOG.md)).
 
-It works with `replay/` (channel 6, `ReplayDiagnosticsChannel`, and the viewer's strip), `TickDriver` (its profile and load ladder), `NetworkSession` (its counters and connections) and `AIActivationManager` (how many AI pawns run every tick, 2nd and 4th).
+It works with `replay/` (channel 6, `ReplayDiagnosticsChannel`, and the viewer's strip), `TickDriver` (its profile and load ladder), `NetworkSession` (its counters and connections) and `SignificanceManager` (how many AI pawns run every tick, 2nd and 4th).
 
 ## How to use it
 

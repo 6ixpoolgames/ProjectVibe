@@ -11,6 +11,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 None at the moment.
 
+## 2026-11-29
+
+- **Input wakes a sleeping pawn** (9h, step 9 of docs/pawn/ENTITIES_PROPOSAL.md): `ControllerManager.move_input` and `held_actions` call `Pawn.wake()` when they change, and so do `AIController`'s writers (`move_to`, `move_in_direction`, `stop`, `look_at_point`, `stop_looking`, `press`, `hold`, `release_all`), whoever writes them.
+
 ## 2026-11-28
 
 - **`InputActions.reset()` and `use_list()` moved to a test extension** (cleanup pass after the pawn checkpoint, docs/pawn/PAWN_CHECKPOINT.md), `controllers/tests/input_actions_for_tests.gd`, which tests preload; the shipping class has no test hooks.

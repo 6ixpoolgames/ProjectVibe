@@ -126,6 +126,17 @@ func _ready() -> void:
 		pawn.gameplay_event_received.connect(_on_gameplay_event)
 
 
+## The next tick a timer of its abilities ends (a cooldown, a buffer, the combo window, a charge coming back), or -1 with none. A
+## sleeping pawn wakes for it.
+func next_deadline() -> int:
+	if _timers_dirty:
+		_rebuild_timed()
+	var soonest := _next_deadline
+	if _next_charge_tick >= 0 and (soonest < 0 or _next_charge_tick < soonest):
+		soonest = _next_charge_tick
+	return soonest
+
+
 ## The pawn calls this once a tick; dt is the fixed tick length. Order: deadlines passed, locomotion, then actions (see the README).
 func tick_abilities(dt: float) -> void:
 	if pawn == null:
@@ -214,9 +225,10 @@ func can_sleep() -> bool:
 	for ability in _timed:
 		if not ability.can_sleep_while_running():
 			return false
-	if is_combo_window_open(): # the window's end must be seen, to tell the AI (readiness_version)
-		return false
-	if _next_charge_tick >= 0: # charges coming back flip the has-charges tag the AI reads
+	# Timers that end later (a cooldown, a buffer, the combo window, a charge coming back) don't keep it awake: a sleeping pawn wakes for
+	# the soonest (next_deadline). One ending now does, so it's seen (readiness_version, the has-charges tag the AI reads).
+	var soonest := next_deadline()
+	if soonest >= 0 and soonest <= TickDriver.tick:
 		return false
 	for ability in _every_tick_abilities:
 		if not ability.can_sleep():
@@ -253,6 +265,8 @@ func action_for_tag(tag: StringName) -> StringName:
 func start_ability(ability: AbilityBase) -> bool:
 	if ability == null or ability.manager != self:
 		return false
+	if pawn:
+		pawn.wake() # started from code or an event: a sleeping pawn runs it from next tick
 	if ability.is_running_timed():
 		# Starting again ends the run properly first (steps end, stop() runs, ability_finished goes out). Whether it may start is
 		# checked first, as if it weren't running; if not, the run carries on.

@@ -243,6 +243,23 @@ func _test_linger() -> void:
 		await get_tree().physics_frame
 	await _ticks(2)
 	_check(not is_instance_valid(shooter), "and it goes the tick after its bolt's end (tick %d)" % ends_at)
+	# Claude 2026-11-29 (step 9e, the owner): lingering is a flag. Without it a despawn frees at once; with it, only stop_lingering does.
+	var plain := NetworkSession.spawn("hit_test_pawn", 0, Vector3(-70, 0.1, 0)) as Pawn
+	await _ticks(2)
+	NetworkSession.despawn(plain.get_network_entity().entity_id)
+	await _ticks(1)
+	_check(not is_instance_valid(plain), "an entity with lingers off goes at once")
+	var held := NetworkSession.spawn("hit_test_pawn", 0, Vector3(-75, 0.1, 0)) as Pawn
+	await _ticks(2)
+	var held_entity := held.get_network_entity()
+	held_entity.lingers = true
+	held.linger_until(TickDriver.tick + 100000) # held for a long time
+	NetworkSession.despawn(held_entity.entity_id)
+	await _ticks(3)
+	_check(is_instance_valid(held) and held_entity.is_lingering, "one with lingers on stays")
+	held_entity.stop_lingering()
+	await _ticks(1)
+	_check(not is_instance_valid(held), "until stop_lingering frees it, at any time")
 	await _free(target)
 
 

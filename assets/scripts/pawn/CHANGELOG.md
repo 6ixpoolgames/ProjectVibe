@@ -13,6 +13,14 @@ The owner wants the pawn to keep only the body, its tick order, its part referen
 
 None at the moment.
 
+## 2026-11-29
+
+- **Step 9 of the redesign** (step 9 of docs/pawn/ENTITIES_PROPOSAL.md):
+  - **One join point:** `_enter_tree` calls `EntityRegistry.join` (and `_exit_tree` `leave`) instead of reaching the pawn table, the crowd mover, the tick driver and AI activation itself; `SharedPawnTable` moved to entities/ as `SharedEntityTable`. A rename re-keys the pawn in the entity table (`NOTIFICATION_PATH_RENAMED`), since its offline number is its path's hash.
+  - **`pitch` and `facing`** (9g): `pitch` (rolled back, pushed, `@angle_u16`) beside `yaw`; `facing` is the unit vector the two give, readable and settable.
+  - **Linger** (9e): `linger_until(tick)` turns its entity's `lingers` flag on; once despawned and lingering, the pawn checks after each tick and calls `stop_lingering()` after its last projectile ends.
+  - **Sleeping until the next deadline** (9h, `sleep_until_next_deadline`, on by default): a sleeping pawn's `due_tick` jumps to its soonest deadline (its next check tick, the status manager's and the abilities' next deadlines, the AI's next sensing pass or decision), so the driver doesn't call it in between; `wake()` brings it back (events and hits, teleports, decision and inbox requests, new effects, abilities started, input written to the controller manager or the AI controller). Only a pawn with nobody or the AI controller in charge sleeps past one tick. Running effects, combo windows and charges no longer keep it awake: it wakes for them. The run after a sleep counts one step, not the ticks slept (`_last_run_slept`, rolled back).
+
 ## 2026-11-28
 
 - **`VisualSmoother.get_correction_offset` is gone** (cleanup pass after the pawn checkpoint, docs/pawn/PAWN_CHECKPOINT.md): its one reader, a netcode test, asks the smoother's placer itself.

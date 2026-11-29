@@ -6,7 +6,7 @@
 ## pawn's is a [PawnStreamingSource], a default part, which counts while a player has the pawn.
 ## [br]
 ## [b]The source contract.[/b] Anything in [constant GROUP] with these counts as a source; the chunk streamer, [TerrainNavFeeder],
-## AIActivationManager and the replay read sources only through them:
+## SignificanceManager and the replay read sources only through them:
 ## [br]- [code]global_position[/code], [code]load_distance[/code], [code]nav_distance[/code] (metres).
 ## [br]- [code]counts_on_this_machine() -> bool[/code] and [code]distance_moved_since_last_check() -> float[/code].
 ## [br]

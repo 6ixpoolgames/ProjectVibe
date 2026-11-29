@@ -233,10 +233,12 @@ func is_own_shot() -> bool:
 func _enter_tree() -> void:
 	TickDriver.register(self, 10) # after the pawns, so it sweeps where they are this tick
 	add_to_group(GROUP)
+	EntityRegistry.join(self) # in the entity table, as a projectile
 
 
 func _exit_tree() -> void:
 	TickDriver.unregister(self)
+	EntityRegistry.leave(self)
 	if launch_tick >= 0:
 		ended.emit(self, global_position)
 		if not _done and not is_own_shot() and not _impact_shown:

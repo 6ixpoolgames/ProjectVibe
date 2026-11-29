@@ -1,6 +1,6 @@
 ## Written by Claude (claude-opus-5-5), 2026-11-16: headless self-test for pawns that run every 2nd or 4th tick (pawn spec 8.21, scaling
 ## spec 7.1): a pawn at step 4 runs a quarter as often yet walks as far, its ability lasts as long, an effect over time does the same
-## total, its swing still hits, the AI's schedules still fire, and a rollback replays it exactly; the AIActivationManager picks steps by
+## total, its swing still hits, the AI's schedules still fire, and a rollback replays it exactly; the SignificanceManager picks steps by
 ## distance from the viewers, keeps a player's pawn at every tick, and follows the load ladder; and TickDriver's ladder steps up under
 ## load, down when there's room, and can be forced.
 ## Exits 0 on success, 1 on failure. Run from the project folder:
@@ -10,7 +10,7 @@ extends SelfTest # Claude 2026-11-16 (wider audit): _check and _failures come fr
 const PAWN_SCENE := "res://assets/scenes/pawn/pawn.tscn"
 const NO_AI: Array[StringName] = [&"AISensingManager", &"AIMemory", &"AITargetSelector", &"AIStateManager", &"AIBehaviourManager"]
 
-var _activation: AIActivationManager = null
+var _activation: SignificanceManager = null
 
 
 ## A test action on ability_1: runs half a second, then cools down half a second.
@@ -28,8 +28,8 @@ func _ready() -> void:
 	TickDriver.load_step_override = 1 # nothing here should depend on how loaded this machine is
 	print("--- Tick step self-test ---")
 	var floor_body := _make_floor()
-	# The pawn checks set tick_step by hand, so the AIActivationManager, which would set it too, pauses its checks until its own test.
-	_activation = GameMode.ai_activation_manager
+	# The pawn checks set tick_step by hand, so the SignificanceManager, which would set it too, pauses its checks until its own test.
+	_activation = GameMode.significance_manager
 	# Claude 2026-11-23: its checks run before each tick now, so pausing it means leaving the tick driver's before_tick.
 	TickDriver.before_tick.disconnect(_activation._on_before_tick)
 	await _test_walking()
@@ -234,6 +234,7 @@ func _test_load_ladder() -> void:
 	var driver := TickDriverSingleton.new()
 	driver.active = false
 	driver.tick_rate = 60
+	driver.load_ladder = LoadLadder.new() # Claude 2026-11-29 (step 9f): the rule is the SignificanceManager's LoadLadder now
 	add_child(driver)
 	var heard: Array[int] = []
 	driver.load_step_changed.connect(func(step: int) -> void: heard.append(step))
@@ -259,7 +260,7 @@ func _test_load_ladder() -> void:
 	driver._note_tick_cost(0, dt)
 	_check(driver.load_step == 4, "load_step_override forces a step, however light the ticks")
 	driver.load_step_override = 0
-	driver.load_ladder_enabled = false
+	driver.load_ladder.enabled = false
 	driver._note_tick_cost(int(budget * 3.0), dt)
 	_check(driver.load_step == 1, "with the ladder off, it stays at 1")
 	driver.free()
@@ -270,6 +271,7 @@ func _test_load_ladder() -> void:
 		var ladder := TickDriverSingleton.new()
 		ladder.active = false
 		ladder.tick_rate = 60
+		ladder.load_ladder = LoadLadder.new()
 		add_child(ladder)
 		for i in 60:
 			ladder._note_tick_cost(int(budget * 0.95), dt)
@@ -278,9 +280,9 @@ func _test_load_ladder() -> void:
 		for i in 250:
 			ladder._note_tick_cost(int(budget * 0.5), dt)
 		if saved_little:
-			_check(ladder.load_step == 1, "a step up that saved little (95% to 80%) steps back down at 50%% (%d, saving %.2f)" % [ladder.load_step, float(ladder._saving_at.get(2, -1.0))])
+			_check(ladder.load_step == 1, "a step up that saved little (95% to 80%) steps back down at 50%% (%d, saving %.2f)" % [ladder.load_step, float(ladder.load_ladder._saving_at.get(2, -1.0))])
 		else:
-			_check(ladder.load_step == 2, "one that saved a lot (95% to 45%) stays up at 50%% (%d, saving %.2f)" % [ladder.load_step, float(ladder._saving_at.get(2, -1.0))])
+			_check(ladder.load_step == 2, "one that saved a lot (95% to 45%) stays up at 50%% (%d, saving %.2f)" % [ladder.load_step, float(ladder.load_ladder._saving_at.get(2, -1.0))])
 		ladder.free()
 	_test_ladder_tries_lower_step(budget, dt)
 
@@ -292,6 +294,7 @@ func _test_ladder_tries_lower_step(budget: int, dt: float) -> void:
 	var ladder := TickDriverSingleton.new()
 	ladder.active = false
 	ladder.tick_rate = 60
+	ladder.load_ladder = LoadLadder.new()
 	add_child(ladder)
 	var run_load := func(share: float, ticks: int) -> void:
 		for i in ticks:
@@ -315,7 +318,7 @@ func _test_ladder_tries_lower_step(budget: int, dt: float) -> void:
 	_check(ladder.load_step == 2, "and doesn't try again after only 10 s (%d)" % ladder.load_step)
 	run_load.call(0.5, 600)
 	_check(ladder.load_step == 1, "but does after 20 s (%d)" % ladder.load_step)
-	ladder.probe_after_ticks = 0
+	ladder.load_ladder.probe_after_ticks = 0
 	run_load.call(0.95, 60)
 	run_load.call(0.45, 40)
 	run_load.call(0.5, 3000)
@@ -331,7 +334,7 @@ func _set_steps(pawns: Array, steps: Array) -> void:
 		pawns[i].tick_step = steps[i]
 
 
-# Has the AIActivationManager look at every pawn now, rather than over its next frames.
+# Has the SignificanceManager look at every pawn now, rather than over its next frames.
 func _settle_steps() -> void:
 	_activation._find_viewers()
 	for pawn: Node3D in _activation._pawns:

@@ -227,9 +227,9 @@ func _process(delta: float) -> void:
 		record["dropped"] = _driver.dropped_ticks - _last_dropped
 		_last_dropped = _driver.dropped_ticks
 		record["load_step"] = _driver.load_step # the load ladder (pawn spec 8.21)
-	# How many AI pawns run every tick, every 2nd and every 4th (AIActivationManager).
+	# How many AI pawns run every tick, every 2nd and every 4th (SignificanceManager).
 	var game_mode: Node = get_node_or_null(^"/root/GameMode")
-	var activation: AIActivationManager = game_mode.ai_activation_manager if game_mode else null
+	var activation: SignificanceManager = game_mode.significance_manager if game_mode else null
 	if activation:
 		record["step_counts"] = activation.get_step_counts()
 		_step_counts = record["step_counts"]

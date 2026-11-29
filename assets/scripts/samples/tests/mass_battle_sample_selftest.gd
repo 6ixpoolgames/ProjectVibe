@@ -103,7 +103,7 @@ func _test_centre_switch() -> void:
 	var hero: Pawn = _arena.get_heroes()[0]
 	hero.global_position = Vector3(4, terrain.height_at(4, 0) + 0.5, 0)
 	await _ticks(30)
-	var activation: AIActivationManager = GameMode.ai_activation_manager
+	var activation: SignificanceManager = GameMode.significance_manager
 	_check(activation.is_active(goblin), "a goblin in the middle runs while the centre's source is on")
 	_arena.set_centre_source(false)
 	for i in 900:

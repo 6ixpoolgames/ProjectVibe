@@ -5,7 +5,6 @@
 Every class in `assets/scripts/pawn/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [Pawn](#pawn)
-- [SharedPawnTable](#sharedpawntable)
 - [VisualPlacementGD](#visualplacementgd)
 - [VisualPlacer](#visualplacer)
 - [VisualSmoother](#visualsmoother)
@@ -28,13 +27,16 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 - `skip_default_parts: StringName[]` = `[]`: Default parts to leave out, by name, such as &"AbilityManager". A part with that name in the scene is kept either way.
 - `team: int` = `0`: Which side this pawn is on. AI sensing only notices pawns of other teams (pawn spec 10.4). A player who possesses a pawn plays for its team. Recorded in the state store, pushed when it changes.
 - `sleep_when_idle: bool` = `true`: On: a pawn standing still with nothing to do sleeps, skipping its abilities, gravity and move_and_slide until something wakes it (pawn spec 15.3). Off: it simulates fully every tick.
+- `sleep_until_next_deadline: bool` = `true`: On: a sleeping pawn isn't run at all until its next deadline (its next check tick, an effect or ability timer ending, the AI's next sensing pass or decision), or until something wakes it (`wake()`: an event or hit, a teleport, a decision request, a new effect, a player taking it). Off: a sleeping pawn still runs every tick, only skipping the work. Design: docs/pawn/ENTITIES_PROPOSAL.md, "Sleeping until the next deadline".
 - `sleep_check_ticks: int` = `15`: A sleeping pawn still runs a full tick this often, staggered by entity id, so ground that went away under it is noticed. 15 ticks is a quarter of a second at 60 ticks a second.
 - `skip_move_when_still: bool` = `true`: On (the default): a pawn awake only for its timers, grounded and not moving, skips move_and_slide, but still moves on its check ticks (`sleep_check_ticks`) so ground taken from under it is noticed. Off: it always moves. Counted in diagnostics as pawn.move_skipped.
 - `crowd_movement: bool` = `true`: On (the default): its `mover` may take its moves (the CrowdMover moves AI pawns walking on the ground with the crowd, pawn spec 8.22). Off: it always moves itself, with move_and_slide.
 - `mover: Object` = `null`: What moves this pawn instead of its own move_and_slide, on the ticks it takes the move (`take_move(pawn, was_grounded, seconds)`, then `finish_move()` or `move_by_physics_now()`): the game's CrowdMover, set by the PawnInitializer, or null, and the pawn moves itself every tick.
 - `rebuild_floor_on_rollback: bool` = `true`: On (the default): after a rollback restores this pawn, a zero-length move_and_slide rebuilds Godot's own "on the floor" flag, which the first replayed tick's floor snap reads. Off: it's left as it was, which saves a physics solve per restored pawn but can make that first replayed tick differ. Only clients roll back, and by default only their own pawn.
 - `is_sleeping: bool` = `false`: Whether this pawn slept on its last tick, for readouts and tests. Worked out again every tick from its state, so it isn't rollback state. Setting it changes nothing.
-- `yaw: float` = `0.0`: Which way the pawn faces, in radians. The body never turns; only the model does.
+- `yaw: float` = `0.0`: Which way the pawn faces, flat, in radians (0: Godot's forward, -Z). The body never turns; only the model does.
+- `pitch: float` = `0.0`: How far the pawn looks up (positive) or down, in radians, -PI/2 to PI/2: 0 is level. With `yaw`, the direction it faces (`facing`); a flyer uses it, a walker usually leaves it at 0. Recorded in the state store, pushed when it changes.
+- `facing: Vector3`: The direction the pawn faces, a unit vector: `yaw` and `pitch` together (Godot's forward, -Z, at 0 and 0). Setting it sets both; a flat direction keeps pitch 0, and a zero vector changes nothing. Looking, aiming, everything that asks which way it faces.
 - `grounded: bool` = `false`: Our own copy of "on the floor", because rollback has to restore it, and is_on_floor() can't be set.
 - `last_teleport_tick: int` = `-1`: The tick it last moved instantly (`teleport()`), or -1. The MoveSanityCheck lets that move through.
 - `ability_manager: AbilityManager` = `null`: Runs this pawn's abilities, which steer it. Null if it has none.
@@ -44,7 +46,7 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 - `owned_tags: OwnedTags` = `null`: The tags this pawn owns right now (dead, in combat, a running ability's kind), which tag queries ask about (tag spec 3). Null if it has none, and then it owns nothing.
 - `streaming_source: PawnStreamingSource` = `null`: Keeps the world loaded around this pawn while a player has it (or always, with its keeps_world_loaded on). Null if it has none, and then it never does.
 - `dead: bool` = `false`: True while the Death ability runs, the same as is_dead(). Kept current by DeathAbility (through its timer, so a rollback updates it too), and read directly by C++, which is much cheaper than calling is_dead(). Read it; don't set it.
-- `tick_step: int` = `1`: How often this pawn simulates: every tick (1), 2nd (2) or 4th (4), spread by its own number. Rolls back (pushed to the state store when it changes). AIActivationManager raises it for far-away AI pawns; a player's pawn always runs every tick. Each run does N ticks' worth (`ticks_elapsed`). Pawn spec 8.21.
+- `tick_step: int` = `1`: How often this pawn simulates: every tick (1), 2nd (2) or 4th (4), spread by its own number. Rolls back (pushed to the state store when it changes). SignificanceManager raises it for far-away AI pawns; a player's pawn always runs every tick. Each run does N ticks' worth (`ticks_elapsed`). Pawn spec 8.21.
 - `ticks_elapsed: int` = `1`: The ticks since this pawn last ran, 1 to `MAX_TICK_STEP`. Its parts advance their timers by it (cooldowns, effects, AI schedules) and its simulate step is this many ticks long. Read it; don't set it.
 - `due_tick: int` = `0`: The first tick this pawn may run on: the tick driver doesn't call it before then, so a pawn on every 4th tick isn't called on the three it skips. Worked out after each run; whatever changes when it runs (its step, a player taking it, a rollback) sets it to 0, which means "ask it every tick". Read it; don't set it.
 
@@ -62,8 +64,8 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 
 - `is_keeping_world_loaded() -> bool`: True while this pawn keeps the world loaded around it on this machine: its `streaming_source` counts (a player has it, or its keeps_world_loaded is on, and it's simulated here). The AI switch-off leaves such a pawn on.
 - `get_visual() -> Node3D`: The node that follows the body smoothly, for hanging things from. With no Visual, it's the body.
-- `_on_lingering_started(_lingering: NetworkEntity) -> void`: Its entity was despawned while its projectiles still fly (NetworkSession.despawn): it lingers until they end, hidden, not ticking and not colliding, so their hits still have their ability, and goes the tick after.
-- `linger_until(tick: int) -> void`: Keeps its entity until this tick, at least, if it's despawned: a projectile it fired ends then (Projectile.launch).
+- `_on_lingering_started(lingering: NetworkEntity) -> void`: Its entity was despawned while its projectiles still fly (NetworkSession.despawn): it lingers until they end, hidden, not ticking and not colliding, so their hits still have their ability, and frees itself the tick after the last ends.
+- `linger_until(tick: int) -> void`: Keeps its entity until this tick, at least, if it's despawned: a projectile it fired ends then (Projectile.launch). Turns its entity's lingers on; once lingering, it frees itself after this tick.
 - `set_frozen(frozen: bool) -> void`
 - `is_frozen() -> bool`: True while frozen.
 - `runs_ai_here() -> bool`: True where this pawn's AI runs: offline, or on the server. The AI never runs on a client (pawn spec 10.2).
@@ -82,6 +84,8 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 - `get_body_radius() -> float`: How wide this pawn's body is: its collision capsule's (or sphere's, or cylinder's) radius, scaled, in metres. 0.4 without one. Found once.
 - `get_body_shape() -> CollisionShape3D`: This pawn's collision shape node (its first CollisionShape3D child with a shape), or null. The CrowdMover sweeps it along a move to find walls. Found once.
 - `_can_sleep(tick: int) -> bool`: True if this pawn sleeps this tick (pawn spec 15.3); not the same as frozen or paused. A rule of its state and the tick number only, so nothing extra rolls back and server and client sleep on the same ticks. It sleeps when sleep_when_idle is on, it's grounded and still, it isn't a check tick, and no effect or ability timer is running; its run also keeps it awake after a teleport.
+- `wake() -> void`: Wakes a sleeping pawn: the tick driver runs it again from the next tick (it works out when it next runs, as after a load). Anything that could change a still pawn calls it; calling it on an awake pawn changes nothing.
+- `next_fire_after(tick: int, offset: int, interval: int) -> int` *(static)*: The first tick after tick on which a rule that fires every interval ticks (where (tick + offset) is a multiple of interval) fires. Deadlines of schedules (the AI's sensing and decisions, check ticks), for sleeping until the next one.
 - `fired_since_last_run(tick: int, offset: int, interval: int) -> bool`: True if a rule that fires every interval ticks, on the ticks where (tick + offset) is a multiple of interval, fired on this tick or on one this pawn skipped since its last run. For the AI's schedules and the like, so a pawn that runs every Nth tick keeps them (pawn spec 8.21). With ticks_elapsed 1, it's (tick + offset) % interval == 0.
 - `fires_in_run(run_tick: int, run_length: int, offset: int, interval: int) -> bool` *(static)*: The same rule for any run: true if a rule that fires every interval ticks (where (tick + offset) is a multiple of interval) fires on run_tick or on one of the run_length - 1 ticks before it. AISensingManager asks it about a pawn's next run, before that run happens, so both use one rule.
 - `next_run_tick(tick: int) -> int`: The tick this pawn will next run after tick, if its step doesn't change before then. The same rule as _prepare_run, looking ahead from a tick it ran on: the first later tick that lines up with its step, or a whole step on. AISensingManager uses it to ask the worker-thread sensing job in time for a stepping pawn's next run.
@@ -91,25 +95,6 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 - `_on_network_corrected(jump: Variant) -> void`: On a client: a correction moved our body by this much.
 - `_gravity_strength() -> float`: Gravity in metres per second per second, from the gravity setting or else the project's.
 - `is_simulated_here() -> bool`: False for a pawn on a client that belongs to someone else. Whose input this is, is the ControllerManager's question (ControllerManager.decides_own_input).
-
-## SharedPawnTable
-
-`res://assets/scripts/pawn/SharedPawnTable.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
-
-The one shared table of plain pawn data (the C++ PawnTable) and the grid built on it (AIPawnGrid), for AI sensing and swing hits.
-
-Every pawn in the tree has a row, keyed by its entity id. Pawns NetworkSession never configured, as in most tests, have no entity id; they get keys from `KEYS_WITHOUT_ID` up, after every networked pawn, in the order they joined. Both are null without the navcore library. Pawns join and leave it themselves (`join()`, `leave()`); everyone else only reads it. The state store takes over this job when AI sensing moves onto it (state store spec 12.7). Design: scaling spec section 3.
-
-### Constants
-
-- `KEYS_WITHOUT_ID = 1099511627776`: The first key handed to a pawn with no entity id.
-
-### Functions
-
-- `get_table() -> Object` *(static)*: The shared table, or null without the C++ library. Its rows are read from the pawns once a tick, at the first refresh(tick).
-- `get_grid() -> Object` *(static)*: The shared grid of pawns, built from the table on first use, or null without the C++ library. AI sensing and the swing hit checks (MeleeSweepStep) both use it.
-- `join(pawn: Node) -> void` *(static)*: Adds a pawn, making the table on first use. The key is its NetworkEntity's entity id (NetworkSession sets it before the pawn enters the tree), else the next key from `KEYS_WITHOUT_ID`.
-- `leave(pawn: Node) -> void` *(static)*: Takes a pawn out.
 
 ## VisualPlacementGD
 

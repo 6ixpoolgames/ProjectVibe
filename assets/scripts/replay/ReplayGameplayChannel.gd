@@ -26,7 +26,7 @@ func begin(for_recorder: ReplayRecorder) -> void:
 	super(for_recorder)
 	var game_mode: Node = for_recorder.get_node_or_null("/root/GameMode")
 	if game_mode:
-		var activation: AIActivationManager = game_mode.ai_activation_manager
+		var activation: SignificanceManager = game_mode.significance_manager
 		if activation:
 			_connect_global(activation.ai_deactivated, func(pawn: Node3D) -> void: _pawn_event("frozen", pawn))
 			_connect_global(activation.ai_activated, func(pawn: Node3D) -> void: _pawn_event("unfrozen", pawn))

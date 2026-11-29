@@ -69,7 +69,7 @@ void AISensingJob::setup(const Ref<JobScheduler> &scheduler, const Ref<AIPawnGri
 	}
 	// A first guess of 20 µs per pawn (a grid query of about 18 µs in ai_stress, plus the sums); measured from the first run on.
 	_kind = _scheduler->kind("sensing", 20.0);
-	Ref<PawnTable> table = _grid->get_table();
+	Ref<EntityTable> table = _grid->get_table();
 	table->require_column("detectability"); // the automatic switch: this job reads it
 	_detectability = table->column_index("detectability");
 	// The table never changes while a job reads it: anything that would change it finishes the running jobs first.
@@ -133,7 +133,7 @@ void AISensingJob::start(int64_t tick) {
 	}
 	// Read the table now, at the end of tick T, even if it was read earlier this tick: the job must see where this tick left every
 	// pawn. Then the grid, from it. Both on the main thread, before any worker starts.
-	Ref<PawnTable> table = _grid->get_table();
+	Ref<EntityTable> table = _grid->get_table();
 	table->mark_stale();
 	_grid->prepare(tick);
 	_table = table.ptr(); // for the workers, which mustn't touch Godot's reference counts
@@ -157,7 +157,7 @@ void AISensingJob::start(int64_t tick) {
 
 // On any thread: reads only the table and the grid, which don't change while this runs, and writes only these requests' places.
 void AISensingJob::run_requests(int32_t begin, int32_t end) {
-	const PawnTable *table = _table;
+	const EntityTable *table = _table;
 	std::vector<std::pair<double, uint32_t>> found; // this batch's own scratch
 	for (int32_t i = begin; i < end; ++i) {
 		Request &r = _requests[size_t(i)];
@@ -170,6 +170,7 @@ void AISensingJob::run_requests(int32_t begin, int32_t end) {
 			const uint32_t slot = found[c].second;
 			Candidate &out = _candidates[r.first + c];
 			out.id = table->id_at(slot);
+			out.key = table->key_at(slot);
 			out.position = table->position_at(slot);
 			out.aim = out.position + Vector3(0.0, r.sight.target_height, 0.0);
 			const double detectability = _detectability >= 0 ? table->numbers(_detectability)[slot] : 1.0;

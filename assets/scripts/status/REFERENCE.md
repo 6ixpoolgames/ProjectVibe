@@ -83,6 +83,7 @@ pawn.status_manager.remove_with_tag(Tags.EFFECT.DEBUFF)  # a cleanse
 - `take_hit(hit: HitInfo) -> void`: Called by the AbilityManager when a hit lands, on the authority: the hit's effects, from its attacker. Fills in hit.damage_dealt.
 - `tick_effects() -> void`: The pawn calls this once per tick, before its abilities run, while the list has something in it: runs the periods that came due and ends the effects whose time is up. Nothing is done between deadlines.
 - `can_sleep() -> bool`: True if the pawn can sleep (pawn spec 15.3): no effects, and nothing waiting to be worked out.
+- `next_deadline() -> int`: The next tick an effect needs its pawn to run (it ends, or a period comes round), or -1 with none. A sleeping pawn wakes for it.
 - `has_effect(effect: Effect) -> bool`: True while this over-time effect is on the pawn.
 - `get_stacks(effect: Effect) -> int`: How many stacks of it the pawn has: 0 if none.
 - `get_ticks_left(effect: Effect) -> int`: Ticks it has left: 0 if it isn't on the pawn.

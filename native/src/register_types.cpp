@@ -8,7 +8,7 @@
 #include "nav_server.h"
 #include "net_codec.h" // snapshot encoding in C++, NetworkSession's fast path
 #include "state_store.h" // the central record of every entity's state, tick by tick
-#include "pawn_table.h" // the shared table of plain pawn data, scaling spec step 1
+#include "entity_table.h" // the shared table of plain entity data, pawn spec 16.9 (was PawnTable)
 #include "job_scheduler.h" // worker threads for plain-data jobs, scaling spec step 2
 #include "ai_sensing_job.h" // sensing's search on the workers, step 2
 #include "sight_geometry.h" // line of sight in C++, step 4
@@ -35,7 +35,7 @@ static void initialize_navcore(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(NavServer);
 	GDREGISTER_CLASS(NetCodec);
 	GDREGISTER_CLASS(AIFactTable);
-	GDREGISTER_CLASS(PawnTable); // before AIPawnGrid, which uses it
+	GDREGISTER_CLASS(EntityTable); // before AIPawnGrid, which uses it
 	GDREGISTER_CLASS(AIPawnGrid);
 	GDREGISTER_CLASS(SightGeometry); // before the job and the store, which use it
 	GDREGISTER_CLASS(JobScheduler);

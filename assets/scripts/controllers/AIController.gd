@@ -114,6 +114,7 @@ func drop_path() -> void:
 ## (and it stands) if there's no way there. Direct movement ([method move_in_direction], [method stop]) and charge changing hands
 ## end it.
 func move_to(point: Vector3) -> bool:
+	_wake_pawn()
 	if pawn == null or pawn.is_dead():
 		return false
 	_let_go = false
@@ -158,6 +159,7 @@ func _stop_walking() -> void:
 
 ## Walks this way, in world space, up to length 1, until told otherwise. Shorter is slower.
 func move_in_direction(direction: Vector3) -> void:
+	_wake_pawn()
 	if _ignores_input():
 		return
 	_let_go = false
@@ -167,12 +169,14 @@ func move_in_direction(direction: Vector3) -> void:
 
 ## Stands still, as far as direct input and a script's walk go. Held actions stay held.
 func stop() -> void:
+	_wake_pawn()
 	_stop_walking()
 	_direct.move = Vector3.ZERO
 
 
 ## Looks at a point in the world, aimed from the pawn's eyes. Does nothing without a pawn, since there's nowhere to look from.
 func look_at_point(point: Vector3) -> void:
+	_wake_pawn()
 	if pawn == null or _ignores_input():
 		return
 	_let_go = false
@@ -181,11 +185,13 @@ func look_at_point(point: Vector3) -> void:
 
 ## Stops looking at anything in particular, and keeps whatever look the pawn already has.
 func stop_looking() -> void:
+	_wake_pawn()
 	_direct.look_set = false
 
 
 ## Holds this action for the next tick only, so the pawn sees one press.
 func press(action: StringName) -> void:
+	_wake_pawn()
 	if _ignores_input():
 		return
 	_let_go = false
@@ -194,6 +200,7 @@ func press(action: StringName) -> void:
 
 ## Holds or lets go of this action, until changed.
 func hold(action: StringName, held := true) -> void:
+	_wake_pawn()
 	if _ignores_input():
 		return
 	_let_go = false
@@ -205,6 +212,7 @@ func hold(action: StringName, held := true) -> void:
 
 ## Back to idle as far as direct input goes: standing still, nothing held. The look stays.
 func release_all() -> void:
+	_wake_pawn()
 	_stop_walking()
 	_direct.move = Vector3.ZERO
 	_direct.held_actions = 0
@@ -224,6 +232,12 @@ func let_go() -> void:
 
 
 # A dead pawn's controller takes no direct input, so it comes back from a revive with none (netcode spec 19.10).
+# Anything written here outside the pawn's own tick (a script, a test, an order) is new input: a sleeping pawn runs next tick for it.
+func _wake_pawn() -> void:
+	if pawn:
+		pawn.wake()
+
+
 func _ignores_input() -> bool:
 	return pawn != null and pawn.is_dead()
 

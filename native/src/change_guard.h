@@ -1,5 +1,5 @@
 // Written by Claude (claude-opus-5-5), 2026-11-17. History: native/CHANGELOG.md.
-// ChangeGuard: the "wait for the readers" list that shared data keeps (PawnTable, AIPawnGrid, SightGeometry), so worker jobs can
+// ChangeGuard: the "wait for the readers" list that shared data keeps (EntityTable, AIPawnGrid, SightGeometry), so worker jobs can
 // read it while it never changes under them. Not seen by GDScript.
 //
 // A job that reads one of them adds itself here, with what to call to wait for it (in practice, its scheduler's finish_all). The

@@ -98,12 +98,8 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 	_driver = get_node_or_null(^"/root/TickDriver")
 	if _driver:
 		_driver.register(self, TICK_ORDER)
-	if game_mode.is_inside_tree():
-		for pawn in game_mode.get_tree().get_nodes_in_group(Pawn.GROUP):
-			if pawn is Pawn:
-				add_pawn(pawn)
-				if pawn.mover == null:
-					pawn.mover = self
+	# Every pawn as it joins, and at once every pawn already there (EntityRegistry).
+	EntityRegistry.subscribe(self, EntityRegistry.Order.CROWD, true)
 
 
 func _on_module_removed(game_mode: GameModeSingleton) -> void:
@@ -111,6 +107,7 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 		current = null
 	if game_mode.crowd_mover == self:
 		game_mode.crowd_mover = null
+	EntityRegistry.unsubscribe(self)
 	if _driver:
 		_driver.unregister(self)
 	_finish_queued_unmoved()
@@ -121,6 +118,19 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 		for pawn in game_mode.get_tree().get_nodes_in_group(Pawn.GROUP):
 			if pawn is Pawn and pawn.mover == self:
 				pawn.mover = null
+
+
+## [EntityRegistry]: a pawn joined, so it's a member; one there before this module started, with no mover, is moved by it.
+func entity_joined(entity: Node) -> void:
+	var pawn := entity as Pawn
+	add_pawn(pawn)
+	if pawn.mover == null:
+		pawn.mover = self
+
+
+## [EntityRegistry]: a pawn left.
+func entity_left(entity: Node) -> void:
+	remove_pawn(entity as Pawn)
 
 
 ## Takes this tick's move of a pawn, if it moves that pawn, and returns true; the pawn then waits for [method Pawn.finish_move] or
@@ -139,7 +149,7 @@ func take_move(pawn: Pawn, was_grounded: bool, seconds: float) -> bool:
 	return true
 
 
-## Makes a pawn a member: one the crowd keeps clear of, and moves faster. The pawn calls it as it enters the tree.
+## Makes a pawn a member: one the crowd keeps clear of, and moves faster. [method entity_joined] calls it as the pawn joins.
 func add_pawn(pawn: Pawn) -> void:
 	if _member_index.has(pawn):
 		return
@@ -155,7 +165,7 @@ func add_pawn(pawn: Pawn) -> void:
 	_member_visual_slots.append(-1)
 
 
-## Takes a pawn out (it calls this as it leaves the tree). The last member takes its slot.
+## Takes a pawn out ([method entity_left], as it leaves the tree). The last member takes its slot.
 func remove_pawn(pawn: Pawn) -> void:
 	var i: int = _member_index.get(pawn, -1)
 	if i < 0:

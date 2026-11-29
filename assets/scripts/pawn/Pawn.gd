@@ -44,6 +44,11 @@ signal gameplay_event_received(event: GameplayEventData)
 ## On: a pawn standing still with nothing to do sleeps, skipping its abilities, gravity and move_and_slide until something wakes it
 ## (pawn spec 15.3). Off: it simulates fully every tick.
 @export var sleep_when_idle := true
+## On: a sleeping pawn isn't run at all until its next deadline (its next check tick, an effect or ability timer ending, the AI's next
+## sensing pass or decision), or until something wakes it ([method wake]: an event or hit, a teleport, a decision request, a new
+## effect, a player taking it). Off: a sleeping pawn still runs every tick, only skipping the work. Design: docs/pawn/ENTITIES_PROPOSAL.md,
+## "Sleeping until the next deadline".
+@export var sleep_until_next_deadline := true
 ## A sleeping pawn still runs a full tick this often, staggered by entity id, so ground that went away under it is noticed. 15 ticks
 ## is a quarter of a second at 60 ticks a second.
 @export_range(1, 600, 1, "or_greater") var sleep_check_ticks := 15
@@ -66,8 +71,29 @@ var mover: Object = null
 ## state. Setting it changes nothing.
 var is_sleeping := false
 
-## Which way the pawn faces, in radians. The body never turns; only the model does.
+## Which way the pawn faces, flat, in radians (0: Godot's forward, -Z). The body never turns; only the model does.
 var yaw := 0.0
+## How far the pawn looks up (positive) or down, in radians, -PI/2 to PI/2: 0 is level. With [member yaw], the direction it faces
+## ([member facing]); a flyer uses it, a walker usually leaves it at 0. Recorded in the state store, pushed when it changes.
+var pitch := 0.0:
+	set(value):
+		value = clampf(value, -PI * 0.5, PI * 0.5)
+		if pitch == value:
+			return
+		pitch = value
+		if _tick_state:
+			_tick_state.push_value("pitch", value)
+## The direction the pawn faces, a unit vector: [member yaw] and [member pitch] together (Godot's forward, -Z, at 0 and 0). Setting it
+## sets both; a flat direction keeps pitch 0, and a zero vector changes nothing. Looking, aiming, everything that asks which way it faces.
+var facing: Vector3:
+	get:
+		return Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch))
+	set(value):
+		if value.length_squared() < 1e-12:
+			return
+		var direction := value.normalized()
+		yaw = atan2(-direction.x, -direction.z)
+		pitch = asin(clampf(direction.y, -1.0, 1.0))
 ## Our own copy of "on the floor", because rollback has to restore it, and is_on_floor() can't be set.
 var grounded := false
 ## The tick it last moved instantly ([method teleport]), or -1. The MoveSanityCheck lets that move through.
@@ -102,7 +128,7 @@ var _driver: Node = null
 ## it too), and read directly by C++, which is much cheaper than calling is_dead(). Read it; don't set it.
 var dead := false
 ## How often this pawn simulates: every tick (1), 2nd (2) or 4th (4), spread by its own number. Rolls back (pushed to the state
-## store when it changes). AIActivationManager raises it for far-away AI pawns; a player's pawn always runs every tick. Each run does N
+## store when it changes). SignificanceManager raises it for far-away AI pawns; a player's pawn always runs every tick. Each run does N
 ## ticks' worth ([member ticks_elapsed]). Pawn spec 8.21.
 var tick_step := 1:
 	set(value):
@@ -129,6 +155,8 @@ var _prepared_tick := -1 # the tick _runs_this_tick and ticks_elapsed were worke
 var _runs_this_tick := true
 var _next_due_tick := 0 # when this tick's run is followed by the next, for due_tick
 var _entity: NetworkEntity = null
+var _linger_until_tick := -1
+var _last_run_slept := false # its last run slept: rolled back with _last_run_tick, since the next run's length follows from it # the latest end of a projectile it fired (linger_until)
 var _path_number := -1 # entity_number()'s hash of the path; -1 until worked out
 var _visual: Node3D = null
 var _smoother: VisualSmoother = null # draws Visual between ticks; null without a Visual
@@ -149,9 +177,6 @@ func _enter_tree() -> void:
 	_path_number = -1 # its path may have changed
 	add_to_group(GROUP) # the list of all pawns
 	add_to_group(TerrainBodyLifter.GROUP)
-	SharedPawnTable.join(self) # the shared table of plain pawn data, which AI sensing's grid reads (C++ only; scaling spec step 1)
-	if CrowdMover.current:
-		CrowdMover.current.add_pawn(self) # every pawn: the crowd keeps clear of it
 	# Its two general parts, which any entity may have, so they don't know about pawns: found here, before its other parts enter.
 	for child in get_children():
 		if child is NetworkEntity:
@@ -166,27 +191,15 @@ func _enter_tree() -> void:
 	if game_mode and game_mode.pawn_initializer:
 		game_mode.pawn_initializer.initialize(self)
 	_driver = get_node_or_null("/root/TickDriver")
-	if _driver:
-		_driver.register(self)
-	# A pawn coming back into the tree (taken out and put back, or moved under another parent) joins the AI switch-off again.
-	# _exit_tree takes it off that list, and _ready, which adds it the first time, only ever runs once.
-	# is_node_ready() is false the first time a node enters the tree, and true every time after.
-	if is_node_ready():
-		var ai := _ai_activation_manager()
-		if ai:
-			ai.add_pawn(self)
+	# One join point (EntityRegistry): the entity table, the tick driver, the crowd mover, AI activation and the team counts hear about
+	# it, in that order, every time it enters the tree; AI activation once it's ready.
+	EntityRegistry.join(self)
 
 
 func _exit_tree() -> void:
-	SharedPawnTable.leave(self)
-	if CrowdMover.current:
-		CrowdMover.current.remove_pawn(self)
-	# This first, because leaving the list can switch the pawn back on, which would register it again.
-	var ai := _ai_activation_manager()
-	if ai:
-		ai.remove_pawn(self)
-	if _driver:
-		_driver.unregister(self)
+	# In the reverse order: AI activation lets go before the tick driver, because letting go can switch the pawn back on, which
+	# would register it again.
+	EntityRegistry.leave(self)
 
 
 func _ready() -> void:
@@ -203,13 +216,9 @@ func _ready() -> void:
 	# pushed when they change. It's recorded only when it runs or something marks it (mark_state_changed), so a pawn on a load step
 	# costs the store almost nothing on the ticks it skips.
 	if _tick_state:
-		var entries: Array[String] = ["tick_step pushed", "team pushed", "_last_run_tick"]
+		var entries: Array[String] = ["tick_step pushed", "team pushed", "pitch @angle_u16 pushed", "_last_run_tick", "_last_run_slept"]
 		_tick_state.add_state_properties(entries)
 		_tick_state.record_only_when_changed = true
-	# Every pawn is watched by the AI switch-off, which leaves alone those that keep the world loaded, checking each time.
-	var ai := _ai_activation_manager()
-	if ai:
-		ai.add_pawn(self)
 	# A player's pawn runs every tick, so a player taking it changes when it next runs. unbind(2) drops the signal's arguments.
 	if controller_manager:
 		controller_manager.possession_changed.connect(_forget_due_tick.unbind(2))
@@ -230,20 +239,33 @@ func get_visual() -> Node3D:
 
 
 ## Its entity was despawned while its projectiles still fly (NetworkSession.despawn): it lingers until they end, hidden, not ticking and
-## not colliding, so their hits still have their ability, and goes the tick after.
-func _on_lingering_started(_lingering: NetworkEntity) -> void:
+## not colliding, so their hits still have their ability, and frees itself the tick after the last ends.
+func _on_lingering_started(lingering: NetworkEntity) -> void:
 	set_frozen(true)
 	visible = false
 	collision_layer = 0 # nothing meets it: not hit, not in the way
+	if _driver == null or _driver.tick > _linger_until_tick:
+		lingering.stop_lingering() # nothing in flight any more
+	elif not _driver.after_tick.is_connected(_check_linger):
+		_driver.after_tick.connect(_check_linger) # frozen, it doesn't tick, so the tick driver's signal checks for it
 
 
-## Keeps its entity until this tick, at least, if it's despawned: a projectile it fired ends then (Projectile.launch).
+## Keeps its entity until this tick, at least, if it's despawned: a projectile it fired ends then (Projectile.launch). Turns its
+## entity's lingers on; once lingering, it frees itself after this tick.
 func linger_until(tick: int) -> void:
+	_linger_until_tick = maxi(_linger_until_tick, tick)
 	if _entity:
-		_entity.linger_until_tick = maxi(_entity.linger_until_tick, tick)
+		_entity.lingers = true
 
 
-## Freezes or unfreezes the pawn: frozen, it doesn't tick at all, and everything about it stays as it is. AIActivationManager calls
+func _check_linger(_dt: float, tick: int) -> void:
+	if tick > _linger_until_tick:
+		_driver.after_tick.disconnect(_check_linger)
+		if _entity:
+			_entity.stop_lingering()
+
+
+## Freezes or unfreezes the pawn: frozen, it doesn't tick at all, and everything about it stays as it is. SignificanceManager calls
 ## this where no ground is loaded around an AI pawn (pawn spec 15.3, "frozen").
 # Through the NetworkEntity, because it decides what ticks: stopping only the pawn would leave its entity and TickState running.
 func set_frozen(frozen: bool) -> void:
@@ -291,6 +313,7 @@ func mark_state_changed() -> void:
 ## Moves this pawn instantly, for a respawn, a blink or a debug move: the crowd mover, its Visual, the state store and the
 ## MoveSanityCheck all take it as a jump, not a glide. Its velocity and yaw stay as they are.
 func teleport(to: Vector3) -> void:
+	wake()
 	global_position = to
 	if _tick_state:
 		position = _tick_state.round_position(position) # as the recording rounds it, so the store and the node agree
@@ -312,6 +335,7 @@ func get_network_entity() -> NetworkEntity:
 ## ([code]Tags.EVENT[/code]), [param data] what goes with it. Listeners connect to [signal gameplay_event_received]; the ability manager
 ## starts Death on [code]event.health.depleted[/code], and the AI notes threat from [code]event.damage.taken[/code].
 func send_event(tag: StringName, data: GameplayEventData = null) -> void:
+	wake() # a hit, damage or anything sent: a sleeping pawn runs next tick to answer it
 	var event := data if data else GameplayEventData.new()
 	event.tag = tag
 	event.target = self
@@ -323,10 +347,19 @@ func send_event(tag: StringName, data: GameplayEventData = null) -> void:
 func entity_number() -> int:
 	if _entity and _entity.entity_id >= 0:
 		return _entity.entity_id
-	# The path's hash is kept until the pawn enters the tree again, since it's asked for several times a tick for every pawn.
+	# The path's hash is kept until the path changes (entering the tree again, a rename), since it's asked for several times a tick for
+	# every pawn.
 	if _path_number < 0:
 		_path_number = EntityNumber.from_path(self)
 	return _path_number
+
+
+func _notification(what: int) -> void:
+	# A rename changes the path, so its number, offline: worked out again, and the entity table's key with it. Tests and samples rename
+	# pawns after adding them; without this, pawns added under the same name shared a number.
+	if what == NOTIFICATION_PATH_RENAMED and _path_number >= 0:
+		_path_number = -1
+		SharedEntityTable.rekey(self)
 
 
 # --- Ticks ---
@@ -369,7 +402,10 @@ func _tick_simulate(dt: float, tick: int) -> void:
 	# Sleeping (pawn spec 15.3). A sleeping pawn only does the bookkeeping at the end.
 	var sleeping := not was_moved and _can_sleep(tick)
 	is_sleeping = sleeping
+	_last_run_slept = sleeping
 	if sleeping:
+		if sleep_until_next_deadline:
+			due_tick = maxi(due_tick, _sleeps_until(tick)) # the driver skips it until then, unless something wakes it
 		_finish_input()
 		_finish_tick()
 		return
@@ -512,6 +548,39 @@ func _is_check_tick(tick: int) -> bool:
 	return posmod(tick + stagger, TickDriver.ticks_at_rate(sleep_check_ticks)) < ticks_elapsed
 
 
+## Wakes a sleeping pawn: the tick driver runs it again from the next tick (it works out when it next runs, as after a load). Anything
+## that could change a still pawn calls it; calling it on an awake pawn changes nothing.
+func wake() -> void:
+	due_tick = 0
+
+
+## The first tick after tick on which a rule that fires every interval ticks (where (tick + offset) is a multiple of interval) fires.
+## Deadlines of schedules (the AI's sensing and decisions, check ticks), for sleeping until the next one.
+static func next_fire_after(tick: int, offset: int, interval: int) -> int:
+	if interval <= 1:
+		return tick + 1
+	var ahead := posmod(-(tick + offset), interval)
+	return tick + (ahead if ahead > 0 else interval)
+
+
+# The tick a sleeping pawn next needs to run: the soonest of its next check tick, its parts' deadlines and its step's next run.
+func _sleeps_until(tick: int) -> int:
+	var soonest := next_fire_after(tick, entity_number(), TickDriver.ticks_at_rate(sleep_check_ticks))
+	# Input can come on any tick from a player (here or over the network) or a script's own controller; only nobody, or the AI
+	# controller (whose input comes from the AI's behaviours, covered by the AI's deadline), lets it sleep past the next tick.
+	if controller_manager:
+		var in_charge := controller_manager.get_controller_in_charge()
+		if controller_manager.has_player() or (in_charge != null and not in_charge is AIController):
+			return tick + 1
+	for deadline: int in [status_manager.next_deadline() if status_manager else -1, ability_manager.next_deadline() if ability_manager else -1,
+			ai.next_deadline(tick) if ai else -1]:
+		if deadline > tick and deadline < soonest:
+			soonest = deadline
+		elif deadline >= 0 and deadline <= tick:
+			return tick + 1 # due now: next tick
+	return maxi(soonest, _next_due_tick)
+
+
 ## True if a rule that fires every interval ticks, on the ticks where (tick + offset) is a multiple of interval, fired on this tick
 ## or on one this pawn skipped since its last run. For the AI's schedules and the like, so a pawn that runs every Nth tick keeps them
 ## (pawn spec 8.21). With ticks_elapsed 1, it's (tick + offset) % interval == 0.
@@ -560,6 +629,10 @@ func _prepare_run(tick: int) -> void:
 		_runs_this_tick = since >= step or (since > 0 and posmod(tick + entity_number(), step) == 0)
 	if _runs_this_tick: # on ticks it skips, ticks_elapsed keeps its last run's value
 		ticks_elapsed = clampi(tick - _last_run_tick, 1, MAX_TICK_STEP) if _last_run_tick >= 0 else 1
+		# After a run it slept through (until its next deadline), it stood still the whole time: this run is one step long, not the
+		# ticks it slept, so nothing it does now is scaled by them (a knockback landing as it wakes).
+		if _last_run_slept:
+			ticks_elapsed = mini(ticks_elapsed, step)
 		mark_state_changed() # a run changes it, so the store reads it this tick
 		# next_run_tick's rule, from what's at hand: the next tick that lines up with its step, or a whole step on.
 		_next_due_tick = tick + 1 if step <= 1 else tick + step - posmod(tick + entity_number(), step)
@@ -644,6 +717,6 @@ func _has_a_player() -> bool:
 	return controller_manager != null and controller_manager.has_player()
 
 
-func _ai_activation_manager() -> AIActivationManager:
+func _significance_manager() -> SignificanceManager:
 	var game_mode: Node = get_node_or_null("/root/GameMode") if is_inside_tree() else null
-	return game_mode.ai_activation_manager if game_mode else null
+	return game_mode.significance_manager if game_mode else null

@@ -20,7 +20,7 @@ Loads the ground in chunks around the things that need it (players, cameras, spa
    StreamingSource node  ─┐
    PawnStreamingSource   ─┼─► ChunkStreamer ──► TerrainGenerator.build_chunk_step / unload_chunk
    (a pawn's part)        │        (budgeted per frame; the chunk under a source built at once)
-                          └─► also read by world/TerrainNavFeeder (nav), AIActivationManager, the replay
+                          └─► also read by world/TerrainNavFeeder (nav), SignificanceManager, the replay
 ```
 
 - **`StreamingSource`** marks something as keeping the world loaded: add it as a child of a camera, a spawner, anything.

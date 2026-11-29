@@ -119,7 +119,8 @@ func _test_over_time() -> void:
 	slow.tags = [Tags.EFFECT.DEBUFF_SLOW]
 	a.status_manager.apply_effect(slow, null)
 	_check(a.status_manager.has_effect(slow) and is_equal_approx(a.status_manager.get_value(&"MoveSpeed"), 3.0), "a slow holds while it lasts: MoveSpeed 5 x0.6 = %.2f" % a.status_manager.get_value(&"MoveSpeed"))
-	_check(not a.status_manager.can_sleep() and a.status_manager.get_ticks_left(slow) == 30, "a pawn with an effect on it doesn't rest; 0.5 s is 30 ticks (%d)" % a.status_manager.get_ticks_left(slow))
+	# Claude 2026-11-29 (step 9h): an effect no longer keeps its pawn awake; it acts at its deadlines, which the pawn wakes for.
+	_check(a.status_manager.next_deadline() == TickDriver.tick + 30 and a.status_manager.get_ticks_left(slow) == 30, "an effect's end is a deadline the pawn wakes for; 0.5 s is 30 ticks (%d)" % a.status_manager.get_ticks_left(slow))
 	# Claude 2026-11-16 (wider audit): a new base value while the slow holds keeps the slow.
 	var move_speed := a.status_manager.get_stat(&"MoveSpeed")
 	move_speed.base_value = 10.0

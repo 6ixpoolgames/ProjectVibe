@@ -149,8 +149,6 @@ var stats := {"bytes_sent": 0, "bytes_received": 0, "packets_sent": 0, "packets_
 ## reads several by name (DiagnosticsManager._net_summary), so a rename goes there too.
 const COUNTING_STATS: Array[String] = ["bytes_sent", "bytes_received", "snapshots_encoded", "snapshots_sent", "snapshot_bytes", "snapshots_received",
 	"snapshot_bytes_received", "corrections", "resyncs", "interpolation_underruns"]
-# Despawned entities waiting for their linger_until_tick (entity id -> true), despawned after it.
-var _lingering := {}
 ## Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
 var render_tick: float = -1.0
 ## Client: how loaded the server's ticks are, as a percentage of their budget (TickDriver.load_average), from the newest snapshot.
@@ -603,18 +601,31 @@ func spawn(type_name: String, owner_peer: int, at: Variant) -> Node:
 	return entity.get_parent() if entity else null
 
 
-## Server or offline: removes an entity everywhere. One whose [member NetworkEntity.linger_until_tick] is still ahead (a pawn with
-## projectiles in flight) lingers, switched off, and goes the tick after.
+## Server or offline: removes an entity everywhere. One with [member NetworkEntity.lingers] on lingers instead, switched off, until it
+## calls [method NetworkEntity.stop_lingering] (a pawn with projectiles in flight, when they've ended).
 func despawn(entity_id: int) -> void:
 	if _mode == Mode.CLIENT or not _entities.has(entity_id):
 		return
 	var leaving: NetworkEntity = _entities[entity_id]
-	if _driver and leaving.linger_until_tick >= _driver.tick:
-		if not _lingering.has(entity_id):
-			_lingering[entity_id] = true
-			leaving.lingering_started.emit(leaving)
+	if leaving.lingers and not leaving.is_lingering:
+		leaving.is_lingering = true # it frees itself later (NetworkEntity.stop_lingering)
+		leaving.lingering_started.emit(leaving)
 		return
-	_lingering.erase(entity_id)
+	if leaving.is_lingering:
+		return # despawned already; only stop_lingering ends it
+	_remove_and_tell(entity_id)
+
+
+## Ends a lingering entity's wait: it's removed now, everywhere. [method NetworkEntity.stop_lingering] calls it.
+func end_linger(entity_id: int) -> void:
+	var entity: NetworkEntity = _entities.get(entity_id)
+	if entity == null or not entity.is_lingering or _mode == Mode.CLIENT:
+		return
+	entity.is_lingering = false
+	_remove_and_tell(entity_id)
+
+
+func _remove_and_tell(entity_id: int) -> void:
 	var replicated: bool = _entities[entity_id].is_replicated
 	_remove_entity(entity_id)
 	if replicated and _mode == Mode.SERVER:
@@ -624,16 +635,6 @@ func despawn(entity_id: int) -> void:
 		for peer: int in _peers:
 			if _peers[peer].welcomed:
 				_send(peer, buffer.data_array, true)
-
-
-# Despawns the lingering entities whose wait is over; one already gone is forgotten.
-func _despawn_lingerers(tick: int) -> void:
-	for entity_id: int in _lingering.keys():
-		var entity: NetworkEntity = _entities.get(entity_id)
-		if entity == null:
-			_lingering.erase(entity_id)
-		elif tick > entity.linger_until_tick:
-			despawn(entity_id)
 
 
 ## Server or offline: gives an entity to another player, or to nobody with 0. Every client hears about it. From
@@ -1261,8 +1262,6 @@ func _on_before_tick(_dt: float, tick: int) -> void:
 
 
 func _on_after_tick(_dt: float, tick: int) -> void:
-	if not _lingering.is_empty():
-		_despawn_lingerers(tick)
 	var profiling: bool = _driver.profile_enabled
 	var mark := Time.get_ticks_usec() if profiling else 0
 	if _mode == Mode.CLIENT:

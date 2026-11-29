@@ -40,8 +40,18 @@ const MISSING_INPUT_FADE_TICKS := 6
 @export_range(-1, 60, 1, "or_greater") var missing_input_fade_ticks := -1
 
 # This tick's input, as plain data. Listed in the pawn's TickState, so it goes over the network and rolls back.
-var move_input := Vector3.ZERO ## the direction to go, in world space, up to length 1
-var held_actions := 0 ## which named actions are held this tick, as bits from InputActions
+## The direction to go, in world space, up to length 1. A change wakes a sleeping pawn (Pawn.wake), whoever writes it.
+var move_input := Vector3.ZERO:
+	set(value):
+		if value != move_input and pawn:
+			pawn.wake()
+		move_input = value
+## Which named actions are held this tick, as bits from InputActions. A change wakes a sleeping pawn, as move_input does.
+var held_actions := 0:
+	set(value):
+		if value != held_actions and pawn:
+			pawn.wake()
+		held_actions = value
 var look_yaw := 0.0 ## where the player is looking, which is often not where the pawn is facing
 var look_pitch := 0.0 ## where the player is looking, up and down
 ## How many ticks behind its own tick the controller was drawing other pawns, for lag compensation. The server limits it to what's

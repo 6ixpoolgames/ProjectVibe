@@ -63,7 +63,7 @@ enum Push {
 		_changed(&"world_mask", value)
 ## On: a hit still lands when its source is gone (a removed shooter's fireball), with the effects it had when it set off and credit to
 ## the attacker's id. Off: a source that's gone lands nothing. A removed pawn usually lingers until its projectiles end anyway
-## ([member NetworkEntity.linger_until_tick]), so this is for a source that can't.
+## ([member NetworkEntity.lingers]), so this is for a source that can't.
 @export var lands_without_source: bool = false:
 	set(value):
 		lands_without_source = value

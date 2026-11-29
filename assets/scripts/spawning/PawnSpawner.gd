@@ -152,8 +152,8 @@ func _manager() -> SpawnManager:
 	return manager
 
 
-# The rule AIActivationManager uses: every chunk within the margin is built. No terrain: always loaded.
-# REFACTOR: a copy of AIActivationManager's rule; one shared "is the ground loaded here" check would keep them alike (duplicated
+# The rule SignificanceManager uses: every chunk within the margin is built. No terrain: always loaded.
+# REFACTOR: a copy of SignificanceManager's rule; one shared "is the ground loaded here" check would keep them alike (duplicated
 # logic). See CHANGELOG.md.
 func _ground_loaded() -> bool:
 	var terrains := get_tree().get_nodes_in_group(TerrainGenerator.GROUP)

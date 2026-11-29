@@ -104,7 +104,7 @@ func _is_shooters_own_client() -> bool:
 
 # Tells the first enemy on the straight path, within range, that a hit is coming and when.
 func _warn_first_on_path(origin: Vector3, direction: Vector3) -> void:
-	if SharedPawnTable.get_grid() == null:
+	if SharedEntityTable.get_grid() == null:
 		return
 	var reach := fired.max_range
 	var centres := PackedVector3Array()
@@ -114,7 +114,7 @@ func _warn_first_on_path(origin: Vector3, direction: Vector3) -> void:
 	var now: int = TickDriver.tick
 	var best: Pawn = null
 	var best_along := INF
-	for found: Object in SharedPawnTable.get_grid().find_touching(centres, fired.radius + 0.5, pawn, now):
+	for found: Object in SharedEntityTable.get_grid().find_touching(centres, fired.radius + 0.5, pawn, now):
 		var other := found as Pawn
 		if other == null or TeamRegistry.is_friendly(pawn.team, other.team) or other.is_dead():
 			continue

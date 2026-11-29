@@ -38,19 +38,13 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 			set_attitude(entry.team, entry.other_team, entry.hostility_floor, entry.hostility_cap, entry.both_ways)
 	_counts.clear()
 	_watched.clear()
-	for node in get_tree().get_nodes_in_group(Pawn.GROUP): # the list of all pawns
-		if node is Pawn:
-			_add(node)
-	get_tree().node_added.connect(_on_node_added)
-	get_tree().node_removed.connect(_on_node_removed)
+	# Every pawn as it joins and leaves, and at once every pawn already there (EntityRegistry).
+	EntityRegistry.subscribe(self, EntityRegistry.Order.TEAMS, true)
 
 
 func _on_module_removed(game_mode: GameModeSingleton) -> void:
 	game_mode.team_registry = null
-	if get_tree().node_added.is_connected(_on_node_added):
-		get_tree().node_added.disconnect(_on_node_added)
-	if get_tree().node_removed.is_connected(_on_node_removed):
-		get_tree().node_removed.disconnect(_on_node_removed)
+	EntityRegistry.unsubscribe(self)
 
 
 # --- The team attitude table ---
@@ -135,12 +129,13 @@ func get_counts() -> Dictionary:
 	return _counts.duplicate()
 
 
-func _on_node_added(node: Node) -> void:
-	if node is Pawn:
-		_add(node)
+## [EntityRegistry]: a pawn joined, so its team counts it.
+func entity_joined(entity: Node) -> void:
+	_add(entity as Pawn)
 
 
-func _on_node_removed(node: Node) -> void:
+## [EntityRegistry]: a pawn left.
+func entity_left(node: Node) -> void:
 	if not (node is Pawn) or not _watched.has(node.get_instance_id()):
 		return
 	_watched.erase(node.get_instance_id())

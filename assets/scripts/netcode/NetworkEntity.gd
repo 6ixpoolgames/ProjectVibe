@@ -15,8 +15,8 @@ class_name NetworkEntity
 ## Sent when its role or owner changes while running (swapping pawns), after its parent hears _on_network_role. A pawn's
 ## ControllerManager listens, to drop the last owner's input.
 signal role_changed(entity: NetworkEntity)
-## Despawned while [member linger_until_tick] is still ahead: it stays until then, and its holder switches itself off (a pawn hides,
-## stops ticking and stops colliding).
+## Despawned with [member lingers] on: it stays, and its holder switches itself off (a pawn hides, stops ticking and stops colliding)
+## until it calls [method stop_lingering].
 @warning_ignore("unused_signal") # NetworkSession.despawn emits it
 signal lingering_started(entity: NetworkEntity)
 
@@ -38,9 +38,12 @@ enum Role { AUTHORITY, LOCAL_PREDICTED, REMOTE_FOLLOWING, REMOTE_PREDICTED, LOCA
 var input_owner: Node = null
 ## The same on every machine, given by NetworkSession at spawn. -1 until then.
 var entity_id: int = -1
-## A despawn before this tick waits until the tick after it: what the entity started is still running (its projectiles in flight, whose
-## hits need it). Until then it lingers, switched off ([signal lingering_started]). Server or offline. -1: no wait.
-var linger_until_tick := -1
+## On: a despawn leaves it lingering, switched off ([signal lingering_started]), until its own code calls [method stop_lingering],
+## such as a pawn whose projectiles are still in flight (their hits need it). Off, the default: a despawn frees it at once.
+## Server or offline.
+@export var lingers := false
+## True while it lingers: despawned, waiting for [method stop_lingering].
+var is_lingering := false
 ## The name it was registered under with NetworkSession.register_type.
 var type_name: String = ""
 ## The peer that sends its input; 0 is the server itself, such as an AI pawn.
@@ -298,3 +301,10 @@ func _find_state() -> TickStateComponent:
 		if child is TickStateComponent:
 			return child
 	return null
+
+
+## Ends a linger: the entity is freed now, everywhere. Its own code calls this when nothing needs it any more; callable at any time,
+## a game's or a test's way to force it. Nothing happens if it isn't lingering.
+func stop_lingering() -> void:
+	if is_lingering and is_instance_valid(session):
+		session.end_linger(entity_id)

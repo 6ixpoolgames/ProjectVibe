@@ -20,7 +20,7 @@ The game's rules, in small optional pieces: who spawns where, who controls which
    │  starts the modules listed in the project setting project_base/game_mode/modules
    ├─ PawnInitializer ────── every pawn's default parts (resources/pawn_defaults.tres)
    ├─ PossessionCoordinator ─ the PlayerController; who controls which pawn; spectating
-   ├─ AIActivationManager ── freezes AI where the ground isn't loaded; each pawn's tick step
+   ├─ SignificanceManager ── freezes AI where the ground isn't loaded; each pawn's tick step
    ├─ SpawnManager ───────── pawns in at SpawnPoints; players back after dying
    ├─ TeamRegistry ───────── how many pawns on each team
    └─ modules from other folders: replay/ReplayRecorder, movement/CrowdMover, diagnostics/DiagnosticsManager
@@ -30,7 +30,7 @@ The game's rules, in small optional pieces: who spawns where, who controls which
 - **`GameModeModule`** is the base every module extends: `_on_module_added`, `_on_module_removed`, and `get_match_options` for the settings a start menu may offer.
 - **`PawnInitializer`**: a `Pawn` calls it from `_enter_tree`, and it adds each default part the pawn's scene doesn't already have, in the same order on every machine. It also hands out the game's default AI brain.
 - **`PossessionCoordinator`**: a player possesses and lets go of pawns through it; in multiplayer the server decides. The pawn's `ControllerManager` hears about it, and its AI takes over when no player has it.
-- **`AIActivationManager`**: watches every pawn, freezes AI pawns (`Pawn.set_frozen`) where the chunks around them aren't built, and sets how often the rest run (`Pawn.tick_step`) by distance from the viewers and `TickDriver.load_step`.
+- **`SignificanceManager`**: watches every pawn, freezes AI pawns (`Pawn.set_frozen`) where the chunks around them aren't built, and sets how often the rest run (`Pawn.tick_step`) by distance from the viewers and `TickDriver.load_step`.
 - **`SpawnManager`**: spawns through `NetworkSession`, picks a free spot at a `SpawnPoint` for the pawn's team, and brings players back. Works with `spawning/PawnSpawner`.
 - **`TeamRegistry`**: counts pawns per team, so AI sensing can skip looking when there's nobody on another team.
 
@@ -56,9 +56,9 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 | Setting | Where | Default | What it does |
 |---|---|---|---|
 | `project_base/game_mode/modules` | project setting | the base's modules | Which modules start with the game |
-| `edge_margin` | `AIActivationManager` | 2 m | How close an AI pawn may get to unbuilt ground before it's frozen |
-| `full_rate_within_chunks` | `AIActivationManager` | 2 | Chunks from a viewer within which AI runs every tick |
-| `every_4th_tick_beyond_chunks` | `AIActivationManager` | 4 | Beyond this, AI runs every 4th tick; between, every 2nd |
+| `edge_margin` | `SignificanceManager` | 2 m | How close an AI pawn may get to unbuilt ground before it's frozen |
+| `full_rate_within_chunks` | `SignificanceManager` | 2 | Chunks from a viewer within which AI runs every tick |
+| `every_4th_tick_beyond_chunks` | `SignificanceManager` | 4 | Beyond this, AI runs every 4th tick; between, every 2nd |
 | `respawn_players` | `SpawnManager` | on | Players' pawns come back after dying |
 | `player_respawn_ticks` | `SpawnManager` | 180 (3 s) | How long a player's pawn stays dead, in ticks at 60 a second |
 | `max_spawns_per_tick` | `SpawnManager` | 8 | The most pawns spawners may spawn in one tick; the rest wait for the next ticks. 0: no limit |
@@ -69,7 +69,7 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 
 - **How a spawn point is chosen** (`SpawnManager`): every enabled `SpawnPoint` that accepts the pawn's team and the group asked for, in an order shuffled with `DeterministicRandom` (so it's repeatable). On each point it tries up to `tries_per_point` spots inside the point's `scatter_radius` and the first free one wins: no pawn body within `clearance_radius` of where the new one's middle would be, and no spot handed out in the last `claim_ticks` ticks within twice that (physics only sees a pawn after its next step, so two pawns spawned in one tick would otherwise land inside each other). If every spot is taken it uses a spot on the first point anyway; with no point at all it warns and nothing spawns.
 - **Player respawn.** A pawn from `spawn_player` that dies comes back after `player_respawn_ticks` with full Health. It's the same pawn, so its player keeps it. With `player_respawn_at_spawn_point` on it moves to a point for its team first; on a client the move shows as a quick slide (the correction smoothing). Delays (`after_ticks`) are booked with the tick scheduler and run just before the tick they're due on, so pausing the tick driver pauses them.
-- **AIActivationManager** is a first pass for tier 0, meant to be replaced or added to: a game that needs AI simulated out of sight (ecology, migration, faction wars) can listen to `ai_deactivated` and `ai_activated` and simulate those pawns more cheaply. Distance for the tick step is counted in whole chunk rings around the viewer's chunk (0 its own, 1 the eight around it), so two pawns fighting side by side never run at different rates; a ring counts as within a setting when it's below it. Odd cases (`tests/game_mode_selftest.gd`): no terrain keeps every pawn on; on a client it does nothing; a freed pawn is dropped; removing the module puts every pawn back on at every tick.
+- **SignificanceManager** is a first pass for tier 0, meant to be replaced or added to: a game that needs AI simulated out of sight (ecology, migration, faction wars) can listen to `ai_deactivated` and `ai_activated` and simulate those pawns more cheaply. Distance for the tick step is counted in whole chunk rings around the viewer's chunk (0 its own, 1 the eight around it), so two pawns fighting side by side never run at different rates; a ring counts as within a setting when it's below it. Odd cases (`tests/game_mode_selftest.gd`): no terrain keeps every pawn on; on a client it does nothing; a freed pawn is dropped; removing the module puts every pawn back on at every tick.
 - **PawnInitializer** adds to the pawn from the pawn's own `_enter_tree` because Godot doesn't let a child add to its parent while the scene is starting up. It skips empty slots, warns and adds nothing with no or a wrong defaults file, and adds nothing twice when a pawn re-enters the tree.
 - **PossessionCoordinator.** The spectator is a `FreeFlyCamera`, not a `Pawn`, because nearly the whole game looks for `Pawn` (abilities, AI, teams, kill floor, replays, spawning) and a spectator should be in none of it. Like Unreal's it's local: telling the server (for a respawn queue or scoreboard) waits until something needs it. A dedicated server has no player, so it never spectates. Odd cases (`pawn/tests/possession_selftest.gd`, `net_pawn_selftest.gd`): a pawn that isn't possessable, has no ControllerManager, is held by someone else or is freed is refused (the `refused` signal); a possessed pawn that's removed leaves the player with none; a leaving player lets go and the pawn stays; a broken client request is ignored.
 

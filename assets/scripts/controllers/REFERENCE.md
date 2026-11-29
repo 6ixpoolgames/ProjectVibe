@@ -91,8 +91,8 @@ The input rolls back (the pawn's TickStateComponent lists it, with `previous_hel
 - `input_blocked_by: TagQuery` = `<unknown>`: While the pawn owns tags this matches, its input is cleared (nothing held, no direction; the look stays), whoever is in charge: the pattern of Unreal GAS's blocking tags. By default any of status.dead; add status.stunned or a cutscene's tag. Empty: never blocked.
 - `missing_input_hold_ticks: int` = `-1`: On the server: when a client's input goes missing, the last one repeats in full for this many ticks. -1 uses NetworkSession's setting of the same name, which is the game-wide rule. Set a number only for a pawn that needs its own.
 - `missing_input_fade_ticks: int` = `-1`: Then its direction fades to nothing over this many ticks. -1 uses NetworkSession's setting.
-- `move_input: Vector3` = `Vector3(0, 0, 0)`: the direction to go, in world space, up to length 1
-- `held_actions: int` = `0`: which named actions are held this tick, as bits from InputActions
+- `move_input: Vector3` = `Vector3(0, 0, 0)`: The direction to go, in world space, up to length 1. A change wakes a sleeping pawn (Pawn.wake), whoever writes it.
+- `held_actions: int` = `0`: Which named actions are held this tick, as bits from InputActions. A change wakes a sleeping pawn, as move_input does.
 - `look_yaw: float` = `0.0`: where the player is looking, which is often not where the pawn is facing
 - `look_pitch: float` = `0.0`: where the player is looking, up and down
 - `view_ticks_behind: float` = `0.0`: How many ticks behind its own tick the controller was drawing other pawns, for lag compensation. The server limits it to what's believable (LagCompensation).

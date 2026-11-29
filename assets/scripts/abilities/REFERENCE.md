@@ -220,6 +220,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 
 ### Functions
 
+- `next_deadline() -> int`: The next tick a timer of its abilities ends (a cooldown, a buffer, the combo window, a charge coming back), or -1 with none. A sleeping pawn wakes for it.
 - `tick_abilities(dt: float) -> void`: The pawn calls this once a tick; dt is the fixed tick length. Order: deadlines passed, locomotion, then actions (see the README).
 - `timers_changed() -> void`: The abilities' timers call this when one is set (pawn spec 15.2).
 - `state_loaded() -> void`: After a rollback loads this pawn's state: what's worked out from the deadlines is worked out again. A loaded deadline equal to the one it replaces calls no setter, but the soonest one still ahead depends on the tick, which went back.
@@ -639,7 +640,7 @@ An ability's definition holds one (`AbilityDefinition.hit`); a sweep step or a r
 - `max_hits: int` = `0`: The most pawns one run of it hits (a swing's run, or one projectile): a projectile stops there, a swing hits no one else. 0: no limit.
 - `blocked_by_world: bool` = `true`: On: the world can block a hit (ability spec 13.8), checked along the weapon's reach rather than from the chest, so a wall stops a swing but a low crate it passes over doesn't. Two short rays per pawn hit; a projectile's flight already stops at the world.
 - `world_mask: int` = `1`: The physics layers that block it. Leave a layer out to let hits through what's on it (a thin wooden wall).
-- `lands_without_source: bool` = `false`: On: a hit still lands when its source is gone (a removed shooter's fireball), with the effects it had when it set off and credit to the attacker's id. Off: a source that's gone lands nothing. A removed pawn usually lingers until its projectiles end anyway (`NetworkEntity.linger_until_tick`), so this is for a source that can't.
+- `lands_without_source: bool` = `false`: On: a hit still lands when its source is gone (a removed shooter's fireball), with the effects it had when it set off and credit to the attacker's id. Off: a source that's gone lands nothing. A removed pawn usually lingers until its projectiles end anyway (`NetworkEntity.lingers`), so this is for a source that can't.
 - `max_intersects: int` = `0`: Ends it after this many intersects of any kind (pawns it may or may not hit, the world). 0: no limit.
 
 ### Constants

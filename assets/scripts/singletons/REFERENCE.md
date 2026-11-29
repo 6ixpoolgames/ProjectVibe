@@ -53,7 +53,7 @@ GameMode.add_module(node)        # a game's own modules, which extend GameModeMo
 
 ### Settings and properties
 
-- `ai_activation_manager: AIActivationManager` = `null`: The module that switches AI pawns off, or null without one. Each module fills in its own line when it starts.
+- `significance_manager: SignificanceManager` = `null`: The module that switches AI pawns off, or null without one. Each module fills in its own line when it starts.
 - `possession_coordinator: PossessionCoordinator` = `null`: Who controls which pawn, or null without one.
 - `pawn_initializer: PawnInitializer` = `null`: Gives pawns their default parts, or null without one.
 - `spawn_manager: SpawnManager` = `null`: Spawns pawns at spawn points and brings players back, or null without one.
@@ -70,7 +70,7 @@ GameMode.add_module(node)        # a game's own modules, which extend GameModeMo
 ### Constants
 
 - `MODULES_SETTING = "project_base/game_mode/modules"`: The project setting that lists the modules to start, as script paths.
-- `DEFAULT_MODULES = Array[String](["res://assets/scripts/game_mode/PawnInitializer.gd", "res://assets/scripts/game_mode/PossessionCoordinator.gd", "res://assets/scripts/game_mode/AIActivationManager.gd", "res://assets/scripts/game_mode/SpawnManager.gd", "res://assets/scripts/replay/ReplayRecorder.gd", "res://assets/scripts/game_mode/TeamRegistry.gd", "res://assets/scripts/movement/CrowdMover.gd"])`: The modules started when the project setting isn't there, in this order.
+- `DEFAULT_MODULES = Array[String](["res://assets/scripts/game_mode/PawnInitializer.gd", "res://assets/scripts/game_mode/PossessionCoordinator.gd", "res://assets/scripts/game_mode/SignificanceManager.gd", "res://assets/scripts/game_mode/SpawnManager.gd", "res://assets/scripts/replay/ReplayRecorder.gd", "res://assets/scripts/game_mode/TeamRegistry.gd", "res://assets/scripts/movement/CrowdMover.gd"])`: The modules started when the project setting isn't there, in this order.
 
 ### Functions
 
@@ -278,7 +278,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `content_hash() -> int`: A number that's the same on two machines only if they run the same content; the handshake refuses a client whose differs. It covers the packet format, tag sets, input actions, engine build, physics settings, entity schemas, and the game's files (or `BUILD_ID_SETTING` if set).
 - `_add_file_hashes(folder: String, parts: PackedStringArray) -> void`: The name and contents of every script, scene and resource in this folder and below. Folders starting with a dot are skipped: that's Godot's cache, and git's. An exported game has the same kinds of files, in their packed forms.
 - `spawn(type_name: String, owner_peer: int, at: Variant) -> Node`: Server or offline: makes an entity on this machine and on every client. owner_peer sends its input; 0 is the server itself.
-- `despawn(entity_id: int) -> void`: Server or offline: removes an entity everywhere. One whose `NetworkEntity.linger_until_tick` is still ahead (a pawn with projectiles in flight) lingers, switched off, and goes the tick after.
+- `despawn(entity_id: int) -> void`: Server or offline: removes an entity everywhere. One with `NetworkEntity.lingers` on lingers instead, switched off, until it calls `NetworkEntity.stop_lingering()` (a pawn with projectiles in flight, when they've ended).
+- `end_linger(entity_id: int) -> void`: Ends a lingering entity's wait: it's removed now, everywhere. `NetworkEntity.stop_lingering()` calls it.
 - `set_entity_owner(entity_id: int, new_owner: int) -> void`: Server or offline: gives an entity to another player, or to nobody with 0. Every client hears about it. From then on, its input comes from the new owner, and the new owner's machine predicts it.
 - `get_entity(entity_id: int) -> NetworkEntity`: The entity with this id, or null.
 - `get_entities() -> NetworkEntity[]`: Every live entity, in id order. The same list each time, rebuilt only when entities come and go, because several per-tick paths use it. Read it, don't change it.
@@ -357,18 +358,8 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `tick: int` = `0`: Current tick number: the last tick that ran, 0 before any. Change it only with `set_tick()`.
 - `tick_factor: float` = `1.0`: Time dilation multiplier: how fast ticks happen. 1.0 offline and on the server; on a client the netcode nudges it to keep its clock right.
 - `dropped_ticks: int` = `0`: Ticks dropped by the `max_ticks_per_frame` limit, plus time Godot dropped beyond its own limit; for diagnostics.
-- `load_ladder_enabled: bool` = `true`: On, `load_step` follows how loaded the ticks are. Off, it stays at 1 (unless `load_step_override` says otherwise).
-- `max_load_step: int` = `4`: The highest `load_step` the ladder goes to: 1, 2 or 4.
+- `load_ladder: Object` = `null`: The load ladder's rule (a [`LoadLadder`](../game_mode/REFERENCE.md#loadladder)), which the [`SignificanceManager`](../game_mode/REFERENCE.md#significancemanager) sets while it runs; null: the step stays at 1 (unless `load_step_override` says otherwise). The driver measures the load and applies the step; the rule decides it.
 - `load_step_override: int` = `0`: 0: automatic. 1, 2 or 4: forced, for testing a level or a game that wants one.
-- `raise_above: float` = `0.85`: The share of a tick's budget above which the ladder steps up, after `raise_after_ticks` in a row.
-- `raise_after_ticks: int` = `30`: Ticks in a row over `raise_above` before it steps up, at 60 a second. 30: half a second.
-- `lower_below: float` = `0.4`: The share of a tick's budget below which the ladder steps down, after `lower_after_ticks` in a row. It also steps down when it predicts the lower step fits (`step_down_headroom`), as much of a tick doesn't shrink with the AI's step.
-- `step_down_headroom: float` = `0.15`: It also steps down when the load predicted for the lower step is under `raise_above` minus this. Predicted: the load now plus what stepping up saved last time; with no measurement yet, twice the load.
-- `saving_measured_after_ticks: int` = `30`: Ticks after a step up before the load is measured to work out what it saved, at 60 a second. About three times what the average takes to settle.
-- `smallest_believable_saving: float` = `0.05`: A measured saving under this share of the budget counts as not measured (the load likely rose for another reason), so stepping down assumes the load doubles; this stops the ladder bouncing.
-- `lower_after_ticks: int` = `180`: Ticks in a row under `lower_below` (or with the lower step predicted to fit) before it steps down, at 60 a second. 180: three seconds.
-- `probe_after_ticks: int` = `600`: After this many ticks comfortably loaded (under `raise_above` less `step_down_headroom`), at 60 a second, it tries the lower step even if its prediction says no; a failed try doubles the wait, up to `probe_wait_max_ticks`. 0: never (README).
-- `probe_wait_max_ticks: int` = `9600`: The longest wait between tries of the lower step, at 60 a second.
 - `frame_overrun_margin: float` = `0.1`: A rendered frame longer than a tick by more than this share counts as overloaded, at its length, whatever the ticks in it cost (drawing, Godot's own physics and per-frame scripts aren't in a tick's cost). Below it, a frame is taken to be waiting for vsync.
 - `load_step: int` = `1`: The most every AI pawn may run, as a step: 1 every tick, 2 every 2nd, 4 every 4th. Read it; set `load_step_override` to force it.
 - `load_average: float` = `0.0`: How much of its budget a tick has used lately, smoothed over about ten ticks: 1.0 is the whole tick's length.
@@ -392,7 +383,6 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `TICK_RATE_SETTING = "project_base/network/tick_rate"`: The project setting for the tick rate. 0 or missing: the project's physics rate.
 - `REFERENCE_RATE = 60`: Settings counted in ticks are written for 60 ticks a second, whatever rate a game runs at. `ticks_at_rate()` turns one into ticks at this match's rate.
 - `FRAME_SHARE_CAP = 1.5`
-- `SLOW_AVERAGE_WEIGHT = 0.01`
 - `PROFILE_COUNTS = Array[String](["ticks", "rollbacks", "rollback_ticks"])`: The entries of `profile` that count things. The rest are times in microseconds.
 
 ### Functions
@@ -400,6 +390,8 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `register(participant: Object, order: int = 0) -> void`: Adds a participant. `order`: lower runs first within each phase; equal order keeps registration order. Registering twice changes nothing; during a tick it takes effect next tick. Gotcha: a participant that also has _physics_process must turn it off in _ready, not _enter_tree, or it ticks twice.
 - `replace_store(new_store: Object) -> void`: Swaps in a new, empty store (null: a fresh one of the kind `use_native_store` picks), for tests comparing the two. Entities already recorded stay in the old one, so call it before they arrive.
 - `unregister(participant: Object) -> void`: Removes a participant. During a tick its calls stop at once (a pawn despawned mid-tick isn't simulated or recorded). Freed ones are dropped by themselves.
+- `entity_joined(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn joined, so it takes part in the ticks.
+- `entity_left(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn left.
 - `is_registered(participant: Object) -> bool`: True if this participant is registered.
 - `get_participant_count() -> int`: How many participants are registered.
 - `advance(elapsed: float) -> void`: Feeds elapsed time in and runs the ticks it covers, at most `max_ticks_per_frame` (the rest is dropped and counted). Called every physics frame while `active`; tests call it directly.
@@ -424,8 +416,7 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `_sync_collision_world() -> void`: Brings every body's collision up to date between two ticks of one frame. One body alone never collides with itself, so this only matters for two or more.
 - `reset_profile() -> void`: Empties the timing record. See `profile_enabled`.
 - `is_authority() -> bool`: True where gameplay outcomes are decided. Offline: always. Online: the server.
-- `get_match_options() -> PackedStringArray`: The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): the load ladder.
-- `_lower_step_fits() -> bool`: True if the next step down looks safe now: load under `lower_below`, or the predicted load for the lower step (load now plus what this step saved, or twice the load if unknown) under `raise_above` less `step_down_headroom`.
+- `get_match_options() -> PackedStringArray`: The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): forcing the load step. The ladder's own switch is the SignificanceManager's.
 - `_profile_phase(phase: StringName, mark: int) -> int`: Adds the time since mark to this phase, and returns the new mark.
 - `_rebuild_phases() -> void`: Sorts participants and splits them by the phase methods they have. Only runs when the registry changed. Also drops freed participants.
 

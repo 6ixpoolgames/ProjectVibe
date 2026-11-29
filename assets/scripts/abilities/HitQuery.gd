@@ -25,8 +25,8 @@ static func touching(centres: PackedVector3Array, radius: float, tick: int, atta
 		spheres.assign(centres)
 		for touched in LagCompensation.melee_spheres(entity, spheres, radius, view_ticks_behind):
 			found.append(touched.get_parent())
-	elif SharedPawnTable.get_grid() != null and attacker and attacker.is_inside_tree():
-		found = SharedPawnTable.get_grid().find_touching(centres, radius, leave_out, tick)
+	elif SharedEntityTable.get_grid() != null and attacker and attacker.is_inside_tree():
+		found = SharedEntityTable.get_grid().find_touching(centres, radius, leave_out, tick)
 	else:
 		found = _plain_spheres(centres, radius, leave_out, attacker)
 	var out: Array[Pawn] = []

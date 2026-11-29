@@ -11,12 +11,12 @@
 
 using namespace godot;
 
-void AIPawnGrid::set_table(const Ref<PawnTable> &table) {
+void AIPawnGrid::set_table(const Ref<EntityTable> &table) {
 	_table = table;
 	_built_version = -1;
 }
 
-Ref<PawnTable> AIPawnGrid::get_table() const {
+Ref<EntityTable> AIPawnGrid::get_table() const {
 	return _table;
 }
 
@@ -29,7 +29,7 @@ double AIPawnGrid::get_cell_size() const {
 	return _cell_size;
 }
 
-// From the table's rows, in slot order.
+// From the table's rows, in slot order: live pawns only (the table holds every kind of entity).
 void AIPawnGrid::rebuild() {
 	_change_guard.before_change(); // no job may be reading the cells while they change
 	for (auto &cell : _cells) {
@@ -37,6 +37,9 @@ void AIPawnGrid::rebuild() {
 	}
 	const int64_t count = _table->slot_count();
 	for (int64_t slot = 0; slot < count; ++slot) {
+		if (!_table->is_live(slot) || _table->kind_at(slot) != EntityTable::PAWN) {
+			continue;
+		}
 		const Vector3 &position = _table->position_at(slot);
 		const int64_t x = int64_t(std::floor(position.x / _cell_size));
 		const int64_t z = int64_t(std::floor(position.z / _cell_size));
@@ -77,7 +80,7 @@ size_t AIPawnGrid::find_slots(const Vector3 &origin, double radius, int64_t own_
 	if (_table.is_null()) {
 		return 0;
 	}
-	const PawnTable *table = _table.ptr();
+	const EntityTable *table = _table.ptr();
 	const double radius_squared = radius * radius;
 	const int64_t x0 = int64_t(std::floor((origin.x - radius) / _cell_size));
 	const int64_t x1 = int64_t(std::floor((origin.x + radius) / _cell_size));
@@ -100,9 +103,18 @@ size_t AIPawnGrid::find_slots(const Vector3 &origin, double radius, int64_t own_
 			}
 		}
 	}
-	// Nearest first; ties by slot, which is entity-id order, so the order is the same on every machine.
+	// Nearest first; ties by key (the entity number), so the order is the same on every machine and doesn't depend on which slot an
+	// entity happened to take.
 	const size_t keep = std::min(found.size(), max_results);
-	std::partial_sort(found.begin(), found.begin() + keep, found.end());
+	std::partial_sort(found.begin(), found.begin() + keep, found.end(),
+			[table](const std::pair<double, uint32_t> &a, const std::pair<double, uint32_t> &b) {
+				if (a.first != b.first) {
+					return a.first < b.first;
+				}
+				const int64_t key_a = table->key_at(a.second);
+				const int64_t key_b = table->key_at(b.second);
+				return key_a != key_b ? key_a < key_b : a.second < b.second;
+			});
 	return keep;
 }
 
@@ -127,7 +139,7 @@ Array AIPawnGrid::find_touching(const PackedVector3Array &centres, double radius
 		return result;
 	}
 	prepare(tick);
-	const PawnTable *table = _table.ptr();
+	const EntityTable *table = _table.ptr();
 	// Who's near any centre, by the grid: a box around all the centres, grown by how far a body reaches and may have moved.
 	const double reach = radius + double(table->max_body_reach()) + MOVED_SINCE_READ;
 	Vector3 low = centres[0];
@@ -149,7 +161,10 @@ Array AIPawnGrid::find_touching(const PackedVector3Array &centres, double radius
 			}
 		}
 	}
-	std::sort(near.begin(), near.end()); // slot order, the same on every machine
+	// Key order (the entity number), the same on every machine whichever slots the entities took.
+	std::sort(near.begin(), near.end(), [table](uint32_t a, uint32_t b) {
+		return table->key_at(a) != table->key_at(b) ? table->key_at(a) < table->key_at(b) : a < b;
+	});
 	// Each near pawn's capsule now: its middle segment's two ends, and its radius.
 	struct Capsule {
 		Object *node;
@@ -159,7 +174,7 @@ Array AIPawnGrid::find_touching(const PackedVector3Array &centres, double radius
 	std::vector<Capsule> capsules;
 	capsules.reserve(near.size());
 	for (uint32_t slot : near) {
-		const PawnTable::Body &body = table->body_at(slot);
+		const EntityTable::Body &body = table->body_at(slot);
 		Object *object = table->node_at(slot);
 		CollisionObject3D *node = Object::cast_to<CollisionObject3D>(object);
 		if (body.radius < 0.0f || node == nullptr || object == exclude || !node->is_inside_tree() || node->get_collision_layer() == 0) {

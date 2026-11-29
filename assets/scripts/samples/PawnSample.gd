@@ -146,7 +146,7 @@ func _status_text() -> String:
 	var lines := PackedStringArray()
 	lines.append("%s    %d fps" % [mode, Engine.get_frames_per_second()])
 	lines.append("chunks %d    waiting %d    built at once %d    worst step %.2f ms" % [_terrain.get_loaded_chunks().size(), stats.queued, stats.urgent_builds, stats.worst_step_ms])
-	lines.append("AI switched off %d of %d    edits %d" % [GameMode.ai_activation_manager.get_inactive_count(), GameMode.ai_activation_manager.get_watched_count(), _edit_log.get_edit_count()])
+	lines.append("AI switched off %d of %d    edits %d" % [GameMode.significance_manager.get_inactive_count(), GameMode.significance_manager.get_watched_count(), _edit_log.get_edit_count()])
 	if pawn:
 		lines.append("speed %.1f m/s    %s" % [Vector2(pawn.velocity.x, pawn.velocity.z).length(), "on the ground" if pawn.grounded else "in the air"])
 	lines.append("WASD, Shift, Space, mouse, wheel    Esc: free the mouse    Tab: next pawn    F / G: raise or dig")

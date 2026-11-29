@@ -87,36 +87,11 @@ var dropped_ticks: int = 0
 
 ## Sent when [member load_step] changes (see the load ladder in the README).
 signal load_step_changed(step: int)
-## On, [member load_step] follows how loaded the ticks are. Off, it stays at 1 (unless [member load_step_override] says otherwise).
-@export var load_ladder_enabled := true
-## The highest [member load_step] the ladder goes to: 1, 2 or 4.
-@export_enum("1:1", "2:2", "4:4") var max_load_step := 4
+## The load ladder's rule (a [LoadLadder]), which the [SignificanceManager] sets while it runs; null: the step stays at 1 (unless
+## [member load_step_override] says otherwise). The driver measures the load and applies the step; the rule decides it.
+var load_ladder: Object = null
 ## 0: automatic. 1, 2 or 4: forced, for testing a level or a game that wants one.
 @export_enum("Automatic:0", "1:1", "2:2", "4:4") var load_step_override := 0
-## The share of a tick's budget above which the ladder steps up, after [member raise_after_ticks] in a row.
-@export_range(0.1, 2.0, 0.05) var raise_above := 0.85
-## Ticks in a row over [member raise_above] before it steps up, at 60 a second. 30: half a second.
-@export_range(1, 600, 1) var raise_after_ticks := 30
-## The share of a tick's budget below which the ladder steps down, after [member lower_after_ticks] in a row. It also steps down when
-## it predicts the lower step fits ([member step_down_headroom]), as much of a tick doesn't shrink with the AI's step.
-@export_range(0.0, 1.0, 0.05) var lower_below := 0.4
-## It also steps down when the load predicted for the lower step is under [member raise_above] minus this. Predicted: the load now plus
-## what stepping up saved last time; with no measurement yet, twice the load.
-@export_range(0.0, 1.0, 0.05) var step_down_headroom := 0.15
-## Ticks after a step up before the load is measured to work out what it saved, at 60 a second. About three times what the average
-## takes to settle.
-@export_range(1, 600, 1) var saving_measured_after_ticks := 30
-## A measured saving under this share of the budget counts as not measured (the load likely rose for another reason), so stepping down
-## assumes the load doubles; this stops the ladder bouncing.
-@export_range(0.0, 1.0, 0.01) var smallest_believable_saving := 0.05
-## Ticks in a row under [member lower_below] (or with the lower step predicted to fit) before it steps down, at 60 a second. 180: three
-## seconds.
-@export_range(1, 3600, 1) var lower_after_ticks := 180
-## After this many ticks comfortably loaded (under [member raise_above] less [member step_down_headroom]), at 60 a second, it tries the
-## lower step even if its prediction says no; a failed try doubles the wait, up to [member probe_wait_max_ticks]. 0: never (README).
-@export_range(0, 36000, 1, "or_greater") var probe_after_ticks := 600
-## The longest wait between tries of the lower step, at 60 a second.
-@export_range(1, 72000, 1, "or_greater") var probe_wait_max_ticks := 9600
 ## A rendered frame longer than a tick by more than this share counts as overloaded, at its length, whatever the ticks in it cost
 ## (drawing, Godot's own physics and per-frame scripts aren't in a tick's cost). Below it, a frame is taken to be waiting for vsync.
 @export_range(0.0, 2.0, 0.05) var frame_overrun_margin := 0.1
@@ -124,24 +99,9 @@ signal load_step_changed(step: int)
 var load_step := 1
 ## How much of its budget a tick has used lately, smoothed over about ten ticks: 1.0 is the whole tick's length.
 var load_average := 0.0
-# The ladder's prediction: step -> budget share that stepping up to it saved, measured once the average settled; then the step being measured.
-var _saving_at := {}
-var _measuring_step := 0
-var _load_before_raise := 0.0
-var _measure_ticks_left := 0
-var _over_ticks := 0
-var _under_ticks := 0
-var _comfortable_ticks := 0 # ticks in a row comfortably loaded at a step above 1, towards trying the lower step
-var _probe_wait := -1 # comfortable ticks a try waits for now; -1: probe_after_ticks
-# The ladder's own clock: ticks it has measured. Deadlines count on it rather than on tick, which doesn't move during a rollback or in
-# a driver that isn't running.
-var _ladder_tick := 0
-var _probe_until := -1 # a step up before this ladder tick means the last try of the lower step failed; -1: no try pending
 var _last_frame_usec := 0 # when the last rendered frame's _process ran, for its length
 var _frame_share := 0.0 # the last rendered frame's length as a share of a tick, when it ran clearly over one; else 0
 const FRAME_SHARE_CAP := 1.5 # the most one overrunning frame counts as, as a share of a tick
-var _slow_load_average := 0.0 # load_average's slower twin, over about 2 s, for judging when to try the lower step
-const SLOW_AVERAGE_WEIGHT := 0.01
 var _physics_steps_this_frame := 0 # physics steps since the last rendered frame
 # REFACTOR: profile is a second way of timing work beside diagnostics' PerfScopes, with its own names and its own switch. One timing
 # tool would be one place to look and one thing to learn (reusable).
@@ -195,6 +155,7 @@ func _ready() -> void:
 func _init() -> void:
 	process_priority = -100 # tick before other nodes' own processing
 	process_physics_priority = -100
+	EntityRegistry.subscribe(self, EntityRegistry.Order.TICK_DRIVER, true) # pawns join the ticks as they join (entity_joined)
 	if OS.get_cmdline_user_args().has("--gdscript-store"):
 		use_native_store = false
 	replace_store(null)
@@ -268,6 +229,16 @@ func unregister(participant: Object) -> void:
 	_dirty = true
 	if _in_tick:
 		_removed_now[participant] = true
+
+
+## [EntityRegistry]: a pawn joined, so it takes part in the ticks.
+func entity_joined(entity: Node) -> void:
+	register(entity)
+
+
+## [EntityRegistry]: a pawn left.
+func entity_left(entity: Node) -> void:
+	unregister(entity)
 
 
 ## True if this participant is registered.
@@ -642,14 +613,13 @@ func _run_tick(dt: float) -> void:
 	_note_tick_cost(Time.get_ticks_usec() - tick_started, dt) # the load ladder
 
 
-## The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): the load ladder.
+## The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): forcing the load step. The ladder's own
+## switch is the SignificanceManager's.
 func get_match_options() -> PackedStringArray:
-	return PackedStringArray(["load_ladder_enabled", "load_step_override"])
+	return PackedStringArray(["load_step_override"])
 
 
-# The load ladder's rule, from one tick's cost in microseconds (pawn spec 8.21; see the README).
-# REFACTOR: the ladder is a policy for shedding AI work, with its own tuning and match options, inside the universal tick driver. The
-# driver could just report each tick's cost, and a GameMode module (beside AIActivationManager) own the rule (few autoloads).
+# One tick's cost in microseconds: the load average, and the step the load ladder's rule picks (pawn spec 8.21; see the README).
 func _note_tick_cost(microseconds: int, dt: float) -> void:
 	# A tick's own cost leaves out what the rest of the frame costs (Godot's physics step, drawing, per-frame scripts). A rendered frame
 	# that ran clearly longer than a tick is overloaded whatever the ticks cost, so its length counts instead.
@@ -657,56 +627,10 @@ func _note_tick_cost(microseconds: int, dt: float) -> void:
 	load_average = lerpf(load_average, share, 0.1)
 	if load_step_override > 0:
 		_set_load_step(load_step_override)
-		return
-	if not load_ladder_enabled:
+	elif load_ladder:
+		_set_load_step(load_ladder.next_step(share, load_average, load_step, self))
+	else:
 		_set_load_step(1)
-		return
-	# The ladder's prediction: once the average has settled after a step up, note what that step saved.
-	if _measure_ticks_left > 0:
-		_measure_ticks_left -= 1
-		if _measure_ticks_left == 0 and load_step == _measuring_step:
-			var saving := _load_before_raise - load_average
-			if saving >= smallest_believable_saving:
-				_saving_at[_measuring_step] = saving
-			else:
-				_saving_at.erase(_measuring_step) # not believable; assume the load doubles
-	_ladder_tick += 1
-	_over_ticks = _over_ticks + 1 if load_average > raise_above else 0
-	_under_ticks = _under_ticks + 1 if _lower_step_fits() else 0
-	# Judged on the slow average: respawns and other hitches every few seconds would break a run of comfortable ticks on the fast one.
-	_slow_load_average = lerpf(_slow_load_average, share, SLOW_AVERAGE_WEIGHT)
-	var comfortable := load_step > 1 and _slow_load_average < raise_above - step_down_headroom
-	_comfortable_ticks = _comfortable_ticks + 1 if comfortable else 0
-	var base_wait := ticks_at_rate(probe_after_ticks)
-	if _probe_wait < 0:
-		_probe_wait = base_wait
-	# A try of the lower step that held for its whole window worked: the next waits only the base time again.
-	if _probe_until >= 0 and _ladder_tick >= _probe_until:
-		_probe_until = -1
-		_probe_wait = base_wait
-	if _over_ticks >= ticks_at_rate(raise_after_ticks) and load_step < max_load_step:
-		if _probe_until >= 0: # stepping up right after trying the lower step: it didn't fit, so wait longer before the next try
-			_probe_wait = mini(_probe_wait * 2, ticks_at_rate(probe_wait_max_ticks))
-			_probe_until = -1
-		_over_ticks = 0
-		_under_ticks = 0
-		_comfortable_ticks = 0
-		_load_before_raise = load_average
-		_set_load_step(load_step * 2)
-		_measuring_step = load_step
-		_measure_ticks_left = ticks_at_rate(saving_measured_after_ticks)
-	elif _under_ticks >= ticks_at_rate(lower_after_ticks) and load_step > 1:
-		_under_ticks = 0
-		_comfortable_ticks = 0
-		_set_load_step(load_step >> 1)
-	elif base_wait > 0 and _comfortable_ticks >= _probe_wait:
-		# The prediction says no, but the load has been comfortable for a long while: try the lower step. Its saving is forgotten, since
-		# it no longer explains the load; if the step has to go up again, that step up measures a fresh one.
-		_saving_at.erase(load_step)
-		_under_ticks = 0
-		_comfortable_ticks = 0
-		_probe_until = _ladder_tick + base_wait
-		_set_load_step(load_step >> 1)
 
 
 # Measures each rendered frame's length, wall clock, for the ladder. With vsync a frame lasts a whole refresh even when it's light, so
@@ -722,17 +646,6 @@ func _note_frame_length() -> void:
 	# Capped, so one long frame (a hitch) only nudges the average, and doesn't break a comfortable run the ladder needs before trying a
 	# lower step; frames that keep running over still lift it past raise_above.
 	_frame_share = minf(share, FRAME_SHARE_CAP) if share > 1.0 + frame_overrun_margin else 0.0
-
-
-## True if the next step down looks safe now: load under [member lower_below], or the predicted load for the lower step (load now plus
-## what this step saved, or twice the load if unknown) under [member raise_above] less [member step_down_headroom].
-func _lower_step_fits() -> bool:
-	if load_step <= 1:
-		return false
-	if load_average < lower_below:
-		return true
-	var predicted: float = load_average + float(_saving_at.get(load_step, load_average))
-	return predicted < raise_above - step_down_headroom
 
 
 func _set_load_step(wanted: int) -> void:

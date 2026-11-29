@@ -52,23 +52,23 @@ var _has_last_position := false
 
 
 ## Claude 2026-11-07: a pawn nobody owns is AI, so it's switched off where no source keeps the ground loaded. It only applies on
-## a TerrainGenerator: AIActivationManager doesn't know about the other test terrains.
+## a TerrainGenerator: SignificanceManager doesn't know about the other test terrains.
 func _ready() -> void:
 	super()
 	add_to_group(TerrainBodyLifter.GROUP)
 	var game_mode: Node = get_node_or_null("/root/GameMode")
-	if _nobody_owns and game_mode and game_mode.ai_activation_manager:
-		game_mode.ai_activation_manager.add_pawn(self)
+	if _nobody_owns and game_mode and game_mode.significance_manager:
+		game_mode.significance_manager.add_pawn(self)
 
 
 func _exit_tree() -> void:
 	super()
 	var game_mode: Node = get_node_or_null("/root/GameMode")
-	if _nobody_owns and game_mode and game_mode.ai_activation_manager:
-		game_mode.ai_activation_manager.remove_pawn(self)
+	if _nobody_owns and game_mode and game_mode.significance_manager:
+		game_mode.significance_manager.remove_pawn(self)
 
 
-## AIActivationManager calls this. Everything about the pawn stays as it is, and it simply stops ticking.
+## SignificanceManager calls this. Everything about the pawn stays as it is, and it simply stops ticking.
 # Claude 2026-11-16 (pawn M1): renamed from set_simulation_active(active), the other way round.
 func set_frozen(frozen: bool) -> void:
 	if _driver == null:

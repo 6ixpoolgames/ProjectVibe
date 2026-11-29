@@ -28,7 +28,7 @@ const MODULES_SETTING := "project_base/game_mode/modules"
 const DEFAULT_MODULES: Array[String] = [
 	"res://assets/scripts/game_mode/PawnInitializer.gd", # first, so it's ready before any pawn arrives
 	"res://assets/scripts/game_mode/PossessionCoordinator.gd",
-	"res://assets/scripts/game_mode/AIActivationManager.gd",
+	"res://assets/scripts/game_mode/SignificanceManager.gd",
 	"res://assets/scripts/game_mode/SpawnManager.gd", # does nothing with no spawn points placed
 	"res://assets/scripts/replay/ReplayRecorder.gd", # records nothing until the game starts a recording
 	"res://assets/scripts/game_mode/TeamRegistry.gd",
@@ -36,7 +36,7 @@ const DEFAULT_MODULES: Array[String] = [
 ]
 
 ## The module that switches AI pawns off, or null without one. Each module fills in its own line when it starts.
-var ai_activation_manager: AIActivationManager = null
+var significance_manager: SignificanceManager = null
 ## Who controls which pawn, or null without one.
 var possession_coordinator: PossessionCoordinator = null
 ## Gives pawns their default parts, or null without one.

@@ -679,7 +679,8 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `set_input(input_name: StringName, value: float) -> void`: Asks for one of the AI's own inputs (a game's, such as &"morale") to be set, at the pawn's next AI step (`AIInputs.set_input()`).
 - `apply_requests() -> void`: Applies the requests waiting in the inbox, in the order asked. `think()` calls it first; a test can call it directly.
 - `waiting_requests() -> int`: How many requests are waiting for the pawn's next AI step.
-- `is_decision_tick(tick: int) -> bool`: True on this pawn's regular decision ticks, every `decision_interval_ticks`, offset by its own number.
+- `next_deadline(tick: int) -> int`: True on this pawn's regular decision ticks, every `decision_interval_ticks`, offset by its own number. The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: its next sensing pass or decision while it's idle; the next tick while a behaviour runs, a decision waits, or a request is in (they act every tick). -1: no AI runs here.
+- `is_decision_tick(tick: int) -> bool`
 - `request_decision(priority: int = 0, normal: bool = true) -> void`: Asks for a decision this tick. priority is how strong the reason is: 0 for an ordinary decision, a state's priority for a state change. normal is true only for an ordinary decision, the one kind a behaviour's min_run_ticks holds off. Several requests in one tick combine into one decision with the strongest reason.
 - `has_decision_waiting() -> bool`: True when a decision is waiting to happen.
 - `waiting_event_priority() -> int`: The strongest reason for the waiting decision. Only meaningful while one is waiting.
@@ -892,7 +893,8 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 ### Functions
 
 - `get_senses() -> AISenseBase[]`: Every sense, in tree order.
-- `tick_sensing(tick: int) -> void`: `AIManager.think()` calls this each tick the pawn's AI runs.
+- `next_pass_after(tick: int) -> int`: `AIManager.think()` calls this each tick the pawn's AI runs. The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping pawn wakes for it.
+- `tick_sensing(tick: int) -> void`
 - `full_pass(tick: int) -> void`: One full pass now. `tick_sensing()` calls it on schedule; tests may call it directly.
 - `get_range() -> float`: The longest range among the senses, in metres.
 

@@ -12,6 +12,10 @@ This folder holds the status manager (pawn spec 16.8). Overview: [README.md](REA
 | Effect sources by instance id offline | `StatusManager._source_key` | Nothing finds an entity by its number until the entity registry (step 9) | S |
 | Stat, effect and part classes in three folders | `stats/`, `effects/`, `status/` *(no tag: a folder layout)* | One system now; the classes can move here once step 3b settles their names (saved resources name their scripts by path) | M |
 
+## 2026-11-29
+
+- **Sleeping until the next deadline** (9h, step 9 of docs/pawn/ENTITIES_PROPOSAL.md): `StatusManager.next_deadline()`; `can_sleep()` allows running effects unless one falls due now; `apply_effect` wakes the pawn.
+
 ## 2026-11-28
 
 - **`set_detectability` moved to the tests** (cleanup pass after the pawn checkpoint, docs/pawn/PAWN_CHECKPOINT.md), as `SelfTest.set_detectability`; the shipping class keeps `detectability_of`.

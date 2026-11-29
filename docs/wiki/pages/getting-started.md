@@ -16,7 +16,7 @@ How a game is put together from the base, in the order you'll meet the pieces. E
 |---|---|
 | [PawnInitializer](systems/game_mode/index.md) | Gives every pawn its default parts |
 | [PossessionCoordinator](systems/game_mode/index.md) | Lets a player jump into a pawn and hands it back to its AI when they let go |
-| [AIActivationManager](systems/game_mode/index.md) | Freezes far-away AI and picks how often each pawn runs |
+| [SignificanceManager](systems/game_mode/index.md) | Freezes far-away AI and picks how often each pawn runs |
 | [SpawnManager](systems/game_mode/index.md) | Finds free spots and spawns pawns |
 | [TeamRegistry](systems/game_mode/index.md) | Teams and who's hostile to whom |
 | [CrowdMover](systems/movement/index.md) | Moves AI walkers as one batch, on worker threads |

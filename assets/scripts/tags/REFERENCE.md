@@ -13,9 +13,9 @@ Every class in `assets/scripts/tags/`, from its doc comments. The overview is in
 
 `res://assets/scripts/tags/OwnedTags.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
-The tags a pawn owns right now, counted: what a [`TagQuery`](#tagquery) asks about ("is it in combat, dead, out of ammo?"). Tag spec 3.
+The tags an entity owns right now, counted: what a [`TagQuery`](#tagquery) asks about ("is it in combat, dead, out of ammo?"). Tag spec 3.
 
-A part on the pawn, added by PawnInitializer; `pawn.owned_tags`. A tag is owned while its count is above 0, and owning a tag owns its parents too (`ability.combat.melee` answers to `ability.combat`). Two kinds of adding:
+A part on the entity (a pawn's is added by PawnInitializer: `pawn.owned_tags`; any other entity can have one as a child). A tag is owned while its count is above 0, and owning a tag owns its parents too (`ability.combat.melee` answers to `ability.combat`). Two kinds of adding:
 - **Sources:** the pawn's parts say which tags they add now, and each new list replaces their last (`set_source()`). A running timed ability adds its category and extra categories, held effects their tags, the Death ability `status.dead`, the AI state manager its state's tag. Those follow state that already rolls back, so they're set again when a rollback loads it.
 - **Loose tags:** what game code adds itself (`add()`, `remove()`). Counted, pushed to the state store and rolled back, so a client's prediction agrees with the server.
 
@@ -27,7 +27,8 @@ query.matches(pawn.owned_tags)                  # a TagQuery: all of / any of / 
 
 ### Settings and properties
 
-- `pawn: Pawn` = `null`: The pawn it belongs to (its parent), or null outside a pawn.
+- `entity: Node3D` = `null`: The entity it belongs to (its parent).
+- `pawn: Pawn` = `null`: The pawn it belongs to, or null outside a pawn: `entity` typed, for pawn code.
 - `loose_counts: Dictionary`: Loose tags and their counts, {tag: count}: rolled back (a pushed entry in the pawn's TickStateComponent). Change them with `add()` and `remove()`; setting the whole list is for rollback and snapshots.
 - `version: int` = `0`: Goes up by one whenever a tag starts or stops being owned, so a reader that keeps a copy (the AI decider's row, a behaviour's tag requirements) knows to look again. Don't set it.
 

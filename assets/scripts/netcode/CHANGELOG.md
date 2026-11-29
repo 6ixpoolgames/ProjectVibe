@@ -24,6 +24,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-29
 
+- **Linger is a flag** (9e, step 9 of docs/pawn/ENTITIES_PROPOSAL.md; the owner: "any entity that has it true will need to manually call the function to force free itself"). `NetworkEntity.lingers` (off by default): a despawn leaves it lingering, switched off, until `stop_lingering()`, which `NetworkSession.end_linger` carries out. `linger_until_tick` and the session's polling of it are gone.
 - **`TickStateComponent` builds its state list and joins the store once per spawn.** Parts add their entries as they get ready (`StatusManager`, `OwnedTags`, `AbilityManager`, then the pawn); each `add_state_properties` parsed the whole list again and joined the store again. While the root isn't ready, entries are only added, and the list is built and joined when the root's `ready` arrives; added later, it's at once, as before. Parsed entries are kept by their text (`_parsed`) and copied for each component, since every pawn of a type lists the same ones. A goblin's spawn went from about 4.7 to 2.6 ms entering the tree.
 
 ## 2026-11-28

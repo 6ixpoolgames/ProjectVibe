@@ -440,6 +440,8 @@ func _request(what: StringName, args: Array) -> void:
 			push_warning("AIManager: %s (on %s) is ignored here: the AI runs only on the server." % [what, pawn.name])
 		return
 	_requests.append([what, args])
+	if pawn:
+		pawn.wake()
 
 
 # A source as a key, taken when asked: an object by its instance id, so one freed before the request applies still matches.
@@ -451,6 +453,22 @@ static func _source_key(source: Variant) -> Variant:
 
 
 ## True on this pawn's regular decision ticks, every [member decision_interval_ticks], offset by its own number.
+## The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: its next sensing pass or decision while
+## it's idle; the next tick while a behaviour runs, a decision waits, or a request is in (they act every tick). -1: no AI runs here.
+func next_deadline(tick: int) -> int:
+	if pawn == null or not pawn.runs_ai_here() or pawn.is_dead():
+		return -1
+	if has_decision_waiting() or not _requests.is_empty():
+		return tick + 1
+	if behaviour_manager and behaviour_manager.get_running_behaviour() != null:
+		return tick + 1
+	var offset := pawn.entity_number()
+	var soonest := Pawn.next_fire_after(tick, offset, TickDriver.ticks_at_rate(decision_interval_ticks))
+	if sensing_manager:
+		soonest = mini(soonest, sensing_manager.next_pass_after(tick))
+	return soonest
+
+
 func is_decision_tick(tick: int) -> bool:
 	# Or one it skipped since its last run, for a pawn running every Nth tick (pawn spec 8.21).
 	return pawn.fired_since_last_run(tick, pawn.entity_number(), TickDriver.ticks_at_rate(decision_interval_ticks))
@@ -460,6 +478,8 @@ func is_decision_tick(tick: int) -> bool:
 ## change. normal is true only for an ordinary decision, the one kind a behaviour's min_run_ticks holds off. Several requests in one
 ## tick combine into one decision with the strongest reason.
 func request_decision(priority: int = 0, normal: bool = true) -> void:
+	if pawn:
+		pawn.wake() # a sleeping pawn decides on its next tick
 	if _decision_waiting:
 		_event_priority = maxi(_event_priority, priority)
 		_event_is_normal = _event_is_normal and normal

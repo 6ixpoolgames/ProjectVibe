@@ -139,7 +139,8 @@ Design: netcode spec 7, 10, 13.
 - `keep_history_offline: bool` = `false`: On: offline, also keep input history, for a single-player rewind. State is recorded and rounded every tick either way (pawn spec 12.1).
 - `input_owner: Node` = `null`: The node that holds this entity's input, for the server's input hooks (a Pawn's ControllerManager sets itself). Null: the parent.
 - `entity_id: int` = `-1`: The same on every machine, given by NetworkSession at spawn. -1 until then.
-- `linger_until_tick: int` = `-1`: A despawn before this tick waits until the tick after it: what the entity started is still running (its projectiles in flight, whose hits need it). Until then it lingers, switched off (`lingering_started`). Server or offline. -1: no wait.
+- `lingers: bool` = `false`: On: a despawn leaves it lingering, switched off (`lingering_started`), until its own code calls `stop_lingering()`, such as a pawn whose projectiles are still in flight (their hits need it). Off, the default: a despawn frees it at once. Server or offline.
+- `is_lingering: bool` = `false`: True while it lingers: despawned, waiting for `stop_lingering()`.
 - `type_name: String` = `""`: The name it was registered under with NetworkSession.register_type.
 - `owner_peer: int` = `0`: The peer that sends its input; 0 is the server itself, such as an AI pawn.
 - `role: int` = `0`: What this machine does with it.
@@ -152,7 +153,7 @@ Design: netcode spec 7, 10, 13.
 ### Signals
 
 - `role_changed(entity: NetworkEntity)`: Sent when its role or owner changes while running (swapping pawns), after its parent hears _on_network_role. A pawn's ControllerManager listens, to drop the last owner's input.
-- `lingering_started(entity: NetworkEntity)`: Despawned while `linger_until_tick` is still ahead: it stays until then, and its holder switches itself off (a pawn hides, stops ticking and stops colliding).
+- `lingering_started(entity: NetworkEntity)`: Despawned with `lingers` on: it stays, and its holder switches itself off (a pawn hides, stops ticking and stops colliding) until it calls `stop_lingering()`.
 
 ### Constants
 
@@ -184,6 +185,7 @@ Design: netcode spec 7, 10, 13.
 - `get_position_or_null() -> Variant`: The parent's global position, or null if it has none.
 - `rewind_to(view_tick: float) -> bool`: Server: moves this entity to where it was on a past tick, in the collision world too. False if it has no record of then.
 - `restore_after_rewind() -> void`: Server: back to the present after a rewind.
+- `stop_lingering() -> void`: Ends a linger: the entity is freed now, everywhere. Its own code calls this when nothing needs it any more; callable at any time, a game's or a test's way to force it. Nothing happens if it isn't lingering.
 
 ## StateEncoding
 

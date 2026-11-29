@@ -5,7 +5,10 @@
 Every class in `assets/scripts/entities/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [EntityNumber](#entitynumber)
+- [EntityRegistry](#entityregistry)
+- [EntityTableGD](#entitytablegd)
 - [GameplayEventData](#gameplayeventdata)
+- [SharedEntityTable](#sharedentitytable)
 
 ## EntityNumber
 
@@ -23,6 +26,84 @@ An entity's number is its network entity id when it has one, or else a hash of i
 
 - `of(entity: Variant) -> int` *(static)*: The entity number of `entity` (a pawn or any node), or `NONE`. Untyped, so a freed object can be passed.
 - `from_path(node: Node) -> int` *(static)*: A hash of the node's path in the scene tree (its name if it isn't in one), from 0 to 2^31 - 1. The same scene gives the same paths on every machine; two nodes never share a path, as they can share a name.
+
+## EntityRegistry
+
+`res://assets/scripts/entities/EntityRegistry.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+One join point for every entity: a pawn, a projectile, anything that matters to gameplay joins here once as it enters the tree and leaves once as it exits, and the services that care hear about it in a fixed order.
+
+A static class with no autoload, like [`EntityNumber`](#entitynumber): every entity uses it, whichever game modules run. The entity table ([`SharedEntityTable`](#sharedentitytable)) is told first; then each subscriber, by priority (lower first, then the order they subscribed), and on leaving in the reverse order. A subscriber is any object with `entity_joined(entity: Node)` and `entity_left(entity: Node)`; it may ask for pawns only, and to hear of an entity only once it's ready (its parts set up). One that subscribes late hears at once about every entity already joined, so a module starting mid-game catches up. The standard idea: Unreal's world registering actors, an ECS world's "entity created". Design: docs/pawn/ENTITIES_PROPOSAL.md, "The entity registry".
+
+```gdscript
+func _enter_tree() -> void:
+    EntityRegistry.join(self)
+func _exit_tree() -> void:
+    EntityRegistry.leave(self)
+EntityRegistry.subscribe(self, EntityRegistry.Order.CROWD, true)   # a crowd mover: pawns only
+```
+
+### Constants
+
+- `Order.TICK_DRIVER = 10`: registers pawns as tick participants
+- `Order.CROWD = 20`: the crowd mover's members
+- `Order.SIGNIFICANCE = 30`: who's frozen and how often each pawn runs (once ready)
+- `Order.TEAMS = 40`: the team counts
+
+### Functions
+
+- `join(entity: Node) -> void` *(static)*: Joins an entity: the entity table, then every subscriber in order. Joining twice does nothing.
+- `leave(entity: Node) -> void` *(static)*: Leaves: every subscriber in the reverse order, then the entity table. Leaving when not joined does nothing.
+- `is_joined(entity: Node) -> bool` *(static)*: True while the entity is joined.
+- `count() -> int` *(static)*: How many entities are joined.
+- `get_entities() -> Node[]` *(static)*: Every joined entity, in the order they joined: a copy.
+- `subscribe(target: Object, order: int, pawns_only: bool = false, when_ready: bool = false) -> void` *(static)*: Starts telling a subscriber about entities, at this place in the order; it hears about every entity already joined at once. pawns_only: only [`Pawn`](../pawn/REFERENCE.md#pawn)s. when_ready: an entity not ready yet is told about once it is. Subscribing twice does nothing.
+- `unsubscribe(target: Object) -> void` *(static)*: Stops telling a subscriber. It isn't told that the joined entities left: it's the one going.
+
+## EntityTableGD
+
+`res://assets/scripts/entities/EntityTableGD.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The shared table of plain entity data, in GDScript: the twin of the C++ `EntityTable`, with the same functions and rules.
+
+[`SharedEntityTable`](#sharedentitytable) makes this one where the library isn't loaded, or when a test asks (`SharedEntityTable.use_native` off). One slot per entity, and a slot never moves: one freed waits `set_reuse_delay()` ticks before it's reused, with its generation raised. Core columns: key (the entity number), kind, position, team and dead, read at each refresh; optional columns are off until required or enabled; pushed columns change only through `set_value()`, at the next refresh. The C++ table's swing-hit bodies and its grid have no twin: without the library, sensing and hits use physics queries. A change here goes in native/src/entity_table.cpp too. Design: docs/pawn/ENTITIES_PROPOSAL.md, "The entity table".
+
+### Constants
+
+- `Kind.PAWN = 0`
+- `Kind.PROJECTILE = 1`
+- `Kind.OTHER = 2`
+- `CORE = Array[StringName]([&"key", &"kind", &"position", &"team", &"dead"])`
+
+### Functions
+
+- `add(entity: Object, key: int, kind: int) -> bool`: Adds an entity with its key (its entity number) and kind, in the lowest slot ready for reuse or a new one. False if it's already here or null.
+- `remove(entity: Object) -> void`: Removes an entity, freeing its slot for reuse after the reuse delay. Nothing happens if it isn't here.
+- `set_key(entity: Object, key: int) -> void`: A joined entity's new key (its entity number changed). Nothing happens if it isn't here.
+- `get_count() -> int`
+- `set_reuse_delay(ticks: int) -> void`
+- `get_reuse_delay() -> int`
+- `refresh(tick: int) -> bool`: Reads every live entity's row from its node, once per tick. Entities freed without leaving are dropped. True if it read.
+- `get_refreshed_tick() -> int`
+- `mark_stale() -> void`
+- `require_column(column_name: StringName) -> bool`
+- `enable_column(column_name: StringName) -> bool`
+- `disable_column(column_name: StringName) -> bool`
+- `add_column(column_name: StringName, type: int, property: StringName, default_value: Variant) -> bool`
+- `add_pushed_column(column_name: StringName, type: int, property: StringName, default_value: Variant) -> bool`
+- `add_typed_column(column_name: StringName, column_type: int, property: StringName, default_value: Variant, pushed: bool) -> bool`: A column by the shared column types (`AIFactColumn.Type`) instead of a Variant type; TAGS holds a PackedInt64Array of words per entity, one per tag category (`set_tag_words()` first). pushed: changed only by `set_value()`.
+- `set_tag_words(words: int) -> void`: Words per entity in a tags column, one per tag category; settled by the first tags column.
+- `set_value(entity: Object, column_name: StringName, value: Variant) -> bool`
+- `is_column_on(column_name: StringName) -> bool`
+- `has_column(column_name: StringName) -> bool`
+- `get_column_names() -> PackedStringArray`
+- `get_column(column_name: StringName) -> Variant`: One column's values in slot order, typed as the C++ table gives them. Empty if it's off.
+- `get_keys() -> PackedInt64Array`
+- `get_slot(entity: Object) -> int`
+- `get_generation(slot: int) -> int`
+- `is_slot_live(slot: int) -> bool`
+- `get_slot_count() -> int`
+- `get_row(slot: int) -> Dictionary`
 
 ## GameplayEventData
 
@@ -46,3 +127,31 @@ pawn.send_event(Tags.EVENT.DAMAGE_TAKEN, data)
 - `target: Node` = `null`: The entity it was sent to, set by `Pawn.send_event()`.
 - `magnitude: float` = `0.0`: A number that goes with it: the damage taken, the Health left.
 - `optional_object: Object` = `null`: Anything else it needs: the hit that caused it, say. Null when nothing goes with it.
+
+## SharedEntityTable
+
+`res://assets/scripts/entities/SharedEntityTable.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The one shared table of plain entity data and the grid of pawns built on it, for AI sensing and swing hits.
+
+Every joined entity ([`EntityRegistry`](#entityregistry)) has a row, keyed by its entity number ([`EntityNumber`](#entitynumber)), with its kind (pawn, projectile, other). The table is the C++ `EntityTable` when the library has it and `use_native` is on, else its twin [`EntityTableGD`](#entitytablegd); the grid (`AIPawnGrid`) needs the C++ table, so without it sensing and hits use physics queries. Only the registry joins and leaves entities here; everyone else reads. Design: docs/pawn/ENTITIES_PROPOSAL.md, "The entity table".
+
+### Settings and properties
+
+- `use_native: bool` = `true`: On, the C++ table when the library has it. Off, the GDScript twin: for comparison tests. Set before the first entity joins.
+
+### Constants
+
+- `OWNED_TAGS = &"owned_tags"`: The tags column every entity's [`OwnedTags`](../tags/REFERENCE.md#ownedtags) pushes its words into, so C++ can read what an entity owns.
+
+### Functions
+
+- `get_table() -> Object` *(static)*: The shared table, made on first use. Its rows are read from the entities once a tick, at the first refresh(tick).
+- `push_tags(entity: Node, words: PackedInt64Array) -> void` *(static)*: An entity's owned tags, as words, into the table: [`OwnedTags`](../tags/REFERENCE.md#ownedtags) calls it when a tag starts or stops being owned. Taken at the next refresh, as every pushed value is.
+- `get_grid() -> Object` *(static)*: The shared grid of pawns, built from the table on first use, or null without the C++ table. AI sensing and the swing hit checks (MeleeSweepStep) both use it.
+- `is_native() -> bool` *(static)*: True if the table is the C++ one.
+- `kind_of(entity: Node) -> int` *(static)*: What kind of entity this is, for the table: a pawn, a projectile, or anything else.
+- `join(entity: Node) -> void` *(static)*: Adds an entity, keyed by its entity number. [`EntityRegistry`](#entityregistry) calls it.
+- `rekey(entity: Node) -> void` *(static)*: Works out an entity's key again, after its entity number changed (a pawn renamed offline, whose number is its path's hash).
+- `leave(entity: Node) -> void` *(static)*: Takes an entity out. [`EntityRegistry`](#entityregistry) calls it.
+- `reset() -> void` *(static)*: Starts again with a new, empty table of the kind `use_native` picks: for tests comparing the twins. Entities already joined aren't in it.

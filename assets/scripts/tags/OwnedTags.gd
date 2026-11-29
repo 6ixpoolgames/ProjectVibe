@@ -1,7 +1,7 @@
 # Written by Claude (claude-opus-5-5), 2026-11-22. History: tags/CHANGELOG.md.
-## The tags a pawn owns right now, counted: what a [TagQuery] asks about ("is it in combat, dead, out of ammo?"). Tag spec 3.
+## The tags an entity owns right now, counted: what a [TagQuery] asks about ("is it in combat, dead, out of ammo?"). Tag spec 3.
 ##
-## A part on the pawn, added by PawnInitializer; [code]pawn.owned_tags[/code]. A tag is owned while its count is above 0, and owning a
+## A part on the entity (a pawn's is added by PawnInitializer: [code]pawn.owned_tags[/code]; any other entity can have one as a child). A tag is owned while its count is above 0, and owning a
 ## tag owns its parents too ([code]ability.combat.melee[/code] answers to [code]ability.combat[/code]). Two kinds of adding:
 ## [br]- [b]Sources:[/b] the pawn's parts say which tags they add now, and each new list replaces their last ([method set_source]). A
 ## running timed ability adds its category and extra categories, held effects their tags, the Death ability [code]status.dead[/code],
@@ -19,7 +19,9 @@ extends Node
 ## A tag became owned (owned true) or stopped being owned. Only for the tag itself, not its parents. Fires during a rollback too.
 signal changed(tag: StringName, owned: bool)
 
-## The pawn it belongs to (its parent), or null outside a pawn.
+## The entity it belongs to (its parent).
+var entity: Node3D = null
+## The pawn it belongs to, or null outside a pawn: [member entity] typed, for pawn code.
 var pawn: Pawn = null
 ## Loose tags and their counts, {tag: count}: rolled back (a pushed entry in the pawn's TickStateComponent). Change them with
 ## [method add] and [method remove]; setting the whole list is for rollback and snapshots.
@@ -49,18 +51,19 @@ func _init() -> void:
 
 
 func _enter_tree() -> void:
-	pawn = get_parent() as Pawn
+	entity = get_parent() as Node3D
+	pawn = entity as Pawn
 	# It tells its pawn it's here, before any part's _ready; the first OwnedTags a pawn has is the one it uses.
 	if pawn and not is_instance_valid(pawn.owned_tags):
 		pawn.owned_tags = self
 
 
-# The loose tags roll back: listed with the pawn's TickStateComponent before the first tick, pushed when they change.
+# The loose tags roll back: listed with the entity's TickStateComponent before the first tick, pushed when they change.
 func _ready() -> void:
-	if pawn == null:
+	if entity == null:
 		return
-	var key := "%s:loose_counts" % String(pawn.get_path_to(self))
-	for child in pawn.get_children():
+	var key := "%s:loose_counts" % String(entity.get_path_to(self))
+	for child in entity.get_children():
 		if child is TickStateComponent:
 			var entries: Array[String] = [key + " pushed"]
 			if child.add_state_properties(entries):
@@ -184,6 +187,8 @@ func _change(tag: StringName, delta: int) -> void:
 	if (before > 0) != (after > 0):
 		_words_dirty = true
 		version += 1
+		if entity:
+			SharedEntityTable.push_tags(entity, get_words()) # the entity table's owned_tags column, for C++ readers
 		changed.emit(tag, after > 0)
 
 

@@ -18,6 +18,7 @@
 // REFACTOR: kept twice, here and in AIFactTableGD.gd (reusable, extensible); see the row in native/CHANGELOG.md.
 #pragma once
 
+#include "column_types.h"
 #include "fade_math.h"
 
 #include <godot_cpp/classes/ref.hpp>
@@ -41,8 +42,15 @@ class AIFactTable : public RefCounted {
 	GDCLASS(AIFactTable, RefCounted)
 
 public:
-	// AIFactColumn.Type and AIFactColumn.WriteRule, in their order.
-	enum Type { NUMBER = 0, TICKS = 1, POSITION = 2, FLAG = 3, TAGS = 4, ENTITY = 5 };
+	// The shared column types (column_types.h, AIFactColumn.Type) and AIFactColumn.WriteRule, in their order.
+	enum Type {
+		NUMBER = column_types::NUMBER,
+		TICKS = column_types::TICKS,
+		POSITION = column_types::POSITION,
+		FLAG = column_types::FLAG,
+		TAGS = column_types::TAGS,
+		ENTITY = column_types::ENTITY,
+	};
 	enum WriteRule { ADD = 0, KEEP_LARGER = 1, OVERWRITE = 2, ADD_TAGS = 3, MARK_TICK = 4 };
 	// AIInputs.FAR: what a ticks column never written reads as.
 	static constexpr double FAR = 1.0e12;

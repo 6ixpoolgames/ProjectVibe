@@ -35,6 +35,7 @@ const NOT_ROLLED_BACK := {
 	"Pawn:_moved_since_run": "teleported since its last run began: cleared as each run begins and by a load (_on_state_loaded); only keeps a pawn awake one run longer",
 	# Worked out fresh every tick from rolled-back state (Pawn._can_sleep: "nothing remembered"); kept for readouts.
 	"Pawn:is_sleeping": "worked out each tick",
+	"Pawn:facing": "yaw and pitch, which roll back, read as one direction: it holds no state of its own (Claude 2026-11-29, step 9g)",
 	# Claude 2026-11-22: read once from the pawn's collision shape, which doesn't change in play (the crowd mover asks for it).
 	"Pawn:_body_radius": "read once from the collision shape, which doesn't change in play",
 	"Pawn:_body_shape": "found once: the collision shape node, which doesn't change in play",

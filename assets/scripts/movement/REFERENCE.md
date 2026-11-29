@@ -40,9 +40,11 @@ A GameMode module (GameMode.crowd_mover), pawn spec 8.22. It's the `Pawn.mover` 
 
 ### Functions
 
+- `entity_joined(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn joined, so it's a member; one there before this module started, with no mover, is moved by it.
+- `entity_left(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn left.
 - `take_move(pawn: Pawn, was_grounded: bool, seconds: float) -> bool`: Takes this tick's move of a pawn, if it moves that pawn, and returns true; the pawn then waits for `Pawn.finish_move()` or `Pawn.move_by_physics_now()`. False: the pawn moves by physics itself (see the class description for which pawns it moves). seconds is the pawn's run length.
-- `add_pawn(pawn: Pawn) -> void`: Makes a pawn a member: one the crowd keeps clear of, and moves faster. The pawn calls it as it enters the tree.
-- `remove_pawn(pawn: Pawn) -> void`: Takes a pawn out (it calls this as it leaves the tree). The last member takes its slot.
+- `add_pawn(pawn: Pawn) -> void`: Makes a pawn a member: one the crowd keeps clear of, and moves faster. `entity_joined()` calls it as the pawn joins.
+- `remove_pawn(pawn: Pawn) -> void`: Takes a pawn out (`entity_left()`, as it leaves the tree). The last member takes its slot.
 - `note_moved(pawn: Pawn) -> void`: A pawn moved by physics this tick (Pawn._move_with_physics) or teleported (Pawn.teleport): the batch reads where it is from its node, since the store's last frame has it a tick behind.
 - `refresh_pawn(pawn: Pawn) -> void`: Finds a member's shape numbers again, after code changed its collision shape or its floor_max_angle.
 - `get_match_options() -> PackedStringArray`: The settings a start menu may offer (GameModeModule.get_match_options).

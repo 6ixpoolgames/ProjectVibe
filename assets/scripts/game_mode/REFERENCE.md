@@ -4,51 +4,14 @@
 
 Every class in `assets/scripts/game_mode/`, from its doc comments. The overview is in [README.md](README.md).
 
-- [AIActivationManager](#aiactivationmanager)
 - [GameModeModule](#gamemodemodule)
+- [LoadLadder](#loadladder)
 - [PawnInitializer](#pawninitializer)
 - [PossessionCoordinator](#possessioncoordinator)
+- [SignificanceManager](#significancemanager)
 - [SpawnManager](#spawnmanager)
 - [TeamAttitude](#teamattitude)
 - [TeamRegistry](#teamregistry)
-
-## AIActivationManager
-
-`res://assets/scripts/game_mode/AIActivationManager.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
-
-Switches AI pawns off when the ground around them isn't loaded, back on when it is, and sets how often the rest run.
-
-A module of GameMode (GameMode.ai_activation_manager), server or offline only. An AI pawn runs only while every chunk within `edge_margin` of it is built; a pawn that keeps the world loaded (`Pawn.is_keeping_world_loaded()`) is always left on, and a possession is checked at once. A pawn that's off stops its NetworkEntity and TickState and is left out of snapshots. Pawns register with `add_pawn()` and `remove_pawn()` (Pawn does both) and need a `set_frozen(frozen)`.
-
-It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_rate_within_chunks` chunks of the nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to `every_4th_tick_beyond_chunks`, every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one chunk share a rate. A pawn a player has always runs every tick. A game can listen to `ai_deactivated` and `ai_activated` to simulate switched-off pawns more cheaply. Design: pawn spec 8.21, scaling spec 7.1.
-
-### Settings and properties
-
-- `edge_margin: float` = `2.0`: How close a pawn may get to unbuilt ground, in metres. It has to be further than the pawn moves between its checks, about 0.5 m for a walking pawn at the default of 6 ticks.
-- `spread_over_ticks: int` = `6`: Each pawn is checked once in this many ticks (physics frames without the tick driver), so a big horde isn't all checked at once.
-- `max_checks_per_tick: int` = `500`: The most pawns checked in one tick, however many there are. A very large horde takes longer to get through, so with a lot of fast pawns, raise edge_margin too. A removed chunk is always handled at once, so this only delays walking to an edge.
-- `steps_by_distance: bool` = `true`: On, AI pawns far from every viewer run every 2nd or 4th tick (pawn spec 8.21). Off, distance changes nothing (the load ladder still applies).
-- `full_rate_within_chunks: float` = `2.0`: Within this many chunks of the nearest viewer, an AI pawn runs every tick. Counted in whole rings of chunks.
-- `every_4th_tick_beyond_chunks: float` = `4.0`: Beyond this many chunks of the nearest viewer, every 4th tick; between the two, every 2nd.
-
-### Signals
-
-- `ai_deactivated(pawn: Node3D)`: Sent when a pawn is switched off, because the ground around it isn't loaded.
-- `ai_activated(pawn: Node3D)`: Sent when a pawn is switched back on.
-
-### Functions
-
-- `get_match_options() -> PackedStringArray`: The settings a start menu may offer (GameModeModule.get_match_options).
-- `add_pawn(pawn: Node3D) -> void`: Starts watching a pawn. Adding the same one twice does nothing.
-- `remove_pawn(pawn: Node3D) -> void`: Stops watching a pawn, such as one leaving the tree. If it was off, it goes back on.
-- `is_active(pawn: Node3D) -> bool`: False while this pawn is switched off.
-- `get_step_counts() -> Dictionary`: How many watched pawns run at each step now, for diagnostics: {1: n, 2: n, 4: n}. Frozen pawns aren't counted.
-- `get_inactive_count() -> int`: How many pawns are off right now.
-- `get_watched_count() -> int`: How many pawns are watched, on or off.
-- `step_for(pawn: Node3D) -> int`: How often this pawn should run now: 1 (every tick), 2 or 4. See the class description.
-- `_has_ground_around(at: Vector3) -> bool`: True if some terrain has all the chunks around this position, or if there are no terrains to ask.
-- `_refresh_terrains() -> void`: Finds the terrains again, and listens for chunks going away on any new ones.
-- `_on_chunk_removed(_key: Vector2i) -> void`: A pawn could be standing on it, and can't wait for its turn in the staggered checks. During a tick (chunks unload in before_tick, at most one a tick) everyone is checked at once, before the tick runs; without the tick driver, at the next check.
 
 ## GameModeModule
 
@@ -60,9 +23,39 @@ Extend it, and override what's useful. A module with no per-frame work should sw
 
 ### Functions
 
-- `_on_module_added(_game_mode: GameModeSingleton) -> void`: Just added. Fill in your line on GameMode here, if you have one, such as game_mode.ai_activation_manager = self.
+- `_on_module_added(_game_mode: GameModeSingleton) -> void`: Just added. Fill in your line on GameMode here, if you have one, such as game_mode.significance_manager = self.
 - `_on_module_removed(_game_mode: GameModeSingleton) -> void`: About to be removed. Clear your line on GameMode here, and undo anything you've changed in the world.
 - `get_match_options() -> PackedStringArray`: The names of this module's settings (its @exports) a start menu may offer before a match; MatchOptionsPanel lists them. Empty: none.
+
+## LoadLadder
+
+`res://assets/scripts/game_mode/LoadLadder.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+The load ladder's rule: how often every AI pawn may run (TickDriver.load_step: 1, 2 or 4), from how loaded the ticks are.
+
+A designer resource the [`SignificanceManager`](#significancemanager) owns and hands to the tick driver (`TickDriverSingleton.load_ladder`); the driver measures each tick's cost and applies the step this works out. It steps up after `raise_after_ticks` ticks over `raise_above`, and down after `lower_after_ticks` ticks with the lower step predicted to fit, using what stepping up saved last time; after a long comfortable spell it tries the lower step anyway, waiting longer after each try that fails. Without a significance manager the driver stays at step 1. Design: pawn spec 8.21; docs/pawn/ENTITIES_PROPOSAL.md, "The significance manager"; the README's load ladder section.
+
+### Settings and properties
+
+- `enabled: bool` = `true`: On, the step follows how loaded the ticks are. Off, it stays at 1.
+- `max_load_step: int` = `4`: The highest step it goes to: 1, 2 or 4.
+- `raise_above: float` = `0.85`: The share of a tick's budget above which it steps up, after `raise_after_ticks` in a row.
+- `raise_after_ticks: int` = `30`: Ticks in a row over `raise_above` before it steps up, at 60 a second. 30: half a second.
+- `lower_below: float` = `0.4`: The share of a tick's budget below which it steps down, after `lower_after_ticks` in a row. It also steps down when it predicts the lower step fits (`step_down_headroom`), as much of a tick doesn't shrink with the AI's step.
+- `step_down_headroom: float` = `0.15`: It also steps down when the load predicted for the lower step is under `raise_above` minus this. Predicted: the load now plus what stepping up saved last time; with no measurement yet, twice the load.
+- `saving_measured_after_ticks: int` = `30`: Ticks after a step up before the load is measured to work out what it saved, at 60 a second. About three times what the average takes to settle.
+- `smallest_believable_saving: float` = `0.05`: A measured saving under this share of the budget counts as not measured (the load likely rose for another reason), so stepping down assumes the load doubles; this stops the ladder bouncing.
+- `lower_after_ticks: int` = `180`: Ticks in a row under `lower_below` (or with the lower step predicted to fit) before it steps down, at 60 a second. 180: three seconds.
+- `probe_after_ticks: int` = `600`: After this many ticks comfortably loaded (under `raise_above` less `step_down_headroom`), at 60 a second, it tries the lower step even if its prediction says no; a failed try doubles the wait, up to `probe_wait_max_ticks`. 0: never.
+- `probe_wait_max_ticks: int` = `9600`: The longest wait between tries of the lower step, at 60 a second.
+
+### Constants
+
+- `SLOW_AVERAGE_WEIGHT = 0.01`
+
+### Functions
+
+- `next_step(share: float, load_average: float, step: int, driver: Node) -> int`: The step for the next tick, from this tick's share of its budget, the driver's smoothed load and the step now. driver: for its tick rate (`TickDriverSingleton.ticks_at_rate()`).
 
 ## PawnInitializer
 
@@ -141,7 +134,49 @@ Spectating is local: only this machine knows its player is spectating, and the s
 - `_on_network_message(bytes: PackedByteArray) -> void`: Client: the server says who has what.
 - `_ask_server(entity_id: int) -> void`: Client: asks the server for a pawn, by id. 0 means let go. The server can say no.
 - `_on_request(peer: int, bytes: PackedByteArray) -> void`: Server: a client asks for a pawn. A client can send anything, so the size is checked and the usual checks apply.
-- `_on_player_leaving(peer: int) -> void`: Server: a player has gone. Letting go sets the pawn's owner to 0, so NetworkSession doesn't remove it with the rest of what they owned. AIActivationManager switches it off if its ground unloads, like any pawn with no player.
+- `_on_player_leaving(peer: int) -> void`: Server: a player has gone. Letting go sets the pawn's owner to 0, so NetworkSession doesn't remove it with the rest of what they owned. SignificanceManager switches it off if its ground unloads, like any pawn with no player.
+
+## SignificanceManager
+
+`res://assets/scripts/game_mode/SignificanceManager.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+How much each AI pawn matters now, and so how much work it gets (Unreal's significance manager): switched off where the ground around it isn't loaded, run less often the farther it is from the viewers, and every pawn's most (the load ladder) by how loaded the ticks are.
+
+A module of GameMode (GameMode.significance_manager), server or offline only. An AI pawn runs only while every chunk within `edge_margin` of it is built; a pawn that keeps the world loaded (`Pawn.is_keeping_world_loaded()`) is always left on, and a possession is checked at once. A pawn that's off stops its NetworkEntity and TickState and is left out of snapshots. Pawns register with `add_pawn()` and `remove_pawn()` (Pawn does both) and need a `set_frozen(frozen)`.
+
+It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_rate_within_chunks` chunks of the nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to `every_4th_tick_beyond_chunks`, every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one chunk share a rate. A pawn a player has always runs every tick. A game can listen to `ai_deactivated` and `ai_activated` to simulate switched-off pawns more cheaply. Design: pawn spec 8.21, scaling spec 7.1.
+
+### Settings and properties
+
+- `edge_margin: float` = `2.0`: How close a pawn may get to unbuilt ground, in metres. It has to be further than the pawn moves between its checks, about 0.5 m for a walking pawn at the default of 6 ticks.
+- `spread_over_ticks: int` = `6`: Each pawn is checked once in this many ticks (physics frames without the tick driver), so a big horde isn't all checked at once.
+- `max_checks_per_tick: int` = `500`: The most pawns checked in one tick, however many there are. A very large horde takes longer to get through, so with a lot of fast pawns, raise edge_margin too. A removed chunk is always handled at once, so this only delays walking to an edge.
+- `steps_by_distance: bool` = `true`: On, AI pawns far from every viewer run every 2nd or 4th tick (pawn spec 8.21). Off, distance changes nothing (the load ladder still applies).
+- `full_rate_within_chunks: float` = `2.0`: Within this many chunks of the nearest viewer, an AI pawn runs every tick. Counted in whole rings of chunks.
+- `every_4th_tick_beyond_chunks: float` = `4.0`: Beyond this many chunks of the nearest viewer, every 4th tick; between the two, every 2nd.
+- `load_ladder: LoadLadder`: The load ladder's rule: how often every AI pawn may run, from how loaded the ticks are. Empty: the base's numbers.
+- `load_ladder_enabled: bool`: The load ladder on or off: a match option (`LoadLadder.enabled`).
+
+### Signals
+
+- `ai_deactivated(pawn: Node3D)`: Sent when a pawn is switched off, because the ground around it isn't loaded.
+- `ai_activated(pawn: Node3D)`: Sent when a pawn is switched back on.
+
+### Functions
+
+- `entity_joined(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn joined and is ready, so it's watched.
+- `entity_left(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn left.
+- `get_match_options() -> PackedStringArray`: The settings a start menu may offer (GameModeModule.get_match_options).
+- `add_pawn(pawn: Node3D) -> void`: Starts watching a pawn. Adding the same one twice does nothing.
+- `remove_pawn(pawn: Node3D) -> void`: Stops watching a pawn, such as one leaving the tree. If it was off, it goes back on.
+- `is_active(pawn: Node3D) -> bool`: False while this pawn is switched off.
+- `get_step_counts() -> Dictionary`: How many watched pawns run at each step now, for diagnostics: {1: n, 2: n, 4: n}. Frozen pawns aren't counted.
+- `get_inactive_count() -> int`: How many pawns are off right now.
+- `get_watched_count() -> int`: How many pawns are watched, on or off.
+- `step_for(pawn: Node3D) -> int`: How often this pawn should run now: 1 (every tick), 2 or 4. See the class description.
+- `_has_ground_around(at: Vector3) -> bool`: True if some terrain has all the chunks around this position, or if there are no terrains to ask.
+- `_refresh_terrains() -> void`: Finds the terrains again, and listens for chunks going away on any new ones.
+- `_on_chunk_removed(_key: Vector2i) -> void`: A pawn could be standing on it, and can't wait for its turn in the staggered checks. During a tick (chunks unload in before_tick, at most one a tick) everyone is checked at once, before the tick runs; without the tick driver, at the next check.
 
 ## SpawnManager
 
@@ -238,3 +273,5 @@ It also holds the **team attitude table**: how each team sees each other, as the
 - `count_on_team(team: int) -> int`: How many pawns in the tree are on this team.
 - `count_not_on_team(team: int) -> int`: How many pawns in the tree are on any team but this one. AI sensing skips looking when it's 0.
 - `get_counts() -> Dictionary`: Every team with pawns on it, and how many: a copy, so changing it changes nothing here.
+- `entity_joined(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn joined, so its team counts it.
+- `entity_left(node: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn left.

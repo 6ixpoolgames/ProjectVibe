@@ -221,6 +221,8 @@ func _on_child_exiting(node: Node) -> void:
 ## refused: dead, invulnerable, immune, the list full, or IGNORE stacking.
 func apply_effect(effect: Effect, source: Pawn = null, source_ability: AbilityBase = null, hit: HitInfo = null) -> bool:
 	if pawn:
+		pawn.wake() # its first period or its end is a new deadline
+	if pawn:
 		pawn.mark_state_changed() # it may land between the pawn's own runs, so the state store reads it this tick
 	if effect == null or pawn == null or pawn.is_dead():
 		return false
@@ -347,7 +349,13 @@ func tick_effects() -> void:
 
 ## True if the pawn can sleep (pawn spec 15.3): no effects, and nothing waiting to be worked out.
 func can_sleep() -> bool:
-	return _entries.is_empty() and not _dirty
+	# Effects act only at their deadlines (ends, periods), so they don't keep the pawn awake; one falling due now does.
+	return not _dirty and (_entries.is_empty() or _soonest > TickDriver.tick)
+
+
+## The next tick an effect needs its pawn to run (it ends, or a period comes round), or -1 with none. A sleeping pawn wakes for it.
+func next_deadline() -> int:
+	return _soonest if not _entries.is_empty() else -1
 
 
 # --- Questions and removing ----------------------------------------------------------------------
