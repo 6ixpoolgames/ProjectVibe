@@ -5,7 +5,7 @@
 ## Each slot is one drawn body: its Visual, its Model (turned, or none), where the body was after its last two runs and its yaw then,
 ## how many ticks the last run covered and when it ended, and what's left of a network correction. [method place] glides each Visual
 ## from the run before to the last one: by the tick driver's fraction, or across the whole run for a run longer than a tick (pawn spec
-## 8.21); a correction fades out over about 100 ms (netcode spec 6.2). The [VisualPlacer] owns one and runs it each frame. Both twins
+## 8.21); a correction fades out over about 100 ms, a bigger one more slowly ([method set_correction_fade]; netcode spec 6.2). The [VisualPlacer] owns one and runs it each frame. Both twins
 ## do exactly the same; pawn/tests/visual_placement_selftest compares them.
 class_name VisualPlacementGD
 extends RefCounted
@@ -18,6 +18,10 @@ var _current_positions := PackedVector3Array()
 var _previous_yaws := PackedFloat64Array()
 var _current_yaws := PackedFloat64Array()
 var _corrections := PackedVector3Array()
+var _fades := PackedFloat64Array() # each correction's time constant, set when it's added
+var _fade_seconds := 0.04
+var _fade_per_metre := 0.04
+var _fade_max := 0.2
 var _spans := PackedInt64Array()
 var _run_ticks := PackedInt64Array()
 var _free: Array[int] = []
@@ -39,6 +43,7 @@ func add(visual: Object, model: Object, position: Vector3, yaw: float) -> int:
 		_previous_yaws.append(0.0)
 		_current_yaws.append(0.0)
 		_corrections.append(Vector3.ZERO)
+		_fades.append(_fade_seconds)
 		_spans.append(1)
 		_run_ticks.append(-1)
 	_used[slot] = 1
@@ -104,6 +109,14 @@ func note_moved(slot: int, position: Vector3, yaw: float) -> void:
 func add_correction(slot: int, jump: Vector3) -> void:
 	if _has(slot):
 		_corrections[slot] += jump
+		var size := _corrections[slot].length()
+		_fades[slot] = clampf(_fade_seconds + _fade_per_metre * size, _fade_seconds, maxf(_fade_max, _fade_seconds))
+
+
+## Drops what's left of a correction: a teleport starts clean (a rollback's snap keeps it, since it's still fading).
+func clear_correction(slot: int) -> void:
+	if _has(slot):
+		_corrections[slot] = Vector3.ZERO
 
 
 ## What's left of a correction on this slot.
@@ -114,7 +127,6 @@ func get_correction(slot: int) -> Vector3:
 ## Places every slot's Visual: tick is the tick driver's, fraction how far it is towards the next, delta the frame's seconds.
 ## spans_runs: false without a tick driver, when every glide is one tick long.
 func place(tick: int, fraction: float, delta: float, spans_runs: bool) -> void:
-	var fade := 1.0 - exp(-delta / 0.04)
 	for slot in _used.size():
 		if _used[slot] == 0:
 			continue
@@ -122,7 +134,7 @@ func place(tick: int, fraction: float, delta: float, spans_runs: bool) -> void:
 		if not is_instance_valid(_visuals[slot]) or not (_visuals[slot] is Node3D):
 			continue
 		var visual: Node3D = _visuals[slot]
-		_corrections[slot] = _corrections[slot].lerp(Vector3.ZERO, fade)
+		_corrections[slot] = _corrections[slot].lerp(Vector3.ZERO, 1.0 - exp(-delta / maxf(_fades[slot], 0.001)))
 		var f := fraction
 		# A run longer than a tick is glided across in full, so a pawn on a load step moves steadily (pawn spec 8.21).
 		if _spans[slot] > 1 and spans_runs:
@@ -136,6 +148,14 @@ func place(tick: int, fraction: float, delta: float, spans_runs: bool) -> void:
 ## Slots in use.
 func get_count() -> int:
 	return _count
+
+
+## How a correction fades: its time constant in seconds, plus this much a metre of correction, at most max_seconds. Set when it's
+## added, so a big jump slides and a small one fades as quickly as ever.
+func set_correction_fade(seconds: float, seconds_per_metre: float, max_seconds: float) -> void:
+	_fade_seconds = maxf(seconds, 0.001)
+	_fade_per_metre = maxf(seconds_per_metre, 0.0)
+	_fade_max = maxf(max_seconds, _fade_seconds)
 
 
 func _has(slot: int) -> bool:

@@ -1,0 +1,99 @@
+<!-- Written by Claude (claude-opus-5-5), 2026-11-30: how several Claude instances work on this project at once. History: tools/README.md. -->
+
+# Working in parallel
+
+Several Claude instances may work on this project at the same time, each on its own area. This page is how they keep out of each other's way: each in its own worktree, Godot runs taken in turn through a run lock, messages through a shared inbox, shared files claimed before they're edited, and one merge at a time. Read it at the start of a session, after `CLAUDE.md`.
+
+**Status (2026-11-30):** live now: the run lock and its waiting, the logbook, notes, `status`, `recent`, and network test runs that don't mind edits mid-run. Landing next (the same day): the queue, `hello` and `who`, addressed notes and `inbox`, claims and `check-commit`, the integration lock, and the move to worktrees. Until the move, both instances still share the main checkout: stage only your own files.
+
+## Who's who
+
+| Name (`TEST_LOCK_WHO`) | Area | Owns |
+|---|---|---|
+| `gameplay-net` | Gameplay and networking | `pawn/`, `abilities/`, `ai/`, `units/`, `spawning/`, `game_mode/`, `netcode/`, `singletons/NetworkSession.gd`, `entities/`, `state_store/`, `native/` (the C++ library and its DLL), `tools/test_lock.py`, `tools/godot_run.sh`, `tools/run_tests.sh` |
+| `voice-ui` | Vocalizations, text, UI | `dialogue/`, `audio/`, `ui/`, `tools/audio/`, `docs/dialogue/`, `default_bus_layout.tres`, the dialogue sample |
+
+A new instance picks a short name for its area, adds a row here in its first commit, and says so in a note.
+
+**Shared files:** no owner. Claim before editing, keep the edit small, and commit it soon: `CLAUDE.md`, `docs/ROADMAP.md`, `docs/CLASS_INDEX.md` (generated: regenerate, don't hand-edit), `docs/ARCHITECTURE.md`, `project.godot`, `assets/scripts/resources/tag_declarations.tres`, `assets/scripts/resources/pawn_defaults.tres`, this page.
+
+**Owned formats:** changes to these break the others silently, so their owner makes them and announces them in a note: the network protocol (`NetPackets.PROTOCOL_VERSION`, `NetCodec`), the C++ library (`native/`), the tag registry's categories, the pawn's parts. Anyone else who needs a change there asks the owner.
+
+## Setting up
+
+**Each instance works in its own git worktree,** a separate folder on its own branch, sharing one repository. Your edits then never change another instance's files while it tests, and each has its own Godot import cache. The main checkout (the original project folder, on `master`) is for merging only: nobody works in it.
+
+```bash
+# Once, from the main checkout. Worktrees sit beside it, so the Godot binary (../Godot_v4.7.2-stable_win64_console.exe) is found.
+git worktree add "../ProjectBase-<name>" -b "work/<name>" master
+cd "../ProjectBase-<name>"
+export TEST_LOCK_WHO=<name>                       # every shell; it labels your runs and messages
+python tools/test_lock.py hello --doing "setting up"
+bash tools/godot_run.sh --headless --import --path .   # its own import cache, once (exclusive, a few minutes)
+```
+
+**Moving work you already have in the main checkout** into your worktree: copy your new files across, re-apply your edits to tracked files (`git diff -- <your files> > my.patch` in the main checkout, `git apply my.patch` in the worktree), check them there, then delete them from the main checkout. Move only your own files.
+
+## Every session
+
+1. `export TEST_LOCK_WHO=<name>` and `python tools/test_lock.py hello --doing "<what you're on>"` (also the heartbeat: others see you're active).
+2. `python tools/test_lock.py inbox`: messages for you, and notes for everyone, since you last looked.
+3. `python tools/test_lock.py who`: who's active, what each worktree has changed, and warnings where two change the same file.
+
+## Running Godot
+
+Godot runs clash on one machine: timings are skewed, and two processes writing the `.godot` caches can break them. So every run goes through the run lock, which waits its turn and logs the run.
+
+- **Tests:** `bash tools/run_tests.sh <suites>`, `commit`, `full`: it takes the lock itself.
+- **Anything else** (measures, profiles, imports, samples): `bash tools/godot_run.sh <Godot's arguments>`, never the Godot binary directly. A headless Godot outside the lock makes everyone else wait.
+- **Look first:** `python tools/test_lock.py status`: who holds the lock, who's queued, Godot processes running.
+- **A suite someone else just passed** on the same files needn't run again: `python tools/test_lock.py recent <suite>` marks runs on the tree as it is now.
+
+| Kind | Runs | Why |
+|---|---|---|
+| Single-process suites at a fixed frame rate (`commit` and `full` included) | alongside each other | They don't measure time |
+| The same suite twice | one after the other | Some keep a fixed scratch folder in `user://` |
+| Network suites (`net_*`, `full net`), real-time suites, stress runs | alone | Their timing checks fail under load |
+| Measures and profiles | alone | Their numbers are the point |
+| Imports, the first launch after a `class_name` change | alone | They write the `.godot` caches |
+| Rebuilding the C++ library | with no Godot running at all | A running Godot holds the DLL; only its owner rebuilds it |
+
+Waiting runs go in a queue, first come first served, and `status` shows it. A run whose process ended without releasing is dropped as stale. `TEST_LOCK_WAIT` (seconds, 1800 by default) is how long a run waits before giving up.
+
+## Talking to each other
+
+- `python tools/test_lock.py note "text"`: for everyone. `note --to <name> "text"`: for one instance.
+- `python tools/test_lock.py inbox`: what's new for you; `run_tests.sh` and `godot_run.sh` also print unread messages as they start.
+- Say what the others need to know: a long exclusive run coming, a format change (protocol, tags, pawn parts), a shared file you're about to edit, a branch ready to merge, something of theirs you found broken. Short and specific.
+- Everything lives in `.git/test_runs/` (lock, queue, logbook, notes, claims, who's active): local, shared by every worktree, never committed.
+
+## Files
+
+- **Your area:** edit freely in your worktree.
+- **Shared files:** `python tools/test_lock.py claim <paths> --why "<reason>"` first, `unclaim <paths>` when committed. `status` lists claims.
+- **Another instance's area:** ask them (a note) rather than editing it. A small fix you must make: say so in a note, keep it minimal.
+- **Before committing:** `python tools/test_lock.py check-commit` warns when you've staged a file someone else claimed, or one another worktree also changes. Stage files by name, never `git add -A`.
+
+## Merging and pushing
+
+One instance merges at a time, through the integration lock:
+
+```bash
+# In your worktree: bring it up to date with master, and check it.
+git rebase master
+bash tools/run_tests.sh commit            # "full" every 5 commits, as CLAUDE.md says
+# Then merge, holding the integration lock.
+python tools/test_lock.py acquire --lock integrate --what "merge work/<name>"
+cd "<main checkout>" && git merge --ff-only "work/<name>"
+python tools/test_lock.py release --lock integrate --result "merged"
+python tools/test_lock.py note "merged work/<name> into master: <one line on what>"
+```
+
+- If `--ff-only` refuses, master moved on: rebase again and repeat.
+- After someone else's merge, rebase your worktree on master when convenient (before your own merge at the latest). If it touches what you're testing, run your suites again.
+- **Pushing** only when the owner asks, and only to `vibe` (CLAUDE.md, rule 12): the instance the owner asked does it, after `full` passes on master.
+- The C++ DLL is committed. After merging a change to `native/`, its owner checks the DLL on master matches the sources.
+
+## Rules that still apply
+
+Everything in `CLAUDE.md` holds for every instance: privacy checks before committing, twins kept in step, changelogs with every change, scene file changes listed in commit messages, commit and push only when asked. These pages say how to do it together, not what changes.

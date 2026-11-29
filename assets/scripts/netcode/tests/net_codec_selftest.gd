@@ -47,6 +47,7 @@ func _ready() -> void:
 	_check_world()
 	_check_delta_state(5000) # Claude 2026-11-17 (C++ bundle stage 3)
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
+	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
 	print("")
 	if _failed == 0:
 		_print_timings()
@@ -232,6 +233,75 @@ func _check_delta_state(count: int) -> void:
 ## Claude 2026-11-29 (step 10 of docs/pawn/UNITS_PROPOSAL.md): a record section (AbilityManager.ability_records) changed is sent as a
 ## patch, by record and by field. Random sections, changed (fields, records added and removed): C++ and GDScript give the same patch,
 ## the patch rebuilds the new section from the old exactly, and it's smaller than the section sent whole.
+## Claude 2026-11-30 (the C++ netcode group): a vector kept in steps goes in a delta as its change in steps (a Vector3i, 1 or 2 bytes an
+## axis). Random rounded positions and moves, small and large, in mm and cm: both twins give the same lists and bytes, the change
+## rebuilds the new value exactly from the old, and hidden entries are never sent. Also redundant inputs, sent as their changes from
+## the newer one: they rebuild exactly.
+func _check_vector_deltas(count: int) -> void:
+	var bad := 0
+	var wrong := 0
+	var bad_bytes := 0
+	var hidden_sent := 0
+	var delta_bytes := 0
+	var whole_bytes := 0
+	var encodings: Array = [StateEncoding.VECTOR3_MM, StateEncoding.VECTOR3_CM, StateEncoding.AUTO, StateEncoding.RAW]
+	for n in count:
+		var then: Array = []
+		var now: Array = []
+		for k in encodings.size():
+			var encoding: StringName = encodings[k]
+			var quantize_as := StateEncoding.VECTOR3_CM if encoding == StateEncoding.VECTOR3_CM else StateEncoding.VECTOR3_MM
+			var at := Vector3(_rng.randf_range(-2000, 2000), _rng.randf_range(-50, 50), _rng.randf_range(-2000, 2000))
+			var move := Vector3(_rng.randf_range(-0.2, 0.2), 0.0, _rng.randf_range(-0.2, 0.2)) * (1.0 if _rng.randf() < 0.7 else 300.0)
+			then.append(StateEncoding.quantize(at, quantize_as))
+			now.append(StateEncoding.quantize(at + move, quantize_as))
+		var hidden := PackedInt32Array([3]) if _rng.randf() < 0.5 else PackedInt32Array()
+		var expected: Array = NetworkSessionSingleton.delta_state_lists(now, then, encodings, 2, hidden)
+		var native: Array = _codec.delta_state(now, then, encodings, 2, NetworkSessionSingleton.DELTA_MASK_BITS, hidden)
+		if expected.is_empty() or native.is_empty() or not _same_lists(expected[0], native[0]):
+			bad += 1
+			continue
+		if not hidden.is_empty() and (expected[0][1] as int) & (1 << 3):
+			hidden_sent += 1
+		var buffer := NetPackets.new_buffer()
+		NetPackets.write_list(buffer, expected[0], expected[1])
+		_codec.begin_write()
+		_codec.write_list(expected[0], expected[1])
+		if _codec.get_written() != buffer.data_array:
+			bad_bytes += 1
+		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
+		var rebuilt: Variant = NetworkSessionSingleton.apply_changes(then, read, encodings)
+		var wanted := now.duplicate()
+		if not hidden.is_empty():
+			wanted[3] = then[3] # never sent, so the client keeps what it had
+		if rebuilt == null or rebuilt != wanted:
+			wrong += 1
+		delta_bytes += buffer.data_array.size()
+		var whole := NetPackets.new_buffer()
+		NetPackets.write_list(whole, now, encodings)
+		whole_bytes += whole.data_array.size()
+	_check(bad == 0, "vector deltas: %d of %d lists differ between GDScript and C++" % [bad, count])
+	_check(bad_bytes == 0, "vector deltas: and both write the same bytes (%d differ)" % bad_bytes)
+	_check(wrong == 0, "vector deltas: the change rebuilds the new vectors exactly from the old (%d wrong)" % wrong)
+	_check(hidden_sent == 0, "hidden entries: never sent as a change (%d were)" % hidden_sent)
+	print("%d vector deltas: %d bytes against %d whole" % [count, delta_bytes, whole_bytes])
+	# Redundant inputs: each older one as its changes from the newer.
+	var input_wrong := 0
+	var input_encodings: Array = [StateEncoding.RAW, StateEncoding.RAW, StateEncoding.FLOAT, StateEncoding.ANGLE_U16]
+	for n in count:
+		var newer: Array = [_rng.randi_range(0, 255), _rng.randi_range(0, 3), StateEncoding.quantize(_rng.randf(), StateEncoding.FLOAT), StateEncoding.quantize(_rng.randf_range(-3, 3), StateEncoding.ANGLE_U16)]
+		var older: Array = newer.duplicate()
+		if _rng.randf() < 0.3:
+			older[_rng.randi_range(0, 3)] = newer[0] + 1
+		var changes: Array = NetworkSessionSingleton.delta_state_lists(older, newer, input_encodings, 0)
+		var buffer := NetPackets.new_buffer()
+		NetPackets.write_list(buffer, changes[0], changes[1])
+		var back: Variant = NetworkSessionSingleton.apply_changes(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
+		if back == null or not _same_lists(back, older):
+			input_wrong += 1
+	_check(input_wrong == 0, "redundant inputs: each rebuilt exactly from the newer one and its changes (%d wrong)" % input_wrong)
+
+
 func _check_record_patches(count: int) -> void:
 	var bad := 0
 	var wrong := 0

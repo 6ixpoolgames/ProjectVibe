@@ -7,6 +7,7 @@
 #include <godot_cpp/core/object.hpp>
 
 #include <cmath>
+#include <algorithm>
 
 using namespace godot;
 
@@ -88,6 +89,14 @@ void VisualPlacement::note_moved(int64_t slot, const Vector3 &position, double y
 void VisualPlacement::add_correction(int64_t slot, const Vector3 &jump) {
 	if (Slot *s = slot_at(slot)) {
 		s->correction += jump;
+		// A bigger jump fades more slowly, so it reads as a slide rather than a snap; a small one as quickly as before.
+		s->fade_seconds = Math::clamp(m_fade_seconds + m_fade_per_metre * double(s->correction.length()), m_fade_seconds, std::max(m_fade_max, m_fade_seconds));
+	}
+}
+
+void VisualPlacement::clear_correction(int64_t slot) {
+	if (Slot *s = slot_at(slot)) {
+		s->correction = Vector3();
 	}
 }
 
@@ -99,7 +108,6 @@ Vector3 VisualPlacement::get_correction(int64_t slot) const {
 }
 
 void VisualPlacement::place(int64_t tick, double fraction, double delta, bool spans_runs) {
-	const real_t fade = real_t(1.0 - std::exp(-delta / 0.04));
 	for (Slot &s : m_slots) {
 		if (!s.used) {
 			continue;
@@ -108,7 +116,7 @@ void VisualPlacement::place(int64_t tick, double fraction, double delta, bool sp
 		if (visual == nullptr) {
 			continue;
 		}
-		s.correction = s.correction.lerp(Vector3(), fade);
+		s.correction = s.correction.lerp(Vector3(), real_t(1.0 - std::exp(-delta / std::max(s.fade_seconds, 0.001))));
 		double f = fraction;
 		// A run longer than a tick is glided across in full, so a pawn on a load step moves steadily (pawn spec 8.21).
 		if (s.span > 1 && spans_runs) {
@@ -127,8 +135,15 @@ int64_t VisualPlacement::get_count() const {
 	return m_count;
 }
 
+void VisualPlacement::set_correction_fade(double seconds, double seconds_per_metre, double max_seconds) {
+	m_fade_seconds = std::max(seconds, 0.001);
+	m_fade_per_metre = std::max(seconds_per_metre, 0.0);
+	m_fade_max = std::max(max_seconds, m_fade_seconds);
+}
+
 void VisualPlacement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add", "visual", "model", "position", "yaw"), &VisualPlacement::add);
+	ClassDB::bind_method(D_METHOD("set_correction_fade", "seconds", "seconds_per_metre", "max_seconds"), &VisualPlacement::set_correction_fade);
 	ClassDB::bind_method(D_METHOD("remove", "slot"), &VisualPlacement::remove);
 	ClassDB::bind_method(D_METHOD("snap", "slot", "position", "yaw"), &VisualPlacement::snap);
 	ClassDB::bind_method(D_METHOD("note_run", "slot", "position", "yaw", "span", "tick"), &VisualPlacement::note_run);
@@ -136,6 +151,7 @@ void VisualPlacement::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("note_moved", "slot", "position", "yaw"), &VisualPlacement::note_moved);
 	ClassDB::bind_method(D_METHOD("add_correction", "slot", "jump"), &VisualPlacement::add_correction);
 	ClassDB::bind_method(D_METHOD("get_correction", "slot"), &VisualPlacement::get_correction);
+	ClassDB::bind_method(D_METHOD("clear_correction", "slot"), &VisualPlacement::clear_correction);
 	ClassDB::bind_method(D_METHOD("place", "tick", "fraction", "delta", "spans_runs"), &VisualPlacement::place);
 	ClassDB::bind_method(D_METHOD("get_count"), &VisualPlacement::get_count);
 }

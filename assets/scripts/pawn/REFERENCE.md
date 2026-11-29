@@ -104,7 +104,7 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 
 Places every pawn's Visual between ticks, in one call a frame: the GDScript twin of the C++ VisualPlacement, used where that library isn't available.
 
-Each slot is one drawn body: its Visual, its Model (turned, or none), where the body was after its last two runs and its yaw then, how many ticks the last run covered and when it ended, and what's left of a network correction. `place()` glides each Visual from the run before to the last one: by the tick driver's fraction, or across the whole run for a run longer than a tick (pawn spec 8.21); a correction fades out over about 100 ms (netcode spec 6.2). The [`VisualPlacer`](#visualplacer) owns one and runs it each frame. Both twins do exactly the same; pawn/tests/visual_placement_selftest compares them.
+Each slot is one drawn body: its Visual, its Model (turned, or none), where the body was after its last two runs and its yaw then, how many ticks the last run covered and when it ended, and what's left of a network correction. `place()` glides each Visual from the run before to the last one: by the tick driver's fraction, or across the whole run for a run longer than a tick (pawn spec 8.21); a correction fades out over about 100 ms, a bigger one more slowly (`set_correction_fade()`; netcode spec 6.2). The [`VisualPlacer`](#visualplacer) owns one and runs it each frame. Both twins do exactly the same; pawn/tests/visual_placement_selftest compares them.
 
 ### Functions
 
@@ -115,9 +115,11 @@ Each slot is one drawn body: its Visual, its Model (turned, or none), where the 
 - `note_runs(slots: PackedInt64Array, positions: PackedVector3Array, yaws: PackedFloat32Array, spans: PackedInt64Array, tick: int) -> void`: The same for many slots at once (the crowd mover's pawns); a slot below 0 is skipped.
 - `note_moved(slot: int, position: Vector3, yaw: float) -> void`: On a client, for a pawn someone else controls: moved between snapshots, so the Visual glides after it over one tick.
 - `add_correction(slot: int, jump: Vector3) -> void`: On a client: a correction moved the body by jump. The Visual keeps where it was and catches up.
+- `clear_correction(slot: int) -> void`: Drops what's left of a correction: a teleport starts clean (a rollback's snap keeps it, since it's still fading).
 - `get_correction(slot: int) -> Vector3`: What's left of a correction on this slot.
 - `place(tick: int, fraction: float, delta: float, spans_runs: bool) -> void`: Places every slot's Visual: tick is the tick driver's, fraction how far it is towards the next, delta the frame's seconds. spans_runs: false without a tick driver, when every glide is one tick long.
 - `get_count() -> int`: Slots in use.
+- `set_correction_fade(seconds: float, seconds_per_metre: float, max_seconds: float) -> void`: How a correction fades: its time constant in seconds, plus this much a metre of correction, at most max_seconds. Set when it's added, so a big jump slides and a small one fades as quickly as ever.
 
 ## VisualPlacer
 
@@ -158,6 +160,6 @@ The pawn makes one when it has a child called Visual, and tells it after every r
 
 - `setup(pawn: Pawn, visual: Node3D) -> void`: Starts smoothing this Visual of this pawn. The Visual is placed by the VisualPlacer, between ticks, not by the body.
 - `note_run(span: int, tick: int) -> void`: A run just ended on this tick, covering span ticks: the Visual glides from where the last one left the body to where it is now. Where the pawn isn't simulated here, every glide is one tick long.
-- `snap() -> void`: The body was put somewhere without moving there (a rollback, a spawn, a teleport): the Visual goes straight there.
+- `snap(clear_correction: bool = false) -> void`: The body was put somewhere without moving there (a rollback, a spawn, a teleport): the Visual goes straight there. A teleport (clear_correction true) also drops what's left of a network correction; a rollback keeps it, since it's still fading.
 - `note_moved() -> void`: On a client, for a pawn someone else controls: it was just moved between snapshots, so the Visual glides after it.
 - `add_correction(jump: Vector3) -> void`: On a client: a correction moved the body by this much. The Visual keeps where it was and catches up over about 100 ms.

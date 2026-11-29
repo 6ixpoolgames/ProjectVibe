@@ -332,7 +332,7 @@ func teleport(to: Vector3) -> void:
 	if CrowdMover.current:
 		CrowdMover.current.note_moved(self)
 	if _smoother:
-		_smoother.snap()
+		_smoother.snap(true) # a teleport starts clean: no correction left over from before it
 
 
 ## This pawn's NetworkEntity, or null when it isn't networked. Its entity_id is the same on every machine.

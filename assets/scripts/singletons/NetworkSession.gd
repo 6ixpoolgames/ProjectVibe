@@ -250,6 +250,7 @@ class PeerRecord:
 	var over_limit_this_second := false
 	var seconds_over_limit := 0       # seconds in a row it went over a limit (flood_disconnect_seconds)
 	var simulates: Dictionary = {}    # entity id -> whether its baseline was made for a client that simulates it (owner_only entries)
+	var view_since: Dictionary = {}   # entity id -> the snapshot tick that view began: an older baseline lacks what it now gets
 	var left_out: Dictionary = {}     # entity id -> true, for those the last snapshot had no room for: sent first in the next
 
 
@@ -823,6 +824,7 @@ func _forget_entity(entity_id: int) -> void:
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
 		info.baselines.erase(entity_id)
 		info.simulates.erase(entity_id)
+		info.view_since.erase(entity_id)
 	_entity_list_dirty = true
 
 
@@ -1440,8 +1442,16 @@ func _send_inputs(tick: int) -> void:
 			count += 1
 		buffer.put_u8(count)
 		var encodings := entity.state.get_input_encodings()
-		for i in count:
-			NetPackets.write_list(buffer, entity.state.get_input_values(tick - i), encodings)
+		# The newest whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat costs a few bytes.
+		var newer: Array = entity.state.get_input_values(tick)
+		NetPackets.write_list(buffer, newer, encodings)
+		for i in range(1, count):
+			var older: Array = entity.state.get_input_values(tick - i)
+			var changes: Array = delta_state_lists(older, newer, encodings, 0)
+			if changes.is_empty():
+				changes = [[], []] # can't be put as changes: an empty list, which the server refuses, ends the packet's inputs there
+			NetPackets.write_list(buffer, changes[0], changes[1])
+			newer = older
 		_send(1, buffer.data_array, false)
 
 
@@ -1559,10 +1569,17 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 	# The whole packet is read first, so a broken one never counts towards the timing that drives time dilation and lag compensation.
 	var lists: Array = []
 	# Each input must have exactly this entity's input fields, checked before the timing is used.
-	var field_count: int = entity.state.get_input_encodings().size()
+	var encodings := entity.state.get_input_encodings()
+	var field_count: int = encodings.size()
 	for i in count:
 		var values: Variant = NetPackets.read_list(buffer)
+		# After the first, each is the changes from the one before it in the packet (a newer tick).
+		if i > 0 and values is Array and not (values as Array).is_empty():
+			values = apply_changes(lists[i - 1], values, encodings)
 		if values == null or (values as Array).size() != field_count:
+			if i > 0:
+				count = i # an older input that can't be read: the newer ones still count
+				break
 			stats["bad_packets"] += 1
 			return
 		lists.append(values)
@@ -1684,10 +1701,13 @@ func _send_snapshots(tick: int) -> void:
 			var baseline: int = baselines.get(entity.entity_id, -1) if delta_snapshots_enabled else -1
 			if baseline >= tick or tick - baseline > DELTA_MAX_BASELINE_AGE:
 				baseline = -1
-			# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full.
+			# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full, and
+			# no baseline from before the change is used afterwards, even one acknowledged later (the client's copy of it lacks them).
 			if info.simulates.get(entity.entity_id, simulates) != simulates:
-				baseline = -1
+				info.view_since[entity.entity_id] = tick
 			info.simulates[entity.entity_id] = simulates
+			if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
+				baseline = -1
 			var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
 			if not encoded.has(key):
 				encoded[key] = _entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates))
@@ -1778,18 +1798,19 @@ func _encode_entities(entries: Array) -> PackedByteArray:
 ## long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is
 ## true for a delta with no changed state entry.
 func _entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array:
-	var now := _without(entity.state.get_state_values(tick), hidden)
+	var now := entity.state.get_state_values(tick)
 	if baseline >= 0 and not now.is_empty() and entity.state.has_state(baseline):
-		var then := _without(entity.state.get_state_values(baseline), hidden)
+		var then := entity.state.get_state_values(baseline)
 		if then.size() == now.size():
 			var encodings := entity.state.get_state_encodings()
-			# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest compares them).
-			var lists: Array = _codec.delta_state(now, then, encodings, tick - baseline, DELTA_MASK_BITS) if _codec != null \
-				else delta_state_lists(now, then, encodings, tick - baseline)
+			# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest
+			# compares them). Hidden entries are skipped inside, with no copy of the lists.
+			var lists: Array = _codec.delta_state(now, then, encodings, tick - baseline, DELTA_MASK_BITS, hidden) if _codec != null \
+				else delta_state_lists(now, then, encodings, tick - baseline, hidden)
 			if not lists.is_empty():
 				var unchanged: bool = (lists[0] as Array).size() == 1 + ceili(now.size() / float(DELTA_MASK_BITS))
 				return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id | DELTA_ID_BIT, lists[0], lists[1])), unchanged]
-	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, now, entity.state.get_state_encodings())), false]
+	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, _without(now, hidden), entity.state.get_state_encodings())), false]
 
 
 # A state list with the entries at hidden as null (written as missing; null against null is no change).
@@ -1806,9 +1827,12 @@ static func _without(values: Array, hidden: PackedInt32Array) -> Array:
 ## The change check for a delta: returns the values and encodings to send, laid out as ticks_back, masks, then each changed value. Empty if
 ## the lists differ in length or the result is too long. A value is unchanged if type and value match. Twin of NetCodec.delta_state (C++).
 ## Static, so it can be called without a session.
-static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_back: int) -> Array:
+static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_back: int, hidden := PackedInt32Array()) -> Array:
 	if now.size() != then.size():
 		return []
+	var skip := {}
+	for i in hidden:
+		skip[i] = true
 	var masks_needed := ceili(now.size() / float(DELTA_MASK_BITS))
 	var values: Array = [ticks_back]
 	var codes: Array = [StateEncoding.RAW]
@@ -1823,7 +1847,7 @@ static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_b
 		for i in now.size():
 			var a: Variant = now[i]
 			var b: Variant = then[i]
-			if typeof(a) == typeof(b) and a == b:
+			if skip.has(i) or (typeof(a) == typeof(b) and a == b):
 				continue
 			@warning_ignore("integer_division") # whole numbers on purpose: which mask
 			values[1 + i / DELTA_MASK_BITS] |= 1 << (i % DELTA_MASK_BITS)
@@ -1831,11 +1855,41 @@ static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_b
 				values.append(_record_patch(a, b)) # only what changed, by record and by field
 				codes.append(StateEncoding.RAW)
 				continue
+			# A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis.
+			var step := _vector_step(encodings[i] if i < encodings.size() else StateEncoding.RAW) if a is Vector3 and b is Vector3 else 0.0
+			if step > 0.0 and _in_step_range(a, step) and _in_step_range(b, step):
+				var d := Vector3i(_steps_of(a.x, step) - _steps_of(b.x, step), _steps_of(a.y, step) - _steps_of(b.y, step), _steps_of(a.z, step) - _steps_of(b.z, step))
+				if absi(d.x) <= 32767 and absi(d.y) <= 32767 and absi(d.z) <= 32767:
+					values.append(d)
+					codes.append(StateEncoding.RAW)
+					continue
 			values.append(a)
 			codes.append(encodings[i] if i < encodings.size() else StateEncoding.RAW)
 	if values.size() > NetPackets.MAX_LIST_SIZE:
 		return []
 	return [values, codes]
+
+
+## The step a vector with this encoding is kept in (millimetres for mm and auto, centimetres for cm), or 0 for one that isn't.
+static func _vector_step(encoding: Variant) -> float:
+	match StringName(encoding):
+		StateEncoding.VECTOR3_MM, StateEncoding.AUTO:
+			return StateEncoding.MM
+		StateEncoding.VECTOR3_CM:
+			return StateEncoding.CM
+	return 0.0
+
+
+## Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the
+## twins would differ). Twin of NetCodec's in_step_range.
+static func _in_step_range(v: Vector3, step: float) -> bool:
+	var limit := 8388607.0 * step
+	return v.is_finite() and absf(v.x) <= limit and absf(v.y) <= limit and absf(v.z) <= limit
+
+
+## A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
+static func _steps_of(value: float, step: float) -> int:
+	return floori(value / step + 0.5)
 
 
 ## True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a
@@ -2057,6 +2111,17 @@ func _rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Vari
 	var base: Variant = _baseline_at(entity.entity_id, tick - int(delta[0]))
 	if base == null or (base as Array).size() != size:
 		return null
+	return apply_changes(base, delta, entity.state.get_state_encodings())
+
+
+## A list rebuilt from base and changes laid out as delta_state_lists gives them ([ticks back, masks..., changed values]), with a
+## vector's change from base applied in steps of its encoding. Null if they don't fit. Static: the server rebuilds a client's
+## redundant inputs with it too.
+static func apply_changes(base: Array, delta: Array, encodings: Array) -> Variant:
+	var size := base.size()
+	var masks_needed := ceili(size / float(DELTA_MASK_BITS))
+	if size == 0 or delta.size() < 1 + masks_needed:
+		return null
 	var rebuilt: Array = (base as Array).duplicate() # shallow: an array inside is shared, but nothing changes them
 	var next := 1 + masks_needed
 	for m in masks_needed:
@@ -2070,6 +2135,17 @@ func _rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Vari
 				if i >= size or next >= delta.size():
 					return null
 				var value: Variant = delta[next]
+				# A vector's change from the baseline, in steps of its encoding: a Vector3i where the baseline holds a vector. Where it
+				# holds nothing (an entry this client wasn't sent), there's nothing to change, so the delta is refused and the entity comes
+				# in full; where it holds something else, the Vector3i is the value itself.
+				if value is Vector3i and is_same(rebuilt[i], TickStateComponent.MISSING):
+					return null
+				if value is Vector3i and rebuilt[i] is Vector3:
+					var encoding: StringName = encodings[i] if i < encodings.size() else StateEncoding.RAW
+					var step := _vector_step(encoding)
+					if step <= 0.0:
+						return null
+					value = StateEncoding.quantize(rebuilt[i] + Vector3(value) * step, StateEncoding.VECTOR3_CM if encoding == StateEncoding.VECTOR3_CM else StateEncoding.VECTOR3_MM)
 				# A record section's patch: applied to the baseline's section.
 				if typeof(value) == TYPE_ARRAY and (value as Array).size() == 4 and typeof(value[0]) == TYPE_STRING_NAME and value[0] == &"~p":
 					value = _apply_record_patch(rebuilt[i], value)

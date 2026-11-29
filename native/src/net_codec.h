@@ -53,7 +53,9 @@ public:
 	// and encodings to send, [ticks_back, mask, mask, ..., each changed value], with one bit per entry in each mask (mask_bits
 	// entries a mask) set when that entry changed. Empty if the lists differ in length or the result is too long for one list
 	// (it then goes in full). A value counts as unchanged when its type and value are both the same, as in GDScript.
-	Array delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits) const;
+	// hidden: entries never sent as a change (a client isn't sent them). A vector kept in steps goes as its change in steps (Vector3i).
+	Array delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits,
+			const PackedInt32Array &hidden = PackedInt32Array()) const;
 
 protected:
 	static void _bind_methods();

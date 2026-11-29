@@ -41,11 +41,15 @@ public:
 	// On a client: a correction moved the body by jump. The Visual keeps where it was and catches up.
 	void add_correction(int64_t slot, const Vector3 &jump);
 	Vector3 get_correction(int64_t slot) const;
+	// Drops what's left of a correction: a teleport starts clean (a rollback's snap keeps it, since it's still fading).
+	void clear_correction(int64_t slot);
 	// Places every slot's Visual: tick is the tick driver's, fraction how far it is towards the next, delta the frame's seconds.
 	// spans_runs: false without a tick driver, when every glide is one tick long.
 	void place(int64_t tick, double fraction, double delta, bool spans_runs);
 	// Slots in use.
 	int64_t get_count() const;
+	// How a correction fades: its time constant in seconds, plus this much a metre of correction, at most max. Set when it's added.
+	void set_correction_fade(double seconds, double seconds_per_metre, double max_seconds);
 
 protected:
 	static void _bind_methods();
@@ -60,6 +64,7 @@ private:
 		double previous_yaw = 0.0;
 		double current_yaw = 0.0;
 		Vector3 correction;
+		double fade_seconds = 0.04; // the time constant this correction fades by
 		int64_t span = 1;
 		int64_t run_tick = -1;
 	};
@@ -69,6 +74,9 @@ private:
 	std::vector<Slot> m_slots;
 	std::vector<int64_t> m_free;
 	int64_t m_count = 0;
+	double m_fade_seconds = 0.04;
+	double m_fade_per_metre = 0.04;
+	double m_fade_max = 0.2;
 };
 
 } // namespace godot

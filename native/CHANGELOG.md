@@ -21,6 +21,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-30
 
+- **NetCodec:** `delta_state` takes the entries to skip (`hidden`) and sends a vector kept in steps as its change in steps (`Vector3i`, new tags `TAG_VECTOR3I_8` and `TAG_VECTOR3I_16`, `steps_of`, `in_step_range`); `PROTOCOL_VERSION` 6. **VisualPlacement:** a correction's fade scales with its size (`set_correction_fade`: 0.04 s, plus 0.04 s a metre, at most 0.2 s, set when it's added), and `clear_correction` for a teleport. Twins: `NetworkSession.delta_state_lists`, `NetPackets`, `VisualPlacementGD`.
 - **NetCodec patches record sections** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `delta_state` sends a changed record section as a patch by record and field (twin of NetworkSession's), records named by baseline index; `write_plain` and `read_value` give sections and patches their compact layout (tags `TAG_RECORDS`, `TAG_RECORD_PATCH`), twin of NetPackets'. **AIFactTable:** a floored column's source may be empty (counts as 0), for memory's `disposition`. **run_query:** filter or-columns (a filter passes on either column). **AIMemoryWriter:** columns `hostility`, `disposition_floor`, `disposition_cap`.
 
 ## 2026-11-29

@@ -41,10 +41,13 @@ func note_run(span: int, tick: int) -> void:
 		_placer.placement.note_run(slot, _pawn.global_position, _pawn.yaw, span if _pawn.is_simulated_here() else 1, tick)
 
 
-## The body was put somewhere without moving there (a rollback, a spawn, a teleport): the Visual goes straight there.
-func snap() -> void:
+## The body was put somewhere without moving there (a rollback, a spawn, a teleport): the Visual goes straight there. A teleport
+## (clear_correction true) also drops what's left of a network correction; a rollback keeps it, since it's still fading.
+func snap(clear_correction := false) -> void:
 	if slot >= 0:
 		_placer.placement.snap(slot, _pawn.global_position, _pawn.yaw)
+		if clear_correction:
+			_placer.placement.clear_correction(slot)
 
 
 ## On a client, for a pawn someone else controls: it was just moved between snapshots, so the Visual glides after it.

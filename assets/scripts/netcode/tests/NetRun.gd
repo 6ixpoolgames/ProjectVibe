@@ -50,6 +50,11 @@ static func run(owner: Node, run_name: String, machines: Dictionary, port: int, 
 		arguments.append("--out=%s" % out_path)
 		for key: String in settings:
 			arguments.append("--%s=%s" % [key, str(settings[key])])
+		# Claude 2026-11-30: every machine of one run names the same build, so the handshake compares that, not the project's files: a
+		# machine started seconds later no longer finds different files when someone edits the project meanwhile (another instance
+		# working in the same checkout). A machine given its own build id (a test of refusing other builds) keeps it.
+		if not settings.has("build-id"):
+			arguments.append("--build-id=netrun-%d-%s" % [OS.get_process_id(), run_name])
 		# Claude 2026-11-09 (scaling spec step 6): a test run with "-- --tick-rate=30" runs its machines at that rate too. The server
 		# chooses it; clients get it in the handshake anyway.
 		for user_argument in OS.get_cmdline_user_args():

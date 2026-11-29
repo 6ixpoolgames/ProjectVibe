@@ -54,10 +54,27 @@ func _test_placing(placement: Object) -> void:
 	placement.add_correction(slot, Vector3(2, 0, 0))
 	placement.place(13, 1.0, 0.0, true)
 	_check(visual.global_position.is_equal_approx(Vector3(2, 0, 0)), "a correction shows as an offset at first")
-	for i in 30:
+	# Claude 2026-11-30: a bigger correction fades more slowly (set_correction_fade): a 2 m one is mostly gone in a third of a second,
+	# all of it within a second; a 5 cm one within a quarter of a second, as quickly as before.
+	for i in 20:
+		placement.place(13, 1.0, 0.016, true)
+	_check((placement.get_correction(slot) as Vector3).length() < 0.2, "and fades: most of a 2 m correction gone in a third of a second (%.2f m left)" % (placement.get_correction(slot) as Vector3).length())
+	for i in 40:
 		placement.place(13, 1.0, 0.016, true)
 	_check((placement.get_correction(slot) as Vector3).length() < 0.01 and visual.global_position.length() < 0.01,
-			"and fades out within half a second")
+			"and all of it within a second")
+	placement.add_correction(slot, Vector3(0.05, 0, 0))
+	for i in 15:
+		placement.place(13, 1.0, 0.016, true)
+	_check((placement.get_correction(slot) as Vector3).length() < 0.001, "a small correction fades as quickly as before, within a quarter of a second")
+	for i in 25: # and the last fraction of a millimetre, so the checks below see none
+		placement.place(13, 1.0, 0.016, true)
+	# Claude 2026-11-30: a teleport drops what's left of a correction (clear_correction); a snap alone keeps it.
+	placement.add_correction(slot, Vector3(1, 0, 0))
+	placement.snap(slot, Vector3.ZERO, 0.0)
+	var kept: Vector3 = placement.get_correction(slot)
+	placement.clear_correction(slot)
+	_check(kept.is_equal_approx(Vector3(1, 0, 0)) and (placement.get_correction(slot) as Vector3) == Vector3.ZERO, "a snap keeps a correction; clearing it drops it")
 	var runs := PackedInt64Array([slot, -1])
 	placement.note_runs(runs, PackedVector3Array([Vector3(0, 0, 2), Vector3.ONE]), PackedFloat32Array([0.0, 0.0]), PackedInt64Array([1, 1]), 14)
 	placement.place(14, 1.0, 0.016, true)

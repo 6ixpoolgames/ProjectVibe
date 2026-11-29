@@ -11,7 +11,7 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 5
+const PROTOCOL_VERSION := 6
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
 enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK }
@@ -34,7 +34,7 @@ const INT24_LIMIT := 8388607
 const WORLD_ENTRY_SIZE := 8
 
 ## The one-byte tag before every value. New tags go at the end, so numbers don't move. An int takes the smallest tag that holds it.
-enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH }
+enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH, VECTOR3I_8, VECTOR3I_16 }
 
 
 ## An empty buffer to write a packet into.
@@ -146,6 +146,14 @@ static func read_value(buffer: StreamPeerBuffer) -> Variant:
 			if not has_bytes(buffer, 8):
 				return BAD
 			return buffer.get_64()
+		Tag.VECTOR3I_8:
+			if not has_bytes(buffer, 3):
+				return BAD
+			return Vector3i(buffer.get_8(), buffer.get_8(), buffer.get_8())
+		Tag.VECTOR3I_16:
+			if not has_bytes(buffer, 6):
+				return BAD
+			return Vector3i(buffer.get_16(), buffer.get_16(), buffer.get_16())
 		Tag.RECORDS:
 			return _read_records(buffer)
 		Tag.RECORD_PATCH:
@@ -246,6 +254,23 @@ static func _write_plain(buffer: StreamPeerBuffer, value: Variant) -> void:
 			buffer.put_float(value)
 		TYPE_OBJECT:
 			buffer.put_u8(Tag.MISSING) # objects never go over the wire
+		TYPE_VECTOR3I:
+			# 1 or 2 bytes an axis: how a vector's change from the baseline goes in a delta (in steps of its encoding).
+			var v: Vector3i = value
+			var biggest := maxi(maxi(absi(v.x), absi(v.y)), absi(v.z))
+			if biggest <= 127:
+				buffer.put_u8(Tag.VECTOR3I_8)
+				buffer.put_8(v.x)
+				buffer.put_8(v.y)
+				buffer.put_8(v.z)
+			elif biggest <= 32767:
+				buffer.put_u8(Tag.VECTOR3I_16)
+				buffer.put_16(v.x)
+				buffer.put_16(v.y)
+				buffer.put_16(v.z)
+			else:
+				buffer.put_u8(Tag.OTHER)
+				buffer.put_var(value, false)
 		TYPE_ARRAY:
 			# A record section or its patch (the ability section) in its own compact layout; any other list as Godot encodes it.
 			if _fits_patch(value):

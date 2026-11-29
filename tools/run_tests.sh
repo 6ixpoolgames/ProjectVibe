@@ -21,6 +21,10 @@
 # Godot is looked for beside the project folder. To use another one:  GODOT="/path/to/godot" bash tools/run_tests.sh full
 # Extra arguments for every Godot it starts: TEST_GODOT_ARGS="...".
 # Legacy tests (assets/legacy/) are never run.
+# Claude 2026-11-30: every run takes the run lock first (tools/test_lock.py; see tools/README.md), so two people or Claude instances
+# in one checkout never clash: any network, real-time, measuring or stress suite runs alone; other runs ("full" and "commit"
+# included, but not "full net") share with each other, as long as no two name the same suite. It waits up to TEST_LOCK_WAIT seconds (1800) for the lock, and logs the run in
+# .git/test_runs/logbook.md under TEST_LOCK_WHO (set it to say who you are). TEST_LOCK_HELD=1: the caller holds it already.
 
 cd "$(dirname "$0")/.." || exit 2
 GODOT="${GODOT:-../Godot_v4.7.2-stable_win64_console.exe}"
@@ -44,6 +48,19 @@ REAL_TIME='world_cursor_selftest'
 FULL_STAMP=".git/last_full_test_run"
 FULL_EVERY=5
 NET_SUITES="assets/scripts/pawn/tests/net_pawn_selftest.tscn assets/scripts/streaming/tests/net_streaming_selftest.tscn assets/scripts/abilities/tests/net_projectile_selftest.tscn"
+
+# The run lock: which mode this run needs, then wait for it. Released, with the result, however the run ends.
+lock_mode=shared
+for wanted in "$@"; do
+  if echo "$wanted" | grep -qE "net|measure|profile|stress|$REAL_TIME"; then lock_mode=exclusive; fi
+done
+lock_result="stopped before the end"
+if [ "$TEST_LOCK_HELD" != "1" ]; then
+  lock_pid=$(cat /proc/$$/winpid 2>/dev/null || echo $$) # the Windows id under Git Bash, so the lock can tell when this run ends
+  python -I tools/test_lock.py acquire --mode "$lock_mode" --what "run_tests $*" --suites "$*" --pid "$lock_pid" || exit 3
+  trap 'python -I tools/test_lock.py release --pid "$lock_pid" --result "$lock_result"' EXIT
+  export TEST_LOCK_HELD=1
+fi
 
 failed_suites=()
 ran=0
@@ -140,9 +157,11 @@ fi
 
 echo
 if [ "${#failed_suites[@]}" -eq 0 ]; then
+  lock_result="all $ran passed"
   echo "=== all $ran suites passed ==="
   if [ "$1" = "full" ]; then git rev-parse HEAD > "$FULL_STAMP" 2>/dev/null; fi
   exit 0
 fi
+lock_result="${#failed_suites[@]} of $ran FAILED: ${failed_suites[*]}"
 echo "=== ${#failed_suites[@]} of $ran suites FAILED: ${failed_suites[*]} ==="
 exit 1

@@ -11,6 +11,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
+#include <algorithm>
 
 using namespace godot;
 
@@ -36,9 +38,14 @@ enum Tag : uint8_t {
 	// A record section and its patch (the ability section), in their own compact layout.
 	TAG_RECORDS,
 	TAG_RECORD_PATCH,
+	// A Vector3i in 1 or 2 bytes an axis: how a vector's change from the baseline goes in a delta (in steps of its encoding).
+	TAG_VECTOR3I_8,
+	TAG_VECTOR3I_16,
 };
 
 bool fits_section(const Array &value);
+int64_t steps_of(double value, double step);
+bool in_step_range(const Vector3 &v, double step);
 bool fits_patch(const Array &value);
 bool fits_record(const Variant &record);
 
@@ -46,7 +53,7 @@ bool fits_record(const Variant &record);
 // shared with StateStore.
 using namespace state_encoding;
 
-const int64_t PROTOCOL_VERSION = 5; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
+const int64_t PROTOCOL_VERSION = 6; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
 const int64_t WORLD_ENTRY_SIZE = 8; // the same as NetPackets.WORLD_ENTRY_SIZE
 const int64_t MAX_LIST_SIZE = 255;
 const int64_t INT24_LIMIT = 8388607;
@@ -177,6 +184,32 @@ void NetCodec::write_plain(const Variant &value) {
 			put_u8(TAG_FLOAT32);
 			put_float((float)(double)value);
 			break;
+		case Variant::VECTOR3I: {
+			const Vector3i v = value;
+			const int32_t biggest = std::max(std::max(std::abs(v.x), std::abs(v.y)), std::abs(v.z));
+			if (biggest <= 127) {
+				put_u8(TAG_VECTOR3I_8);
+				put_u8((uint8_t)(int8_t)v.x);
+				put_u8((uint8_t)(int8_t)v.y);
+				put_u8((uint8_t)(int8_t)v.z);
+				break;
+			}
+			if (biggest <= 32767) {
+				put_u8(TAG_VECTOR3I_16);
+				put_u16((uint16_t)(int16_t)v.x);
+				put_u16((uint16_t)(int16_t)v.y);
+				put_u16((uint16_t)(int16_t)v.z);
+				break;
+			}
+			// Wider than 16 bits an axis: as Godot encodes it, below.
+			const PackedByteArray encoded = UtilityFunctions::var_to_bytes(value);
+			put_u8(TAG_OTHER);
+			put_u32((uint32_t)encoded.size());
+			const size_t at = m_written.size();
+			m_written.resize(at + encoded.size());
+			std::memcpy(m_written.data() + at, encoded.ptr(), encoded.size());
+			break;
+		}
 		case Variant::OBJECT:
 			put_u8(TAG_MISSING); // objects never go over the wire
 			break;
@@ -487,6 +520,24 @@ bool NetCodec::read_value(Variant &out) {
 			out = value;
 			return true;
 		}
+		case TAG_VECTOR3I_8: {
+			if (get_available_bytes() < 3) {
+				return false;
+			}
+			out = Vector3i((int8_t)m_read[m_read_at], (int8_t)m_read[m_read_at + 1], (int8_t)m_read[m_read_at + 2]);
+			m_read_at += 3;
+			return true;
+		}
+		case TAG_VECTOR3I_16: {
+			if (get_available_bytes() < 6) {
+				return false;
+			}
+			int16_t axes[3];
+			std::memcpy(axes, m_read + m_read_at, 6);
+			m_read_at += 6;
+			out = Vector3i(axes[0], axes[1], axes[2]);
+			return true;
+		}
 		case TAG_RECORDS:
 			return read_records(out);
 		case TAG_RECORD_PATCH:
@@ -752,6 +803,19 @@ bool fits_patch(const Array &value) {
 	return true;
 }
 
+// A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). The same as NetworkSession._steps_of in GDScript.
+int64_t steps_of(double value, double step) {
+	return int64_t(std::floor(value / step + 0.5));
+}
+
+// Finite, and no axis past what 24 bits of steps hold (the most the encodings keep): only those are sent as a change in steps. Else the
+// conversion to whole steps overflows, and the two twins would differ. The same as NetworkSession._in_step_range.
+bool in_step_range(const Vector3 &v, double step) {
+	const double limit = 8388607.0 * step;
+	return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(double(v.x)) <= limit &&
+			std::abs(double(v.y)) <= limit && std::abs(double(v.z)) <= limit;
+}
+
 bool same_value(const Variant &a, const Variant &b) {
 	return a.get_type() == b.get_type() && a == b;
 }
@@ -817,11 +881,19 @@ Array record_patch(const Array &now, const Array &then) {
 
 // See the header. The same as NetworkSession.delta_state_lists in GDScript, which costs the host about 0.4 ms a tick more at
 // 154 pawns.
-Array NetCodec::delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits) const {
+Array NetCodec::delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits,
+		const PackedInt32Array &hidden) const {
 	Array result;
 	const int64_t count = now.size();
 	if (count != then.size() || mask_bits <= 0 || mask_bits > 62) {
 		return result;
+	}
+	// Entries this client isn't sent (owner_only, server_only): never a change, so never sent.
+	std::vector<bool> skip(size_t(count), false);
+	for (int64_t k = 0; k < hidden.size(); ++k) {
+		if (hidden[k] >= 0 && hidden[k] < count) {
+			skip[size_t(hidden[k])] = true;
+		}
 	}
 	const int64_t masks_needed = (count + mask_bits - 1) / mask_bits; // rounded up
 	std::vector<int64_t> masks(size_t(masks_needed), 0);
@@ -833,7 +905,7 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 	for (int64_t i = 0; i < count && !all_same; ++i) {
 		const Variant &a = now[i];
 		const Variant &b = then[i];
-		if (a.get_type() == b.get_type() && a == b) {
+		if (skip[size_t(i)] || (a.get_type() == b.get_type() && a == b)) {
 			continue;
 		}
 		masks[size_t(i / mask_bits)] |= int64_t(1) << (i % mask_bits);
@@ -863,6 +935,23 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 			codes[at++] = raw;
 			continue;
 		}
+		// A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis instead of 3.
+		if (value.get_type() == Variant::VECTOR3 && before.get_type() == Variant::VECTOR3) {
+			const int encoding = i < encodings.size() ? encoding_id(encodings[i]) : ENC_RAW;
+			const double step = (encoding == ENC_VECTOR3_MM || encoding == ENC_AUTO) ? MM : (encoding == ENC_VECTOR3_CM ? CM : 0.0);
+			const Vector3 a = value;
+			const Vector3 b = before;
+			if (step > 0.0 && in_step_range(a, step) && in_step_range(b, step)) {
+				const int64_t dx = steps_of(a.x, step) - steps_of(b.x, step);
+				const int64_t dy = steps_of(a.y, step) - steps_of(b.y, step);
+				const int64_t dz = steps_of(a.z, step) - steps_of(b.z, step);
+				if (std::abs(dx) <= 32767 && std::abs(dy) <= 32767 && std::abs(dz) <= 32767) {
+					values[at] = Vector3i(int32_t(dx), int32_t(dy), int32_t(dz));
+					codes[at++] = raw;
+					continue;
+				}
+			}
+		}
 		values[at] = value;
 		codes[at++] = i < encodings.size() ? encodings[i] : Variant(raw);
 	}
@@ -883,5 +972,6 @@ void NetCodec::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("read_u32"), &NetCodec::read_u32);
 	ClassDB::bind_method(D_METHOD("read_list"), &NetCodec::read_list);
 	ClassDB::bind_method(D_METHOD("read_world", "bytes", "start", "count"), &NetCodec::read_world);
-	ClassDB::bind_method(D_METHOD("delta_state", "now", "then", "encodings", "ticks_back", "mask_bits"), &NetCodec::delta_state);
+	ClassDB::bind_method(D_METHOD("delta_state", "now", "then", "encodings", "ticks_back", "mask_bits", "hidden"), &NetCodec::delta_state,
+			DEFVAL(PackedInt32Array()));
 }

@@ -82,6 +82,8 @@ func _ready() -> void:
 			_host_window = true
 		elif argument == "--dedicated": # Claude 2026-11-17
 			_dedicated = true
+		elif argument.begins_with("--build-id="): # Claude 2026-11-30: every machine of one run names one build (see _coordinate)
+			ProjectSettings.set_setting(NetworkSessionSingleton.BUILD_ID_SETTING, argument.trim_prefix("--build-id="))
 		elif argument.begins_with("--compression="): # Claude 2026-11-30
 			_compression = argument.trim_prefix("--compression=")
 			_pass_on.append(argument)
@@ -115,6 +117,7 @@ func _coordinate() -> void:
 		var arguments := PackedStringArray(["--headless", "--log-file", log_path, "--path", ProjectSettings.globalize_path("res://"), SCENE, "--",
 			"--role=" + role, "--port=%d" % _port, "--size=%d" % _size, "--seconds=%d" % ceili(seconds), "--every=%d" % _every])
 		arguments.append_array(_pass_on)
+		arguments.append("--build-id=measure-%d" % OS.get_process_id()) # Claude 2026-11-30: one build for the run (see NetRun)
 		if role != "client" and _host_window: # Claude 2026-11-16
 			arguments.remove_at(0) # "--headless"
 		pids[machine] = OS.create_process(OS.get_executable_path(), arguments, false)
