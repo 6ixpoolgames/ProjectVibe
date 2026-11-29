@@ -181,10 +181,19 @@ var _hit_swap: HitDefinition = null # a hit definition swapped in while playing 
 var _warned_no_effects := false
 const _NO_EFFECTS: Array[Effect] = []
 static var _shared_default_hit: HitDefinition = null
-# Where push_state sends values: the pawn's TickStateComponent, and each pushed property's entry there ("AbilityManager/Swing:ends_at").
-# Set by the manager when it registers them.
-var _tick_state: TickStateComponent = null
-var _pushed_keys := {}
+## Where it came from, so another machine, or a rollback, can build it again: its definition's or scene's resource UID, or 0 for one
+## built into the pawn (its scene, its parts, the manager's own). Set by [method AbilityManager.grant_ability].
+var origin_uid := 0
+## Who granted it ([method AbilityManager.grant_ability]), for revoking by source; empty for one built into the pawn.
+var grant_source: StringName = &""
+## False once revoked: switched off and left out of everything, kept until the rollback history has moved past it (a rollback can bring
+## it back), then freed.
+var granted := true
+# Its rolled-back state, as fields of its record in the manager's ability section (pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md):
+# "property" or "StepName/property", in a fixed order, with the encoding each is rounded by. Worked out by prepare_record.
+var _record_fields := PackedStringArray()
+var _record_encodings: Array[StringName] = []
+var _loading_record := false # applying a loaded record: its setters don't mark it changed again
 
 
 func _init() -> void:
@@ -401,11 +410,72 @@ func keeps_state(property: String) -> bool:
 
 ## Records a pushed property's new value in the state store, from the next commit on (state store spec 6.3). Each property in
 ## [method get_pushed_properties] calls it from its setter, after setting the value. Nothing until the manager has registered them.
-func push_state(property: StringName, value: Variant) -> void:
-	if _tick_state:
-		var key: Variant = _pushed_keys.get(property)
-		if key != null:
-			_tick_state.push_value(key, value)
+func push_state(_property: StringName, _value: Variant) -> void:
+	# Its record in the manager's ability section is built again before the commit (AbilityManager.ability_state_changed).
+	if manager and not _loading_record:
+		manager.ability_state_changed(self)
+
+
+## Works out the fields of its record: [method get_pushed_properties], [method get_rollback_properties] and its steps' rolled-back
+## properties, each with the encoding written after it ("dash_direction @vec3_mm"). The manager calls it as it gathers the abilities.
+func prepare_record() -> void:
+	_record_fields.clear()
+	_record_encodings.clear()
+	var listed: Array[String] = get_pushed_properties()
+	listed.append_array(get_rollback_properties())
+	for step in steps:
+		for property in step.get_rollback_properties():
+			listed.append("%s/%s" % [step.name, property])
+	for entry in listed:
+		var parts := entry.split("@", false, 1)
+		_record_fields.append(parts[0].strip_edges())
+		_record_encodings.append(StringName(parts[1].strip_edges()) if parts.size() > 1 else StateEncoding.AUTO)
+
+
+## Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its
+## encoding says (and the rounded value written back, so what runs is what rolls back).
+func make_record() -> Array:
+	var record: Array = [String(name), origin_uid, grant_source]
+	for i in _record_fields.size():
+		var value: Variant = _read_field(i)
+		var encoding := _record_encodings[i]
+		if encoding != StateEncoding.AUTO:
+			var rounded: Variant = StateEncoding.quantize(value, encoding)
+			if rounded != value:
+				_loading_record = true
+				_write_field(i, rounded)
+				_loading_record = false
+			value = rounded
+		record.append(StateEncoding.copy_value(value))
+	return record
+
+
+## Puts a loaded record's values back (a rollback, a snapshot). Its setters run, so timers and tags follow, without marking it changed.
+func apply_record(record: Array) -> void:
+	_loading_record = true
+	for i in mini(_record_fields.size(), record.size() - 3):
+		_write_field(i, StateEncoding.copy_value(record[i + 3]))
+	_loading_record = false
+
+
+func _read_field(i: int) -> Variant:
+	var field := _record_fields[i]
+	var slash := field.find("/")
+	if slash < 0:
+		return get(field)
+	var step := get_node_or_null(NodePath(field.substr(0, slash)))
+	return step.get(field.substr(slash + 1)) if step else null
+
+
+func _write_field(i: int, value: Variant) -> void:
+	var field := _record_fields[i]
+	var slash := field.find("/")
+	if slash < 0:
+		set(field, value)
+		return
+	var step := get_node_or_null(NodePath(field.substr(0, slash)))
+	if step:
+		step.set(field.substr(slash + 1), value)
 
 
 ## How many ticks a timed run lasts at the match's rate: duration_ticks, or max_steps_ticks when stepped. Dash and Knockback

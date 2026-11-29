@@ -53,3 +53,7 @@ func _init() -> void:
 	interrupt_priority = 40 # above knockback's threshold (35)
 	interrupt_threshold = 25 # a knockback (30) cancels it once its invulnerability is over
 	pauses_locomotion = true # Walk would otherwise slow the pawn as well
+
+
+func ability_script() -> Script:
+	return DashAbility

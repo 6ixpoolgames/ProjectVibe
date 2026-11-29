@@ -46,6 +46,7 @@ func _ready() -> void:
 	_check_oversized_list()
 	_check_world()
 	_check_delta_state(5000) # Claude 2026-11-17 (C++ bundle stage 3)
+	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	print("")
 	if _failed == 0:
 		_print_timings()
@@ -226,6 +227,87 @@ func _check_delta_state(count: int) -> void:
 	_check(bad == 0, "delta change check: %d of %d differ between GDScript and C++" % [bad, count])
 	_check(refused > 0 and refused < count, "delta change check: some lists were refused, as they should be (%d)" % refused)
 	print("%d delta change checks compared" % count)
+
+
+## Claude 2026-11-29 (step 10 of docs/pawn/UNITS_PROPOSAL.md): a record section (AbilityManager.ability_records) changed is sent as a
+## patch, by record and by field. Random sections, changed (fields, records added and removed): C++ and GDScript give the same patch,
+## the patch rebuilds the new section from the old exactly, and it's smaller than the section sent whole.
+func _check_record_patches(count: int) -> void:
+	var bad := 0
+	var wrong := 0
+	var whole_bytes := 0
+	var patch_bytes := 0
+	var old_bytes := 0 # the patch as Godot's generic encoding would send it (what the first version did)
+	var bad_wire := 0
+	var bad_read := 0
+	for n in count:
+		var then := _random_section()
+		var now: Array = then.duplicate(true)
+		for record: Array in now:
+			for k in range(3, record.size()):
+				if _rng.randf() < 0.1:
+					record[k] = _rng.randi_range(-5, 50000)
+		if _rng.randf() < 0.2 and not now.is_empty():
+			now.remove_at(_rng.randi_range(0, now.size() - 1))
+		if _rng.randf() < 0.2:
+			now.append(["Granted%d" % _rng.randi_range(0, 99), _rng.randi_range(1, 1 << 40), &"pickup", 0, -1, 7])
+		now.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		var list_now: Array = [1, now]
+		var list_then: Array = [1, then]
+		var expected: Array = NetworkSessionSingleton.delta_state_lists(list_now, list_then, [], 3)
+		var native: Array = _codec.delta_state(list_now, list_then, [], 3, NetworkSessionSingleton.DELTA_MASK_BITS)
+		if expected.is_empty() != native.is_empty() or (not expected.is_empty() and not _same_lists(expected[0], native[0])):
+			bad += 1
+			continue
+		if now == then:
+			continue
+		var patch: Variant = expected[0][expected[0].size() - 1]
+		var rebuilt: Variant = NetworkSessionSingleton._apply_record_patch(then, patch)
+		if rebuilt != now:
+			wrong += 1
+		# Claude 2026-11-30: on the wire, the section and the patch in their compact layout, the same bytes from both writers, and
+		# read back to the same values by both readers; the patch read back still rebuilds the section.
+		var buffer := NetPackets.new_buffer()
+		NetPackets.write_value(buffer, now, StateEncoding.RAW)
+		NetPackets.write_value(buffer, patch, StateEncoding.RAW)
+		var bytes := buffer.data_array
+		_codec.begin_write()
+		_codec.write_list([now, patch], [StateEncoding.RAW, StateEncoding.RAW])
+		var native_bytes: PackedByteArray = _codec.get_written()
+		if native_bytes.slice(1) != bytes:
+			bad_wire += 1
+		var reader := NetPackets.reader(bytes)
+		var read_section: Variant = NetPackets.read_value(reader)
+		var read_patch: Variant = NetPackets.read_value(reader)
+		_codec.begin_read(native_bytes)
+		var native_read: Variant = _codec.read_list()
+		if not (native_read is Array) or not _same_lists(native_read, [read_section, read_patch]) or read_section != now \
+				or NetworkSessionSingleton._apply_record_patch(then, read_patch) != now:
+			bad_read += 1
+		var whole := NetPackets.new_buffer()
+		NetPackets.write_value(whole, now, StateEncoding.RAW)
+		var patched := NetPackets.new_buffer()
+		NetPackets.write_value(patched, patch, StateEncoding.RAW)
+		whole_bytes += whole.data_array.size()
+		patch_bytes += patched.data_array.size()
+		old_bytes += var_to_bytes(patch).size() + 5
+	_check(bad == 0, "record patches: %d of %d differ between GDScript and C++" % [bad, count])
+	_check(wrong == 0, "record patches rebuild the new section from the old exactly (%d wrong)" % wrong)
+	_check(bad_wire == 0, "on the wire, both writers give the same bytes for sections and patches (%d differ)" % bad_wire)
+	_check(bad_read == 0, "and both readers read them back the same, a read patch still rebuilding the section (%d wrong)" % bad_read)
+	_check(patch_bytes < whole_bytes / 2, "patches are less than half the size of the section sent whole (%d bytes against %d)" % [patch_bytes, whole_bytes])
+	_check(patch_bytes < old_bytes / 2, "and less than half what Godot's generic encoding of the patch costs (%d against %d)" % [patch_bytes, old_bytes])
+	print("%d record patches compared: %d bytes against %d whole, %d in the generic encoding" % [count, patch_bytes, whole_bytes, old_bytes])
+
+
+func _random_section() -> Array:
+	var section: Array = []
+	for i in _rng.randi_range(0, 12):
+		var record: Array = ["Ability%02d" % i, 0 if _rng.randf() < 0.7 else _rng.randi_range(1, 1 << 40), &""]
+		for k in _rng.randi_range(0, 8):
+			record.append(_rng.randi_range(-1, 50000))
+		section.append(record)
+	return section
 
 
 func _check_cut_short_packets(count: int) -> void:

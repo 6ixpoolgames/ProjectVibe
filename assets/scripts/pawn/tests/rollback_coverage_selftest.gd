@@ -35,6 +35,8 @@ const NOT_ROLLED_BACK := {
 	"Pawn:_moved_since_run": "teleported since its last run began: cleared as each run begins and by a load (_on_state_loaded); only keeps a pawn awake one run longer",
 	# Worked out fresh every tick from rolled-back state (Pawn._can_sleep: "nothing remembered"); kept for readouts.
 	"Pawn:is_sleeping": "worked out each tick",
+	"AbilityManager:_records": "the ability section as last pushed or loaded, which is the rolled-back entry itself (ability_records)",
+	"AbilityManager:_record_of": "each ability's last record, built from fields that roll back, to make the section; set again by a load",
 	"Pawn:facing": "yaw and pitch, which roll back, read as one direction: it holds no state of its own (Claude 2026-11-29, step 9g)",
 	# Claude 2026-11-22: read once from the pawn's collision shape, which doesn't change in play (the crowd mover asks for it).
 	"Pawn:_body_radius": "read once from the collision shape, which doesn't change in play",
@@ -196,6 +198,17 @@ func _add_registered(pawn: Pawn, out: Dictionary) -> void:
 				var path := parts[0] if parts.size() == 2 else ""
 				var property := parts[parts.size() - 1]
 				out["%s:%s" % [_label(pawn, pawn.get_node_or_null(path) if path != "" else pawn), property]] = true
+	# Claude 2026-11-29 (step 10): every ability's state rolls back as fields of its record in the ability section, one state entry.
+	if pawn.ability_manager:
+		for child in pawn.ability_manager.get_children():
+			var ability := child as AbilityBase
+			if ability == null:
+				continue
+			for field in ability._record_fields:
+				var slash := field.find("/")
+				var node: Node = ability if slash < 0 else ability.get_node_or_null(NodePath(field.substr(0, slash)))
+				if node:
+					out["%s:%s" % [_label(pawn, node), field.substr(slash + 1) if slash >= 0 else field]] = true
 
 
 # "path|Script:variable" -> value, for every script variable on these nodes. Objects are compared by identity, the rest by value.

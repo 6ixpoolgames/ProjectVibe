@@ -109,7 +109,7 @@ func _test_ai_components() -> void:
 	var initializer: PawnInitializer = GameMode.pawn_initializer
 	var defaults_before := initializer.defaults
 	initializer.defaults = defaults_before.duplicate()
-	initializer.defaults.ai_brain = load(BRAIN_SCENE)
+	initializer.defaults.replacements = [load(BRAIN_SCENE)] # Claude 2026-11-29: was ai_brain
 	var with_brain: Pawn = load(PAWN_SCENE).instantiate()
 	with_brain.skip_default_parts = [&"AIMemory"]
 	add_child(with_brain)

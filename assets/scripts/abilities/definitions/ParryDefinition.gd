@@ -22,3 +22,7 @@ func _init() -> void:
 	locks_out = [Tags.ABILITY.MOVEMENT, Tags.ABILITY.COMBAT]
 	interrupt_priority = 10
 	interrupt_threshold = 20
+
+
+func ability_script() -> Script:
+	return ParryAbility

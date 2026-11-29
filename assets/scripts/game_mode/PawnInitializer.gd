@@ -22,7 +22,6 @@ const DEFAULT_DEFAULTS_PATH := "res://assets/scripts/resources/pawn_defaults.tre
 
 ## The defaults in use. Read from the file when the module starts. A test or a game can set its own.
 var defaults: PawnDefaultsRes = null
-var _brain_warned := false # whether the brain-matches-nothing warning was given
 var _components_of := {} # a part's scene -> its components, as [name, scene] pairs (components_of)
 
 
@@ -41,7 +40,9 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 	game_mode.pawn_initializer = null
 
 
-## Adds each default part this pawn doesn't have yet. The pawn calls this from its _enter_tree.
+## Adds each default part this pawn doesn't have yet. The pawn calls this from its _enter_tree. For each part and component, by name:
+## the pawn scene's own node, else its definition's replacement ([member PawnDefinition.replacements]), else the defaults' replacement
+## ([member PawnDefaultsRes.replacements]), else the default; [member Pawn.skip_default_parts] and the definition's leave-outs skipped.
 func initialize(pawn: Pawn) -> void:
 	if pawn == null:
 		return
@@ -51,52 +52,62 @@ func initialize(pawn: Pawn) -> void:
 		pawn.mover = game_mode.crowd_mover
 	if defaults == null or not pawn.fill_in_default_parts:
 		return
-	# The game's AI brain, if it sets one, goes in place of the part or component of the same name (PawnDefaultsRes.ai_brain). Its
-	# name is read once here, not for every part.
-	var brain_part: StringName = part_name_of(defaults.ai_brain) if defaults.ai_brain else &""
 	for scene in defaults.parts:
 		if scene == null:
 			continue
 		var part_name := part_name_of(scene)
-		if part_name == &"" or pawn.skip_default_parts.has(part_name):
+		if part_name == &"" or _left_out(pawn, part_name):
 			continue
 		var part := pawn.get_node_or_null(NodePath(String(part_name)))
 		if part:
-			_add_missing_components(pawn, part, scene, brain_part) # the pawn's own part keeps what it has
+			_add_missing_components(pawn, part, scene) # the pawn's own part keeps what it has
 			continue
-		part = (defaults.ai_brain if part_name == brain_part else scene).instantiate()
-		_trim_components(pawn, part, scene, brain_part)
+		var replacement := _replacement(pawn, part_name)
+		part = (replacement if replacement else scene).instantiate()
+		if replacement == null:
+			_fit_components(pawn, part, scene)
 		pawn.add_child(part)
-	_warn_if_brain_matches_nothing(brain_part)
 
 
-# A part the pawn's scene already has gets each default component it lacks, by name, after its own.
-func _add_missing_components(pawn: Pawn, part: Node, scene: PackedScene, brain_part: StringName) -> void:
+# The replacement for a part or component of this name: the pawn's definition's, else the defaults'. Null: none.
+func _replacement(pawn: Pawn, part_name: StringName) -> PackedScene:
+	var own: PackedScene = pawn.definition.replacement_for(part_name) if pawn.definition else null
+	return own if own else defaults.replacement_for(part_name)
+
+
+func _left_out(pawn: Pawn, part_name: StringName) -> bool:
+	return pawn.skip_default_parts.has(part_name) or (pawn.definition != null and pawn.definition.leave_out.has(part_name))
+
+
+# A part the pawn's scene already has gets each default component it lacks, by name, after its own (a replacement in its place).
+func _add_missing_components(pawn: Pawn, part: Node, scene: PackedScene) -> void:
 	for pair: Array in components_of(scene):
 		var component_name: StringName = pair[0]
-		if pawn.skip_default_parts.has(component_name) or part.has_node(NodePath(String(component_name))):
+		if _left_out(pawn, component_name) or part.has_node(NodePath(String(component_name))):
 			continue
-		var component_scene: PackedScene = defaults.ai_brain if component_name == brain_part else pair[1]
-		part.add_child(component_scene.instantiate())
+		var replacement := _replacement(pawn, component_name)
+		part.add_child((replacement if replacement else pair[1]).instantiate())
 
 
-# A part just made from its default scene: the skipped components go, and the brain goes in place of its namesake.
-func _trim_components(pawn: Pawn, part: Node, scene: PackedScene, brain_part: StringName) -> void:
+# A part just made from its default scene: the left-out components go, and a replacement goes in its namesake's place.
+func _fit_components(pawn: Pawn, part: Node, scene: PackedScene) -> void:
 	for pair: Array in components_of(scene):
 		var component_name: StringName = pair[0]
 		var component := part.get_node_or_null(NodePath(String(component_name)))
 		if component == null:
 			continue
-		if pawn.skip_default_parts.has(component_name):
+		if _left_out(pawn, component_name):
 			part.remove_child(component)
 			component.free()
-		elif component_name == brain_part:
+			continue
+		var replacement := _replacement(pawn, component_name)
+		if replacement:
 			var index := component.get_index()
 			part.remove_child(component)
 			component.free()
-			var brain := defaults.ai_brain.instantiate()
-			part.add_child(brain)
-			part.move_child(brain, index)
+			var swapped := replacement.instantiate()
+			part.add_child(swapped)
+			part.move_child(swapped, index)
 
 
 ## A part's components: the children its scene instances from scenes of their own, as [name, scene] pairs in order. Read without
@@ -112,22 +123,6 @@ func components_of(scene: PackedScene) -> Array:
 			found.append([state.get_node_name(i), component_scene])
 	_components_of[scene] = found
 	return found
-
-
-# A brain whose root isn't named like any part or component in the list is never used, which would be silent. Said once.
-func _warn_if_brain_matches_nothing(brain_part: StringName) -> void:
-	if brain_part == &"" or _brain_warned:
-		return
-	for scene in defaults.parts:
-		if scene == null:
-			continue
-		if part_name_of(scene) == brain_part:
-			return
-		for pair: Array in components_of(scene):
-			if pair[0] == brain_part:
-				return
-	_brain_warned = true
-	push_warning("[PawnInitializer] the AI brain's root is named '%s', but no part or component in the defaults list has that name, so it's never used. Name its root like the AIManager's AIBehaviourManager." % brain_part)
 
 
 ## The name a part gets on the pawn: its scene's root node name. Read without making the scene.

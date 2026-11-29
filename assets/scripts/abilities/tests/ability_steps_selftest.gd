@@ -255,7 +255,7 @@ func _test_rollback() -> void:
 	await _ticks(10)
 	var listed: Array[String] = (pawn.get_node("TickState") as TickStateComponent).state_properties
 	# Claude 2026-11-22 (ability spec 6.2): the timeline's state, one value on the ability, as step_state was.
-	_check(listed.has("AbilityManager/StepAttack:timeline_state pushed") and not listed.has("AbilityManager/StepAttack/A:running"), "the timeline's state rolls back, as one value on its ability")
+	_check(SelfTest.ability_rolls_back(pawn, "StepAttack", "timeline_state") and not listed.has("AbilityManager/StepAttack/A:running"), "the timeline's state rolls back, as one value on its ability")
 	_ai(pawn).press(&"primary")
 	await _ticks(10)
 	await get_tree().physics_frame

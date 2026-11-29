@@ -12,6 +12,11 @@ This folder holds the status manager (pawn spec 16.8). Overview: [README.md](REA
 | Effect sources by instance id offline | `StatusManager._source_key` | Nothing finds an entity by its number until the entity registry (step 9) | S |
 | Stat, effect and part classes in three folders | `stats/`, `effects/`, `status/` *(no tag: a folder layout)* | One system now; the classes can move here once step 3b settles their names (saved resources name their scripts by path) | M |
 
+
+## 2026-11-30
+
+- **`remove_granting(tag)`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): removes every effect granting a tag or one inside it; how an ability uses up a combo window. **Starting values:** a unit's `PawnDefinition.starting_values` set its stats' bases at ready, before the first value is taken.
+
 ## 2026-11-29
 
 - **Sleeping until the next deadline** (9h, step 9 of docs/pawn/ENTITIES_PROPOSAL.md): `StatusManager.next_deadline()`; `can_sleep()` allows running effects unless one falls due now; `apply_effect` wakes the pawn.

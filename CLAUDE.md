@@ -42,7 +42,7 @@ Each system's README has the detail. Specs are in `docs/` (pawn, netcode, naviga
 | `controllers/` | Who drives a pawn: input commands, the controller manager, the player's step host, the thin AI controller |
 | `player/`, `camera/` | The player's side: input, the world cursor, one camera per player, the spectator |
 | `steps/` | The step core (`Step`, `StepTimeline`) and the step library (move, look, buttons, flow), which abilities and AI behaviours run their steps on |
-| `abilities/` | Everything a pawn does, started by named actions: definitions (shared settings with variants), steps on timelines, combos, hits and the hit ability, projectiles |
+| `abilities/` | Everything a pawn does, started by named actions: definitions (shared settings with variants), steps on timelines, combos (windows are status effects), hits and the hit ability, projectiles |
 | `status/` | The status manager: a pawn's stats and the effects on it in one component; thresholds and their events |
 | `effects/` | What abilities and hits do to pawns: damage, heals, pushes, boosts, resistances |
 | `stats/` | A pawn's numbers (Health, speeds) as nodes, under the status manager |
@@ -54,6 +54,7 @@ Each system's README has the detail. Specs are in `docs/` (pawn, netcode, naviga
 | `replay/` | Records every pawn every tick; the viewer |
 | `diagnostics/` | Frame timings, session logs, spikes, panels (F1) |
 | `game_mode/`, `spawning/` | Optional game rules: possession, AI activation, teams, pawn defaults, spawning |
+| `units/` | Units as data: `PawnDefinition` (a unit's archetype), `Faction`, `SpawnList` |
 | `terrain/`, `streaming/`, `world/` | Chunked low-poly terrain, chunk streaming, putting a level together |
 | `jobs/`, `platform/`, `tags/`, `resources/`, `ui/`, `visuals/` | Worker threads, run environment, tag bits, designer resources, menus, toy visuals |
 

@@ -89,11 +89,11 @@ bool AIMemoryWriter::setup(Object *table, Object *observer) {
 	_last_seen = _table->column_index("last_seen");
 	_last_checked = _table->column_index("last_checked");
 	_in_view = _table->column_index("in_view_until");
-	_hostility_gained = _table->column_index("hostility_gained");
-	_hostility_floor = _table->column_index("hostility_floor");
-	_hostility_cap = _table->column_index("hostility_cap");
-	const int64_t needed[] = { _awareness, _certainty, _last_known, _last_seen, _last_checked, _in_view, _hostility_gained,
-		_hostility_floor, _hostility_cap };
+	_hostility = _table->column_index("hostility");
+	_disposition_floor = _table->column_index("disposition_floor");
+	_disposition_cap = _table->column_index("disposition_cap");
+	const int64_t needed[] = { _awareness, _certainty, _last_known, _last_seen, _last_checked, _in_view, _hostility,
+		_disposition_floor, _disposition_cap };
 	for (int64_t column : needed) {
 		if (column < 0) {
 			UtilityFunctions::push_warning("AIMemoryWriter: the table hasn't got memory's columns; it writes nothing.");
@@ -380,11 +380,11 @@ Array AIMemoryWriter::apply_stimuli(int64_t tick, int64_t continuous_ticks, int6
 			table.write_ticks(row, _in_view, tick + continuous_ticks, tick);
 		}
 		if (stimulus.hostility > 0.0f) {
-			table.write_number(row, _hostility_gained, double(stimulus.hostility), tick);
+			table.write_number(row, _hostility, double(stimulus.hostility), tick);
 		}
 		if (stimulus.has_team && has_observer_team) {
-			table.write_number(row, _hostility_floor, hostility_floor(observer_team, stimulus.team), tick);
-			table.write_number(row, _hostility_cap, hostility_cap(observer_team, stimulus.team), tick);
+			table.write_number(row, _disposition_floor, hostility_floor(observer_team, stimulus.team), tick);
+			table.write_number(row, _disposition_cap, hostility_cap(observer_team, stimulus.team), tick);
 		}
 		if (stimulus.label != StringName()) {
 			const int64_t column = label_column(stimulus.label);

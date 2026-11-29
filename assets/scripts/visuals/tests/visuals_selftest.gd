@@ -78,8 +78,8 @@ func _test_sword() -> void:
 	var swing: MeleeAttackAbility = pawn.ability_manager.get_node("FinisherSwing") # the vertical chop
 	await _frames(40)
 	# Claude 2026-11-16 (pawn spec 8.20): the finisher only starts as the third of a combo, so the test opens that window.
-	pawn.ability_manager.combo_position = 2
-	pawn.ability_manager.open_combo_window(600)
+	# Claude 2026-11-30: a window is a status now: the effect a second hit applies.
+	pawn.status_manager.apply_effect(load("res://assets/scripts/resources/effects/combo_2.tres"), pawn)
 	var right := Vector3(cos(pawn.yaw), 0, -sin(pawn.yaw))
 	var hovering := sword.global_position - pawn.global_position
 	_check(hovering.dot(right) > 0.5 and absf(hovering.y - sword.hover_height) < 0.2, "hovering: at the pawn's right, about chest high (%.2f right, %.2f up)" % [hovering.dot(right), hovering.y])

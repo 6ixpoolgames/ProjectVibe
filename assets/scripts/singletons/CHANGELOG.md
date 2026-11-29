@@ -16,6 +16,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | One timing tool | `profile_enabled`, `profile`, `_profile_phase()` in `TickDriver.gd` | A second way of timing work beside diagnostics' `PerfScopes`, with its own names and its own switch | S |
 | The match seed reaches clients | `GameMode.match_seed` | Nothing sends it to clients yet, so a networked game that changes it must set the same value on every machine itself (pawn spec 16.10 step 1 left it for later) | S |
 
+
+## 2026-11-30
+
+- **NetworkSession spawns units** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `spawn(..., definition, faction)` builds a pawn from a `PawnDefinition` (its cached scene), on its faction's team, and brings the faction into play; type name `UNIT_TYPE`. The spawn packet carries the definition's and faction's resource UIDs (0: none), and clients build from them. Both must be saved files to spawn on clients. Delta snapshots patch record sections (`delta_state_lists`, `_rebuild_from_delta`).
+
 ## 2026-11-29
 
 - **The load ladder's rule moved out** (9f, step 9 of docs/pawn/ENTITIES_PROPOSAL.md; the refactor row "move the load ladder's rule to a GameMode module" is done). `TickDriver` measures each tick's cost and applies the step; the rule is a `LoadLadder` resource the `SignificanceManager` module owns and sets as `TickDriver.load_ladder`. Without it the step stays at 1. `load_step_override` and `frame_overrun_margin` stay here; the match option `load_ladder_enabled` is the module's. **Pawns register through `EntityRegistry`** (9a): the driver subscribes in `_init` and registers each pawn that joins.

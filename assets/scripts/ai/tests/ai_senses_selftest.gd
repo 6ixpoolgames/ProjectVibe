@@ -150,12 +150,14 @@ func _test_attitude() -> void:
 	memory.clear()
 	memory.record_sighting(enemy, 0.3, 8010, enemy.global_position)
 	var row := memory.find(enemy)
-	_check(memory.hostility_at(row, 8010) == 0.0, "a dimly seen enemy (certainty 0.3) isn't recognised yet: hostility 0")
+	# Claude 2026-11-29 (step 10, the owner): a faction's disposition and what the pawn found by sensing are kept apart.
+	_check(memory.disposition_at(row, 8010) == 0.0, "a dimly seen enemy (certainty 0.3) isn't recognised yet: disposition 0")
 	memory.record_sighting(enemy, 0.3, 8011, enemy.global_position)
-	_check(memory.hostility_at(row, 8011) == 1.0, "recognised (certainty 0.6), its team's floor: hostile")
+	_check(memory.disposition_at(row, 8011) == 1.0 and memory.hostility_at(row, 8011) == 0.0, "recognised (certainty 0.6): its faction is hostile, though it did nothing itself (hostility 0)")
 	_hit(observer, neutral, 8020)
 	var merchant := memory.find(neutral)
-	_check(merchant >= 0 and is_equal_approx(memory.hostility_at(merchant, 8020), 1.0), "a neutral that hits it is noticed, and hostile to it")
+	_check(merchant >= 0 and is_equal_approx(memory.hostility_at(merchant, 8020), 1.0) and memory.disposition_at(merchant, 8020) == 0.0,
+		"a neutral that hits it is noticed, and hostile to it by what it did, its faction neutral")
 	_check(memory.hostility_at(merchant, 8020 + 300 + 450) < 1.0 and memory.hostility_at(merchant, 8020 + 300 + 450) > 0.3,
 		"its hostility fades back towards suspicious (%.2f)" % memory.hostility_at(merchant, 8020 + 300 + 450))
 	_hit(observer, ally, 8020)

@@ -14,6 +14,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 |---|---|---|---|
 | More than 64 levels in a category | `TagRegistry` | The tag spec gives a category that outgrows its word a second one. Every caller's mask is one int today, so that waits until a category nears 64 levels; past it, tags get no bit with a warning | M |
 
+
+## 2026-11-30
+
+- **`status.combo`, `.1`, `.2`, `.3`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): combo windows, granted by effects. `Tags.STATUS.COMBO*`. `effect.buff.combo` now also names a combo window.
+
 ## 2026-11-29
 
 - **`OwnedTags` on any entity** (9d, step 9 of docs/pawn/ENTITIES_PROPOSAL.md): `entity` is its holder (any `Node3D`), `pawn` a typed shortcut; rollback uses the entity's own `TickStateComponent`. Its words go into the entity table's `owned_tags` column (`SharedEntityTable.push_tags`) each time a tag starts or stops being owned, so C++ can read them.

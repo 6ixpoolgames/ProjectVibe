@@ -28,3 +28,7 @@ func _init() -> void:
 	base_score = 90.0
 	interrupt_threshold = 15
 	tick_interval_ticks = 60 # the safety net: it wakes for the press and when the swing ends
+
+
+func behaviour_script() -> Script:
+	return AIAttackBehaviour

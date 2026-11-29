@@ -188,8 +188,12 @@ int64_t AIFactTable::add_computed_column(const StringName &column_name, const Ca
 
 int64_t AIFactTable::add_floored_column(const StringName &column_name, const StringName &source, const StringName &gate,
 		double gate_at_least, const StringName &floor_column, const StringName &cap_column) {
-	const int64_t parts[4] = { column_index(source), column_index(gate), column_index(floor_column), column_index(cap_column) };
+	const int64_t parts[4] = { source != StringName() ? column_index(source) : -2, column_index(gate), column_index(floor_column),
+		column_index(cap_column) };
 	for (int64_t part : parts) {
+		if (part == -2) {
+			continue; // no source: it counts as 0
+		}
 		if (part < 0 || _columns[size_t(part)].type != NUMBER) {
 			UtilityFunctions::push_warning(vformat("AIFactTable: floored column %s needs number columns %s, %s, %s and %s; it isn't added.",
 					column_name, source, gate, floor_column, cap_column));
@@ -476,7 +480,7 @@ double AIFactTable::number_at(int64_t row, int64_t column, int64_t tick) const {
 		return double(settings.getter.call(row, tick));
 	}
 	if (settings.computed == FLOORED) {
-		const double gained = number_at(row, settings.source, tick);
+		const double gained = settings.source >= 0 ? number_at(row, settings.source, tick) : 0.0;
 		const double floor_value = number_at(row, settings.gate, tick) >= settings.gate_at_least ? number_at(row, settings.floor_column, tick) : 0.0;
 		return clamp_like_godot(std::max(gained, floor_value), 0.0, number_at(row, settings.cap_column, tick));
 	}
@@ -582,7 +586,7 @@ Variant AIFactTable::value_at(int64_t row, int64_t column, int64_t tick) const {
 // --- Queries ---
 
 int64_t AIFactTable::run_query(const PackedInt32Array &filter_columns, const PackedFloat64Array &filter_at_least,
-		const PackedInt32Array &term_columns, const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights,
+		const PackedInt32Array &filter_or_columns, const PackedInt32Array &term_columns, const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights,
 		const PackedFloat64Array &term_ranges, int64_t position_column, const Vector3 &from, int64_t current, double switch_margin,
 		int64_t tick) const {
 	constexpr double EPSILON = 0.000001;
@@ -606,6 +610,10 @@ int64_t AIFactTable::run_query(const PackedInt32Array &filter_columns, const Pac
 				continue; // an empty filter
 			}
 			passes = column >= 0 && column < int32_t(_columns.size()) && read_as_number(row, column, tick) >= filter_at_least[i];
+			const int32_t or_column = i < filter_or_columns.size() ? filter_or_columns[i] : -1;
+			if (!passes && or_column >= 0 && or_column < int32_t(_columns.size())) {
+				passes = read_as_number(row, or_column, tick) >= filter_at_least[i];
+			}
 		}
 		if (!passes) {
 			continue;
@@ -751,6 +759,6 @@ void AIFactTable::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("tags_at", "row", "column"), &AIFactTable::tags_at);
 	ClassDB::bind_method(D_METHOD("read_as_number", "row", "column", "tick"), &AIFactTable::read_as_number);
 	ClassDB::bind_method(D_METHOD("value_at", "row", "column", "tick"), &AIFactTable::value_at);
-	ClassDB::bind_method(D_METHOD("run_query", "filter_columns", "filter_at_least", "term_columns", "term_kinds", "term_weights", "term_ranges",
+	ClassDB::bind_method(D_METHOD("run_query", "filter_columns", "filter_at_least", "filter_or_columns", "term_columns", "term_kinds", "term_weights", "term_ranges",
 			"position_column", "from", "current", "switch_margin", "tick"), &AIFactTable::run_query);
 }

@@ -27,6 +27,11 @@ signal pawn_died(pawn: Pawn)
 			_update.call_deferred() # deferred, so setting it from _ready or a signal doesn't spawn halfway through
 ## The NetworkSession type name to spawn (NetworkSession.register_type). Empty, the default: it spawns nothing, and warns once.
 @export var pawn_type := ""
+## Units instead of a type: what it spawns, by weight ([SpawnList]). Wins over [member pawn_type]; empty with a [member faction], the
+## faction's own list.
+@export var spawn_list: SpawnList
+## The side its units are on ([Faction]): their team, and its dispositions come into play. Empty: the units' body scenes' team.
+@export var faction: Faction
 ## How many living pawns it keeps.
 @export_range(0, 1000, 1, "or_greater") var keep_alive := 3
 ## Ticks at 60 a second from a death to its replacement (300: 5 s).
@@ -103,16 +108,28 @@ func _update() -> void:
 		return
 	if only_where_loaded and not _ground_loaded():
 		return
-	if pawn_type == "": # nothing chosen to spawn; said once
+	var units: SpawnList = spawn_list if spawn_list else (faction.spawn_list if faction else null)
+	if units == null and pawn_type == "": # nothing chosen to spawn; said once
 		if not _warned_no_type:
 			_warned_no_type = true
-			push_warning("PawnSpawner '%s' has no pawn_type, so it spawns nothing. Set it to a type registered with NetworkSession.register_type." % name)
+			push_warning("PawnSpawner '%s' has no spawn_list, faction or pawn_type, so it spawns nothing." % name)
 		return
 	# The spawn manager's per-tick budget, shared by every spawner: what's left over is spawned on the next ticks.
 	for i in mini(missing, manager.spawns_left_this_tick()):
 		if total_limit > 0 and _spawned_total >= total_limit:
 			return
-		var pawn: Pawn = manager.spawn(pawn_type, spawn_group) if spawn_group != &"" else manager.spawn_near(pawn_type, self, scatter_radius)
+		var pawn: Pawn = null
+		if units:
+			# The list's pick for this spawner's nth spawn: the same units in the same order on every run.
+			var unit := units.pick(_spawned_total)
+			if unit == null:
+				return
+			if spawn_group != &"":
+				pawn = manager.spawn_unit(unit, faction, spawn_group)
+			else:
+				pawn = manager.spawn_unit_near(unit, faction, self, scatter_radius)
+		else:
+			pawn = manager.spawn(pawn_type, spawn_group) if spawn_group != &"" else manager.spawn_near(pawn_type, self, scatter_radius)
 		if pawn == null:
 			return # no point, or the type isn't registered: SpawnManager has warned
 		_spawned_total += 1

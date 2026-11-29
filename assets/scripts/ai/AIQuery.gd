@@ -27,11 +27,12 @@ extends Resource
 @export var writes: StringName = &"target"
 
 
-## The target query with the base's numbers: rows at awareness 0.3 or more and hostility 0.3 or more (suspicious at least), scored
+## The target query with the base's numbers: rows at awareness 0.3 or more and, at 0.3 or more, hostility or disposition (suspicious at
+## least, by what it did or by its faction), scored
 ## by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes [code]self/target[/code].
 static func make_target_query() -> AIQuery:
 	var query := AIQuery.new()
-	query.filters = [AIQueryFilter.make(&"awareness", 0.3), AIQueryFilter.make(AIMemory.HOSTILITY, 0.3)]
+	query.filters = [AIQueryFilter.make(&"awareness", 0.3), AIQueryFilter.make(AIMemory.HOSTILITY, 0.3, AIMemory.DISPOSITION)]
 	query.terms = [AIQueryTerm.make(&"awareness", 1.0), AIQueryTerm.make(AIQueryTerm.NEARNESS, 0.5, 25.0), AIQueryTerm.make(&"threat", 1.0)]
 	return query
 
@@ -50,8 +51,10 @@ func run(context: AIManager, tick: int, current: int, score := Callable()) -> in
 	if table == null or context.pawn == null:
 		return -1
 	var filter_columns := PackedInt32Array()
+	var or_columns := PackedInt32Array()
 	for each in filters:
 		filter_columns.append(table.column_index(each.column) if each else -1)
+		or_columns.append(table.column_index(each.or_column) if each and each.or_column != &"" else -1)
 	var where: int = table.column_index(AIMemory.LAST_KNOWN)
 	var from := context.pawn.global_position
 	var columns := PackedInt32Array()
@@ -59,7 +62,7 @@ func run(context: AIManager, tick: int, current: int, score := Callable()) -> in
 		var name := AIMemory.LAST_KNOWN if term and (term.column == AIQueryTerm.DISTANCE or term.column == AIQueryTerm.NEARNESS) else (term.column if term else &"")
 		columns.append(table.column_index(name) if term else -1)
 	if use_native and not score.is_valid() and AIFactTables.is_native(table):
-		return _run_native(table, filter_columns, columns, where, from, current, tick)
+		return _run_native(table, filter_columns, or_columns, columns, where, from, current, tick)
 	var best := -1
 	var best_score := -INF
 	var best_distance := INF
@@ -68,7 +71,7 @@ func run(context: AIManager, tick: int, current: int, score := Callable()) -> in
 	for row in table.row_count():
 		if table.node_at(row) == null:
 			continue # its entity is gone
-		if not _passes_filters(table, row, filter_columns, tick):
+		if not _passes_filters(table, row, filter_columns, or_columns, tick):
 			continue
 		var distance := _flat(from, table.position_at(row, where)) if where >= 0 else 0.0
 		var result := float(score.call(row)) if score.is_valid() else _score(table, row, columns, distance, tick)
@@ -105,8 +108,8 @@ static var use_native := true
 
 
 # The same loop in C++: the filters' and terms' settings as arrays (an empty filter as column -2, skipped).
-func _run_native(table: Object, filter_columns: PackedInt32Array, columns: PackedInt32Array, where: int, from: Vector3, current: int,
-		tick: int) -> int:
+func _run_native(table: Object, filter_columns: PackedInt32Array, or_columns: PackedInt32Array, columns: PackedInt32Array, where: int,
+		from: Vector3, current: int, tick: int) -> int:
 	var at_least := PackedFloat64Array()
 	for i in filters.size():
 		if filters[i] == null:
@@ -119,15 +122,18 @@ func _run_native(table: Object, filter_columns: PackedInt32Array, columns: Packe
 		kinds.append(0 if term == null or (term.column != AIQueryTerm.DISTANCE and term.column != AIQueryTerm.NEARNESS) else (1 if term.column == AIQueryTerm.DISTANCE else 2))
 		weights.append(term.weight if term else 0.0)
 		ranges.append(term.nearness_range if term else 1.0)
-	return table.run_query(filter_columns, at_least, columns, kinds, weights, ranges, where, from, current, switch_margin, tick)
+	return table.run_query(filter_columns, at_least, or_columns, columns, kinds, weights, ranges, where, from, current, switch_margin, tick)
 
 
-# Every filter passes; a filter on a column the table hasn't got never does.
-func _passes_filters(table: Object, row: int, columns: PackedInt32Array, tick: int) -> bool:
+# Every filter passes, by its column or its or_column; a filter on a column the table hasn't got never does by it.
+func _passes_filters(table: Object, row: int, columns: PackedInt32Array, or_columns: PackedInt32Array, tick: int) -> bool:
 	for i in filters.size():
 		if filters[i] == null:
 			continue
-		if columns[i] < 0 or table.read_as_number(row, columns[i], tick) < filters[i].at_least:
+		var passes: bool = columns[i] >= 0 and table.read_as_number(row, columns[i], tick) >= filters[i].at_least
+		if not passes and or_columns[i] >= 0:
+			passes = table.read_as_number(row, or_columns[i], tick) >= filters[i].at_least
+		if not passes:
 			return false
 	return true
 

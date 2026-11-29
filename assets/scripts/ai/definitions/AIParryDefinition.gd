@@ -21,3 +21,7 @@ func _init() -> void:
 	base_score = 97.0
 	presses_action = &"parry"
 	tick_interval_ticks = 60 # the safety net: it wakes two ticks after the press (wake_at)
+
+
+func behaviour_script() -> Script:
+	return AIParryBehaviour

@@ -55,7 +55,7 @@ What an effect is. Resistances, immunities and removing effects by kind go by th
 | Tag | What it is | Old names |
 |---|---|---|
 | `effect.buff` | A helpful effect. | `buff` |
-| &nbsp;&nbsp;&nbsp;&nbsp;`effect.buff.combo` | A combo step's boost to the next swing. | `buff.combo` |
+| &nbsp;&nbsp;&nbsp;&nbsp;`effect.buff.combo` | A combo window, or a combo step's boost to the next swing. | `buff.combo` |
 | `effect.damage` | Damage of any kind. | `damage` |
 | &nbsp;&nbsp;&nbsp;&nbsp;`effect.damage.elemental` | Elemental damage of any kind. | `damage.elemental` |
 | &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;`effect.damage.elemental.fire` | Fire damage. | `damage.elemental.fire` |
@@ -118,6 +118,10 @@ A condition a pawn is in right now.
 
 | Tag | What it is | Old names |
 |---|---|---|
+| `status.combo` | A combo window: a follow-up that requires it can start. Granted by a timed effect a swing applies to itself after its hit. |  |
+| &nbsp;&nbsp;&nbsp;&nbsp;`status.combo.1` | The first hit of a combo landed: a second can follow. |  |
+| &nbsp;&nbsp;&nbsp;&nbsp;`status.combo.2` | A combo's second hit landed: a third can follow. |  |
+| &nbsp;&nbsp;&nbsp;&nbsp;`status.combo.3` | A combo's third hit landed. |  |
 | `status.dead` | The pawn is dead. |  |
 | `status.has_ammo` | An ability with limited uses has some left. |  |
 | &nbsp;&nbsp;&nbsp;&nbsp;`status.has_ammo.ranged` | A ranged attack has shots left. |  |

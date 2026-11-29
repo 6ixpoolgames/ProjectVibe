@@ -34,7 +34,7 @@ const INT24_LIMIT := 8388607
 const WORLD_ENTRY_SIZE := 8
 
 ## The one-byte tag before every value. New tags go at the end, so numbers don't move. An int takes the smallest tag that holds it.
-enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16 }
+enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH }
 
 
 ## An empty buffer to write a packet into.
@@ -146,6 +146,10 @@ static func read_value(buffer: StreamPeerBuffer) -> Variant:
 			if not has_bytes(buffer, 8):
 				return BAD
 			return buffer.get_64()
+		Tag.RECORDS:
+			return _read_records(buffer)
+		Tag.RECORD_PATCH:
+			return _read_patch(buffer)
 		Tag.OTHER:
 			# get_var refuses to build objects when allow_objects is false, so this can't run anything. It does allocate
 			# whatever length the packet claims, so that's checked first: a forged length could ask for gigabytes.
@@ -242,9 +246,168 @@ static func _write_plain(buffer: StreamPeerBuffer, value: Variant) -> void:
 			buffer.put_float(value)
 		TYPE_OBJECT:
 			buffer.put_u8(Tag.MISSING) # objects never go over the wire
+		TYPE_ARRAY:
+			# A record section or its patch (the ability section) in its own compact layout; any other list as Godot encodes it.
+			if _fits_patch(value):
+				_write_patch(buffer, value)
+			elif _fits_section(value):
+				buffer.put_u8(Tag.RECORDS)
+				buffer.put_u8((value as Array).size())
+				for record: Array in value:
+					_write_record(buffer, record)
+			else:
+				buffer.put_u8(Tag.OTHER)
+				buffer.put_var(value, false)
 		_:
 			buffer.put_u8(Tag.OTHER)
 			buffer.put_var(value, false)
+
+
+# --- Record sections (the ability section) ---
+# A section: a count, then each record: its value count, its name and source as short strings, its origin as an int, then each field as
+# write_value with AUTO (already rounded by its encoding when it was recorded). A patch (NetworkSession._record_patch): changed records
+# by their index in the baseline, with the field mask and the changed values; added records whole; removed records by index. Counts and
+# indices are one byte, so a section of more than 255 records, a record of more than 255 values or a name over 255 bytes goes as OTHER.
+# Twin of NetCodec's write_records and read_records.
+
+
+static func _fits_record(record: Variant) -> bool:
+	if typeof(record) != TYPE_ARRAY:
+		return false
+	var r: Array = record
+	return r.size() >= 3 and r.size() <= 255 and typeof(r[0]) == TYPE_STRING and typeof(r[1]) == TYPE_INT \
+		and typeof(r[2]) == TYPE_STRING_NAME and (r[0] as String).to_utf8_buffer().size() <= 255 and String(r[2]).to_utf8_buffer().size() <= 255
+
+
+static func _fits_section(value: Array) -> bool:
+	if value.is_empty() or value.size() > 255:
+		return false
+	for record: Variant in value:
+		if not _fits_record(record):
+			return false
+	return true
+
+
+static func _fits_patch(value: Array) -> bool:
+	if value.size() != 4 or typeof(value[0]) != TYPE_STRING_NAME or value[0] != &"~p":
+		return false
+	for k in range(1, 4):
+		if typeof(value[k]) != TYPE_ARRAY or (value[k] as Array).size() > 255:
+			return false
+	for entry: Variant in value[1]:
+		if typeof(entry) != TYPE_ARRAY or (entry as Array).size() < 2 or (entry as Array).size() > 257 or typeof(entry[0]) != TYPE_INT \
+				or entry[0] < 0 or entry[0] > 255 or typeof(entry[1]) != TYPE_INT:
+			return false
+	for record: Variant in value[2]:
+		if not _fits_record(record):
+			return false
+	for index: Variant in value[3]:
+		if typeof(index) != TYPE_INT or index < 0 or index > 255:
+			return false
+	return true
+
+
+static func _put_short_string(buffer: StreamPeerBuffer, text: String) -> void:
+	var bytes := text.to_utf8_buffer()
+	buffer.put_u8(bytes.size())
+	buffer.put_data(bytes)
+
+
+static func _get_short_string(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 1):
+		return BAD
+	var size := buffer.get_u8()
+	if not has_bytes(buffer, size):
+		return BAD
+	return buffer.get_data(size)[1].get_string_from_utf8() if size > 0 else ""
+
+
+static func _write_record(buffer: StreamPeerBuffer, record: Array) -> void:
+	buffer.put_u8(record.size())
+	_put_short_string(buffer, record[0])
+	_write_plain(buffer, record[1])
+	_put_short_string(buffer, String(record[2]))
+	for k in range(3, record.size()):
+		write_value(buffer, record[k], StateEncoding.AUTO)
+
+
+static func _read_record(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 1):
+		return BAD
+	var size := buffer.get_u8()
+	if size < 3:
+		return BAD
+	var record_name: Variant = _get_short_string(buffer)
+	var origin: Variant = read_value(buffer)
+	var source: Variant = _get_short_string(buffer)
+	if is_same(record_name, BAD) or not (origin is int) or is_same(source, BAD):
+		return BAD
+	var record: Array = [record_name, origin, StringName(source)]
+	for k in range(3, size):
+		var value: Variant = read_value(buffer)
+		if is_same(value, BAD):
+			return BAD
+		record.append(value)
+	return record
+
+
+static func _write_patch(buffer: StreamPeerBuffer, patch: Array) -> void:
+	buffer.put_u8(Tag.RECORD_PATCH)
+	buffer.put_u8((patch[1] as Array).size())
+	for entry: Array in patch[1]:
+		buffer.put_u8(entry[0])
+		_write_plain(buffer, entry[1])
+		buffer.put_u8(entry.size() - 2)
+		for k in range(2, entry.size()):
+			write_value(buffer, entry[k], StateEncoding.AUTO)
+	buffer.put_u8((patch[2] as Array).size())
+	for record: Array in patch[2]:
+		_write_record(buffer, record)
+	buffer.put_u8((patch[3] as Array).size())
+	for index: int in patch[3]:
+		buffer.put_u8(index)
+
+
+static func _read_records(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 1):
+		return BAD
+	var out: Array = []
+	for i in buffer.get_u8():
+		var record: Variant = _read_record(buffer)
+		if is_same(record, BAD):
+			return BAD
+		out.append(record)
+	return out
+
+
+static func _read_patch(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 1):
+		return BAD
+	var changed: Array = []
+	for i in buffer.get_u8():
+		if not has_bytes(buffer, 1):
+			return BAD
+		var entry: Array = [buffer.get_u8()]
+		var mask: Variant = read_value(buffer)
+		if not (mask is int) or not has_bytes(buffer, 1):
+			return BAD
+		entry.append(mask)
+		for k in buffer.get_u8():
+			var value: Variant = read_value(buffer)
+			if is_same(value, BAD):
+				return BAD
+			entry.append(value)
+		changed.append(entry)
+	var added: Variant = _read_records(buffer)
+	if is_same(added, BAD) or not has_bytes(buffer, 1):
+		return BAD
+	var removed: Array = []
+	var count := buffer.get_u8()
+	if not has_bytes(buffer, count):
+		return BAD
+	for i in count:
+		removed.append(buffer.get_u8())
+	return [&"~p", changed, added, removed]
 
 
 # An angle at the very end of its range needs one step more than the bytes hold; it's the same direction as the other end, so it wraps.

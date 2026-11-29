@@ -6,6 +6,7 @@ Every class in `assets/scripts/abilities/`, from its doc comments. The overview 
 
 - [AbilityBase](#abilitybase)
 - [AbilityManager](#abilitymanager)
+- [AbilitySet](#abilityset)
 - [DashAbility](#dashability)
 - [DeathAbility](#deathability)
 - [HitInfo](#hitinfo)
@@ -39,7 +40,6 @@ Every class in `assets/scripts/abilities/`, from its doc comments. The overview 
 - [ApplyEffectStep](#applyeffectstep)
 - [FireProjectileStep](#fireprojectilestep)
 - [MeleeSweepStep](#meleesweepstep)
-- [OpenComboStep](#opencombostep)
 - [SweepKey](#sweepkey)
 - [TurnToFaceStep](#turntofacestep)
 - [WaitStep](#waitstep)
@@ -84,6 +84,9 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `timeline_state: PackedInt32Array`: Its timeline's state (`StepTimeline.state`), rolled back as one value.
 - `pawns_hit_this_run: PackedInt64Array` = `PackedInt64Array()`: The pawns it has hit this run, by entity id (instance id for a pawn not spawned through the session), so each is hit once across all its sweeps (ability spec 8). Rolls back (pushed). At most `MAX_HITS_PER_RUN`; cleared when it starts.
 - `hit_run: HitRun` = `null`: Its swing's hit run (`get_hit_run()`); null until first used.
+- `origin_uid: int` = `0`: Where it came from, so another machine, or a rollback, can build it again: its definition's or scene's resource UID, or 0 for one built into the pawn (its scene, its parts, the manager's own). Set by `AbilityManager.grant_ability()`.
+- `grant_source: StringName` = `&""`: Who granted it (`AbilityManager.grant_ability()`), for revoking by source; empty for one built into the pawn.
+- `granted: bool` = `true`: False once revoked: switched off and left out of everything, kept until the rollback history has moved past it (a rollback can bring it back), then freed.
 
 ### Signals
 
@@ -121,7 +124,10 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `next_charge_deadline() -> int`: The soonest charge deadline still ahead (a restore, or a change to the most ending); -1: none.
 - `update_charges_tag() -> void`: Its has_charges_tag owned or not, as its charges say now. The manager calls it as it collects abilities and after a rollback.
 - `keeps_state(property: String) -> bool`: True if this property rolls back, either way.
-- `push_state(property: StringName, value: Variant) -> void`: Records a pushed property's new value in the state store, from the next commit on (state store spec 6.3). Each property in `get_pushed_properties()` calls it from its setter, after setting the value. Nothing until the manager has registered them.
+- `push_state(_property: StringName, _value: Variant) -> void`: Records a pushed property's new value in the state store, from the next commit on (state store spec 6.3). Each property in `get_pushed_properties()` calls it from its setter, after setting the value. Nothing until the manager has registered them.
+- `prepare_record() -> void`: Works out the fields of its record: `get_pushed_properties()`, `get_rollback_properties()` and its steps' rolled-back properties, each with the encoding written after it ("dash_direction @vec3_mm"). The manager calls it as it gathers the abilities.
+- `make_record() -> Array`: Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its encoding says (and the rounded value written back, so what runs is what rolls back).
+- `apply_record(record: Array) -> void`: Puts a loaded record's values back (a rollback, a snapshot). Its setters run, so timers and tags follow, without marking it changed.
 - `run_length_ticks() -> int`: How many ticks a timed run lasts at the match's rate: duration_ticks, or max_steps_ticks when stepped. Dash and Knockback override it.
 - `is_timed() -> bool`: True if it runs for a while once started (a duration, steps, or a length of its own: Dash, Death, Knockback), so it keeps `started_at` and `ends_at`. False for one that happens at once, such as Jump.
 - `is_running_timed() -> bool`: True while a timed run is going.
@@ -202,8 +208,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 ### Settings and properties
 
 - `pawn: Pawn` = `null`
-- `combo_position: int` = `0`: The combo position the last combo ability took; 0: none yet. Pushed to the state store when it changes.
-- `combo_open_until: int` = `0`: The combo window is open until this tick (not including it): a follow-up for the next position can start. Pushed when it changes.
+- `ability_records: Array`: The ability section (pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md): a record per granted ability, sorted by name, each `[name, origin uid, source, its fields...]` (`AbilityBase.make_record()`). One pushed state entry, so the abilities a pawn has can change in play: snapshots, rollback and replays carry it, and loading it makes the abilities match (missing ones are built from their origin, ones not in it are switched off). Read it; `grant_ability()` and `revoke()` change it.
 - `readiness_version: int` = `0`: Goes up by one whenever what `can_start()` answers may change (a run or step starting or ending, a deadline passing, effects changing, the owned tags changing while an ability has start requirements); the AI keeps its last answer until it moves (scaling spec 6.2). A passed deadline or a tag change moves it when next read, so the AI sees a cooldown end on its tick.
 
 ### Signals
@@ -217,6 +222,11 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `hit_arrived(hit: HitInfo)`: A hit reached this pawn, on the server: every hit that counts (not one ignored with status.hit_immune), blocked ones too, before its effects land, so the AI notes every attack. Sent by the hit ability ([`ReceiveHitAbility`](#receivehitability)).
 - `hit_received(hit: HitInfo)`: A hit landed, on the server, after its effects were applied (pawn spec 8.11); hit.damage_dealt is the Health it took. Not sent for a blocked hit.
 - `died(pawn: Pawn, hit: HitInfo)`: This pawn died, once, on the server, after its Death ability started. hit is what did it, or null. Parts clean up by listening.
+
+### Constants
+
+- `REVOKED_KEPT_TICKS = 64`: Ticks a revoked ability's node is kept, switched off, before it's freed: the rollback history's depth, so a rollback can bring it back.
+- `RECORDS_KEY = "ability_records"`
 
 ### Functions
 
@@ -244,10 +254,6 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `press_priority_now(ability: AbilityBase) -> int`: An ability's priority now: its own plus what effects add (AbilityModifier, pawn spec 8.11), without the jitter offset.
 - `interrupt_priority_now(ability: AbilityBase) -> int`: Its interrupt_priority right now, with what effects add.
 - `interrupt_threshold_now(ability: AbilityBase) -> int`: Its interrupt_threshold now, with what effects add; for a stepped ability, the strictest of its running steps'.
-- `open_combo_window(ticks: int) -> void`: Opens the combo window for this many ticks. An [`OpenComboStep`](#opencombostep) calls it after its ability's hit.
-- `is_combo_window_open() -> bool`: True while the combo window is open.
-- `combo_window_ticks_left() -> int`: Ticks left in the combo window; 0 when it's shut. For readouts.
-- `combo_position_for(ability: AbilityBase) -> int`: The combo position it would take if it started now: the next, if the window is open and it fits; else 1 for an opener; else 0 (can't start now). 0 too with no combo_positions.
 - `interrupt_rule(starting: AbilityBase, running: AbilityBase) -> Dictionary`: What happens if starting tries to start while running runs, by this pawn's numbers now (effects included). Ignores cooldowns and can_start.
   
   Returns {"result": "alongside" | "cancels" | "blocked", "reason": text}: alongside (no lockout between them), cancels (priority at least the threshold, or cancelled_by), blocked (a locomotion ability stops steering instead).
@@ -259,6 +265,21 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `settings_changed() -> void`: An ability's settings changed while playing (`AbilityBase.use_definition()`): its masks, priority order and lists are worked out again.
 - `begin_settings_change() -> void`: Starts a batch of settings changes (several abilities given new definitions or their own settings): until `end_settings_change()`, `settings_changed()` only notes them, and the end gathers the abilities once, not once per change, which costs a pawn about a millisecond each time.
 - `end_settings_change() -> void`: Ends a batch begun with `begin_settings_change()`; the last end gathers the abilities again if anything changed.
+- `grant_ability(entry: Resource, source: StringName) -> AbilityBase`: Grants an ability from a definition ([`AbilityDefinition`](#abilitydefinition): its kind's script is made and handed it) or a premade scene, by source, and returns it. Its name is the scene root's, else the definition's file name; one already there by that name is revoked (the later grant wins). Server or offline, at any time: snapshots and rollback carry it (the ability section). Null if it can't be made.
+- `grant_set(abilities: AbilitySet, source: StringName) -> void`: Grants every ability of a set ([`AbilitySet`](#abilityset)) by this source.
+- `revoke(source: StringName) -> void`: Revokes every ability this source granted: each is switched off (a running one stops) and left out of the section; its node is freed once the rollback history has moved past it.
+- `revoke_set(source: StringName) -> void`: The same as `revoke()`: the abilities a set granted go with its source.
+- `ability_state_changed(ability: AbilityBase) -> void`: An ability's rolled-back state changed (`AbilityBase.push_state()`): its record is built again before the commit.
+
+## AbilitySet
+
+`res://assets/scripts/abilities/AbilitySet.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+A set of abilities a designer combines (movement, sword, bow), each a premade ability scene or an [`AbilityDefinition`](#abilitydefinition), granted together by a source (`AbilityManager.grant_set()`) and revoked together (`AbilityManager.revoke_set()`). A [`PawnDefinition`](../units/REFERENCE.md#pawndefinition) lists the sets its unit starts with; a pickup or a perk would grant its own. Two entries with the same name: the later one replaces the earlier. Design: pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md.
+
+### Settings and properties
+
+- `abilities: Resource[]` = `[]`: The abilities, each a premade scene (its root an ability) or an ability definition.
 
 ## DashAbility
 
@@ -451,14 +472,14 @@ A [`KnockbackEffector`](../effects/REFERENCE.md#knockbackeffector) sends it to t
 
 A melee swing: an action bound to &"primary", built from steps.
 
-A swing is a [`WindupStep`](#windupstep) with a [`TurnToFaceStep`](#turntofacestep) beside it, a [`MeleeSweepStep`](#meleesweepstep) (the hit window), then an [`OpenComboStep`](#opencombostep) and a [`WaitStep`](#waitstep) for recovery. With no [`AbilityStep`](#abilitystep) children of its own it makes those from the settings below, about 0.4 s with the defaults; place steps of your own for another pattern (these settings then only matter for `attack_range`, the AI's reach, and `warns_targets`). It locks out movement and other combat; Dash cancels it, Sprint and Jump don't. Hits happen on the server only, during the sweep, and a replay never hits again. What a hit does is its hit definition's effects (`AbilityDefinition.hit`), not the swing itself. Design: pawn spec 8.6, 8.9, 8.20.
+A swing is a [`WindupStep`](#windupstep) with a [`TurnToFaceStep`](#turntofacestep) beside it, a [`MeleeSweepStep`](#meleesweepstep) (the hit window), then an [`ApplyEffectStep`](#applyeffectstep) (its combo window) and a [`WaitStep`](#waitstep) for recovery. With no [`AbilityStep`](#abilitystep) children of its own it makes those from the settings below, about 0.4 s with the defaults; place steps of your own for another pattern (these settings then only matter for `attack_range`, the AI's reach, and `warns_targets`). It locks out movement and other combat; Dash cancels it, Sprint and Jump don't. Hits happen on the server only, during the sweep, and a replay never hits again. What a hit does is its hit definition's effects (`AbilityDefinition.hit`), not the swing itself. Design: pawn spec 8.6, 8.9, 8.20.
 
 ### Functions
 
 - `make_default_definition() -> AbilityDefinition`: Its kind's defaults: a new [`MeleeAttackDefinition`](#meleeattackdefinition).
 - `attack_reach() -> float`: Its attack_range: the AI swings from within it.
 - `start() -> void`
-- `default_timeline() -> TimelineEntry[]`: The timeline for the steps it made: Windup and TurnToFace together, Sweep when the windup is done, then OpenCombo and Recovery. With steps of its own and no timeline in its definition, they run one after another.
+- `default_timeline() -> TimelineEntry[]`: The timeline for the steps it made: Windup and TurnToFace together, Sweep when the windup is done, then ComboWindow and Recovery. With steps of its own and no timeline in its definition, they run one after another.
 - `swing_phase() -> Dictionary`: Where the swing is, for visuals: "windup", "hit" or "recovery" with progress 0 to 1 (smooth between ticks), or "none".
 - `hit_offset_at(progress: float, facing: float) -> Vector3`: Where the hit sphere is at this point of the sweep, 0 (start) to 1 (end), as an offset from the pawn's feet for a facing in radians, so visuals draw the spots the hit checks. From `MeleeSweepStep.offset_at()`; straight ahead at chest height with no sweep.
 - `windup_length() -> int`: Ticks the first windup lasts. It can take longer while it waits for the turn; `swing_phase()` says where it really is.
@@ -500,7 +521,7 @@ pawn.ability_manager.can_start(&"primary")
 
 ## ReceiveHitAbility
 
-`res://assets/scripts/abilities/ReceiveHitAbility.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+`res://assets/scripts/abilities/ReceiveHitAbility.gd`, extends [`AbilityBase`](#abilitybase)
 
 Taking a hit: an instant action, started by `event.hit.taken`, that decides what a hit does to its pawn (pawn spec 16.7).
 
@@ -572,7 +593,7 @@ Each kind of ability has its own class with its settings added ([`MeleeAttackDef
 - `category: StringName` = `&""`: What it is, as a tag such as &"ability.movement.jump". Used for lockouts. Empty: nothing can lock it out.
 - `extra_categories: StringName[]` = `[]`: More groups it belongs to besides category, such as &"ability.movement.advanced" for a dash. Lockouts, cancels and `AbilityManager.action_for_tag()` answer to all of them. They share one 64-bit mask with every other ability tag.
 - `priority: int` = `0`: Which ability a press picks among those on one action: the highest that can start wins, then the first in the tree. Locomotion with a held action works the same. Effects can add to it (AbilityModifier, pawn spec 8.11).
-- `combo_positions: int[]` = `[]`: Which combo positions it can fill: [1] an opener, [2] a second hit, [2, 3] second or third. A follow-up (no 1) starts only while the combo window is open; give it a higher priority than the opener so it wins there. Empty: not in combos. Pawn spec 8.20.
+- `consumes: StringName[]` = `[]`: Statuses it uses up when it starts: every effect on its own pawn that grants one of these tags, or a tag inside one, is removed (status.combo: any combo window). A combo follow-up needs a window in its `start_requirements` and uses it up here; the window it opens next is an effect it applies after its hit. Removed on every machine that runs it, so it's predicted. Pawn spec 8.20.
 - `priority_jitter: float` = `0.0`: A random offset, up to plus or minus this, added to priority when a press picks between abilities. 0: none. It comes from the tick's own random numbers ([`DeterministicRandom`](../singletons/REFERENCE.md#deterministicrandom)), so a replay picks the same ability. Locomotion ignores it.
 - `duration_ticks: int` = `0`: How long it runs, in ticks at 60 a second. For an action, 0 means it happens at once. For locomotion, 0 means it runs as long as it's wanted.
 - `cooldown_ticks: int` = `0`: Ticks at 60 a second after it stops before it can start again.
@@ -596,6 +617,11 @@ Each kind of ability has its own class with its settings added ([`MeleeAttackDef
 - `step_timeline: TimelineEntry[]` = `[]`: For a stepped ability: when each step runs (ability spec 6.2), as entries in ticks from its start. Empty: its kind's default (a swing's windup, sweep and recovery), or its steps one after another.
 - `max_steps_ticks: int` = `600`: For a stepped ability, the longest it can run, in ticks at 60 a second. It ends when no step runs, or at this. Ignored without steps.
 
+### Functions
+
+- `ability_script() -> Script`: The ability script a granted ability of this definition is made from (`AbilityManager.grant_ability()`): each kind's definition names its own; the base definition makes a plain [`AbilityBase`](#abilitybase), a stepped ability its steps describe.
+- `ability_name() -> StringName`: The name a granted ability of this definition takes: the definition file's name, in PascalCase ("fire_bolt.tres": FireBolt). Names set the decider's order, random numbers and rollback paths, so they never come from build order.
+
 ## DashDefinition
 
 `res://assets/scripts/abilities/definitions/DashDefinition.gd`, extends [`AbilityDefinition`](#abilitydefinition)
@@ -613,6 +639,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 - `slow_down_ticks: int` = `12`: How long it slows down for, in ticks at 60 a second. The defaults take off what the speed-up added (50 x 0.2 s against 100 x 0.1 s).
 - `usable_in_air: bool` = `true`: On: it can start in the air as well as on the ground. Off: ground only.
 
+### Functions
+
+- `ability_script() -> Script`
+
 ## DeathDefinition
 
 `res://assets/scripts/abilities/definitions/DeathDefinition.gd`, extends [`AbilityDefinition`](#abilitydefinition)
@@ -620,6 +650,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 Death's settings: the base ones, with its defaults.
 
 A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydefinition) for variants. The Death node reads it.
+
+### Functions
+
+- `ability_script() -> Script`
 
 ## HitDefinition
 
@@ -665,6 +699,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 
 - `coyote_ticks: int` = `6`: Ticks at 60 a second after leaving the ground, without jumping, that a press still jumps.
 
+### Functions
+
+- `ability_script() -> Script`
+
 ## KnockbackDefinition
 
 `res://assets/scripts/abilities/definitions/KnockbackDefinition.gd`, extends [`AbilityDefinition`](#abilitydefinition)
@@ -672,6 +710,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 Knockback's settings: the base ones, with its defaults.
 
 A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydefinition) for variants. The Knockback node reads it.
+
+### Functions
+
+- `ability_script() -> Script`
 
 ## MeleeAttackDefinition
 
@@ -695,8 +737,12 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 - `height_at_sweep_end: float` = `0.0`: The same at the end of the sweep. Between the two the sphere moves in a straight line up or down.
 - `sweep_keys: SweepKey[]` = `[]`: The swing's path as keys (ability spec 7): points it goes through, in order of their time, measured from the pawn. Fewer than two: the arc from the settings above (sweep_degrees and the heights). A weapon's path baked from its animation goes here.
 - `windup_turn_degrees_per_second: float` = `-1.0`: Degrees per second it turns toward where the pawn looks (its TurnToFace step). -1: the pawn's TurnRate stat (540 without one). 0: no turning.
-- `combo_window_ticks: int` = `30`: How long the combo window stays open after its hit, in ticks at 60 a second (its OpenCombo step).
+- `combo_effect: Effect`: The combo window it opens: an effect on its own pawn, applied after its hit (its ComboWindow step), granting a status tag a follow-up requires (status.combo.1: the first hit landed). Its duration is the window. Empty: it opens none.
 - `warns_targets: bool` = `true`: On: when a swing starts (server), enemies within reach and in front are told it's coming, so their AI can parry. One sphere query.
+
+### Functions
+
+- `ability_script() -> Script`
 
 ## ParryDefinition
 
@@ -709,6 +755,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 ### Settings and properties
 
 - `turn_degrees_per_second: float` = `900.0`: How fast it turns toward where the pawn looks while it runs, in degrees per second. 0: it doesn't turn.
+
+### Functions
+
+- `ability_script() -> Script`
 
 ## ProjectileDefinition
 
@@ -765,13 +815,21 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 - `windup_turn_degrees_per_second: float` = `-1.0`: How fast it turns toward its aim during the windup, degrees a second; -1 uses the pawn's TurnRate stat.
 - `warns_targets: bool` = `true`: On: the first enemy on the projectile's path hears it's coming, so its AI can parry.
 
+### Functions
+
+- `ability_script() -> Script`
+
 ## ReceiveHitDefinition
 
-`res://assets/scripts/abilities/definitions/ReceiveHitDefinition.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+`res://assets/scripts/abilities/definitions/ReceiveHitDefinition.gd`, extends [`AbilityDefinition`](#abilitydefinition)
 
 The hit ability's settings: the base ones, with its defaults.
 
 A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydefinition) for variants. The ReceiveHit node reads it. It starts on event.hit.taken; its start requirements decide whether a hit counts at all (by default, not while the pawn owns status.hit_immune).
+
+### Functions
+
+- `ability_script() -> Script`
 
 ## SprintDefinition
 
@@ -788,6 +846,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 - `recharge_delay_ticks: int` = `60`: Ticks at 60 a second after it stops before the charge starts refilling.
 - `min_start_charge_ticks: int` = `30`: The charge needed to start, in ticks at 60 a second (at most `max_charge_ticks`).
 
+### Functions
+
+- `ability_script() -> Script`
+
 ## WalkDefinition
 
 `res://assets/scripts/abilities/definitions/WalkDefinition.gd`, extends [`AbilityDefinition`](#abilitydefinition)
@@ -800,6 +862,10 @@ A new one starts with the kind's defaults; see [`AbilityDefinition`](#abilitydef
 
 - `speed_stat: StringName` = `&"MoveSpeed"`: The stat for top speed, in metres per second. Sprint uses its own.
 - `fallback_speed: float` = `5.0`: Top speed when the pawn has no such stat.
+
+### Functions
+
+- `ability_script() -> Script`
 
 ## PredictedProjectile
 
@@ -890,7 +956,7 @@ Projectile.fire(ability, origin, direction, preload("res://assets/scripts/resour
 
 ## AbilityStep
 
-`res://assets/scripts/abilities/steps/AbilityStep.gd`, extends [`Step`](../steps/REFERENCE.md#step)
+`res://assets/scripts/abilities/steps/AbilityStep.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
 One step of an ability, such as a windup, a turn or a swing: a child node of the ability, run by its [`StepTimeline`](../steps/REFERENCE.md#steptimeline).
 
@@ -1001,23 +1067,6 @@ Hits are decided on the server only (or offline), never in a rollback replay. Ea
 - `centres_for_ticks(sweep_tick: int, count: int) -> Vector3[]`: The same over count ticks from sweep_tick, for a pawn running every Nth tick (pawn spec 8.21). Never goes past the sweep's end.
 - `tick(_dt: float) -> int`
 - `weapon_point(facing: float) -> Variant`
-
-## OpenComboStep
-
-`res://assets/scripts/abilities/steps/OpenComboStep.gd`, extends [`AbilityStep`](#abilitystep)
-
-Opens the combo window when it starts, so a follow-up can start for `window_ticks`.
-
-A follow-up is an ability whose combo_positions include the next position. Put this after a hit, not at the start, so an attack cancelled in its windup opens nothing. Done on its next tick. Design: pawn spec 8.20.
-
-### Settings and properties
-
-- `window_ticks: int` = `30`: How long the window stays open, in ticks at 60 a second (converted with ticks_at_rate). 30: half a second.
-
-### Functions
-
-- `enter() -> void`
-- `tick(_dt: float) -> int`
 
 ## SweepKey
 

@@ -102,3 +102,17 @@ extends Definition
 	set(value):
 		step_timeline = value
 		_changed(&"step_timeline", value)
+
+
+## The behaviour script a granted behaviour of this definition is made from ([method AIBehaviourManager.grant_behaviour]): each kind's
+## definition names its own. The base definition names none: give a scene, or a kind's definition.
+func behaviour_script() -> Script:
+	return null
+
+
+## The name a granted behaviour of this definition takes: the definition file's name, in PascalCase ("chase_far.tres": ChaseFar). Names
+## set the decider's order and random numbers, so they never come from build order.
+func behaviour_name() -> StringName:
+	if resource_path != "":
+		return StringName(resource_path.get_file().get_basename().to_pascal_case())
+	return StringName(resource_name if resource_name != "" else "GrantedBehaviour")

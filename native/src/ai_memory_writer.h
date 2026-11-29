@@ -106,7 +106,7 @@ private:
 	Ref<AIFactTable> _table;
 	uint64_t _observer = 0;
 	int64_t _awareness = -1, _certainty = -1, _last_known = -1, _last_seen = -1, _last_checked = -1, _in_view = -1;
-	int64_t _hostility_gained = -1, _hostility_floor = -1, _hostility_cap = -1;
+	int64_t _hostility = -1, _disposition_floor = -1, _disposition_cap = -1;
 	std::vector<Stimulus> _stimuli; // reused
 	std::vector<int64_t> _missed; // entity numbers, reused
 	std::vector<std::pair<int64_t, size_t>> _order; // reused

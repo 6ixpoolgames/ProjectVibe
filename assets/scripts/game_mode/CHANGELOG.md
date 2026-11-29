@@ -16,6 +16,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Modules name themselves on GameMode | the module lines (`spawn_manager`, `crowd_mover`...) in `singletons/GameMode.gd` | The autoload names every base module, from three folders, so adding one to the base means editing the autoload. Modules registering their own name, with `get_module` for the rest, would keep the autoload universal | M |
 | Reuse the free-spot query | `_is_free()` in `SpawnManager.gd` | A new shape and query object for every spot tried; made once and reused, a wave of spawns would allocate nothing | S |
 
+
+## 2026-11-30
+
+- **Units** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `SpawnManager.spawn_unit(definition, faction, group, place)` and `spawn_unit_near`. `PawnInitializer`: for each part and component, the pawn scene's own node, else its definition's replacement, else the defaults' (`PawnDefaultsRes.replacements`, which replaces `ai_brain`), else the default; the definition's `leave_out` skipped. `TeamRegistry.bring_into_play(faction)` puts a faction's dispositions in the table the first time one of its pawns spawns.
+
 ## 2026-11-29
 
 - **`SignificanceManager` (was `AIActivationManager`)** and **`LoadLadder` (new)**. The refactor row "split the tick-step rule out of `AIActivationManager`" is closed: the module's two jobs, switching pawns off and choosing their step, are what a significance manager does, so the rename answers it, and the load ladder joined them (9f, step 9 of docs/pawn/ENTITIES_PROPOSAL.md). The module keeps the switch-off where the ground isn't loaded and the steps by distance, and now owns the load ladder's rule too, as a designer resource (`load_ladder`, the base's numbers when empty), moved unchanged from `TickDriver`. GameMode's `ai_activation_manager` is `significance_manager`; the module's path changed in `project.godot`. It hears of pawns through `EntityRegistry`, once each is ready (9a), as `TeamRegistry` does as they join, instead of watching the tree.

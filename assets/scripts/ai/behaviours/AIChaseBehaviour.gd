@@ -27,7 +27,7 @@ func _settings_changed() -> void:
 ## Only for a hostile target (not one it's only suspicious of), seen recently: within [member AIChaseDefinition.lost_after_ticks].
 func own_conditions() -> Array[AICondition]:
 	var list: Array[AICondition] = [AICompareCondition.make(AIInputs.TICKS_SINCE_TARGET_SEEN, AICompareCondition.Comparison.AT_MOST,
-		_kind_settings.lost_after_ticks), AICompareCondition.make(AIInputs.TARGET_HOSTILITY, AICompareCondition.Comparison.AT_LEAST, 1.0)]
+		_kind_settings.lost_after_ticks), AIAnyCondition.hostile_target()]
 	return list
 
 

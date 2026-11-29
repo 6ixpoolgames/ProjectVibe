@@ -23,6 +23,7 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIStateBase](#aistatebase)
 - [AIStateManager](#aistatemanager)
 - [AITargetSelector](#aitargetselector)
+- [BehaviourSet](#behaviourset)
 - [FadeProfile](#fadeprofile)
 - [AIAttackBehaviour](#aiattackbehaviour)
 - [AIChaseBehaviour](#aichasebehaviour)
@@ -210,6 +211,10 @@ C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this ma
 
 ### Functions
 
+- `grant_behaviour(entry: Resource, source: StringName) -> void`: Grants a behaviour from a definition (its kind's script is made and handed it) or a premade scene, by source. In play it waits for the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain. A behaviour already there by its name is replaced (the later grant wins).
+- `grant_set(behaviours: BehaviourSet, source: StringName) -> void`: Grants every behaviour of a set ([`BehaviourSet`](#behaviourset)) by this source, at the pawn's next AI step.
+- `revoke_set(source: StringName) -> void`: Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
+- `apply_pending(tick: int) -> void`: Applies the grants and revokes waiting since the last AI step: the AIManager calls it at the start of each step.
 - `get_running_behaviour() -> AIBehaviourBase`: The behaviour running now, or null.
 - `get_behaviours() -> AIBehaviourBase[]`: Every behaviour, in the fixed order.
 - `get_behaviour_list() -> AIBehaviourBase[]`: The same list without a copy, for code that reads it often (the C++ decider's bridge). Don't change it.
@@ -475,7 +480,7 @@ table.forget(tick)                               # rows whose entity is gone or 
 - `refresh_columns() -> void`: Column settings are read live here; the C++ twin reads them again on this call. Nothing to do.
 - `add_column(column: AIFactColumn) -> int`: Adds a column and returns its index. A column of the same name already there is kept (with a warning if its type differs) and its index returned. Existing rows get the column's default.
 - `add_computed_column(column_name: StringName, getter: Callable) -> int`: Adds a number column whose value is worked out when read, `getter.call(row, tick)`, from other columns or the world (memory's hostility: what it gained, raised to the team attitude's floor). Writes to it change nothing. Returns its index.
-- `add_floored_column(column_name: StringName, source: StringName, gate: StringName, gate_at_least: float, floor_column: StringName, cap_column: StringName) -> int`: Adds a number column read as `clamp(max(source, floor if gate >= gate_at_least else 0), 0, cap)`, from four other number columns of this table, worked out when read (memory's hostility: what it gained, raised to its team's floor once recognised, within its cap). Returns its index, or -1 with a warning if a column is missing or isn't a number column.
+- `add_floored_column(column_name: StringName, source: StringName, gate: StringName, gate_at_least: float, floor_column: StringName, cap_column: StringName) -> int`: Adds a number column read as `clamp(max(source, floor if gate >= gate_at_least else 0), 0, cap)`, from four other number columns of this table (an empty source counts as 0), worked out when read (memory's hostility: what it gained, raised to its team's floor once recognised, within its cap). Returns its index, or -1 with a warning if a column is missing or isn't a number column.
 - `set_floored_threshold(column: int, gate_at_least: float) -> void`: Changes a floored column's gate_at_least (a designer setting that can change while the game runs).
 - `is_computed(column: int) -> bool`: True if the column is worked out when read.
 - `ensure_column(column_name: StringName, column_type: int) -> int`: Adds a column with the type's defaults if there's none of this name (the blackboard's facts, made when first written), and returns its index.
@@ -558,7 +563,8 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 
 - `TARGET_DISTANCE = &"target/distance"`: Flat distance to where the AI last knew its target to be; `FAR` with no target. A selector.
 - `TICKS_SINCE_TARGET_SEEN = &"target/last_seen"`: Ticks since the AI last saw its target, at 60 a second; `FAR` with no target. Chase runs while it's low, GoToLastKnown once it isn't. A selector.
-- `TARGET_HOSTILITY = &"target/hostility"`: How much of an enemy the current target is, 0 to 1: suspicious from 0.3, hostile at 1 (`AIMemory.hostility_at()`). A selector.
+- `TARGET_HOSTILITY = &"target/hostility"`: How much of an enemy this pawn found the current target to be by what it sensed, 0 to 1: suspicious from 0.3, hostile at 1 (`AIMemory.hostility_at()`). Its faction's general disposition is `TARGET_DISPOSITION`. A selector.
+- `TARGET_DISPOSITION = &"target/disposition"`: How the target's faction regards this pawn's in general (memory's disposition column).
 - `TARGET_CERTAINTY = &"target/certainty"`: The current target's certainty, 0 to 1; 1 is certain. A selector.
 - `MAX_AWARENESS = &"max/awareness"`: The highest awareness of anything in memory. A selector.
 - `MAX_CERTAINTY = &"max/certainty"`: The highest certainty of anything in memory; 1 when something is certain. A selector.
@@ -697,7 +703,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 
 What a pawn's AI has sensed, and how aware and how certain of each thing it is: numbers that rise when sensed and fade when not.
 
-A component of the pawn's AIManager. Its facts are a fact table (`table`, from [`AIFactTables`](#aifacttables)): a row per sensed entity, keyed by entity number, with the columns `awareness` and `certainty` (0 to 1), `last_known`, `last_seen`, `last_checked`, `in_view_until` (a deadline: awareness and certainty hold while it lasts), `threat`, a ticks column per interaction label (`attacked_me_at`), and `hostility`: how much of an enemy the entity is, 0 to 1 (suspicious from 0.3, hostile at 1), worked out when read from what it gained by its acts (`hostility_gained`, fading) and its team's floor and cap from the team attitude table ([`TeamRegistry`](../game_mode/REFERENCE.md#teamregistry); `hostility_floor` and `hostility_cap`, written each time the entity is sensed), the floor counting once the entity's team is recognised (certainty `recognise_at_certainty`). Senses hand it what they noticed as an [`AIStimulusBatch`](#aistimulusbatch) (`apply()`). An entity is "certain" while its certainty is 1; certainty fades like awareness does, so a target out of sight long enough stops being certain. It asks for a decision when an entity is first sensed or becomes certain. Row indexes stay valid until the next `forget_old()`, so use them within one tick:
+A component of the pawn's AIManager. Its facts are a fact table (`table`, from [`AIFactTables`](#aifacttables)): a row per sensed entity, keyed by entity number, with the columns `awareness` and `certainty` (0 to 1), `last_known`, `last_seen`, `last_checked`, `in_view_until` (a deadline: awareness and certainty hold while it lasts), `threat`, a ticks column per interaction label (`attacked_me_at`), and two kept apart, so the AI can check either: `hostility`, how much of an enemy this pawn has found the entity to be by what it sensed (its acts, damage), 0 to 1 and fading (suspicious from 0.3, hostile at 1); and `disposition`, how the entity's faction regards this pawn's in general (the team attitude table, [`TeamRegistry`](../game_mode/REFERENCE.md#teamregistry)), counting once the entity is recognised (certainty `recognise_at_certainty`) and worked out when read from `disposition_floor` and `disposition_cap`, written each time the entity is sensed. Senses hand it what they noticed as an [`AIStimulusBatch`](#aistimulusbatch) (`apply()`). An entity is "certain" while its certainty is 1; certainty fades like awareness does, so a target out of sight long enough stops being certain. It asks for a decision when an entity is first sensed or becomes certain. Row indexes stay valid until the next `forget_old()`, so use them within one tick:
 
 ```gdscript
 var i := pawn.ai.memory.find(entity)   # -1 when it isn't remembered
@@ -740,10 +746,10 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 - `IN_VIEW_UNTIL = &"in_view_until"`
 - `THREAT = &"threat"`
 - `ATTACKED_ME = &"attacked_me"`: The damage sense's label (DamageSense): its column, attacked_me_at, is the tick an entity last hit this pawn.
-- `HOSTILITY = &"hostility"`
-- `HOSTILITY_GAINED = &"hostility_gained"`
-- `HOSTILITY_FLOOR = &"hostility_floor"`: The team attitude table's floor and cap for the entity's team, written each time it's sensed; an entity that isn't a pawn keeps 0 and 1, so its hostility is only what it gained.
-- `HOSTILITY_CAP = &"hostility_cap"`
+- `HOSTILITY = &"hostility"`: What this pawn found by sensing: gained by acts, fading.
+- `DISPOSITION = &"disposition"`: The faction's general disposition toward this pawn's, once the entity is recognised.
+- `DISPOSITION_FLOOR = &"disposition_floor"`: The team attitude table's floor and cap for the entity's team, written each time it's sensed; an entity that isn't a pawn keeps 0 and 1, so its disposition is 0.
+- `DISPOSITION_CAP = &"disposition_cap"`
 
 ### Functions
 
@@ -754,7 +760,8 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 - `awareness_at(index: int, tick: int) -> float`: Awareness of an entry at this tick, faded since it was last sensed.
 - `certainty_at(index: int, tick: int) -> float`: Certainty of an entry at this tick, faded since it was last sensed.
 - `is_certain_at(index: int, tick: int = -1) -> bool`: True while the entry's certainty is 1. tick: when; -1 for the AI's current tick.
-- `hostility_at(index: int, tick: int) -> float`: How much of an enemy the entry's entity is at this tick, 0 to 1: its gained hostility, raised to its team's floor once recognised, within its team's cap ([`TeamRegistry`](../game_mode/REFERENCE.md#teamregistry), as of the last time it was sensed). An entity without a team (not a pawn) has only what it gained.
+- `hostility_at(index: int, tick: int) -> float`: How much of an enemy this pawn found the entry's entity to be by sensing, 0 to 1, faded: its acts (a hit), not its faction.
+- `disposition_at(index: int, tick: int) -> float`: How the entry's entity's faction regards this pawn's in general (the team attitude table, as of the last time it was sensed), once recognised: 0 before then and for an entity without a team.
 - `last_known_position_at(index: int) -> Vector3`: Where the entry's entity was last sensed.
 - `ticks_since_seen_at(index: int, tick: int) -> int`: Ticks since the entry's entity was last seen; `AIInputs.FAR` if it never was (only heard, or felt as a hit).
 - `threat_at(index: int) -> float`: The entry's threat (see `add_threat()`).
@@ -793,7 +800,7 @@ query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's 
 
 ### Functions
 
-- `make_target_query() -> AIQuery` *(static)*: The target query with the base's numbers: rows at awareness 0.3 or more and hostility 0.3 or more (suspicious at least), scored by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes `self/target`.
+- `make_target_query() -> AIQuery` *(static)*: The target query with the base's numbers: rows at awareness 0.3 or more and, at 0.3 or more, hostility or disposition (suspicious at least, by what it did or by its faction), scored by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes `self/target`.
 - `table_for(context: AIManager) -> Object`: The table this query reads for this AI, or null.
 - `run(context: AIManager, tick: int, current: int, score: Callable = Callable()) -> int`: The winning row, or -1. current: the entity number chosen last time (-1 for none), which keeps winning unless beaten by the switch margin. score: optional, a game's own score for a row, `func(row: int) -> float`, used instead of the terms.
 - `write_result(context: AIManager, row: int, _tick: int) -> void`: Writes the winner's entity number (-1 for none) to the blackboard's `writes` column, and its last known position to `<writes>_position` (for a step's goal: `self/cover_position`); the position stays as it was with no winner.
@@ -810,10 +817,11 @@ A designer resource. The column is read the way selectors read it (faded numbers
 
 - `column: StringName` = `&"awareness"`: The column it reads.
 - `at_least: float` = `0.3`: The lowest value a row can have and pass.
+- `or_column: StringName` = `&""`: Another column that passes the row too, at the same value: either is enough (the target query: hostility or disposition). Empty: only `column`.
 
 ### Functions
 
-- `make(column_name: StringName, value: float) -> AIQueryFilter` *(static)*: A filter for code.
+- `make(column_name: StringName, value: float, or_column_name: StringName = &"") -> AIQueryFilter` *(static)*: A filter for code.
 
 ## AIQueryTerm
 
@@ -977,6 +985,16 @@ A game with its own rules overrides `target_priority()`, which then scores each 
 - `update_target(tick: int) -> void`: `AIManager.think()` calls this at each decision, before the state is checked.
 - `target_priority(memory: AIMemory, index: int, tick: int) -> float`: This entry's target priority, for a game's own rules: override it. The base's is the default query's terms; the query's filter and switch margin apply either way.
 
+## BehaviourSet
+
+`res://assets/scripts/ai/BehaviourSet.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+A set of AI behaviours a designer combines (melee fighter, ranged), each a premade behaviour scene or an [`AIBehaviourDefinition`](#aibehaviourdefinition), granted together by a source (`AIBehaviourManager.grant_set()`) and revoked together (`AIBehaviourManager.revoke_set()`). A [`PawnDefinition`](../units/REFERENCE.md#pawndefinition) lists the sets its unit's AI weighs. Behaviours are kept sorted by name, so the order sets come in never changes a decision; two entries with the same name: the later one replaces the earlier. Design: pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md.
+
+### Settings and properties
+
+- `behaviours: Resource[]` = `[]`: The behaviours, each a premade scene (its root a behaviour) or a behaviour definition.
+
 ## FadeProfile
 
 `res://assets/scripts/ai/FadeProfile.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
@@ -1025,7 +1043,7 @@ Allowed in Combat. Available when the target's last known position is within the
 ### Functions
 
 - `make_default_definition() -> AIBehaviourDefinition`
-- `own_conditions() -> AICondition[]`: A hostile target (`target/hostility` 1: not one it's only suspicious of), close enough: the target is within the attack's reach - `AIAttackDefinition.approach_margin`, and no nearer than `AIAttackDefinition.min_distance` if that's set. With no attack on presses_action nothing is close enough, so it never runs. If the attack's range changes during play, call `AIBehaviourBase.rebuild_conditions()`.
+- `own_conditions() -> AICondition[]`: A hostile target (hostility or disposition 1: not one it's only suspicious of), close enough: the target is within the attack's reach - `AIAttackDefinition.approach_margin`, and no nearer than `AIAttackDefinition.min_distance` if that's set. With no attack on presses_action nothing is close enough, so it never runs. If the attack's range changes during play, call `AIBehaviourBase.rebuild_conditions()`.
 - `make_steps() -> Step[]`
 - `enter(context: AIManager) -> void`
 - `tick(context: AIManager) -> int`
@@ -1229,7 +1247,8 @@ A behaviour's own list of conditions needs all of them; this is how to say "or" 
 
 ### Functions
 
-- `make(list: AICondition[]) -> AIAnyCondition` *(static)*: Makes an "any of" condition in code.
+- `hostile_target() -> AIAnyCondition` *(static)*: Makes an "any of" condition in code. A hostile target, by either measure: the pawn found it hostile by what it sensed (`target/hostility` 1), or its faction is hostile to the pawn's in general (`target/disposition` 1). The built-in fighting behaviours use it.
+- `make(list: AICondition[]) -> AIAnyCondition` *(static)*
 - `passes(inputs: AIInputs, context: AIManager, behaviour_salt: int) -> bool`
 - `describe() -> Dictionary`
 - `add_input_slots(slots: Dictionary) -> void`
@@ -1336,6 +1355,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `approach_margin: float` = `0.3`: How much closer than the attack's range the AI steps before attacking, in metres.
 - `min_distance: float` = `0.0`: The nearest the target may be for this attack, in metres; 0: no limit. For a ranged attack, set it to the Keep Distance behaviour's melee_distance, so a target that close is met with melee instead.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AIBehaviourDefinition
 
 `res://assets/scripts/ai/definitions/AIBehaviourDefinition.gd`, extends [`Definition`](../resources/REFERENCE.md#definition)
@@ -1363,6 +1386,11 @@ Each kind of behaviour has its own class with its settings added ([`AIChaseDefin
 - `modifier_on_end: AIBehaviourModifier`: A modifier it gives itself as it ends, such as -30 to its score for 15 s so something else gets a turn. Empty applies_to: only this behaviour. With no duration it lasts until the behaviour starts again; with one, its duration. Ending again replaces it.
 - `step_timeline: TimelineEntry[]` = `[]`: When its steps start, as an ability's step timeline does ([`TimelineEntry`](../steps/REFERENCE.md#timelineentry); ticks count from the behaviour's start). Empty: every step waits for the behaviour's code to start it (`AIBehaviourBase.start_step()`). A step none of these name gets a manual entry, so code can still start it.
 
+### Functions
+
+- `behaviour_script() -> Script`: The behaviour script a granted behaviour of this definition is made from (`AIBehaviourManager.grant_behaviour()`): each kind's definition names its own. The base definition names none: give a scene, or a kind's definition.
+- `behaviour_name() -> StringName`: The name a granted behaviour of this definition takes: the definition file's name, in PascalCase ("chase_far.tres": ChaseFar). Names set the decider's order and random numbers, so they never come from build order.
+
 ## AIChaseDefinition
 
 `res://assets/scripts/ai/definitions/AIChaseDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1383,6 +1411,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `dash_from_distance: float` = `7.5`: The farthest the target can be for a dash, in metres.
 - `dash_to_distance: float` = `5.5`: The nearest the target can be for a dash, in metres. A dash from a sprint (9 m/s) covers about 4.2 m, so 5.5 lands it a little outside stop_distance.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AIGoToLastKnownDefinition
 
 `res://assets/scripts/ai/definitions/AIGoToLastKnownDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1400,6 +1432,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `ranged_reach_fraction: float` = `0.7`: With a ranged attack (an ability in `ranged_tag`'s group with a reach) it also stops this fraction of that reach short, as Keep Distance hangs back. 0: not for a ranged attack.
 - `ranged_tag: StringName` = `&"ability.combat.ranged"`: The group of ability `ranged_reach_fraction` looks for. Ranged combat by default.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AIGoToPointDefinition
 
 `res://assets/scripts/ai/definitions/AIGoToPointDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1415,6 +1451,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `leg_metres: float` = `30.0`: The longest leg it walks at once, in metres.
 - `spread_metres: float` = `6.0`: How far to one side of the straight line this pawn walks, at most, in metres.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AIInvestigateDefinition
 
 `res://assets/scripts/ai/definitions/AIInvestigateDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1427,6 +1467,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 
 - `repath_distance: float` = `2.0`: How far, in metres, the last known position must move before it heads for the new one.
 - `arrive_distance: float` = `1.0`: How close, in metres, counts as arrived.
+
+### Functions
+
+- `behaviour_script() -> Script`
 
 ## AIKeepDistanceDefinition
 
@@ -1447,6 +1491,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `repath_ticks: int` = `20`: Ticks between new paths while it walks.
 - `repath_distance: float` = `1.5`: How far, in metres, the spot it walks to must move before a new path is found early.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AILookTowardDefinition
 
 `res://assets/scripts/ai/definitions/AILookTowardDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1459,6 +1507,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 
 - `look_ticks: int` = `60`: How long it looks, in ticks.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AIParryDefinition
 
 `res://assets/scripts/ai/definitions/AIParryDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1470,6 +1522,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 ### Settings and properties
 
 - `parry_chance: float` = `0.3`: How often it parries a swing coming at it, from 0 (never) to 1 (every one it can).
+
+### Functions
+
+- `behaviour_script() -> Script`
 
 ## AISearchDefinition
 
@@ -1486,6 +1542,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `pause_ticks: int` = `30`: How long it stands at each, in ticks.
 - `sprint_to_last_known: bool` = `true`: On: it holds sprint on the way to the last known position.
 
+### Functions
+
+- `behaviour_script() -> Script`
+
 ## AIWanderDefinition
 
 `res://assets/scripts/ai/definitions/AIWanderDefinition.gd`, extends [`AIBehaviourDefinition`](#aibehaviourdefinition)
@@ -1499,6 +1559,10 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `wander_radius: float` = `8.0`: How far from home it wanders, in metres.
 - `min_pause_ticks: int` = `30`: The shortest stand between walks, in ticks.
 - `max_pause_ticks: int` = `120`: The longest stand between walks, in ticks.
+
+### Functions
+
+- `behaviour_script() -> Script`
 
 ## AINoise
 

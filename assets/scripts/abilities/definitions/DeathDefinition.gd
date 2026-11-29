@@ -15,3 +15,7 @@ func _init() -> void:
 	locks_out = [Tags.ABILITY.MOVEMENT, Tags.ABILITY.COMBAT, Tags.ABILITY.UTILITY]
 	interrupt_priority = 1000
 	interrupt_threshold = 1000
+
+
+func ability_script() -> Script:
+	return DeathAbility

@@ -34,3 +34,7 @@ func _init() -> void:
 	tag_requirements = TagQuery.shared([Tags.AI.STATE_IDLE])
 	base_score = 15.0
 	tick_interval_ticks = 60 # the safety net: it wakes when a leg ends (wake_on_step_end)
+
+
+func behaviour_script() -> Script:
+	return AIGoToPointBehaviour

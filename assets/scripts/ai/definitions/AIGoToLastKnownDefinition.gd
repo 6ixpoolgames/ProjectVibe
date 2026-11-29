@@ -47,3 +47,7 @@ func _init() -> void:
 	needs_target = true
 	base_score = 80.0
 	tick_interval_ticks = 5 # its MoveTo step follows the path every tick; this only checks where the spot is
+
+
+func behaviour_script() -> Script:
+	return AIGoToLastKnownBehaviour

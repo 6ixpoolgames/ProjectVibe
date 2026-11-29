@@ -2,6 +2,11 @@
 
 [ext_resource type="Resource" path="res://assets/scripts/resources/hits/finisher.tres" id="h_finisher"]
 [ext_resource type="Script" path="res://assets/scripts/abilities/definitions/MeleeAttackDefinition.gd" id="1_243wk"]
+[ext_resource type="Script" path="res://assets/scripts/tags/TagQuery.gd" id="s_tag_query"]
+
+[sub_resource type="Resource" id="TagQuery_combo"]
+script = ExtResource("s_tag_query")
+any_of = Array[StringName]([&"status.combo.2"])
 
 [resource]
 script = ExtResource("1_243wk")
@@ -18,8 +23,8 @@ trigger_action = &"primary"
 category = &"ability.combat.melee"
 extra_categories = Array[StringName]([&"ability.combo.finisher"])
 priority = 20
-combo_positions = Array[int]([3])
 locks_out = Array[StringName]([&"ability.movement", &"ability.combat"])
 buffer_window_ticks = 9
 interrupt_priority = 10
 interrupt_threshold = 20
+start_requirements = SubResource("TagQuery_combo")

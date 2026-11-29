@@ -70,3 +70,7 @@ func _init() -> void:
 	interrupt_priority = 15
 	interrupt_threshold = 15
 	cooldown_ticks = 36
+
+
+func ability_script() -> Script:
+	return RangedAttackAbility

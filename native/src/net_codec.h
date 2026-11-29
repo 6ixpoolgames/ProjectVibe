@@ -69,6 +69,14 @@ private:
 	void put_int(int64_t value);
 	void write_value(const Variant &value, int encoding);
 	void write_plain(const Variant &value);
+	// Record sections and their patches (the ability section), in a compact layout: see NetPackets._write_record in GDScript.
+	void put_short_string(const String &text);
+	void write_record(const Array &record);
+	void write_record_patch(const Array &patch);
+	bool get_short_string(String &out);
+	bool read_record(Array &out);
+	bool read_records(Variant &out);
+	bool read_record_patch(Variant &out);
 
 	int32_t get_int24();
 	bool read_value(Variant &out);

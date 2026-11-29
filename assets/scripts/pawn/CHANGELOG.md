@@ -13,6 +13,11 @@ The owner wants the pawn to keep only the body, its tick order, its part referen
 
 None at the moment.
 
+
+## 2026-11-30
+
+- **`Pawn.definition` and `Pawn.faction`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): the unit it was built from and its side. The definition's eye height is set as it enters the tree, before its parts read it.
+
 ## 2026-11-29
 
 - **Step 9 of the redesign** (step 9 of docs/pawn/ENTITIES_PROPOSAL.md):

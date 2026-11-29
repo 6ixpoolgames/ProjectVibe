@@ -21,3 +21,7 @@ func _init() -> void:
 	extra_categories = [Tags.ABILITY.MOVEMENT_BASIC]
 	buffer_window_ticks = 9
 	interrupt_priority = 5 # between Walk (0) and Sprint (10)
+
+
+func ability_script() -> Script:
+	return JumpAbility

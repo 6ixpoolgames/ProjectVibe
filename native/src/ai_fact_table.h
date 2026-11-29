@@ -74,7 +74,7 @@ public:
 	int64_t add_column(const Ref<Resource> &column);
 	int64_t add_computed_column(const StringName &column_name, const Callable &getter);
 	// A number column read as clamp(max(source, floor if gate >= gate_at_least else 0), 0, cap), all four other number columns of this
-	// table, worked out when read. Returns its index, or -1 if a column is missing or isn't a number column.
+	// table (an empty source counts as 0), worked out when read. Returns its index, or -1 if a column is missing or isn't a number column.
 	int64_t add_floored_column(const StringName &column_name, const StringName &source, const StringName &gate, double gate_at_least,
 			const StringName &floor_column, const StringName &cap_column);
 	// Changes a floored column's gate_at_least (a designer setting that can change while the game runs).
@@ -120,12 +120,14 @@ public:
 
 	// --- Queries ---
 	// AIQuery.run's loop, here: the row that passes every filter and scores best, or -1. Rows whose node is gone are skipped. Filters:
-	// a column each (-1: the table hasn't got it, so nothing passes; -2: an empty filter, skipped) read as a number at least that much.
+	// a column each (-1: the table hasn't got it, so nothing passes; -2: an empty filter, skipped) read as a number at least that much,
+	// or its or-column (-1: none) at least that much.
 	// Terms: a column each (-1 skipped), a kind (TERM_COLUMN read as a number, TERM_DISTANCE flat metres to position_column's point,
 	// TERM_NEARNESS 1 near to 0 at its range), a weight and a range. Ties go to the nearer, then the lower entity number; the row of
 	// entity `current` keeps winning unless beaten by more than switch_margin.
 	enum TermKind { TERM_COLUMN = 0, TERM_DISTANCE = 1, TERM_NEARNESS = 2 };
-	int64_t run_query(const PackedInt32Array &filter_columns, const PackedFloat64Array &filter_at_least, const PackedInt32Array &term_columns,
+	int64_t run_query(const PackedInt32Array &filter_columns, const PackedFloat64Array &filter_at_least, const PackedInt32Array &filter_or_columns,
+			const PackedInt32Array &term_columns,
 			const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights, const PackedFloat64Array &term_ranges,
 			int64_t position_column, const Vector3 &from, int64_t current, double switch_margin, int64_t tick) const;
 

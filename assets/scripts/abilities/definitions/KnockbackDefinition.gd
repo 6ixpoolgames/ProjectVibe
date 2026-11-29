@@ -16,3 +16,7 @@ func _init() -> void:
 	locks_out = [Tags.ABILITY.MOVEMENT, Tags.ABILITY.COMBAT]
 	interrupt_priority = 30
 	interrupt_threshold = 35 # only Dash (40) cancels it
+
+
+func ability_script() -> Script:
+	return KnockbackAbility

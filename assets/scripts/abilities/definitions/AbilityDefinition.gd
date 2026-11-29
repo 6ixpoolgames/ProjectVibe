@@ -38,12 +38,13 @@ extends Definition
 	set(value):
 		priority = value
 		_changed(&"priority", value)
-## Which combo positions it can fill: [1] an opener, [2] a second hit, [2, 3] second or third. A follow-up (no 1) starts only while the
-## combo window is open; give it a higher priority than the opener so it wins there. Empty: not in combos. Pawn spec 8.20.
-@export var combo_positions: Array[int] = []:
+## Statuses it uses up when it starts: every effect on its own pawn that grants one of these tags, or a tag inside one, is removed
+## (status.combo: any combo window). A combo follow-up needs a window in its [member start_requirements] and uses it up here; the
+## window it opens next is an effect it applies after its hit. Removed on every machine that runs it, so it's predicted. Pawn spec 8.20.
+@export var consumes: Array[StringName] = []:
 	set(value):
-		combo_positions = value
-		_changed(&"combo_positions", value)
+		consumes = value
+		_changed(&"consumes", value)
 ## A random offset, up to plus or minus this, added to priority when a press picks between abilities. 0: none. It comes from the tick's
 ## own random numbers ([DeterministicRandom]), so a replay picks the same ability. Locomotion ignores it.
 @export var priority_jitter: float = 0.0:
@@ -173,3 +174,17 @@ extends Definition
 	set(value):
 		max_steps_ticks = value
 		_changed(&"max_steps_ticks", value)
+
+
+## The ability script a granted ability of this definition is made from ([method AbilityManager.grant_ability]): each kind's
+## definition names its own; the base definition makes a plain [AbilityBase], a stepped ability its steps describe.
+func ability_script() -> Script:
+	return AbilityBase
+
+
+## The name a granted ability of this definition takes: the definition file's name, in PascalCase ("fire_bolt.tres": FireBolt).
+## Names set the decider's order, random numbers and rollback paths, so they never come from build order.
+func ability_name() -> StringName:
+	if resource_path != "":
+		return StringName(resource_path.get_file().get_basename().to_pascal_case())
+	return StringName(resource_name if resource_name != "" else "GrantedAbility")

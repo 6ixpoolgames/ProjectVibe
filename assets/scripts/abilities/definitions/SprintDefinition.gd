@@ -36,3 +36,7 @@ func _init() -> void:
 	speed_stat = &"SprintSpeed"
 	fallback_speed = 9.0
 	interrupt_priority = 10 # above Walk, so sprinting cancels actions with a threshold of 10 or less
+
+
+func ability_script() -> Script:
+	return SprintAbility

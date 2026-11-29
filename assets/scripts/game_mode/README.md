@@ -63,7 +63,7 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 | `player_respawn_ticks` | `SpawnManager` | 180 (3 s) | How long a player's pawn stays dead, in ticks at 60 a second |
 | `max_spawns_per_tick` | `SpawnManager` | 8 | The most pawns spawners may spawn in one tick; the rest wait for the next ticks. 0: no limit |
 | `clearance_radius` | `SpawnManager` | 0.6 m | How far another pawn must be for a spot to count as free |
-| `ai_brain` | `pawn_defaults.tres` | none | The behaviours a pawn without its own gets: an AIBehaviourManager scene, in place of the AIManager's empty one |
+| `replacements` | `pawn_defaults.tres` | none | Scenes that replace a part or component of the same name for every pawn, such as an AI brain (an AIBehaviourManager scene in place of the AIManager's empty one). A unit's `PawnDefinition` can replace them again |
 
 ## How it works
 

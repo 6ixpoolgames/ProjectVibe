@@ -26,3 +26,7 @@ func _init() -> void:
 	# Moving cancels only actions with a threshold of 0, such as an emote. Locomotion never blocks an action.
 	interrupt_priority = 0
 	interrupt_threshold = 0
+
+
+func ability_script() -> Script:
+	return WalkAbility

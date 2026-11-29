@@ -67,6 +67,7 @@ var pawn: Pawn = null
 ## Its link to its C++ decider, or null while it decides in GDScript. Made at its first decision, and again when its brain or
 ## where it decides changes.
 var cpp_decider: AIDeciderBridge = null
+var _pending: Array = [] # grants and revokes waiting for the next AI step: [&"grant" or &"revoke", entry, source]
 ## The tick the behaviour modifiers were last worked out for ([method refresh_modifiers]): what their time curves read.
 var modifier_tick := 0
 ## Goes up by one whenever what the behaviour modifiers do to any behaviour changes, so the C++ decider's copy is written again.
@@ -120,6 +121,10 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
+	# The unit's own behaviour sets (its PawnDefinition), before the first gathering, as if the scene had them.
+	if pawn and pawn.definition:
+		for behaviours in pawn.definition.behaviour_sets:
+			_add_set(behaviours, pawn.definition.source())
 	_collect_behaviours()
 	_apply_always_modifiers()
 	# The running behaviour stops when the pawn dies (the AbilityManager's died). Its exit's orders are ignored: a dead pawn's controller
@@ -137,6 +142,97 @@ func _exit_tree() -> void:
 		_stop_running("removed", pawn.ai.current_tick if pawn.ai else 0)
 	cpp_decider = null # its C++ row goes with it
 	_placed_version = -1
+
+
+## Grants a behaviour from a definition (its kind's script is made and handed it) or a premade scene, by source. In play it waits for
+## the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain.
+## A behaviour already there by its name is replaced (the later grant wins).
+func grant_behaviour(entry: Resource, source: StringName) -> void:
+	_pending.append([&"grant", entry, source])
+	if pawn:
+		pawn.wake()
+
+
+## Grants every behaviour of a set ([BehaviourSet]) by this source, at the pawn's next AI step.
+func grant_set(behaviours: BehaviourSet, source: StringName) -> void:
+	if behaviours:
+		for entry in behaviours.behaviours:
+			if entry:
+				grant_behaviour(entry, source)
+
+
+## Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
+func revoke_set(source: StringName) -> void:
+	_pending.append([&"revoke", null, source])
+	if pawn:
+		pawn.wake()
+
+
+## Applies the grants and revokes waiting since the last AI step: the AIManager calls it at the start of each step.
+func apply_pending(tick: int) -> void:
+	if _pending.is_empty():
+		return
+	var changes := _pending
+	_pending = []
+	for change: Array in changes:
+		if change[0] == &"grant":
+			var behaviour := _make_behaviour(change[1])
+			if behaviour == null:
+				continue
+			var existing := get_node_or_null(NodePath(String(behaviour.name))) as AIBehaviourBase
+			if existing:
+				_remove_behaviour(existing, tick)
+			behaviour.set_meta(&"grant_source", change[2])
+			add_child(behaviour)
+		else:
+			for child in get_children():
+				var behaviour := child as AIBehaviourBase
+				if behaviour and behaviour.get_meta(&"grant_source", &"") == change[2]:
+					_remove_behaviour(behaviour, tick)
+	_collect_behaviours()
+	_apply_always_modifiers()
+	_input_slots_known = false # the new behaviours' conditions read their own inputs
+	_placed_version = -1 # a new brain for the C++ decider
+	if pawn and pawn.ai:
+		pawn.ai.request_decision()
+
+
+func _remove_behaviour(behaviour: AIBehaviourBase, tick: int) -> void:
+	if behaviour == _running:
+		_stop_running("revoked", tick)
+	remove_child(behaviour)
+	behaviour.queue_free()
+
+
+# A set's entries as children now, before the first gathering (a unit's own sets, at spawn).
+func _add_set(behaviours: BehaviourSet, source: StringName) -> void:
+	if behaviours == null:
+		return
+	for entry in behaviours.behaviours:
+		var behaviour := _make_behaviour(entry)
+		if behaviour == null:
+			continue
+		var existing := get_node_or_null(NodePath(String(behaviour.name)))
+		if existing:
+			remove_child(existing)
+			existing.free()
+		behaviour.set_meta(&"grant_source", source)
+		add_child(behaviour)
+
+
+func _make_behaviour(entry: Resource) -> AIBehaviourBase:
+	var behaviour: AIBehaviourBase = null
+	if entry is PackedScene:
+		behaviour = (entry as PackedScene).instantiate() as AIBehaviourBase
+	elif entry is AIBehaviourDefinition:
+		var script: Script = (entry as AIBehaviourDefinition).behaviour_script()
+		behaviour = script.new() as AIBehaviourBase if script else null
+		if behaviour:
+			behaviour.use_definition(entry)
+			behaviour.name = (entry as AIBehaviourDefinition).behaviour_name()
+	if behaviour == null:
+		push_warning("AIBehaviourManager: %s isn't a behaviour's scene or a kind's definition, so nothing was granted." % [entry])
+	return behaviour
 
 
 ## The behaviour running now, or null.

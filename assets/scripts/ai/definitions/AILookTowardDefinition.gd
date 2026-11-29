@@ -26,3 +26,7 @@ func _init() -> void:
 	step_aside.add = -30.0
 	step_aside.duration_ticks = 900
 	modifier_on_start = step_aside
+
+
+func behaviour_script() -> Script:
+	return AILookTowardBehaviour

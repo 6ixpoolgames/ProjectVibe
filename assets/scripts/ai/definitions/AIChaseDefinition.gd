@@ -64,3 +64,7 @@ func _init() -> void:
 	needs_target = true
 	base_score = 80.0
 	tick_interval_ticks = 5 # its Follow step follows the path every tick; Chase only checks the target
+
+
+func behaviour_script() -> Script:
+	return AIChaseBehaviour

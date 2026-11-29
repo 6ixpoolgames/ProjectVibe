@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="Effect" format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/effects/Effect.gd" id="1_eff"]
+
+[resource]
+script = ExtResource("1_eff")
+effect_name = &"combo 2"
+tags = Array[StringName]([&"effect.buff.combo"])
+granted_tags = Array[StringName]([&"status.combo.2"])
+is_harmful = false
+duration_ticks = 30

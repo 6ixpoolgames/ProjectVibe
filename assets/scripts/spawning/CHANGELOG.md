@@ -13,6 +13,11 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 | One shared "is the ground loaded here" check | `PawnSpawner._ground_loaded()` | A copy of AIActivationManager's rule; the two could drift apart | S |
 
+
+## 2026-11-30
+
+- **PawnSpawner spawns units** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `spawn_list` (a `SpawnList`, picked by share for its nth spawn) and `faction` (its list when no `spawn_list`; its team). `pawn_type` still works.
+
 ## 2026-11-24
 
 - **`max_spawns_per_tick` 1 → 8** (the owner's call: fill faster, still spread out; the internal build accepts the cost of bigger spawn frames).

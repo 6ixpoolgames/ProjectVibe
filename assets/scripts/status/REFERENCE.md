@@ -90,6 +90,7 @@ pawn.status_manager.remove_with_tag(Tags.EFFECT.DEBUFF)  # a cleanse
 - `get_active_effects() -> Dictionary[]`: Every active effect, for readouts: [{"effect": Effect or null, "ends_at", "ticks_left", "stacks", "source": Pawn or null}], oldest first.
 - `remove_effect(effect: Effect) -> void`: Removes an over-time effect, if it's on the pawn.
 - `remove_with_tag(tag: StringName) -> void`: Removes every active effect with this effect tag, or a tag inside it: remove_with_tag(Tags.EFFECT.DEBUFF) is a cleanse.
+- `remove_granting(tag: StringName) -> void`: Removes every active effect that grants this tag, or a tag inside it: remove_granting(Tags.STATUS.COMBO) closes every combo window. How an ability uses up a status (`AbilityDefinition.consumes`).
 - `remove_all() -> void`: Removes everything. Done when the pawn dies (it listens for the AbilityManager's died).
 - `resistance_to(effect: Effect) -> float`: This pawn's resistance to an effect (see `resistances`), not capped: 1 or more means immune.
 - `ability_bonus(ability: AbilityBase, number: int) -> int`: What held AbilityModifiers add to this ability's number now (AbilityModifier.Number). The AbilityManager asks.

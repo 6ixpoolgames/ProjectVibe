@@ -18,6 +18,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Test hooks in `NavServer` | `debug_fail_tile_commits`, `debug_limit_path_corners`, `debug_log_path_steps` in `nav_server.h` (and `GroundDomain`, `PathQueue`) | Test code bound into the shipping class. A test-only build flag or subclass would keep them out | S |
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
+
+## 2026-11-30
+
+- **NetCodec patches record sections** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `delta_state` sends a changed record section as a patch by record and field (twin of NetworkSession's), records named by baseline index; `write_plain` and `read_value` give sections and patches their compact layout (tags `TAG_RECORDS`, `TAG_RECORD_PATCH`), twin of NetPackets'. **AIFactTable:** a floored column's source may be empty (counts as 0), for memory's `disposition`. **run_query:** filter or-columns (a filter passes on either column). **AIMemoryWriter:** columns `hostility`, `disposition_floor`, `disposition_cap`.
+
 ## 2026-11-29
 
 - **`EntityTable` (was `PawnTable`)** and **`column_types.h` (new)** (9b and 9c, step 9 of docs/pawn/ENTITIES_PROPOSAL.md). Any entity, keyed by entity number, with a `kind` and `dead` beside `team`; fixed slots with generations and a reuse delay (64 ticks); `set_key` for a re-keyed entity; `add_typed_column` by the shared column types, tags columns (words per tag category, `set_tag_words`). Twin: `EntityTableGD`. Cost on the owner's machine: a refresh 0.22 us an entity (GDScript 1.9), joining 0.9 us (GDScript 4). `AIPawnGrid` keeps live pawns only and breaks ties by key; `AISensingJob::Candidate` carries `key`, which `AIMemoryWriter.apply_sight` uses. `AIFactTable`'s column types come from `column_types.h`.

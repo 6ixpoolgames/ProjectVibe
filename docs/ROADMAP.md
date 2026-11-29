@@ -4,7 +4,7 @@
 
 ## Now
 
-**The pawn redesign** (item 5a below): steps 1 to 8 of pawn spec 16.10 built by 2026-11-29 (step 8, memory and senses: [MEMORY_AND_SENSES_PROPOSAL.md](pawn/MEMORY_AND_SENSES_PROPOSAL.md)). Next is step 9, entities, proposed in [ENTITIES_PROPOSAL.md](pawn/ENTITIES_PROPOSAL.md) and to be discussed before building. A refresher: [PAWN_CHECKPOINT.md](pawn/PAWN_CHECKPOINT.md).
+**The pawn redesign** (item 5a below): steps 1 to 9 of pawn spec 16.10 built by 2026-11-29 (step 8, memory and senses: [MEMORY_AND_SENSES_PROPOSAL.md](pawn/MEMORY_AND_SENSES_PROPOSAL.md)). Step 9, entities, built 2026-11-29 ([ENTITIES_PROPOSAL.md](pawn/ENTITIES_PROPOSAL.md)). Next is step 10, units, proposed in [UNITS_PROPOSAL.md](pawn/UNITS_PROPOSAL.md) and to be discussed before building. A refresher: [PAWN_CHECKPOINT.md](pawn/PAWN_CHECKPOINT.md).
 
 **Diagnostics v0** *(built; was "Now" from 2026-11-16)* *(the owner's call, 2026-11-16: "make a v0 diagnostic suite next", before the roadmap below, so that work is measured as it goes)*. **Built** (docs/diagnostics/DIAGNOSTICS_SPEC.md), with replay safeguards (replay spec 3.1). Next: the owner's run at their workstation, with the editor and 3 instances, to read the session logs. It comes first because the mass battle's frame rate in play (under 30 fps from the editor, with 3 instances) couldn't be reproduced outside the editor, and a proper set of tools is needed to see where the time goes wherever the game runs.
 

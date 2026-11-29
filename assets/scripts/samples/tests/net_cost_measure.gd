@@ -151,7 +151,11 @@ func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 		if typeof(now[i]) == typeof(then[i]) and now[i] == then[i]:
 			continue
 		var buffer := NetPackets.new_buffer()
-		NetPackets.write_value(buffer, now[i], encodings[i] if i < encodings.size() else StateEncoding.RAW)
+		# Claude 2026-11-30: a record section (the ability section) is sent as a patch of its changed records, so price that.
+		if NetworkSessionSingleton._is_record_section(now[i]) and NetworkSessionSingleton._is_record_section(then[i]):
+			NetPackets.write_value(buffer, NetworkSessionSingleton._record_patch(now[i], then[i]), StateEncoding.RAW)
+		else:
+			NetPackets.write_value(buffer, now[i], encodings[i] if i < encodings.size() else StateEncoding.RAW)
 		var name: String = names[i] if i < names.size() else "?"
 		_entry_bytes[name] = int(_entry_bytes.get(name, 0)) + buffer.data_array.size()
 	return bytes

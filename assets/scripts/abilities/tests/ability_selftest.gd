@@ -83,10 +83,13 @@ func _test_rollback_registration() -> void:
 	var pawn := _make_pawn()
 	await _ticks(3) # so at least one tick has been recorded
 	var listed: Array[String] = (pawn.get_node("TickState") as TickStateComponent).state_properties
-	_check(listed.has("AbilityManager/Sprint:ends_at pushed") and listed.has("AbilityManager/Sprint:ready_at pushed") and listed.has("AbilityManager/Sprint:charge_at_switch pushed") and listed.has("AbilityManager/Sprint:switched_at pushed"), "Sprint's time left, readiness and charge roll back")
-	_check(listed.has("AbilityManager/Jump:buffer_until pushed") and listed.has("AbilityManager/Jump:left_ground_at pushed"), "and Jump's waiting press and time off the ground")
-	var walk_entries := listed.filter(func(entry: String) -> bool: return entry.begins_with("AbilityManager/Walk"))
-	_check(walk_entries.is_empty(), "Walk keeps nothing between ticks, so it adds nothing")
+	# Claude 2026-11-29 (step 10): as fields of each ability's record in the ability section, one state entry.
+	_check(["ends_at", "ready_at", "charge_at_switch", "switched_at"].all(func(field: String) -> bool: return SelfTest.ability_rolls_back(pawn, "Sprint", field)),
+		"Sprint's time left, readiness and charge roll back")
+	_check(SelfTest.ability_rolls_back(pawn, "Jump", "buffer_until") and SelfTest.ability_rolls_back(pawn, "Jump", "left_ground_at"), "and Jump's waiting press and time off the ground")
+	var walk := pawn.ability_manager.get_node("Walk") as AbilityBase
+	_check(walk._record_fields.is_empty() and not listed.any(func(entry: String) -> bool: return entry.begins_with("AbilityManager/Walk")),
+		"Walk keeps nothing between ticks, so its record is empty")
 	print("  (a warning about adding state entries too late is expected next)")
 	_check(not (pawn.get_node("TickState") as TickStateComponent).add_state_properties(["late:entry"]), "entries can't be added once ticks are recorded")
 	pawn.free()

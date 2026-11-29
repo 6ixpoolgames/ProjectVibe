@@ -103,6 +103,8 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Tag.OTHER = 11`
 - `Tag.INT8 = 12`
 - `Tag.INT16 = 13`
+- `Tag.RECORDS = 14`
+- `Tag.RECORD_PATCH = 15`
 
 ### Functions
 

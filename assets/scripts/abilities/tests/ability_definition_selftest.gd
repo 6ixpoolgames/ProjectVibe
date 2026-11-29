@@ -132,7 +132,7 @@ func _test_while_playing() -> void:
 func _test_sample_scenes() -> void:
 	var goblin: Node = load("res://assets/scenes/samples/faction_goblin.tscn").instantiate()
 	var second: MeleeAttackAbility = goblin.get_node("AbilityManager/SecondSwing")
-	_check(second.combo_positions == [2] and second.windup_ticks == 5 and second.priority == 20, "the faction's second swing comes from second_swing.tres")
+	_check(second.definition.start_requirements != null and second.windup_ticks == 5 and second.priority == 20, "the faction's second swing comes from second_swing.tres")
 	goblin.free()
 	var hero: Node = load("res://assets/scenes/samples/hero_red.tscn").instantiate()
 	var finisher: MeleeAttackAbility = hero.get_node("AbilityManager/FinisherSwing")

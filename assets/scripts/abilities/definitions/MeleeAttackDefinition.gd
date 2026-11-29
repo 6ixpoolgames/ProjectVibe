@@ -68,11 +68,12 @@ extends AbilityDefinition
 	set(value):
 		windup_turn_degrees_per_second = value
 		_changed(&"windup_turn_degrees_per_second", value)
-## How long the combo window stays open after its hit, in ticks at 60 a second (its OpenCombo step).
-@export_range(1, 600, 1, "or_greater") var combo_window_ticks: int = 30:
+## The combo window it opens: an effect on its own pawn, applied after its hit (its ComboWindow step), granting a status tag a
+## follow-up requires (status.combo.1: the first hit landed). Its duration is the window. Empty: it opens none.
+@export var combo_effect: Effect:
 	set(value):
-		combo_window_ticks = value
-		_changed(&"combo_window_ticks", value)
+		combo_effect = value
+		_changed(&"combo_effect", value)
 ## On: when a swing starts (server), enemies within reach and in front are told it's coming, so their AI can parry. One sphere query.
 @export var warns_targets: bool = true:
 	set(value):
@@ -89,4 +90,8 @@ func _init() -> void:
 	interrupt_priority = 15
 	interrupt_threshold = 15
 	buffer_window_ticks = 9 # a press near the end of a dash waits for it
-	combo_positions = [1] # an opener, unless a definition says it's a follow-up (pawn spec 8.20)
+	consumes = [Tags.STATUS.COMBO] # a swing uses up any combo window it started in (pawn spec 8.20)
+
+
+func ability_script() -> Script:
+	return MeleeAttackAbility

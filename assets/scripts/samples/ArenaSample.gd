@@ -594,7 +594,7 @@ func _use_level_defaults() -> void:
 		return
 	_defaults_before = initializer.defaults
 	initializer.defaults = _defaults_before.duplicate()
-	initializer.defaults.ai_brain = _ai_brain()
+	initializer.defaults.replacements = [_ai_brain()] # Claude 2026-11-29: was ai_brain
 
 
 ## Claude 2026-11-16 (audit): this level's copy of the game's pawn defaults, or null if it couldn't make one (no PawnInitializer). An

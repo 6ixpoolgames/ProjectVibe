@@ -27,9 +27,11 @@ const TARGET_DISTANCE := &"target/distance"
 ## Ticks since the AI last saw its target, at 60 a second; [constant FAR] with no target. Chase runs while it's low, GoToLastKnown once
 ## it isn't. A selector.
 const TICKS_SINCE_TARGET_SEEN := &"target/last_seen"
-## How much of an enemy the current target is, 0 to 1: suspicious from 0.3, hostile at 1 ([method AIMemory.hostility_at]). A
-## selector.
+## How much of an enemy this pawn found the current target to be by what it sensed, 0 to 1: suspicious from 0.3, hostile at 1
+## ([method AIMemory.hostility_at]). Its faction's general disposition is [constant TARGET_DISPOSITION]. A selector.
 const TARGET_HOSTILITY := &"target/hostility"
+## How the target's faction regards this pawn's in general (memory's disposition column).
+const TARGET_DISPOSITION := &"target/disposition"
 ## The current target's certainty, 0 to 1; 1 is certain. A selector.
 const TARGET_CERTAINTY := &"target/certainty"
 ## The highest awareness of anything in memory. A selector.

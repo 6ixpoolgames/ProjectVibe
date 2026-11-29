@@ -60,30 +60,34 @@ var _default_locomotion: AbilityBase = null
 var _locked_mask := 0 # categories locked right now, as bits
 # Gates and channels (pawn spec 15.2): only what has a reason to run this tick runs.
 var _timed: Array[AbilityBase] = [] # abilities with a timer running (a run, a cooldown or a buffered press)
-var _next_deadline := -1 # the soonest cooldown, buffer or combo window end still ahead, when _timed was built; -1: none
+var _next_deadline := -1 # the soonest cooldown, buffer or charge still ahead, when _timed was built; -1: none
 var _by_action := {} # trigger action -> Array[AbilityBase] answering to it, in run order, so can_start() looks only at those
 var _by_event := {} # trigger event -> Array[AbilityBase] it starts, in run order
 const _NONE: Array[AbilityBase] = [] # what _by_action gives for an action nothing answers to
 
-# The combo counter, shared by every ability with combo_positions (pawn spec 8.20). Both values roll back.
-## The combo position the last combo ability took; 0: none yet. Pushed to the state store when it changes.
-var combo_position := 0:
-	set(value):
-		if value == combo_position:
-			return
-		combo_position = value
-		_push_state(&"combo_position", value)
-## The combo window is open until this tick (not including it): a follow-up for the next position can start. Pushed when it changes.
-var combo_open_until := 0:
-	set(value):
-		if value == combo_open_until:
-			return
-		combo_open_until = value
-		_push_state(&"combo_open_until", value)
-		_timers_dirty = true
-# Where _push_state sends the two above: the pawn's TickStateComponent and their entries there, set by _register_rollback_state.
+# Where the ability section is pushed: the pawn's TickStateComponent and its entry there, set by _register_rollback_state.
 var _tick_state: TickStateComponent = null
 var _pushed_keys := {}
+
+## The ability section (pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md): a record per granted ability, sorted by name, each
+## [code][name, origin uid, source, its fields...][/code] ([method AbilityBase.make_record]). One pushed state entry, so the abilities a
+## pawn has can change in play: snapshots, rollback and replays carry it, and loading it makes the abilities match (missing ones are
+## built from their origin, ones not in it are switched off). Read it; [method grant_ability] and [method revoke] change it.
+var ability_records: Array:
+	get:
+		_flush_records()
+		return _records
+	set(value):
+		_load_records(value)
+## Ticks a revoked ability's node is kept, switched off, before it's freed: the rollback history's depth, so a rollback can bring it back.
+const REVOKED_KEPT_TICKS := 64
+const RECORDS_KEY := "ability_records"
+var _records: Array = []
+var _dirty := {} # ability -> true: its record is built again at the next flush
+var _record_of := {} # ability name -> its last record
+var _records_pushed := false # the store has the section (the pawn's tick state took the entry)
+static var _waiting_managers: Array[AbilityManager] = [] # managers with a change since the last flush, flushed after simulate
+static var _flush_hooked := false
 ## Goes up by one whenever what [method can_start] answers may change (a run or step starting or ending, a deadline passing, effects
 ## changing, the owned tags changing while an ability has start requirements); the AI keeps its last answer until it moves (scaling
 ## spec 6.2). A passed deadline or a tag change moves it when next read, so the AI sees a cooldown end on its tick.
@@ -120,6 +124,21 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	var driver: Node = get_node_or_null("/root/TickDriver")
 	_driver = driver
+	# The unit's own ability sets (its PawnDefinition), as children before the first gathering, as if the scene had them.
+	if pawn and pawn.definition:
+		for abilities in pawn.definition.ability_sets:
+			if abilities == null:
+				continue
+			for entry in abilities.abilities:
+				var ability := _make_ability(entry) if entry else null
+				if ability == null:
+					continue
+				var existing := get_node_or_null(NodePath(String(ability.name)))
+				if existing:
+					remove_child(existing)
+					existing.free()
+				ability.grant_source = pawn.definition.source()
+				add_child(ability)
 	_collect_abilities()
 	_register_rollback_state()
 	if pawn:
@@ -166,6 +185,12 @@ func tick_abilities(dt: float) -> void:
 		_run_actions(dt)
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.actions", part_started)
+	# Running abilities' steps may change state that isn't pushed (a sweep's anchor), so they're in the section each tick they run.
+	for ability in _abilities:
+		if ability.is_running_timed():
+			_dirty[ability] = true
+	if not _dirty.is_empty():
+		_flush_records() # before the commit, in a rollback's replay too (which has no after_simulate)
 
 
 ## The abilities' timers call this when one is set (pawn spec 15.2).
@@ -508,49 +533,17 @@ func _bonus(ability: AbilityBase, number: int) -> int:
 	return effects.ability_bonus(ability, number)
 
 
-# Ready to start: no cooldown, a charge left, its start requirements pass, a combo position it fits, every conflicting running ability can be
-# cancelled by it, and its own can_start().
+# Ready to start: no cooldown, a charge left, its start requirements pass (a combo follow-up's window among them), every conflicting
+# running ability can be cancelled by it, and its own can_start().
 func _is_ready(ability: AbilityBase) -> bool:
 	return TickDriver.tick >= ability.ready_at and (not ability.uses_charges() or ability.charges_left() > 0) and _tags_allow(ability) \
-		and _combo_allows(ability) and _conflicts_allow(ability) and ability.can_start()
+		and _conflicts_allow(ability) and ability.can_start()
 
 
 # Its start requirements against the pawn's owned tags (no requirements: yes).
 func _tags_allow(ability: AbilityBase) -> bool:
 	var query := ability.settings.start_requirements
 	return query == null or query.matches(pawn.owned_tags if pawn else null)
-
-
-## Opens the combo window for this many ticks. An [OpenComboStep] calls it after its ability's hit.
-func open_combo_window(ticks: int) -> void:
-	combo_open_until = TickDriver.tick + maxi(ticks, 0)
-	readiness_version += 1
-
-
-## True while the combo window is open.
-func is_combo_window_open() -> bool:
-	return TickDriver.tick < combo_open_until
-
-
-## Ticks left in the combo window; 0 when it's shut. For readouts.
-func combo_window_ticks_left() -> int:
-	return maxi(combo_open_until - TickDriver.tick, 0)
-
-
-## The combo position it would take if it started now: the next, if the window is open and it fits; else 1 for an opener; else 0
-## (can't start now). 0 too with no combo_positions.
-func combo_position_for(ability: AbilityBase) -> int:
-	if ability.settings.combo_positions.is_empty():
-		return 0
-	var next := combo_position + 1
-	if is_combo_window_open() and ability.settings.combo_positions.has(next):
-		return next
-	return 1 if ability.settings.combo_positions.has(1) else 0
-
-
-# A combo follow-up can only start where it fits; anything else isn't held back by combos.
-func _combo_allows(ability: AbilityBase) -> bool:
-	return ability.settings.combo_positions.is_empty() or combo_position_for(ability) > 0
 
 
 # Two abilities conflict when either one's locks_out covers the other's category.
@@ -659,8 +652,6 @@ func _rebuild_timed() -> void:
 			_next_deadline = ability.ready_at
 		if waiting and (_next_deadline < 0 or ability.buffer_until < _next_deadline):
 			_next_deadline = ability.buffer_until
-	if now < combo_open_until and (_next_deadline < 0 or combo_open_until < _next_deadline):
-		_next_deadline = combo_open_until
 	_next_charge_tick = -1
 	for ability in _charged:
 		var due := ability.next_charge_deadline()
@@ -688,11 +679,10 @@ func _start(ability: AbilityBase) -> void:
 	ability.pawns_hit_this_run = PackedInt64Array()
 	if ability.hit_run:
 		ability.hit_run.clear() # its swing's log starts again with the run
-	# A combo ability takes its position and closes the window until its OpenComboStep opens it again.
-	var taken := combo_position_for(ability)
-	if taken > 0:
-		combo_position = taken
-		combo_open_until = 0
+	# The statuses it uses up (a combo window) go before anything of its own is applied, so the window it opens next survives.
+	if not ability.settings.consumes.is_empty() and pawn.status_manager:
+		for tag in ability.settings.consumes:
+			pawn.status_manager.remove_granting(tag)
 	var length := ability.run_length_ticks()
 	if length > 0:
 		ability.started_at = TickDriver.tick
@@ -803,7 +793,7 @@ func _collect_abilities() -> void:
 	_abilities.clear()
 	_add_default_hit_ability()
 	for child in get_children():
-		if child is AbilityBase:
+		if child is AbilityBase and child.granted: # a revoked one, switched off, is left out of everything
 			child.manager = self
 			child.pawn = pawn
 			child.prepare_settings() # its definition worked out, or its kind's defaults
@@ -812,6 +802,7 @@ func _collect_abilities() -> void:
 			child.locks_out_mask = TagRegistry.mask_of_list(child.settings.locks_out)
 			child.cancelled_by_mask = TagRegistry.mask_of_list(child.settings.cancelled_by)
 			child.collect_steps()
+			child.prepare_record() # its fields in the ability section, once its steps are known
 			_collect_effects(child) # after its steps, which can carry running effects too
 			_abilities.append(child)
 	# Highest priority first, then tree order.
@@ -948,6 +939,190 @@ func _add_default_hit_ability() -> void:
 
 
 # Tells the pawn's TickStateComponent which ability properties roll back, before the first tick is recorded.
+# --- The ability section ---
+
+
+## Grants an ability from a definition ([AbilityDefinition]: its kind's script is made and handed it) or a premade scene, by source,
+## and returns it. Its name is the scene root's, else the definition's file name; one already there by that name is revoked (the later
+## grant wins). Server or offline, at any time: snapshots and rollback carry it (the ability section). Null if it can't be made.
+func grant_ability(entry: Resource, source: StringName) -> AbilityBase:
+	var ability := _make_ability(entry)
+	if ability == null:
+		return null
+	var existing := get_node_or_null(NodePath(String(ability.name))) as AbilityBase
+	if existing and existing.granted:
+		_switch_off(existing)
+	elif existing:
+		_drop_revoked(existing) # switched off already: it goes now, so the name is free
+	ability.grant_source = source
+	add_child(ability)
+	_collect_abilities()
+	_dirty[ability] = true
+	_flush_records()
+	return ability
+
+
+## Grants every ability of a set ([AbilitySet]) by this source.
+func grant_set(abilities: AbilitySet, source: StringName) -> void:
+	if abilities == null:
+		return
+	for entry in abilities.abilities:
+		if entry:
+			grant_ability(entry, source)
+
+
+## Revokes every ability this source granted: each is switched off (a running one stops) and left out of the section; its node is freed
+## once the rollback history has moved past it.
+func revoke(source: StringName) -> void:
+	var changed := false
+	for child in get_children():
+		var ability := child as AbilityBase
+		if ability and ability.granted and ability.grant_source == source and source != &"":
+			_switch_off(ability)
+			changed = true
+	if changed:
+		_collect_abilities()
+		_flush_records()
+
+
+## The same as [method revoke]: the abilities a set granted go with its source.
+func revoke_set(source: StringName) -> void:
+	revoke(source)
+
+
+## An ability's rolled-back state changed ([method AbilityBase.push_state]): its record is built again before the commit.
+func ability_state_changed(ability: AbilityBase) -> void:
+	_dirty[ability] = true
+	if not _waiting_managers.has(self):
+		_waiting_managers.append(self)
+	if not _flush_hooked and _driver:
+		_flush_hooked = true
+		_driver.after_simulate.connect(AbilityManager._flush_waiting)
+
+
+# After simulate, every manager with a change pushes its section: hits delivered after simulate change abilities too. Each manager also
+# flushes at the end of its own tick (tick_abilities), which a rollback's replay calls without this signal.
+static func _flush_waiting(_dt: float, _tick: int) -> void:
+	for manager in _waiting_managers:
+		if is_instance_valid(manager):
+			manager._flush_records()
+	_waiting_managers.clear()
+
+
+# Builds the changed abilities' records again and, if the section changed, pushes it.
+func _flush_records() -> void:
+	if _dirty.is_empty() and _records_pushed:
+		return
+	var changed := false
+	for ability: Variant in _dirty.keys():
+		if is_instance_valid(ability) and ability.granted:
+			_record_of[String(ability.name)] = ability.make_record()
+			changed = true
+	_dirty.clear()
+	# Records of abilities no longer granted (revoked, or freed) leave the section.
+	for record_name: String in _record_of.keys():
+		var ability := get_node_or_null(NodePath(record_name)) as AbilityBase
+		if ability == null or not ability.granted:
+			_record_of.erase(record_name)
+			changed = true
+	if not changed and _records_pushed:
+		return
+	var names: Array = _record_of.keys()
+	names.sort()
+	_records = names.map(func(record_name: String) -> Array: return _record_of[record_name])
+	if _tick_state:
+		var key: Variant = _pushed_keys.get(StringName(RECORDS_KEY))
+		if key != null:
+			_tick_state.push_value(key, _records)
+			_records_pushed = true
+
+
+# A loaded section (a rollback, a snapshot, a replay seek): the abilities are made to match it. A granted ability not here yet is built
+# from its origin; one not in it is switched off; each listed one takes its record's values.
+func _load_records(section: Array) -> void:
+	var listed := {}
+	var gathered := false
+	for record: Variant in section:
+		if not (record is Array) or (record as Array).size() < 3:
+			continue
+		var record_name := String(record[0])
+		listed[record_name] = true
+		var ability := get_node_or_null(NodePath(record_name)) as AbilityBase
+		if ability == null and int(record[1]) != 0:
+			ability = _make_ability(_origin(int(record[1])))
+			if ability:
+				ability.name = record_name
+				add_child(ability)
+				gathered = true
+		if ability == null:
+			continue
+		if not ability.granted:
+			ability.granted = true
+			gathered = true
+		ability.grant_source = StringName(record[2])
+	for child in get_children():
+		var ability := child as AbilityBase
+		if ability and ability.granted and not listed.has(String(ability.name)):
+			_switch_off(ability)
+			gathered = true
+	if gathered:
+		_collect_abilities()
+	for record: Variant in section:
+		if record is Array and (record as Array).size() >= 3:
+			var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
+			if ability and ability.granted:
+				ability.apply_record(record)
+				_record_of[String(record[0])] = StateEncoding.copy_value(record)
+	_records = StateEncoding.copy_value(section)
+	_dirty.clear()
+
+
+# An ability from a definition or a premade scene, not yet in the tree: named, with its origin noted.
+func _make_ability(entry: Resource) -> AbilityBase:
+	var ability: AbilityBase = null
+	if entry is PackedScene:
+		ability = (entry as PackedScene).instantiate() as AbilityBase
+	elif entry is AbilityDefinition:
+		var script: Script = (entry as AbilityDefinition).ability_script()
+		ability = script.new() as AbilityBase if script else null
+		if ability:
+			ability.use_definition(entry)
+			ability.name = (entry as AbilityDefinition).ability_name()
+	if ability == null:
+		push_warning("AbilityManager: %s isn't an ability's scene or definition, so nothing was granted." % [entry])
+		return null
+	ability.origin_uid = ResourceLoader.get_resource_uid(entry.resource_path) if entry.resource_path != "" else 0
+	if ability.origin_uid == 0:
+		push_warning("AbilityManager: %s has no file, so other machines can't build it; give it one." % ability.name)
+	return ability
+
+
+# The definition or scene a resource UID names, for building a granted ability on another machine or after a rollback.
+static func _origin(uid: int) -> Resource:
+	if uid == 0 or not ResourceUID.has_id(uid):
+		return null
+	return load(ResourceUID.get_id_path(uid))
+
+
+# Switched off: stops if it's running, leaves every list, keeps its node until the history has moved past it, then it's freed.
+func _switch_off(ability: AbilityBase) -> void:
+	if ability.is_running_timed():
+		_finish(ability)
+	ability.granted = false
+	var driver := _driver
+	var tick: int = driver.tick if driver else 0
+	if driver and driver.scheduler:
+		driver.scheduler.book(tick + REVOKED_KEPT_TICKS, func() -> void:
+			if is_instance_valid(ability) and not ability.granted:
+				_drop_revoked(ability))
+
+
+func _drop_revoked(ability: AbilityBase) -> void:
+	if ability.get_parent() == self:
+		remove_child(ability)
+	ability.queue_free()
+
+
 func _register_rollback_state() -> void:
 	if pawn == null:
 		return
@@ -959,31 +1134,15 @@ func _register_rollback_state() -> void:
 	if tick_state == null:
 		return
 	var entries: Array[String] = []
-	# The combo counter, when any ability takes part in combos.
-	if _abilities.any(func(ability: AbilityBase) -> bool: return not ability.settings.combo_positions.is_empty()):
-		var own_path := String(pawn.get_path_to(self))
-		for property: String in ["combo_position", "combo_open_until"]:
-			entries.append("%s:%s pushed" % [own_path, property])
-			_pushed_keys[StringName(property)] = "%s:%s" % [own_path, property]
-		_tick_state = tick_state
+	var manager_path := String(pawn.get_path_to(self))
+	# Every ability's state in one pushed entry, the ability section, so abilities can be granted and revoked in play.
+	_pushed_keys[StringName(RECORDS_KEY)] = "%s:%s" % [manager_path, RECORDS_KEY]
+	entries.append("%s:%s pushed" % [manager_path, RECORDS_KEY])
+	_tick_state = tick_state
 	for ability in _abilities:
-		var path := String(pawn.get_path_to(ability))
-		for property in ability.get_rollback_properties():
-			entries.append("%s:%s" % [path, property])
-		# Pushed: recorded when the setter calls push_state, never read at the commit (state store spec 6.3). An encoding written
-		# after the name ("dash_direction @vec3_mm") isn't part of the key.
-		for property in ability.get_pushed_properties():
-			var key := "%s:%s" % [path, property.split("@")[0].strip_edges()]
-			entries.append("%s:%s pushed" % [path, property])
-			ability._pushed_keys[StringName(property.split("@")[0].strip_edges())] = key
-		ability._tick_state = tick_state
-		# Its steps' extra state too, so a replay lands in the same steps on the same tick.
-		for step in ability.steps:
-			var step_path := String(pawn.get_path_to(step))
-			for property in step.get_rollback_properties():
-				entries.append("%s:%s" % [step_path, property])
-	if not entries.is_empty():
-		tick_state.add_state_properties(entries)
+		_dirty[ability] = true
+	tick_state.add_state_properties(entries)
+	_flush_records()
 
 
 # The pawn's input, from its ControllerManager (nothing pressed without one).
@@ -997,11 +1156,3 @@ func _previous_held() -> int:
 
 func _move() -> Vector3:
 	return pawn.controller_manager.move_input if pawn.controller_manager else Vector3.ZERO
-
-
-# Records the combo counter's new value in the state store (see AbilityBase.push_state).
-func _push_state(property: StringName, value: Variant) -> void:
-	if _tick_state:
-		var key: Variant = _pushed_keys.get(property)
-		if key != null:
-			_tick_state.push_value(key, value)

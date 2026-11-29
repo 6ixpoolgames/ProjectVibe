@@ -122,6 +122,9 @@ const MARGIN_LONG_WINDOW := 300
 ## Snapshots go through NetCodec in C++ when that library is here. Off, or with no library for this platform, they go through
 ## NetPackets instead. The bytes are the same, so machines of either kind can play together. Takes effect at host or join.
 @export var use_native_encoding: bool = true
+## The type name a unit spawned from a [PawnDefinition] carries (its entity's [member NetworkEntity.type_name]).
+const UNIT_TYPE := "unit"
+
 ## Where spawned entities go. Defaults to the current scene.
 var world_root: Node = null
 ## Which address the server listens on. "*" is all of them.
@@ -583,16 +586,21 @@ func _add_file_hashes(folder: String, parts: PackedStringArray) -> void:
 # --- Entities ----------------------------------------------------------------------------------
 
 ## Server or offline: makes an entity on this machine and on every client. owner_peer sends its input; 0 is the server itself.
-func spawn(type_name: String, owner_peer: int, at: Variant) -> Node:
+## With a definition ([PawnDefinition]) it's a unit: built from the definition, not a registered type (type_name is ignored), on its
+## faction's team; every machine finds both by their resource UIDs, so they must be saved files.
+func spawn(type_name: String, owner_peer: int, at: Variant, definition: PawnDefinition = null, faction: Faction = null) -> Node:
 	if _mode == Mode.CLIENT:
 		push_warning("[NetworkSession] only the server spawns entities")
 		return null
-	if not _types.has(type_name):
+	if definition == null and not _types.has(type_name):
 		push_warning("[NetworkSession] unknown entity type '%s'" % type_name)
+		return null
+	if definition and _mode == Mode.SERVER and (PawnDefinition.uid_of(definition) == 0 or (faction and PawnDefinition.uid_of(faction) == 0)):
+		push_warning("[NetworkSession] a unit's definition and faction must be saved files to spawn on clients; not spawned.")
 		return null
 	var entity_id := _next_entity_id
 	_next_entity_id += 1
-	var entity := _create_entity(entity_id, type_name, owner_peer, at)
+	var entity := _create_entity(entity_id, type_name, owner_peer, at, definition, faction)
 	if entity and entity.is_replicated and _mode == Mode.SERVER:
 		var bytes := _spawn_packet(entity)
 		for peer: int in _peers:
@@ -693,9 +701,26 @@ func get_entities() -> Array[NetworkEntity]:
 	return _entity_list
 
 
-func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Variant) -> NetworkEntity:
-	var root: Node = _types[type_name].instantiate()
-	root.name = "%s_%d" % [type_name, entity_id]
+func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Variant, definition: PawnDefinition = null,
+		faction: Faction = null) -> NetworkEntity:
+	var root: Node = null
+	if definition:
+		type_name = UNIT_TYPE
+		root = definition.spawn_scene().instantiate()
+		var pawn := root as Pawn
+		if pawn == null:
+			push_warning("[NetworkSession] %s's body isn't a pawn" % definition.resource_path)
+			root.free()
+			return null
+		pawn.definition = definition # before it enters the tree: its parts read it then
+		if faction:
+			TeamRegistry.bring_into_play(faction)
+			pawn.faction = faction
+			pawn.team = faction.team
+		root.name = "%s_%d" % [definition.resource_path.get_file().get_basename() if definition.resource_path != "" else "unit", entity_id]
+	else:
+		root = _types[type_name].instantiate()
+		root.name = "%s_%d" % [type_name, entity_id]
 	var entity: NetworkEntity = null
 	for child in root.get_children():
 		if child is NetworkEntity:
@@ -766,6 +791,10 @@ func _spawn_packet(entity: NetworkEntity) -> PackedByteArray:
 	buffer.put_u32(entity.owner_peer)
 	NetPackets.write_value(buffer, entity.type_name, StateEncoding.RAW)
 	NetPackets.write_value(buffer, entity.get_position_or_null(), StateEncoding.AUTO)
+	# A unit's definition and faction, by resource UID (0: none).
+	var pawn := entity.get_parent() as Pawn
+	NetPackets.write_value(buffer, PawnDefinition.uid_of(pawn.definition) if pawn and entity.type_name == UNIT_TYPE else 0, StateEncoding.RAW)
+	NetPackets.write_value(buffer, PawnDefinition.uid_of(pawn.faction) if pawn and entity.type_name == UNIT_TYPE else 0, StateEncoding.RAW)
 	return buffer.data_array
 
 
@@ -1117,10 +1146,24 @@ func _on_spawn(peer: int, bytes: PackedByteArray) -> void:
 	var owner_peer := buffer.get_u32()
 	var type_name: Variant = NetPackets.read_value(buffer)
 	var at: Variant = NetPackets.read_value(buffer)
-	if not (type_name is String) or not _types.has(type_name) or is_same(at, NetPackets.BAD) or _entities.has(entity_id):
+	var definition_uid: Variant = NetPackets.read_value(buffer)
+	var faction_uid: Variant = NetPackets.read_value(buffer)
+	if not (type_name is String) or is_same(at, NetPackets.BAD) or _entities.has(entity_id) or not (definition_uid is int) or not (faction_uid is int):
 		stats["bad_packets"] += 1
 		return
-	_create_entity(entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at)
+	var definition: PawnDefinition = null
+	var faction: Faction = null
+	if type_name == UNIT_TYPE:
+		definition = PawnDefinition.from_uid(definition_uid)
+		faction = Faction.from_uid(faction_uid)
+		if definition == null or (faction_uid != 0 and faction == null):
+			push_warning("[NetworkSession] the server spawned a unit this build doesn't have (definition %d, faction %d)" % [definition_uid, faction_uid])
+			stats["bad_packets"] += 1
+			return
+	elif not _types.has(type_name):
+		stats["bad_packets"] += 1
+		return
+	_create_entity(entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at, definition, faction)
 
 
 func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
@@ -1636,11 +1679,101 @@ static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_b
 				continue
 			@warning_ignore("integer_division") # whole numbers on purpose: which mask
 			values[1 + i / DELTA_MASK_BITS] |= 1 << (i % DELTA_MASK_BITS)
+			if _is_record_section(a) and _is_record_section(b):
+				values.append(_record_patch(a, b)) # only what changed, by record and by field
+				codes.append(StateEncoding.RAW)
+				continue
 			values.append(a)
 			codes.append(encodings[i] if i < encodings.size() else StateEncoding.RAW)
 	if values.size() > NetPackets.MAX_LIST_SIZE:
 		return []
 	return [values, codes]
+
+
+## True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a
+## patch against the baseline instead of whole (pawn spec 16.3; Unreal's FastArraySerializer). Twin of NetCodec's is_record_section.
+static func _is_record_section(value: Variant) -> bool:
+	if typeof(value) != TYPE_ARRAY:
+		return false
+	for record: Variant in value:
+		if typeof(record) != TYPE_ARRAY or (record as Array).is_empty() or typeof(record[0]) != TYPE_STRING:
+			return false
+	return true
+
+
+## The patch for a record section: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in
+## the baseline (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records
+## (and ones whose shape changed); removed: baseline indices. NetPackets writes it compactly. Twin of NetCodec's record_patch.
+static func _record_patch(now: Array, then: Array) -> Array:
+	var before := {}
+	var index_of := {}
+	for i in then.size():
+		before[then[i][0]] = then[i]
+		index_of[then[i][0]] = i
+	var changed: Array = []
+	var added: Array = []
+	var present := {}
+	for record: Array in now:
+		present[record[0]] = true
+		if not before.has(record[0]):
+			added.append(record)
+			continue
+		var old: Array = before[record[0]]
+		if old.size() != record.size() or record.size() > 63:
+			added.append(record)
+			continue
+		var mask := 0
+		var values: Array = []
+		for k in range(1, record.size()):
+			if not (typeof(record[k]) == typeof(old[k]) and record[k] == old[k]):
+				mask |= 1 << (k - 1)
+				values.append(record[k])
+		if mask != 0:
+			changed.append([index_of[record[0]], mask] + values)
+	var removed: Array = []
+	for i in then.size():
+		if not present.has(then[i][0]):
+			removed.append(i)
+	return [&"~p", changed, added, removed]
+
+
+## A record section rebuilt from the baseline's and a patch ([method _record_patch]), sorted by name as AbilityManager keeps it. Null if
+## the patch doesn't fit the baseline.
+static func _apply_record_patch(base: Variant, patch: Array) -> Variant:
+	if typeof(base) != TYPE_ARRAY or patch.size() != 4:
+		return null
+	var by_name := {}
+	var listed: Array = base
+	for record: Variant in listed:
+		if typeof(record) == TYPE_ARRAY and not (record as Array).is_empty():
+			by_name[record[0]] = (record as Array).duplicate()
+	for entry: Array in patch[1]:
+		var at: int = entry[0]
+		if at < 0 or at >= listed.size() or typeof(listed[at]) != TYPE_ARRAY or (listed[at] as Array).is_empty():
+			return null
+		var record: Variant = by_name.get(listed[at][0])
+		if record == null:
+			return null
+		var mask: int = entry[1]
+		var next := 2
+		var k := 1
+		while mask != 0:
+			if mask & 1:
+				if k >= (record as Array).size() or next >= entry.size():
+					return null
+				record[k] = entry[next]
+				next += 1
+			mask >>= 1
+			k += 1
+	for record: Array in patch[2]:
+		by_name[record[0]] = record.duplicate()
+	for at: Variant in patch[3]:
+		if typeof(at) != TYPE_INT or at < 0 or at >= listed.size():
+			return null
+		by_name.erase(listed[at][0])
+	var names: Array = by_name.keys()
+	names.sort()
+	return names.map(func(record_name: Variant) -> Array: return by_name[record_name])
 
 
 ## Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at
@@ -1771,7 +1904,13 @@ func _rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Vari
 				var i := m * DELTA_MASK_BITS + bit
 				if i >= size or next >= delta.size():
 					return null
-				rebuilt[i] = delta[next]
+				var value: Variant = delta[next]
+				# A record section's patch: applied to the baseline's section.
+				if typeof(value) == TYPE_ARRAY and (value as Array).size() == 4 and typeof(value[0]) == TYPE_STRING_NAME and value[0] == &"~p":
+					value = _apply_record_patch(rebuilt[i], value)
+					if value == null:
+						return null
+				rebuilt[i] = value
 				next += 1
 			mask >>= 1
 			bit += 1

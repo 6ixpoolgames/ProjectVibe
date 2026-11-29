@@ -59,7 +59,7 @@ A designer resource the [`SignificanceManager`](#significancemanager) owns and h
 
 ## PawnInitializer
 
-`res://assets/scripts/game_mode/PawnInitializer.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+`res://assets/scripts/game_mode/PawnInitializer.gd`, extends [`GameModeModule`](#gamemodemodule)
 
 Gives every pawn the parts it needs to work, from one list per game.
 
@@ -78,7 +78,7 @@ To opt out: Pawn.fill_in_default_parts off (one pawn, every default), Pawn.skip_
 
 ### Functions
 
-- `initialize(pawn: Pawn) -> void`: Adds each default part this pawn doesn't have yet. The pawn calls this from its _enter_tree.
+- `initialize(pawn: Pawn) -> void`: Adds each default part this pawn doesn't have yet. The pawn calls this from its _enter_tree. For each part and component, by name: the pawn scene's own node, else its definition's replacement (`PawnDefinition.replacements`), else the defaults' replacement (`PawnDefaultsRes.replacements`), else the default; `Pawn.skip_default_parts` and the definition's leave-outs skipped.
 - `components_of(scene: PackedScene) -> Array`: A part's components: the children its scene instances from scenes of their own, as [name, scene] pairs in order. Read without making the scene, once per scene.
 - `part_name_of(scene: PackedScene) -> StringName` *(static)*: The name a part gets on the pawn: its scene's root node name. Read without making the scene.
 
@@ -190,6 +190,7 @@ A module of GameMode (GameMode.spawn_manager), like Unreal's GameMode picking a 
 GameMode.spawn_manager.spawn("goblin", &"red_base")     # at a point in that group
 GameMode.spawn_manager.spawn_near("goblin", node, 3.0)  # within 3 m of a node (PawnSpawner uses this)
 GameMode.spawn_manager.spawn_player(peer)               # possessed for them, and brought back when it dies
+GameMode.spawn_manager.spawn_unit(swordsman, red)       # a unit from its PawnDefinition, on a Faction's team
 ```
 
 Points are chosen by team and group, shuffled with the tick's random numbers (repeatable); the first free spot wins (README).
@@ -219,6 +220,8 @@ Points are chosen by team and group, shuffled with the tick's random numbers (re
 
 - `get_match_options() -> PackedStringArray`: The settings a start menu may offer (GameModeModule.get_match_options).
 - `spawn(type_name: String, group: StringName = &"", owner_peer: int = 0) -> Pawn`: Spawns a pawn of this type at a point its team may use, in this group (or any group, with &""). owner_peer is whose input it follows, 0 for the server's own. Returns the pawn, or null if there's no point or this machine can't spawn.
+- `spawn_unit(definition: PawnDefinition, faction: Faction = null, group: StringName = &"", place: Dictionary = {}, owner_peer: int = 0) -> Pawn`: Spawns a unit from its definition ([`PawnDefinition`](../units/REFERENCE.md#pawndefinition)), on this faction's team (null: the body scene's team), at a point that team may use in this group, or at place ({"position", "yaw"}, as `find_place()` gives) when one is given. Returns the pawn, or null.
+- `spawn_unit_near(definition: PawnDefinition, faction: Faction, around: Node3D, scatter_radius: float, owner_peer: int = 0) -> Pawn`: A unit within scatter_radius of a node, as `spawn_near()` does for a type. PawnSpawner uses this.
 - `spawn_near(type_name: String, around: Node3D, scatter_radius: float, owner_peer: int = 0) -> Pawn`: Spawns a pawn of this type within scatter_radius of a node, facing the node's way, with no spawn point needed. PawnSpawner uses this when it has no group of points.
 - `spawn_player(peer: int, type_name: String = "pawn", group: StringName = &"") -> Pawn`: A player's pawn: spawned at a point for its team, possessed for this player, and brought back when it dies (respawn_players). peer is the player's network peer; offline, anything (it's possessed for the one local player).
 - `find_place(team: int, group: StringName = &"") -> Dictionary`: Where a pawn of this team would appear, asked for with this group: {"position": Vector3, "yaw": float}, or {} with no point. See "How a spawn point is chosen" in the README.
@@ -249,7 +252,7 @@ A designer resource, listed on the [`TeamRegistry`](#teamregistry) module (`Team
 
 ## TeamRegistry
 
-`res://assets/scripts/game_mode/TeamRegistry.gd`, extends [`GameModeModule`](#gamemodemodule)
+`res://assets/scripts/game_mode/TeamRegistry.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
 How many pawns are on each team, kept current as pawns enter and leave the tree and change team.
 
@@ -265,7 +268,9 @@ It also holds the **team attitude table**: how each team sees each other, as the
 ### Functions
 
 - `set_attitude(team: int, other_team: int, hostility_from: float, hostility_most: float, both_ways: bool = true) -> void` *(static)*: Sets how team sees other_team: hostility starts at hostility_from once recognised and never passes hostility_most (both 0 to 1). both_ways: other_team sees team the same way.
-- `reset_attitudes() -> void` *(static)*: Back to the default for every pair: the same team friendly, other teams hostile.
+- `bring_into_play(faction: Faction) -> void` *(static)*: A faction's dispositions go into the table, the first time one of its pawns spawns (on every machine: NetworkSession does it as it builds the pawn). Later calls do nothing, until `reset_attitudes()`.
+- `get_factions_in_play() -> Faction[]` *(static)*: The factions whose dispositions are in the table now.
+- `reset_attitudes() -> void` *(static)*: Back to the default for every pair: the same team friendly, other teams hostile. Factions come into play again at their next spawn.
 - `hostility_floor(team: int, other_team: int) -> float` *(static)*: The hostility team's AI starts at towards other_team, once recognised.
 - `hostility_cap(team: int, other_team: int) -> float` *(static)*: The most hostility team's AI can have towards other_team.
 - `is_friendly(team: int, other_team: int) -> bool` *(static)*: True if team never turns on other_team (its cap is 0): its allies, for hits and senses.

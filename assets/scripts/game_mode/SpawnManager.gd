@@ -8,6 +8,7 @@
 ## GameMode.spawn_manager.spawn("goblin", &"red_base")     # at a point in that group
 ## GameMode.spawn_manager.spawn_near("goblin", node, 3.0)  # within 3 m of a node (PawnSpawner uses this)
 ## GameMode.spawn_manager.spawn_player(peer)               # possessed for them, and brought back when it dies
+## GameMode.spawn_manager.spawn_unit(swordsman, red)       # a unit from its PawnDefinition, on a Faction's team
 ## [/codeblock]
 ## Points are chosen by team and group, shuffled with the tick's random numbers (repeatable); the first free spot wins (README).
 class_name SpawnManager
@@ -92,6 +93,30 @@ func spawn(type_name: String, group: StringName = &"", owner_peer: int = 0) -> P
 		push_warning("SpawnManager: no SpawnPoint for team %d%s, so no '%s' was spawned." % [team, " in group '%s'" % group if group != &"" else "", type_name])
 		return null
 	return _spawn_at(type_name, owner_peer, place)
+
+
+## Spawns a unit from its definition ([PawnDefinition]), on this faction's team (null: the body scene's team), at a point that team
+## may use in this group, or at place ({"position", "yaw"}, as [method find_place] gives) when one is given. Returns the pawn, or null.
+func spawn_unit(definition: PawnDefinition, faction: Faction = null, group: StringName = &"", place: Dictionary = {}, owner_peer: int = 0) -> Pawn:
+	if not _can_spawn() or definition == null:
+		return null
+	if place.is_empty():
+		var team := faction.team if faction else _team_of_scene(definition.body_scene(), definition.resource_path)
+		place = find_place(team, group)
+		if place.is_empty():
+			push_warning("SpawnManager: no SpawnPoint for team %d%s, so no %s was spawned." % [team, " in group '%s'" % group if group != &"" else "", definition.resource_path.get_file()])
+			return null
+	return _spawn_at("", owner_peer, place, definition, faction)
+
+
+## A unit within scatter_radius of a node, as [method spawn_near] does for a type. PawnSpawner uses this.
+func spawn_unit_near(definition: PawnDefinition, faction: Faction, around: Node3D, scatter_radius: float, owner_peer: int = 0) -> Pawn:
+	if not _can_spawn() or around == null or definition == null:
+		return null
+	var place := _free_spot(around, around.global_position, around.global_basis.get_euler().y, scatter_radius)
+	if place.is_empty():
+		place = _spot(around.global_position, around.global_basis.get_euler().y, scatter_radius)
+	return _spawn_at("", owner_peer, place, definition, faction)
 
 
 ## Spawns a pawn of this type within scatter_radius of a node, facing the node's way, with no spawn point needed. PawnSpawner uses
@@ -193,9 +218,9 @@ func _can_spawn() -> bool:
 	return true
 
 
-func _spawn_at(type_name: String, owner_peer: int, place: Dictionary) -> Pawn:
+func _spawn_at(type_name: String, owner_peer: int, place: Dictionary, definition: PawnDefinition = null, faction: Faction = null) -> Pawn:
 	var started := PerfScopes.begin() # timed for diagnostics, as spawning.spawn
-	var pawn := _session.spawn(type_name, owner_peer, place["position"]) as Pawn
+	var pawn := _session.spawn(type_name, owner_peer, place["position"], definition, faction) as Pawn
 	if pawn == null:
 		return null
 	pawn.yaw = place["yaw"]
@@ -282,16 +307,19 @@ func _forget_old_claims() -> void:
 
 ## A pawn type's team, read from its scene once: an instance is made, read and freed, without entering the tree.
 func _team_of(type_name: String) -> int:
-	if not _team_of_type.has(type_name):
+	return _team_of_scene(_session.get_type_scene(type_name) if _session else null, type_name)
+
+
+func _team_of_scene(scene: PackedScene, key: String) -> int:
+	if not _team_of_type.has(key):
 		var team := -1
-		var scene: PackedScene = _session.get_type_scene(type_name) if _session else null
 		if scene:
 			var probe := scene.instantiate()
 			if "team" in probe:
 				team = probe.team
 			probe.free()
-		_team_of_type[type_name] = team
-	return _team_of_type[type_name]
+		_team_of_type[key] = team
+	return _team_of_type[key]
 
 
 ## How many more pawns spawners may spawn this tick ([member max_spawns_per_tick]); a large number with no limit.

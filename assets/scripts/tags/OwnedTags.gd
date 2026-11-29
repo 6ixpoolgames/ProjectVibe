@@ -62,6 +62,10 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	if entity == null:
 		return
+	# The unit's starting tags (its PawnDefinition), loose, so they roll back like any.
+	if pawn and pawn.definition:
+		for tag in pawn.definition.tags:
+			add(tag)
 	var key := "%s:loose_counts" % String(entity.get_path_to(self))
 	for child in entity.get_children():
 		if child is TickStateComponent:

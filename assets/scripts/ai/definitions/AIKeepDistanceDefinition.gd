@@ -57,3 +57,7 @@ func _init() -> void:
 	needs_target = true
 	base_score = 85.0
 	tick_interval_ticks = 5 # its KeepAwayFrom step follows the path every tick; this only checks the target and sprint
+
+
+func behaviour_script() -> Script:
+	return AIKeepDistanceBehaviour

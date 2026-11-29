@@ -71,7 +71,7 @@ func _ready() -> void:
 	_check(query.run(context, 0, -1) == -1, "a shared table that isn't there: nothing")
 	var target_query := AIQuery.make_target_query()
 	_check(target_query.source == &"" and target_query.filters.size() == 2 and target_query.filters[0].column == &"awareness"
-		and is_equal_approx(target_query.filters[0].at_least, 0.3) and target_query.filters[1].column == AIMemory.HOSTILITY
+		and is_equal_approx(target_query.filters[0].at_least, 0.3) and target_query.filters[1].column == AIMemory.HOSTILITY and target_query.filters[1].or_column == AIMemory.DISPOSITION
 		and target_query.terms.size() == 3 and is_equal_approx(target_query.switch_margin, 0.3) and target_query.writes == &"target",
 		"the target query has the base's numbers")
 	AIFactTables.unregister_shared(&"points")

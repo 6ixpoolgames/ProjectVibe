@@ -20,6 +20,7 @@ extends GameModeModule
 static var attitude_version := 0
 
 static var _table := {} # Vector2i(team, other team) -> Vector2(floor, cap)
+static var _in_play: Array[Faction] = [] # factions whose dispositions are in the table, in the order they came
 
 var _counts := {} # team -> how many pawns in the tree are on it
 var _watched := {} # pawn instance id -> true, for pawns counted and connected
@@ -62,8 +63,23 @@ static func set_attitude(team: int, other_team: int, hostility_from: float, host
 	_send_to_native()
 
 
-## Back to the default for every pair: the same team friendly, other teams hostile.
+## A faction's dispositions go into the table, the first time one of its pawns spawns (on every machine: NetworkSession does it as it
+## builds the pawn). Later calls do nothing, until [method reset_attitudes].
+static func bring_into_play(faction: Faction) -> void:
+	if faction == null or _in_play.has(faction):
+		return
+	_in_play.append(faction)
+	faction.apply_dispositions()
+
+
+## The factions whose dispositions are in the table now.
+static func get_factions_in_play() -> Array[Faction]:
+	return _in_play.duplicate()
+
+
+## Back to the default for every pair: the same team friendly, other teams hostile. Factions come into play again at their next spawn.
 static func reset_attitudes() -> void:
+	_in_play.clear()
 	_table.clear()
 	attitude_version += 1
 	_send_to_native()

@@ -11,11 +11,15 @@ extends Resource
 @export var column: StringName = &"awareness"
 ## The lowest value a row can have and pass.
 @export var at_least := 0.3
+## Another column that passes the row too, at the same value: either is enough (the target query: hostility or disposition). Empty:
+## only [member column].
+@export var or_column: StringName = &"" 
 
 
 ## A filter for code.
-static func make(column_name: StringName, value: float) -> AIQueryFilter:
+static func make(column_name: StringName, value: float, or_column_name: StringName = &"") -> AIQueryFilter:
 	var filter := AIQueryFilter.new()
 	filter.column = column_name
 	filter.at_least = value
+	filter.or_column = or_column_name
 	return filter

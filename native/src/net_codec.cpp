@@ -4,6 +4,7 @@
 #include "net_codec.h"
 
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector3.hpp>
@@ -32,7 +33,14 @@ enum Tag : uint8_t {
 	// Small ints in 1 or 2 bytes instead of 4. At the end so the numbers above don't move.
 	TAG_INT8,
 	TAG_INT16,
+	// A record section and its patch (the ability section), in their own compact layout.
+	TAG_RECORDS,
+	TAG_RECORD_PATCH,
 };
+
+bool fits_section(const Array &value);
+bool fits_patch(const Array &value);
+bool fits_record(const Variant &record);
 
 // The encoding numbers and the rounding steps (MM, CM, PI_VALUE, TAU_VALUE, U16_STEP and BYTE_STEP) come from state_encoding.h,
 // shared with StateStore.
@@ -172,6 +180,23 @@ void NetCodec::write_plain(const Variant &value) {
 		case Variant::OBJECT:
 			put_u8(TAG_MISSING); // objects never go over the wire
 			break;
+		case Variant::ARRAY: {
+			// A record section or its patch (the ability section) in its own compact layout; any other list as Godot encodes it.
+			const Array list = value;
+			if (fits_patch(list)) {
+				write_record_patch(list);
+				break;
+			}
+			if (fits_section(list)) {
+				put_u8(TAG_RECORDS);
+				put_u8((uint8_t)list.size());
+				for (int64_t i = 0; i < list.size(); ++i) {
+					write_record(list[i]);
+				}
+				break;
+			}
+			[[fallthrough]];
+		}
 		default: {
 			// A length, then Godot's own encoding: what StreamPeerBuffer.put_var writes.
 			const PackedByteArray encoded = UtilityFunctions::var_to_bytes(value);
@@ -241,6 +266,51 @@ void NetCodec::write_value(const Variant &value, int encoding) {
 			break;
 	}
 	write_plain(value);
+}
+
+void NetCodec::put_short_string(const String &text) {
+	const PackedByteArray bytes = text.to_utf8_buffer();
+	put_u8((uint8_t)bytes.size());
+	const size_t at = m_written.size();
+	m_written.resize(at + bytes.size());
+	if (bytes.size() > 0) {
+		std::memcpy(m_written.data() + at, bytes.ptr(), bytes.size());
+	}
+}
+
+void NetCodec::write_record(const Array &record) {
+	put_u8((uint8_t)record.size());
+	put_short_string(record[0]);
+	put_int((int64_t)record[1]);
+	put_short_string(String((StringName)record[2]));
+	for (int64_t k = 3; k < record.size(); ++k) {
+		write_value(record[k], ENC_AUTO);
+	}
+}
+
+void NetCodec::write_record_patch(const Array &patch) {
+	put_u8(TAG_RECORD_PATCH);
+	const Array changed = patch[1];
+	put_u8((uint8_t)changed.size());
+	for (int64_t i = 0; i < changed.size(); ++i) {
+		const Array entry = changed[i];
+		put_u8((uint8_t)(int64_t)entry[0]);
+		put_int((int64_t)entry[1]);
+		put_u8((uint8_t)(entry.size() - 2));
+		for (int64_t k = 2; k < entry.size(); ++k) {
+			write_value(entry[k], ENC_AUTO);
+		}
+	}
+	const Array added = patch[2];
+	put_u8((uint8_t)added.size());
+	for (int64_t i = 0; i < added.size(); ++i) {
+		write_record(added[i]);
+	}
+	const Array removed = patch[3];
+	put_u8((uint8_t)removed.size());
+	for (int64_t i = 0; i < removed.size(); ++i) {
+		put_u8((uint8_t)(int64_t)removed[i]);
+	}
 }
 
 void NetCodec::begin_write() {
@@ -417,6 +487,10 @@ bool NetCodec::read_value(Variant &out) {
 			out = value;
 			return true;
 		}
+		case TAG_RECORDS:
+			return read_records(out);
+		case TAG_RECORD_PATCH:
+			return read_record_patch(out);
 		case TAG_OTHER: {
 			if (get_available_bytes() < 4) {
 				return false;
@@ -434,6 +508,120 @@ bool NetCodec::read_value(Variant &out) {
 		default:
 			return false;
 	}
+}
+
+bool NetCodec::get_short_string(String &out) {
+	if (get_available_bytes() < 1) {
+		return false;
+	}
+	const int64_t size = m_read[m_read_at];
+	m_read_at += 1;
+	if (get_available_bytes() < size) {
+		return false;
+	}
+	out = size > 0 ? m_read_bytes.slice(m_read_at, m_read_at + size).get_string_from_utf8() : String();
+	m_read_at += size;
+	return true;
+}
+
+bool NetCodec::read_record(Array &out) {
+	if (get_available_bytes() < 1) {
+		return false;
+	}
+	const int64_t size = m_read[m_read_at];
+	m_read_at += 1;
+	if (size < 3) {
+		return false;
+	}
+	String name;
+	Variant origin;
+	String source;
+	if (!get_short_string(name) || !read_value(origin) || origin.get_type() != Variant::INT || !get_short_string(source)) {
+		return false;
+	}
+	out.clear();
+	out.push_back(name);
+	out.push_back(origin);
+	out.push_back(StringName(source));
+	for (int64_t k = 3; k < size; ++k) {
+		Variant value;
+		if (!read_value(value)) {
+			return false;
+		}
+		out.push_back(value);
+	}
+	return true;
+}
+
+bool NetCodec::read_records(Variant &out) {
+	if (get_available_bytes() < 1) {
+		return false;
+	}
+	const int64_t count = m_read[m_read_at];
+	m_read_at += 1;
+	Array list;
+	for (int64_t i = 0; i < count; ++i) {
+		Array record;
+		if (!read_record(record)) {
+			return false;
+		}
+		list.push_back(record);
+	}
+	out = list;
+	return true;
+}
+
+bool NetCodec::read_record_patch(Variant &out) {
+	if (get_available_bytes() < 1) {
+		return false;
+	}
+	const int64_t changed_count = m_read[m_read_at];
+	m_read_at += 1;
+	Array changed;
+	for (int64_t i = 0; i < changed_count; ++i) {
+		if (get_available_bytes() < 1) {
+			return false;
+		}
+		Array entry;
+		entry.push_back((int64_t)m_read[m_read_at]);
+		m_read_at += 1;
+		Variant mask;
+		if (!read_value(mask) || mask.get_type() != Variant::INT || get_available_bytes() < 1) {
+			return false;
+		}
+		entry.push_back(mask);
+		const int64_t values = m_read[m_read_at];
+		m_read_at += 1;
+		for (int64_t k = 0; k < values; ++k) {
+			Variant value;
+			if (!read_value(value)) {
+				return false;
+			}
+			entry.push_back(value);
+		}
+		changed.push_back(entry);
+	}
+	Variant added;
+	if (!read_records(added) || get_available_bytes() < 1) {
+		return false;
+	}
+	const int64_t removed_count = m_read[m_read_at];
+	m_read_at += 1;
+	if (get_available_bytes() < removed_count) {
+		return false;
+	}
+	Array removed;
+	for (int64_t i = 0; i < removed_count; ++i) {
+		removed.push_back((int64_t)m_read[m_read_at + i]);
+	}
+	m_read_at += removed_count;
+	Array patch;
+	patch.push_back(StringName("~p"));
+	patch.push_back(changed);
+	patch.push_back(added);
+	patch.push_back(removed);
+	out = patch;
+	return true;
 }
 
 bool NetCodec::read_list_into(Array &out) {
@@ -488,6 +676,145 @@ Variant NetCodec::read_world(const PackedByteArray &bytes, int64_t start, int64_
 	return out;
 }
 
+namespace {
+
+// A record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name (a String). Sent as
+// a patch against the baseline instead of whole, when a value of that shape changed (pawn spec 16.3; Unreal's FastArraySerializer).
+bool is_record_section(const Variant &value) {
+	if (value.get_type() != Variant::ARRAY) {
+		return false;
+	}
+	const Array list = value;
+	for (int64_t i = 0; i < list.size(); ++i) {
+		const Variant &record = list[i];
+		if (record.get_type() != Variant::ARRAY || Array(record).is_empty() || Array(record)[0].get_type() != Variant::STRING) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// What the compact layout can hold: see NetPackets._fits_record in GDScript (one-byte counts, indices and string lengths).
+bool fits_record(const Variant &record) {
+	if (record.get_type() != Variant::ARRAY) {
+		return false;
+	}
+	const Array r = record;
+	return r.size() >= 3 && r.size() <= 255 && r[0].get_type() == Variant::STRING && r[1].get_type() == Variant::INT &&
+			r[2].get_type() == Variant::STRING_NAME && String(r[0]).to_utf8_buffer().size() <= 255 &&
+			String((StringName)r[2]).to_utf8_buffer().size() <= 255;
+}
+
+bool fits_section(const Array &value) {
+	if (value.is_empty() || value.size() > 255) {
+		return false;
+	}
+	for (int64_t i = 0; i < value.size(); ++i) {
+		if (!fits_record(value[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool fits_patch(const Array &value) {
+	if (value.size() != 4 || value[0].get_type() != Variant::STRING_NAME || (StringName)value[0] != StringName("~p")) {
+		return false;
+	}
+	for (int64_t k = 1; k < 4; ++k) {
+		if (value[k].get_type() != Variant::ARRAY || Array(value[k]).size() > 255) {
+			return false;
+		}
+	}
+	const Array changed = value[1];
+	for (int64_t i = 0; i < changed.size(); ++i) {
+		if (changed[i].get_type() != Variant::ARRAY) {
+			return false;
+		}
+		const Array entry = changed[i];
+		if (entry.size() < 2 || entry.size() > 257 || entry[0].get_type() != Variant::INT || (int64_t)entry[0] < 0 ||
+				(int64_t)entry[0] > 255 || entry[1].get_type() != Variant::INT) {
+			return false;
+		}
+	}
+	const Array added = value[2];
+	for (int64_t i = 0; i < added.size(); ++i) {
+		if (!fits_record(added[i])) {
+			return false;
+		}
+	}
+	const Array removed = value[3];
+	for (int64_t i = 0; i < removed.size(); ++i) {
+		if (removed[i].get_type() != Variant::INT || (int64_t)removed[i] < 0 || (int64_t)removed[i] > 255) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool same_value(const Variant &a, const Variant &b) {
+	return a.get_type() == b.get_type() && a == b;
+}
+
+// The patch: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in the baseline
+// (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records; removed:
+// baseline indices. The same as NetworkSession._record_patch in GDScript.
+Array record_patch(const Array &now, const Array &then) {
+	Dictionary before;
+	Dictionary index_of;
+	for (int64_t i = 0; i < then.size(); ++i) {
+		const Array record = then[i];
+		before[record[0]] = record;
+		index_of[record[0]] = i;
+	}
+	Array changed;
+	Array added;
+	Dictionary present;
+	for (int64_t i = 0; i < now.size(); ++i) {
+		const Array record = now[i];
+		present[record[0]] = true;
+		if (!before.has(record[0])) {
+			added.push_back(record);
+			continue;
+		}
+		const Array old = before[record[0]];
+		if (old.size() != record.size() || record.size() > 63) {
+			added.push_back(record); // its shape changed: whole
+			continue;
+		}
+		int64_t mask = 0;
+		Array values;
+		for (int64_t k = 1; k < record.size(); ++k) {
+			if (!same_value(record[k], old[k])) {
+				mask |= int64_t(1) << (k - 1);
+				values.push_back(record[k]);
+			}
+		}
+		if (mask != 0) {
+			Array entry;
+			entry.push_back(index_of[record[0]]);
+			entry.push_back(mask);
+			entry.append_array(values);
+			changed.push_back(entry);
+		}
+	}
+	Array removed;
+	for (int64_t i = 0; i < then.size(); ++i) {
+		const Array record = then[i];
+		if (!present.has(record[0])) {
+			removed.push_back(i);
+		}
+	}
+	Array patch;
+	patch.push_back(StringName("~p"));
+	patch.push_back(changed);
+	patch.push_back(added);
+	patch.push_back(removed);
+	return patch;
+}
+
+} // namespace
+
 // See the header. The same as NetworkSession.delta_state_lists in GDScript, which costs the host about 0.4 ms a tick more at
 // 154 pawns.
 Array NetCodec::delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits) const {
@@ -529,7 +856,14 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 		codes[at++] = raw;
 	}
 	for (int64_t i : changed) {
-		values[at] = now[i];
+		const Variant &value = now[i];
+		const Variant &before = then[i];
+		if (is_record_section(value) && is_record_section(before)) {
+			values[at] = record_patch(value, before); // only what changed, by record and by field
+			codes[at++] = raw;
+			continue;
+		}
+		values[at] = value;
 		codes[at++] = i < encodings.size() ? encodings[i] : Variant(raw);
 	}
 	result.push_back(values);

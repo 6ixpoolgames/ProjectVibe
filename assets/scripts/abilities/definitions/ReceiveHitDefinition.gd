@@ -14,3 +14,7 @@ func _init() -> void:
 	category = Tags.ABILITY.RECEIVE_HIT
 	trigger_event = Tags.EVENT.HIT_TAKEN
 	start_requirements = TagQuery.make([], [], [Tags.STATUS.HIT_IMMUNE])
+
+
+func ability_script() -> Script:
+	return ReceiveHitAbility

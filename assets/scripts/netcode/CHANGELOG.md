@@ -22,6 +22,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Size the lag compensation record from the rewind cap | `HIT_HISTORY_SIZE` in `NetworkEntity` | A fixed 64 ticks, while how far back lag compensation goes is a setting (`rewind_cap_seconds`). A cap above about 1 s, or a higher tick rate, silently rewinds nothing | S |
 | A public way to sync a body's collision now | `NetworkEntity.rewind_to`, `restore_after_rewind` | They call `TickStateComponent._sync_collision`, a private function of another class | S |
 
+
+## 2026-11-30
+
+- **Record sections sent as patches** (step 10 of docs/pawn/UNITS_PROPOSAL.md): a changed record section (the ability section) goes in a delta snapshot as `["~p", changed, added, removed]` by record and field (the FastArraySerializer pattern) instead of whole; GDScript twin of `NetCodec`'s. Changed and removed records are named by their index in the baseline. `NetPackets` writes sections and patches in their own compact layout (tags `RECORDS` and `RECORD_PATCH`: one-byte counts and indices, short strings, each field as `write_value` with AUTO) instead of Godot's generic encoding, which cost 4 to 8 bytes a number: 2000 random patches went from 243 KB to 51 KB. The mass battle's snapshots (`net_cost_measure`, 100 a faction): 14,092 bytes before the section, 16,055 with it in the generic encoding, 13,394 now.
+
 ## 2026-11-29
 
 - **Linger is a flag** (9e, step 9 of docs/pawn/ENTITIES_PROPOSAL.md; the owner: "any entity that has it true will need to manually call the function to force free itself"). `NetworkEntity.lingers` (off by default): a despawn leaves it lingering, switched off, until `stop_lingering()`, which `NetworkSession.end_linger` carries out. `linger_until_tick` and the session's polling of it are gone.

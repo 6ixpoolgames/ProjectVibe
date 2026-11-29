@@ -25,6 +25,8 @@ spawner.get_alive()            # its living pawns
 
 - `active: bool` = `true`: On: it keeps its pawns topped up. A game that starts its match later (such as after a menu) can leave this off and turn it on.
 - `pawn_type: String` = `""`: The NetworkSession type name to spawn (NetworkSession.register_type). Empty, the default: it spawns nothing, and warns once.
+- `spawn_list: SpawnList`: Units instead of a type: what it spawns, by weight ([`SpawnList`](../units/REFERENCE.md#spawnlist)). Wins over `pawn_type`; empty with a `faction`, the faction's own list.
+- `faction: Faction`: The side its units are on ([`Faction`](../units/REFERENCE.md#faction)): their team, and its dispositions come into play. Empty: the units' body scenes' team.
 - `keep_alive: int` = `3`: How many living pawns it keeps.
 - `respawn_ticks: int` = `300`: Ticks at 60 a second from a death to its replacement (300: 5 s).
 - `body_ticks: int` = `180`: Ticks at 60 a second a dead pawn's body stays before it's removed (180: 3 s). Below 0: never removed.

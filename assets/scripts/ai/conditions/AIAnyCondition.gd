@@ -12,6 +12,13 @@ extends AICondition
 
 
 ## Makes an "any of" condition in code.
+## A hostile target, by either measure: the pawn found it hostile by what it sensed ([code]target/hostility[/code] 1), or its faction
+## is hostile to the pawn's in general ([code]target/disposition[/code] 1). The built-in fighting behaviours use it.
+static func hostile_target() -> AIAnyCondition:
+	return make([AICompareCondition.make(AIInputs.TARGET_HOSTILITY, AICompareCondition.Comparison.AT_LEAST, 1.0),
+		AICompareCondition.make(AIInputs.TARGET_DISPOSITION, AICompareCondition.Comparison.AT_LEAST, 1.0)])
+
+
 static func make(list: Array[AICondition]) -> AIAnyCondition:
 	var condition := AIAnyCondition.new()
 	condition.conditions = list

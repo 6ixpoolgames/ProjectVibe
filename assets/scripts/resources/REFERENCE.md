@@ -109,9 +109,13 @@ Each part is a small scene, so its settings can be changed in the editor. A part
 ### Settings and properties
 
 - `parts: PackedScene[]` = `[]`: The default parts, in the order they're added.
-- `ai_brain: PackedScene`: The AI brain a pawn gets when its own scene has none: an AIBehaviourManager scene with its behaviours as children (a behaviour set the manager scores and picks between, not a behaviour tree). Used instead of the AIManager's behaviour-less one, and a player's pawn gets it too: its AI waits while a player has it and takes over when they let go. Empty: the parts list's.
+- `replacements: PackedScene[]` = `[]`: Scenes that replace a part or a component of the same name (its root node's name) for every pawn: a game's AI brain (an AIBehaviourManager scene with its behaviours, used instead of the AIManager's behaviour-less one), stats of its own. A pawn's definition ([`PawnDefinition`](../units/REFERENCE.md#pawndefinition)) can replace them again, and the pawn scene's own node wins over both.
 - `world_load_distance: float` = `320.0`: How far a pawn that keeps the world loaded (a player's, or one whose PawnStreamingSource has keeps_world_loaded on) loads ground around it, in metres.
 - `world_nav_distance: float` = `128.0`: How far nav is built around such a pawn, in metres. Building nav as far out as the ground would be slow (about 100 tiles a chunk), so it's shorter. 0 builds none. It can't exceed world_load_distance.
+
+### Functions
+
+- `replacement_for(part_name: StringName) -> PackedScene`: The replacement for a part or component of this name, or null.
 
 ## TagDeclarationsRes
 

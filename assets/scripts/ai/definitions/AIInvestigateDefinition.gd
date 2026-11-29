@@ -25,3 +25,7 @@ func _init() -> void:
 	base_score = 50.0
 	cooldown_ticks = 120 # after it finishes, Look Toward gets its turn again, even while Look Toward's own step aside holds it back
 	tick_interval_ticks = 5 # it only needs to notice arriving, or the position moving
+
+
+func behaviour_script() -> Script:
+	return AIInvestigateBehaviour

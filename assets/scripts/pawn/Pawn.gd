@@ -30,6 +30,13 @@ signal gameplay_event_received(event: GameplayEventData)
 @export_range(0.0, 10.0, 0.05, "or_greater") var eye_height := 1.6
 ## Default parts to leave out, by name, such as &"AbilityManager". A part with that name in the scene is kept either way.
 @export var skip_default_parts: Array[StringName] = []
+## The unit it was built from ([PawnDefinition]): its parts' replacements and leave-outs, the ability and behaviour sets it carries,
+## the tags it starts with, its stats' starting values. Set before it enters the tree (SpawnManager.spawn_unit). Empty: the scene and
+## the game's defaults only.
+@export var definition: PawnDefinition
+## The side it was spawned for ([Faction]), or null: its [member team] came from it. For readouts and game rules; hits and sensing
+## compare teams.
+@export var faction: Faction
 ## Which side this pawn is on. AI sensing only notices pawns of other teams (pawn spec 10.4). A player who possesses a pawn plays for
 ## its team. Recorded in the state store, pushed when it changes.
 @export var team := 0:
@@ -175,6 +182,8 @@ func _init() -> void:
 
 func _enter_tree() -> void:
 	_path_number = -1 # its path may have changed
+	if definition and definition.eye_height >= 0.0:
+		eye_height = definition.eye_height # before its parts' _ready read it
 	add_to_group(GROUP) # the list of all pawns
 	add_to_group(TerrainBodyLifter.GROUP)
 	# Its two general parts, which any entity may have, so they don't know about pawns: found here, before its other parts enter.

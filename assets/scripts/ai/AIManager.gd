@@ -336,7 +336,10 @@ func think(tick: int) -> void:
 	var ai_target_selector := target_selector
 	var ai_behaviour_manager := behaviour_manager
 	var ai_sensing_manager := sensing_manager
-	# Requests from outside the AI since its last step, in the order asked. Before anything else, and even while possessed.
+	# Behaviours granted or revoked since its last step (AIBehaviourManager.grant_set), then requests from outside the AI, in the order
+	# asked. Before anything else, and even while possessed.
+	if ai_behaviour_manager:
+		ai_behaviour_manager.apply_pending(tick)
 	apply_requests()
 	if has_player and while_possessed == WhilePossessed.OFF:
 		return

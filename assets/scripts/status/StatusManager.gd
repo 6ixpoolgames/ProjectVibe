@@ -101,6 +101,14 @@ func _enter_tree() -> void:
 
 # Stats that change during play start full, and their current values and the active list roll back. Runs before the first tick.
 func _ready() -> void:
+	# The unit's starting values (its PawnDefinition): each stat's base, before its first value is taken, so rollback starts from them.
+	if pawn and pawn.definition:
+		for stat_name: Variant in pawn.definition.starting_values:
+			var starting: Stat = _stats.get(StringName(stat_name))
+			if starting:
+				starting.base_value = float(pawn.definition.starting_values[stat_name])
+			else:
+				push_warning("StatusManager: %s's definition starts %s, a stat it doesn't have." % [pawn.name, stat_name])
 	var entries: Array[String] = []
 	var recorded: Array[Stat] = []
 	for stat_name: StringName in _stats:
@@ -404,6 +412,22 @@ func remove_with_tag(tag: StringName) -> void:
 		var effect: Effect = entry["effect"]
 		if effect and effect.has_tag(tag):
 			remove_effect(effect)
+
+
+## Removes every active effect that grants this tag, or a tag inside it: remove_granting(Tags.STATUS.COMBO) closes every combo
+## window. How an ability uses up a status ([member AbilityDefinition.consumes]).
+func remove_granting(tag: StringName) -> void:
+	var t := TagRegistry.normalize(tag)
+	var inside := String(t) + "."
+	for entry in get_active_effects():
+		var effect: Effect = entry["effect"]
+		if effect == null:
+			continue
+		for granted in effect.granted_tags:
+			var g := TagRegistry.normalize(granted)
+			if g == t or String(g).begins_with(inside):
+				remove_effect(effect)
+				break
 
 
 ## Removes everything. Done when the pawn dies (it listens for the AbilityManager's died).

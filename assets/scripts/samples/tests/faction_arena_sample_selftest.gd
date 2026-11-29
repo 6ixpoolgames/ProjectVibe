@@ -126,7 +126,7 @@ func _ready() -> void:
 	arena._toggle_spectating()
 	await _ticks(5)
 	_check(GameMode.possession_coordinator.get_pawn_of() == player, "U again takes it back")
-	_check(GameMode.pawn_initializer.defaults.ai_brain == arena.FACTION_BRAIN, "(while the level runs, the game's defaults carry its brain)")
+	_check(GameMode.pawn_initializer.defaults.replacements == [arena.FACTION_BRAIN], "(while the level runs, the game's defaults carry its brain)")
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 

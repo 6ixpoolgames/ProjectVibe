@@ -415,7 +415,8 @@ func _test_melee_hits() -> void:
 	_check(not landed.any(func(hit): return hit.target == far), "a pawn beyond attack_range isn't hit")
 	_check(not landed.any(func(hit): return hit.target == friend), "nor one on its own team")
 	var listed: Array[String] = (attacker.get_node("TickState") as TickStateComponent).state_properties
-	_check(listed.has("AbilityManager/MeleeAttack:ends_at pushed") and listed.has("AbilityManager/Knockback:push_velocity pushed") and listed.has("AbilityManager/Dash:dash_direction pushed"), "the swing's timer, the push and the dash direction all roll back")
+	_check(listed.size() > 0 and SelfTest.ability_rolls_back(attacker, "MeleeAttack", "ends_at") and SelfTest.ability_rolls_back(attacker, "Knockback", "push_velocity")
+		and SelfTest.ability_rolls_back(attacker, "Dash", "dash_direction"), "the swing's timer, the push and the dash direction all roll back")
 	attacker.free()
 	near.free()
 	far.free()

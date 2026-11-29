@@ -81,8 +81,9 @@ func _test_jitter() -> void:
 	plain.free()
 
 
-## Claude 2026-11-16 (pawn spec 8.20, the owner's design): replaces the combo of boosts. Combos are counted by position, shared by light
-## and heavy attacks: an attack's hit opens a window, and the follow-up that fits the next position wins its key.
+## Claude 2026-11-16 (pawn spec 8.20, the owner's design): replaces the combo of boosts. Light and heavy attacks share one combo.
+## Claude 2026-11-30 (the owner's design, on the status system): no counter. A hit applies a timed effect to its own pawn that grants a
+## window tag (status.combo.1 after a first hit), a follow-up requires it, and starting uses it up. Light and heavy still mix.
 func _test_combo() -> void:
 	var pawn: Pawn = load(PLAYER_SCENE).instantiate()
 	pawn.skip_default_parts = NO_AI
@@ -95,58 +96,62 @@ func _test_combo() -> void:
 	var smash: MeleeAttackAbility = manager.get_node("HeavySmash")
 	var ai := _ai(pawn)
 	await _ticks(5)
-	_check(swing.combo_positions == [1] and second.combo_positions == [2] and finisher.combo_positions == [3] and heavy.combo_positions == [1] and smash.combo_positions == [2, 3],
-			"the openers fill position 1, SecondSwing 2, FinisherSwing 3, HeavySmash 2 or 3")
+	_check(_opens(swing) == Tags.STATUS.COMBO_1 and _opens(heavy) == Tags.STATUS.COMBO_1 and _opens(second) == Tags.STATUS.COMBO_2
+			and _opens(smash) == Tags.STATUS.COMBO_2 and _opens(finisher) == &"", "the openers' hits open window 1, the second swing's and the smash's window 2, the finisher's none")
+	_check(_needs(swing).is_empty() and _needs(second) == [Tags.STATUS.COMBO_1] and _needs(finisher) == [Tags.STATUS.COMBO_2]
+			and _needs(smash) == [Tags.STATUS.COMBO_1, Tags.STATUS.COMBO_2], "the follow-ups require a window: second 1, finisher 2, smash 1 or 2")
 	_check(second.priority > swing.priority and finisher.priority > swing.priority and smash.priority > heavy.priority, "and follow-ups outrank the opener on their key")
 
 	# Swing, second, finisher.
 	ai.press(&"primary")
 	await _ticks(2)
-	_check(swing.is_running_timed() and manager.combo_position == 1 and manager.combo_window_ticks_left() == 0, "the attack request starts the swing at position 1, with the window shut")
+	_check(swing.is_running_timed() and _window(pawn) == 0, "the attack request starts the swing, with no window open")
 	await _until(func() -> bool: return swing.swing_phase().phase == "recovery", 60)
-	_check(manager.combo_window_ticks_left() > 0, "its hit opens the window")
+	_check(_window(pawn) == 1, "its hit opens window 1: an effect on its own pawn")
+	_check(pawn.status_manager.has_effect(swing.settings.combo_effect), "(the status manager holds it)")
 	await _until(func() -> bool: return not swing.is_running_timed(), 60)
 	ai.press(&"primary")
 	await _ticks(2)
-	_check(second.is_running_timed() and manager.combo_position == 2, "pressed again in the window: the second swing, position 2")
+	_check(second.is_running_timed() and _window(pawn) == 0, "pressed again in the window: the second swing, which used the window up")
 	await _until(func() -> bool: return not second.is_running_timed(), 60)
+	_check(_window(pawn) == 2, "its hit opens window 2")
 	ai.press(&"primary")
 	await _ticks(2)
-	_check(finisher.is_running_timed() and manager.combo_position == 3, "and again: the finisher, position 3")
+	_check(finisher.is_running_timed() and _window(pawn) == 0, "and again: the finisher")
 	await _until(func() -> bool: return not finisher.is_running_timed(), 60)
 
 	# Light then heavy: swing, smash, finisher.
-	await _until(func() -> bool: return manager.combo_window_ticks_left() == 0 and swing.cooldown_ticks_left() == 0, 120)
+	await _until(func() -> bool: return _window(pawn) == 0 and swing.cooldown_ticks_left() == 0, 120)
 	ai.press(&"primary")
 	await _ticks(2)
-	_check(swing.is_running_timed() and manager.combo_position == 1, "once the window shuts, an attack starts a new combo at 1")
+	_check(swing.is_running_timed(), "with no window open, an attack starts a new combo")
 	await _until(func() -> bool: return not swing.is_running_timed(), 60)
 	ai.press(&"secondary")
 	await _ticks(2)
-	_check(smash.is_running_timed() and manager.combo_position == 2, "mixing: the heavy key in the swing's window gives the smash, at position 2")
+	_check(smash.is_running_timed(), "mixing: the heavy key in window 1 gives the smash")
 	await _until(func() -> bool: return not smash.is_running_timed(), 80)
 	ai.press(&"primary")
 	await _ticks(2)
-	_check(finisher.is_running_timed() and manager.combo_position == 3, "and the light key after it gives the finisher, at 3")
+	_check(finisher.is_running_timed(), "and the light key in the smash's window 2 gives the finisher")
 	await _until(func() -> bool: return not finisher.is_running_timed(), 60)
 
 	# Heavy opener: heavy, second, smash.
-	await _until(func() -> bool: return manager.combo_window_ticks_left() == 0 and heavy.cooldown_ticks_left() == 0, 150)
+	await _until(func() -> bool: return _window(pawn) == 0 and heavy.cooldown_ticks_left() == 0, 150)
 	ai.press(&"secondary")
 	await _ticks(2)
-	_check(heavy.is_running_timed() and manager.combo_position == 1, "a heavy attack opens a combo too")
+	_check(heavy.is_running_timed(), "a heavy attack opens a combo too")
 	await _until(func() -> bool: return not heavy.is_running_timed(), 80)
 	ai.press(&"primary")
 	await _ticks(2)
-	_check(second.is_running_timed() and manager.combo_position == 2, "the light key after it: the second swing")
+	_check(second.is_running_timed(), "the light key after it: the second swing")
 	await _until(func() -> bool: return not second.is_running_timed(), 60)
 	ai.press(&"secondary")
 	await _ticks(2)
-	_check(smash.is_running_timed() and manager.combo_position == 3, "and the heavy key: the smash, this time at 3")
+	_check(smash.is_running_timed(), "and the heavy key in window 2: the smash")
 	await _until(func() -> bool: return not smash.is_running_timed(), 80)
 
 	# Outside a window, a follow-up can't start.
-	await _until(func() -> bool: return manager.combo_window_ticks_left() == 0, 60)
+	await _until(func() -> bool: return _window(pawn) == 0, 60)
 	swing.ready_at = TickDriver.tick + 600 # the opener can't start either
 	ai.press(&"primary")
 	await _ticks(2)
@@ -157,7 +162,7 @@ func _test_combo() -> void:
 	ai.press(&"primary")
 	await _ticks(2)
 	manager.cancel(&"primary")
-	_check(not swing.is_running_timed() and manager.combo_window_ticks_left() == 0, "a swing cancelled in its windup opens no window")
+	_check(not swing.is_running_timed() and _window(pawn) == 0, "a swing cancelled in its windup opens no window")
 	swing.ready_at = 0
 
 	# Mashing: a press near the end of the swing can't cancel it (10 against 15), so it waits in the buffer, and the second swing starts
@@ -232,3 +237,23 @@ func _until(condition: Callable, max_ticks: int) -> void:
 func _ticks(count: int) -> void:
 	for i in count:
 		await get_tree().physics_frame
+
+
+# The combo window open on the pawn: 3, 2, 1, or 0 for none.
+func _window(pawn: Pawn) -> int:
+	for n: int in [3, 2, 1]:
+		if pawn.owned_tags.has(StringName("status.combo.%d" % n)):
+			return n
+	return 0
+
+
+# The window tag an attack's hit opens, or &"" for none.
+func _opens(ability: MeleeAttackAbility) -> StringName:
+	var effect: Effect = ability.settings.combo_effect
+	return effect.granted_tags[0] if effect and not effect.granted_tags.is_empty() else &""
+
+
+# The windows a follow-up may start in.
+func _needs(ability: MeleeAttackAbility) -> Array[StringName]:
+	var query: TagQuery = ability.settings.start_requirements
+	return query.any_of if query else ([] as Array[StringName])

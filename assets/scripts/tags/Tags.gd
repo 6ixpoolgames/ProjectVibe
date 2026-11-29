@@ -96,6 +96,12 @@ class STATUS:
 	const INVULNERABLE := &"status.invulnerable"
 	## Hits are ignored completely, not even noticed: set pieces, scenery.
 	const HIT_IMMUNE := &"status.hit_immune"
+	## Combo windows (pawn spec 8.20): granted by a timed effect a swing applies to itself after its hit, required by the follow-up,
+	## used up when it starts. Under a hit's tag, stances of a game's own (status.combo.2.stance_x) gate follow-ups more narrowly.
+	const COMBO := &"status.combo"
+	const COMBO_1 := &"status.combo.1"
+	const COMBO_2 := &"status.combo.2"
+	const COMBO_3 := &"status.combo.3"
 
 
 ## The AI's own tags: its states and stances.

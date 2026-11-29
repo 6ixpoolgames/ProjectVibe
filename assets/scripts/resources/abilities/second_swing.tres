@@ -2,6 +2,12 @@
 
 [ext_resource type="Resource" path="res://assets/scripts/resources/hits/second_swing.tres" id="h_second_swing"]
 [ext_resource type="Script" path="res://assets/scripts/abilities/definitions/MeleeAttackDefinition.gd" id="1_exxn0"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/effects/combo_2.tres" id="e_combo_2"]
+[ext_resource type="Script" path="res://assets/scripts/tags/TagQuery.gd" id="s_tag_query"]
+
+[sub_resource type="Resource" id="TagQuery_combo"]
+script = ExtResource("s_tag_query")
+any_of = Array[StringName]([&"status.combo.1"])
 
 [resource]
 script = ExtResource("1_exxn0")
@@ -15,8 +21,9 @@ trigger_action = &"primary"
 category = &"ability.combat.melee"
 extra_categories = Array[StringName]([&"ability.combo.second"])
 priority = 20
-combo_positions = Array[int]([2])
 locks_out = Array[StringName]([&"ability.movement", &"ability.combat"])
 buffer_window_ticks = 9
 interrupt_priority = 10
 interrupt_threshold = 15
+combo_effect = ExtResource("e_combo_2")
+start_requirements = SubResource("TagQuery_combo")

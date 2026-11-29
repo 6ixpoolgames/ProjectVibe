@@ -164,12 +164,14 @@ func add_computed_column(column_name: StringName, getter: Callable) -> int:
 
 
 ## Adds a number column read as [code]clamp(max(source, floor if gate >= gate_at_least else 0), 0, cap)[/code], from four other
-## number columns of this table, worked out when read (memory's hostility: what it gained, raised to its team's floor once recognised,
+## number columns of this table (an empty source counts as 0), worked out when read (memory's hostility: what it gained, raised to its team's floor once recognised,
 ## within its cap). Returns its index, or -1 with a warning if a column is missing or isn't a number column.
 func add_floored_column(column_name: StringName, source: StringName, gate: StringName, gate_at_least: float, floor_column: StringName,
 		cap_column: StringName) -> int:
-	var parts := [column_index(source), column_index(gate), column_index(floor_column), column_index(cap_column)]
+	var parts := [column_index(source) if source != &"" else -2, column_index(gate), column_index(floor_column), column_index(cap_column)]
 	for part: int in parts:
+		if part == -2:
+			continue # no source: it counts as 0
 		if part < 0 or _columns[part].type != AIFactColumn.Type.NUMBER:
 			push_warning("AIFactTable: floored column %s needs number columns %s, %s, %s and %s; it isn't added." % [column_name, source,
 				gate, floor_column, cap_column])
@@ -421,7 +423,8 @@ func number_at(row: int, column: int, tick: int) -> float:
 	if _is_computed[column] == 2:
 		var parts: Array = _floored[column]
 		var floor_value := number_at(row, parts[3], tick) if number_at(row, parts[1], tick) >= parts[2] else 0.0
-		return clampf(maxf(number_at(row, parts[0], tick), floor_value), 0.0, number_at(row, parts[4], tick))
+		var source_value := number_at(row, parts[0], tick) if parts[0] >= 0 else 0.0
+		return clampf(maxf(source_value, floor_value), 0.0, number_at(row, parts[4], tick))
 	var value := _numbers[_slot[column]][row]
 	var written_slot := _written_slot[column]
 	if written_slot < 0:

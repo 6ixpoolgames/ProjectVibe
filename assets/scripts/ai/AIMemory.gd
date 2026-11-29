@@ -4,11 +4,12 @@
 ## A component of the pawn's AIManager. Its facts are a fact table ([member table], from [AIFactTables]): a row per sensed entity, keyed by entity
 ## number, with the columns [code]awareness[/code] and [code]certainty[/code] (0 to 1), [code]last_known[/code], [code]last_seen[/code],
 ## [code]last_checked[/code], [code]in_view_until[/code] (a deadline: awareness and certainty hold while it lasts),
-## [code]threat[/code], a ticks column per interaction label ([code]attacked_me_at[/code]), and [code]hostility[/code]: how much of
-## an enemy the entity is, 0 to 1 (suspicious from 0.3, hostile at 1), worked out when read from what it gained by its acts
-## ([code]hostility_gained[/code], fading) and its team's floor and cap from the team attitude table ([TeamRegistry];
-## [code]hostility_floor[/code] and [code]hostility_cap[/code], written each time the entity is sensed), the floor counting once the
-## entity's team is recognised (certainty [member recognise_at_certainty]). Senses hand it what they noticed as an [AIStimulusBatch] ([method apply]). An entity is "certain" while its
+## [code]threat[/code], a ticks column per interaction label ([code]attacked_me_at[/code]), and two kept apart, so the AI can check
+## either: [code]hostility[/code], how much of an enemy this pawn has found the entity to be by what it sensed (its acts, damage), 0 to
+## 1 and fading (suspicious from 0.3, hostile at 1); and [code]disposition[/code], how the entity's faction regards this pawn's in
+## general (the team attitude table, [TeamRegistry]), counting once the entity is recognised (certainty
+## [member recognise_at_certainty]) and worked out when read from [code]disposition_floor[/code] and [code]disposition_cap[/code],
+## written each time the entity is sensed. Senses hand it what they noticed as an [AIStimulusBatch] ([method apply]). An entity is "certain" while its
 ## certainty is 1; certainty fades like awareness does, so a target out of sight long enough stops being certain. It asks for a
 ## decision when an entity is first sensed or becomes certain. Row indexes stay valid until the next [method forget_old], so use them
 ## within one tick:
@@ -70,8 +71,8 @@ signal entity_forgotten(entity: Node3D)
 @export_range(0.0, 1.0, 0.01) var recognise_at_certainty := 0.5:
 	set(value):
 		recognise_at_certainty = value
-		if table and _hostility >= 0:
-			table.set_floored_threshold(_hostility, value)
+		if table and _disposition >= 0:
+			table.set_floored_threshold(_disposition, value)
 ## Ticks hostility gained by an act stays before it fades.
 @export_range(0, 36000, 1, "or_greater") var hostility_fade_delay_ticks := 300:
 	set(value):
@@ -102,12 +103,14 @@ const IN_VIEW_UNTIL := &"in_view_until"
 const THREAT := &"threat"
 ## The damage sense's label (DamageSense): its column, attacked_me_at, is the tick an entity last hit this pawn.
 const ATTACKED_ME := &"attacked_me"
+## What this pawn found by sensing: gained by acts, fading.
 const HOSTILITY := &"hostility"
-const HOSTILITY_GAINED := &"hostility_gained"
+## The faction's general disposition toward this pawn's, once the entity is recognised.
+const DISPOSITION := &"disposition"
 ## The team attitude table's floor and cap for the entity's team, written each time it's sensed; an entity that isn't a pawn keeps
-## 0 and 1, so its hostility is only what it gained.
-const HOSTILITY_FLOOR := &"hostility_floor"
-const HOSTILITY_CAP := &"hostility_cap"
+## 0 and 1, so its disposition is 0.
+const DISPOSITION_FLOOR := &"disposition_floor"
+const DISPOSITION_CAP := &"disposition_cap"
 
 # Column indexes, fixed once the table is made.
 var _awareness := -1
@@ -117,10 +120,10 @@ var _last_seen := -1
 var _last_checked := -1
 var _in_view := -1
 var _threat := -1
-var _hostility_gained := -1
+var _disposition := -1
 var _hostility := -1
-var _hostility_floor := -1
-var _hostility_cap := -1
+var _disposition_floor := -1
+var _disposition_cap := -1
 var _hostility_column: AIFactColumn = null
 var _awareness_column: AIFactColumn = null
 var _certainty_column: AIFactColumn = null
@@ -142,7 +145,7 @@ func _init() -> void:
 	_awareness_column.alternative_when = CERTAINTY
 	_certainty_column = AIFactColumn.number(CERTAINTY, AIFactColumn.WriteRule.ADD, 0.0, 1.0)
 	_certainty_column.held_by = IN_VIEW_UNTIL
-	_hostility_column = AIFactColumn.number(HOSTILITY_GAINED, AIFactColumn.WriteRule.ADD, 0.0, 1.0)
+	_hostility_column = AIFactColumn.number(HOSTILITY, AIFactColumn.WriteRule.ADD, 0.0, 1.0)
 	_configure() # the fades first: the table keeps written ticks only for columns that fade when they're added
 	_in_view = table.add_column(AIFactColumn.of_type(IN_VIEW_UNTIL, AIFactColumn.Type.TICKS))
 	_certainty = table.add_column(_certainty_column)
@@ -152,10 +155,11 @@ func _init() -> void:
 	_last_checked = table.add_column(AIFactColumn.of_type(LAST_CHECKED, AIFactColumn.Type.TICKS, AIFactColumn.WriteRule.MARK_TICK))
 	_threat = table.add_column(AIFactColumn.number(THREAT, AIFactColumn.WriteRule.ADD))
 	_label_column(ATTACKED_ME) # there from the start, so a selector reads "never" before the first hit, not 0
-	_hostility_gained = table.add_column(_hostility_column)
-	_hostility_floor = table.add_column(AIFactColumn.number(HOSTILITY_FLOOR))
-	_hostility_cap = table.add_column(AIFactColumn.number(HOSTILITY_CAP, AIFactColumn.WriteRule.OVERWRITE, 1.0))
-	_hostility = table.add_floored_column(HOSTILITY, HOSTILITY_GAINED, CERTAINTY, recognise_at_certainty, HOSTILITY_FLOOR, HOSTILITY_CAP)
+	_hostility = table.add_column(_hostility_column)
+	_disposition_floor = table.add_column(AIFactColumn.number(DISPOSITION_FLOOR))
+	_disposition_cap = table.add_column(AIFactColumn.number(DISPOSITION_CAP, AIFactColumn.WriteRule.OVERWRITE, 1.0))
+	# No source: the faction's floor once recognised, within its cap, and nothing a pawn gained.
+	_disposition = table.add_floored_column(DISPOSITION, &"", CERTAINTY, recognise_at_certainty, DISPOSITION_FLOOR, DISPOSITION_CAP)
 	table.forget_when_faded = AWARENESS
 
 
@@ -220,11 +224,15 @@ func is_certain_at(index: int, tick := -1) -> bool:
 	return certainty_at(index, _tick_or_now(tick)) >= 1.0
 
 
-## How much of an enemy the entry's entity is at this tick, 0 to 1: its gained hostility, raised to its team's floor once recognised,
-## within its team's cap ([TeamRegistry], as of the last time it was sensed). An entity without a team (not a pawn) has only what it
-## gained.
+## How much of an enemy this pawn found the entry's entity to be by sensing, 0 to 1, faded: its acts (a hit), not its faction.
 func hostility_at(index: int, tick: int) -> float:
 	return table.number_at(index, _hostility, tick)
+
+
+## How the entry's entity's faction regards this pawn's in general (the team attitude table, as of the last time it was sensed),
+## once recognised: 0 before then and for an entity without a team.
+func disposition_at(index: int, tick: int) -> float:
+	return table.number_at(index, _disposition, tick)
 
 
 ## Where the entry's entity was last sensed.
@@ -288,10 +296,10 @@ func apply(batch: AIStimulusBatch, tick: int) -> void:
 			table.write_ticks(row, _last_checked, tick, tick)
 			table.write_ticks(row, _in_view, tick + continuous, tick)
 		if batch.hostility_gains[i] > 0.0:
-			table.write_number(row, _hostility_gained, batch.hostility_gains[i], tick)
+			table.write_number(row, _hostility, batch.hostility_gains[i], tick)
 		if pawn and batch.team_known[i] != 0:
-			table.write_number(row, _hostility_floor, TeamRegistry.hostility_floor(pawn.team, batch.teams[i]), tick)
-			table.write_number(row, _hostility_cap, TeamRegistry.hostility_cap(pawn.team, batch.teams[i]), tick)
+			table.write_number(row, _disposition_floor, TeamRegistry.hostility_floor(pawn.team, batch.teams[i]), tick)
+			table.write_number(row, _disposition_cap, TeamRegistry.hostility_cap(pawn.team, batch.teams[i]), tick)
 		var label := batch.labels[i]
 		if label != &"":
 			table.write_ticks(row, _label_column(label), tick, tick)

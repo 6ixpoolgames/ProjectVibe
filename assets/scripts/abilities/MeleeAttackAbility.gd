@@ -1,7 +1,7 @@
 # Written by Claude (claude-opus-5-5), 2026-11-09. History: abilities/CHANGELOG.md.
 ## A melee swing: an action bound to &"primary", built from steps.
 ##
-## A swing is a [WindupStep] with a [TurnToFaceStep] beside it, a [MeleeSweepStep] (the hit window), then an [OpenComboStep] and a
+## A swing is a [WindupStep] with a [TurnToFaceStep] beside it, a [MeleeSweepStep] (the hit window), then an [ApplyEffectStep] (its combo window) and a
 ## [WaitStep] for recovery. With no [AbilityStep] children of its own it makes those from the settings below, about 0.4 s with the
 ## defaults; place steps of your own for another pattern (these settings then only matter for [member attack_range], the AI's reach, and
 ## [member warns_targets]). It locks out movement and other combat; Dash cancels it, Sprint and Jump don't. Hits happen on the server
@@ -52,21 +52,21 @@ func _make_default_steps() -> void:
 	var sweep := MeleeSweepStep.new()
 	sweep.name = "Sweep"
 	add_child(sweep)
-	var combo := OpenComboStep.new()
-	combo.name = "OpenCombo"
+	var combo := ApplyEffectStep.new()
+	combo.name = "ComboWindow"
 	add_child(combo)
 	var recovery := WaitStep.new()
 	recovery.name = "Recovery"
 	add_child(recovery)
 
 
-## The timeline for the steps it made: Windup and TurnToFace together, Sweep when the windup is done, then OpenCombo and Recovery.
+## The timeline for the steps it made: Windup and TurnToFace together, Sweep when the windup is done, then ComboWindow and Recovery.
 ## With steps of its own and no timeline in its definition, they run one after another.
 func default_timeline() -> Array[TimelineEntry]:
 	if not _made_default_steps:
 		return []
 	return [TimelineEntry.at(&"Windup"), TimelineEntry.at(&"TurnToFace"), TimelineEntry.after_end_of(&"Sweep", &"Windup"),
-		TimelineEntry.after_end_of(&"OpenCombo", &"Sweep"), TimelineEntry.after_end_of(&"Recovery", &"Sweep")]
+		TimelineEntry.after_end_of(&"ComboWindow", &"Sweep"), TimelineEntry.after_end_of(&"Recovery", &"Sweep")]
 
 
 # Copies its settings onto the steps it made.
@@ -89,7 +89,11 @@ func _sync_default_steps() -> void:
 	sweep.end_reach = _melee.attack_range
 	sweep.keys = _melee.sweep_keys # a path of its own, when it has one
 	recovery.length_ticks = _melee.recovery_ticks
-	(get_node(^"OpenCombo") as OpenComboStep).window_ticks = _melee.combo_window_ticks
+	var combo := get_node(^"ComboWindow") as ApplyEffectStep
+	combo.effects.clear()
+	if _melee.combo_effect:
+		combo.effects.append(_melee.combo_effect)
+		_melee.combo_effect.register() # an id every machine agrees on, as the step's setup gives its own
 
 
 # Its first windup, or null. Visuals and the target warning read the swing's shape through its first windup and sweep.

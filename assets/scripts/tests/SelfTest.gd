@@ -19,6 +19,15 @@
 class_name SelfTest
 extends Node
 
+
+## Claude 2026-11-29 (step 10, the ability section): true if the pawn rolls back this field of this ability, as a field of its record in
+## the ability section, which is one pushed state entry ("AbilityManager:ability_records").
+static func ability_rolls_back(pawn: Pawn, ability_name: String, field: String) -> bool:
+	var tick_state := pawn.get_node_or_null("TickState") as TickStateComponent
+	var ability := pawn.ability_manager.get_node_or_null(ability_name) as AbilityBase if pawn.ability_manager else null
+	return tick_state != null and ability != null and tick_state.state_properties.has("AbilityManager:ability_records pushed") \
+		and ability._record_fields.has(field)
+
 ## How many checks have failed so far.
 var _failures := 0
 
