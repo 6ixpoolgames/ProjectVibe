@@ -1,10 +1,20 @@
 # Written by Claude (claude-opus-5-5), 2026-11-17. History: ai/CHANGELOG.md.
-## One pawn's AI inputs: the named numbers its behaviours' conditions read.
+## One pawn's AI inputs: the named numbers its behaviours' and states' conditions read.
 ##
 ## Every name has a slot, the same for every pawn, so a crowd's inputs line up as one table the C++ decider reads. The built-in inputs
 ## (the constants below) are worked out the first time a condition reads them in a decision; any other name is a game's own, kept
 ## until written again ([method set_input]). Names starting [code]ticks_[/code] are times in ticks, written for 60 a second.
-## Design: scaling spec 6.2.
+## [br]
+## [b]Selectors[/b] read the AI's fact tables: [code][<source>:]<what>/<column>[/code]. [code]<what>[/code] is
+## [code]target[/code] (the current target's row), [code]max[/code] or [code]min[/code] (over every row), [code]count[/code] (rows
+## where the column is above 0, true, or ever written), [code]nearest[/code] (the row whose last known position is nearest) or
+## [code]self[/code] (the blackboard, [member AIManager.blackboard]). The source is the AI's own memory unless a shared table is named
+## ([code]squad:target/threat[/code], [method AIFactTables.register_shared]). [code]distance[/code] is worked out: flat metres to the
+## row's [code]last_known[/code]. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a
+## second like every AI timing ([constant FAR] if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read
+## (no target, no rows, no such column) gives [constant FAR] for distances and ticks, else 0. [code]self/action_ready/<action>[/code]
+## is the same as [code]action_ready/<action>[/code]. Selectors are worked out here, in GDScript; the C++ decider asks for the ones its
+## conditions read, as it does a group's nearest point. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
 ## [codeblock]
 ## pawn.ai.inputs.set_input(&"morale", 0.4)
 ## pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
@@ -12,22 +22,37 @@
 class_name AIInputs
 extends RefCounted
 
-## Flat distance to where the AI last knew its target to be; [constant FAR] with no target.
-const TARGET_DISTANCE := &"target_distance"
-## 1 if the memory entry it's most aware of is certain, else 0.
+## Flat distance to where the AI last knew its target to be; [constant FAR] with no target. A selector.
+const TARGET_DISTANCE := &"target/distance"
+## Ticks since the AI last saw its target, at 60 a second; [constant FAR] with no target. Chase runs while it's low, GoToLastKnown once
+## it isn't. A selector.
+const TICKS_SINCE_TARGET_SEEN := &"target/last_seen"
+## How much of an enemy the current target is, 0 to 1: suspicious from 0.3, hostile at 1 ([method AIMemory.hostility_at]). A
+## selector.
+const TARGET_HOSTILITY := &"target/hostility"
+## The current target's certainty, 0 to 1; 1 is certain. A selector.
+const TARGET_CERTAINTY := &"target/certainty"
+## The highest awareness of anything in memory. A selector.
+const MAX_AWARENESS := &"max/awareness"
+## The highest certainty of anything in memory; 1 when something is certain. A selector.
+const MAX_CERTAINTY := &"max/certainty"
+## 1 if the memory entry it's most aware of is certain, else 0. An older input the C++ decider reads; selectors say it as
+## [constant MAX_CERTAINTY].
 const MOST_AWARE_CERTAIN := &"most_aware_certain"
-## 1 if there's a most aware entry and it isn't certain yet, else 0.
+## 1 if there's a most aware entry and it isn't certain yet, else 0. An older input the C++ decider reads.
 const MOST_AWARE_UNCERTAIN := &"most_aware_uncertain"
-## Ticks since an attacker it doesn't remember hit it; [constant FAR] if none did, or the attacker is remembered.
+## Ticks since an attacker it doesn't remember hit it; [constant FAR] if none did, or the attacker is remembered. An older input the
+## C++ decider reads: with the damage sense every attacker is remembered, so selectors say it as [code]min/attacked_me_at[/code].
 const TICKS_SINCE_UNKNOWN_HIT := &"ticks_since_unknown_hit"
+## Ticks since the current target last hit this pawn, at 60 a second (the damage sense's label); [constant FAR] if it never did. A
+## selector.
+const TARGET_ATTACKED_ME := &"target/attacked_me_at"
 ## 1 while a swing it was warned of hasn't hit yet.
 const INCOMING_ATTACK := &"incoming_attack"
 ## The tick that swing started.
 const INCOMING_ATTACK_TICK := &"incoming_attack_tick"
 ## The swinging pawn's number.
 const INCOMING_ATTACKER := &"incoming_attacker"
-## Ticks since the AI last saw its target; [constant FAR] with no target. Chase runs while it's low, GoToLastKnown once it isn't.
-const TICKS_SINCE_TARGET_SEEN := &"ticks_since_target_seen"
 ## [code]group_distance/<group>[/code]: flat distance to the group's nearest node; [constant FAR] if it has none.
 const GROUP_DISTANCE := "group_distance/"
 ## [code]group_found/<group>[/code]: 1 while the group has a node. Pair it with a "further than" check on the distance.
@@ -40,9 +65,18 @@ const TICKS_PREFIX := "ticks_"
 ## The value when there's nothing to measure: larger than any real distance or time, and not INF, so records stay valid JSON.
 const FAR := 1.0e12
 
-## How a slot's value is found: KEPT is written by whoever knows it; the rest are worked out at each decision.
+## How a slot's value is found: KEPT is written by whoever knows it; the rest are worked out at each decision. The C++ decider
+## mirrors these numbers (native/src/ai_decider.cpp, InputKind), so new kinds go at the end. It works the older memory kinds out from
+## the C++ memory store, which memory no longer uses (they read 0 or FAR there), and asks GDScript for SELECTOR.
 enum Kind { KEPT, TARGET_DISTANCE, MOST_AWARE_CERTAIN, MOST_AWARE_UNCERTAIN, TICKS_SINCE_UNKNOWN_HIT, INCOMING_ATTACK,
-	INCOMING_ATTACK_TICK, INCOMING_ATTACKER, GROUP_DISTANCE, GROUP_FOUND, ACTION_READY, TICKS_SINCE_TARGET_SEEN }
+	INCOMING_ATTACK_TICK, INCOMING_ATTACKER, GROUP_DISTANCE, GROUP_FOUND, ACTION_READY, TICKS_SINCE_TARGET_SEEN, SELECTOR }
+
+## What a selector reads ([code]<what>[/code] in its name), in the order of [constant SELECTOR_WORDS].
+enum Selects { TARGET, MAX, MIN, COUNT, NEAREST, SELF }
+## The words for [enum Selects].
+const SELECTOR_WORDS: Array[String] = ["target", "max", "min", "count", "nearest", "self"]
+## The worked-out selector column: flat distance to the row's last known position.
+const DISTANCE := &"distance"
 
 # The registry, shared by every pawn: name -> slot, and each slot's kind, parameter and whether it's ticks.
 static var _slot_by_name := {}
@@ -52,6 +86,9 @@ static var _parameters: Array[StringName] = []
 static var _in_ticks := PackedByteArray()
 static var _ready_slot_of := {} # action -> its action_ready slot
 static var _group_nodes := {} # group -> [tick, nodes, tree], shared by every pawn for one tick
+static var _sources: Array[StringName] = [] # per slot, a selector's shared table, &"" for the AI's own
+static var _selects := PackedInt32Array() # per slot, a selector's Selects (-1 for other kinds)
+static var _columns: Array[StringName] = [] # per slot, a selector's column
 
 ## How often a group's nearest node is looked for again, in ticks at 60 a second.
 const GROUP_LOOK_AGAIN_TICKS := 120
@@ -86,17 +123,21 @@ static func slot_of(input_name: StringName) -> int:
 	var kind := Kind.KEPT
 	var parameter: StringName = &""
 	var text := String(input_name)
+	var selector: Array = []
 	match input_name:
-		TARGET_DISTANCE: kind = Kind.TARGET_DISTANCE
+		&"target_distance": kind = Kind.TARGET_DISTANCE # the older names, which the C++ decider reads
+		&"ticks_since_target_seen": kind = Kind.TICKS_SINCE_TARGET_SEEN
 		MOST_AWARE_CERTAIN: kind = Kind.MOST_AWARE_CERTAIN
 		MOST_AWARE_UNCERTAIN: kind = Kind.MOST_AWARE_UNCERTAIN
 		TICKS_SINCE_UNKNOWN_HIT: kind = Kind.TICKS_SINCE_UNKNOWN_HIT
 		INCOMING_ATTACK: kind = Kind.INCOMING_ATTACK
 		INCOMING_ATTACK_TICK: kind = Kind.INCOMING_ATTACK_TICK
 		INCOMING_ATTACKER: kind = Kind.INCOMING_ATTACKER
-		TICKS_SINCE_TARGET_SEEN: kind = Kind.TICKS_SINCE_TARGET_SEEN
 		_:
-			if text.begins_with(GROUP_DISTANCE):
+			if text.begins_with("self/" + ACTION_READY):
+				kind = Kind.ACTION_READY
+				parameter = StringName(text.trim_prefix("self/" + ACTION_READY))
+			elif text.begins_with(GROUP_DISTANCE):
 				kind = Kind.GROUP_DISTANCE
 				parameter = StringName(text.trim_prefix(GROUP_DISTANCE))
 			elif text.begins_with(GROUP_FOUND):
@@ -105,7 +146,14 @@ static func slot_of(input_name: StringName) -> int:
 			elif text.begins_with(ACTION_READY):
 				kind = Kind.ACTION_READY
 				parameter = StringName(text.trim_prefix(ACTION_READY))
+			else:
+				selector = _parse_selector(text)
+				if not selector.is_empty():
+					kind = Kind.SELECTOR
 	_slot_by_name[input_name] = slot
+	_sources.append(selector[0] if not selector.is_empty() else &"")
+	_selects.append(selector[1] if not selector.is_empty() else -1)
+	_columns.append(selector[2] if not selector.is_empty() else &"")
 	_names.append(input_name)
 	_kinds.append(kind)
 	_parameters.append(parameter)
@@ -150,14 +198,13 @@ static func is_ticks(slot: int) -> bool:
 
 
 
-## The conditions for "something half-noticed", shared by Look Toward and Investigate: the most aware entry isn't certain yet, or
-## an unknown attacker hit within hit_memory_ticks.
-static func half_noticed_conditions(hit_memory_ticks: int) -> Array[AICondition]:
-	var either: Array[AICondition] = [
-		AICompareCondition.make(MOST_AWARE_UNCERTAIN, AICompareCondition.Comparison.EQUAL, 1.0),
-		AICompareCondition.make(TICKS_SINCE_UNKNOWN_HIT, AICompareCondition.Comparison.AT_MOST, hit_memory_ticks),
+## The conditions for "something half-noticed", shared by Look Toward and Investigate: something is in memory and nothing is certain.
+## An unseen attacker counts, as the damage sense makes it an entry the AI is aware of but unsure about.
+static func half_noticed_conditions() -> Array[AICondition]:
+	var list: Array[AICondition] = [
+		AICompareCondition.make(MAX_AWARENESS, AICompareCondition.Comparison.MORE_THAN, 0.0),
+		AICompareCondition.make(MAX_CERTAINTY, AICompareCondition.Comparison.LESS_THAN, 1.0),
 	]
-	var list: Array[AICondition] = [AIAnyCondition.make(either)]
 	return list
 
 
@@ -243,6 +290,128 @@ func _work_out(slot: int) -> void:
 		Kind.TICKS_SINCE_TARGET_SEEN:
 			var index := context.current_target_index()
 			values[slot] = float(context.memory.ticks_since_seen_at(index, tick)) if index >= 0 else FAR
+		Kind.SELECTOR:
+			values[slot] = _selector_value(slot, tick)
+
+
+# --- Selectors ---
+
+
+# [source, Selects, column] for a selector's name, or [] if it isn't one.
+static func _parse_selector(text: String) -> Array:
+	var source := ""
+	var rest := text
+	var colon := text.find(":")
+	if colon > 0:
+		source = text.substr(0, colon)
+		rest = text.substr(colon + 1)
+	var slash := rest.find("/")
+	if slash <= 0:
+		return []
+	var selects := SELECTOR_WORDS.find(rest.substr(0, slash))
+	var column := rest.substr(slash + 1)
+	if selects < 0 or column == "":
+		return []
+	return [StringName(source), selects, StringName(column)]
+
+
+func _selector_value(slot: int, tick: int) -> float:
+	var selects := _selects[slot]
+	var column_name := _columns[slot]
+	var table := _table_for(selects, _sources[slot])
+	var distance := column_name == DISTANCE
+	var column: int = table.column_index(AIMemory.LAST_KNOWN if distance else column_name) if table else -1
+	if column < 0:
+		return FAR if distance else 0.0
+	var nothing := FAR if distance or table.get_column(column).type == AIFactColumn.Type.TICKS else 0.0
+	if selects == Selects.COUNT:
+		var count := 0
+		for row in table.row_count():
+			var read := _read(table, row, column, distance, tick)
+			if read > 0.0 and read < FAR:
+				count += 1
+		return float(count)
+	var row := _pick_row(selects, table, column, distance, tick)
+	return _read(table, row, column, distance, tick) if row >= 0 else nothing
+
+
+## A selector's value in its column's own type, for a step's setting ([member Step.selected_values]): a position as a Vector3
+## ([code]target/last_known[/code]), a number as a float, a ticks column as ticks since at 60 a second, a flag as a bool, an entity
+## column as the entity's node when memory knows it (else its entity number). null when there's nothing to read (no target, no such
+## column). tick: when; -1 for the AI's current tick.
+func selector_value(selector_name: StringName, tick := -1) -> Variant:
+	var parsed := _parse_selector(String(selector_name))
+	if parsed.is_empty() or _context == null:
+		return null
+	if tick < 0:
+		tick = _context.current_tick
+	var selects: int = parsed[1]
+	var column_name: StringName = parsed[2]
+	var table := _table_for(selects, parsed[0])
+	var distance := column_name == DISTANCE
+	var column: int = table.column_index(AIMemory.LAST_KNOWN if distance else column_name) if table else -1
+	if column < 0 or selects == Selects.COUNT:
+		return value_of(selector_name) if column >= 0 else null
+	var row := _pick_row(selects, table, column, distance, tick)
+	if row < 0:
+		return null
+	if distance:
+		return _read(table, row, column, true, tick)
+	var settings: AIFactColumn = table.get_column(column)
+	match settings.type:
+		AIFactColumn.Type.TICKS, AIFactColumn.Type.NUMBER:
+			return table.read_as_number(row, column, tick)
+		AIFactColumn.Type.ENTITY:
+			var number: int = table.entity_value_at(row, column)
+			var memory := _context.memory
+			var known: int = memory.table.row_of(number) if memory and number >= 0 else -1
+			return memory.table.node_at(known) if known >= 0 else number
+	return table.value_at(row, column, tick)
+
+
+# The table a selector reads: the blackboard for self, else the AI's memory or a shared table by name.
+func _table_for(selects: int, source: StringName) -> Object:
+	if selects == Selects.SELF:
+		return _context.blackboard
+	if source == &"":
+		return _context.memory.table if _context.memory else null
+	return AIFactTables.shared(source)
+
+
+# The row a selector reads (all but count): the blackboard's, the current target's, the nearest, or the one with the largest or the
+# smallest value (ties to the lower entity number); -1 for none.
+func _pick_row(selects: int, table: Object, column: int, distance: bool, tick: int) -> int:
+	match selects:
+		Selects.SELF:
+			return AIManager.BLACKBOARD_ROW if table.row_count() > 0 else -1
+		Selects.TARGET:
+			return table.row_of(EntityNumber.of(_context.current_target)) if _context.has_target() else -1
+		Selects.NEAREST:
+			var where: int = table.column_index(AIMemory.LAST_KNOWN)
+			var best := -1
+			var best_distance := INF
+			for row in table.row_count():
+				var away := _flat_distance(table.position_at(row, where)) if where >= 0 else INF
+				if away < best_distance or (away == best_distance and best >= 0 and table.entity_at(row) < table.entity_at(best)):
+					best = row
+					best_distance = away
+			return best
+	# MAX or MIN
+	var best := -1
+	var best_value := 0.0
+	for row in table.row_count():
+		var read := _read(table, row, column, distance, tick)
+		var better: bool = best < 0 or (read > best_value if selects == Selects.MAX else read < best_value) \
+				or (read == best_value and table.entity_at(row) < table.entity_at(best))
+		if better:
+			best = row
+			best_value = read
+	return best
+
+
+# One row's value of a column, as a number (AIFactTable.read_as_number), or a distance.
+func _read(table: Object, row: int, column: int, distance: bool, tick: int) -> float:
+	return _flat_distance(table.position_at(row, column)) if distance else table.read_as_number(row, column, tick)
 
 
 func _grow(count: int) -> void:

@@ -2,7 +2,7 @@
 ## with the default parts and all five t0 behaviours (Wander, Look Toward, Investigate, Search, Chase), and an intruder on another
 ## team that the test moves around. It checks each step of Idle → Alert → Combat → Alert (searching) → Idle, and that a pawn on its
 ## own team, or an invisible one, never alerts it.
-## Claude 2026-11-09: add "-- --gdscript-store" to check the GDScript memory store where the C++ one is available.
+## Claude 2026-11-29: add "-- --gdscript-sensing" to check sight in GDScript where the C++ grid and job are available (was -- --gdscript-store).
 ## Exits 0 on success, 1 on failure. Run from the project folder:
 ##   godot --headless --path . "res://assets/scripts/ai/tests/ai_stealth_selftest.tscn"
 extends SelfTest # Claude 2026-11-16 (wider audit): _check and _failures come from tests/SelfTest.gd now
@@ -13,9 +13,9 @@ const FAR_AWAY := Vector3(80, 0, 80) # out of sight range
 
 func _ready() -> void:
 	print("--- AI stealth self-test ---")
-	# Claude 2026-11-09: "-- --gdscript-store" runs the same checks on the GDScript memory store, where the C++ one is available.
-	AIMemory.use_native = not OS.get_cmdline_user_args().has("--gdscript-store")
-	print("  memory store: %s" % ("C++" if AIMemory.use_native and ClassDB.class_exists(&"AIMemoryStore") else "GDScript"))
+	# Claude 2026-11-29 (step 8d): "-- --gdscript-sensing" runs the same checks with sight in GDScript, without the C++ grid and job.
+	AISensingManager.use_native = not OS.get_cmdline_user_args().has("--gdscript-sensing")
+	print("  sensing: %s" % ("C++ grid and job" if AISensingManager.use_native and ClassDB.class_exists(&"AISensingJob") else "GDScript"))
 	var floor_body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()

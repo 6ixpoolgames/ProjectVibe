@@ -1,12 +1,12 @@
 // Written by Claude (claude-opus-5-5), 2026-11-09. History: native/CHANGELOG.md.
 // AISensingJob: AI sensing's search on worker threads (scaling spec step 2): for each pawn whose full sensing pass is next tick,
 // find the pawns of other teams near it (AIPawnGrid), work out how visible each one is (ai_sight_rules.h), and, with a
-// SightGeometry set (step 4), test line of sight too. The main thread then records what's seen
-// (AIMemoryStore.sight_check_prepared), casting a physics ray only where the geometry couldn't answer, since physics rays can't run
-// off the main thread.
+// SightGeometry set (step 4), test line of sight too. The main thread then records what's seen (AIMemoryWriter.apply_sight, or
+// SightSense in GDScript through take_sight_results), casting a physics ray only where the geometry couldn't answer, since physics
+// rays can't run off the main thread.
 //
 // GDScript: AISensingManager makes one (with TickJobs' scheduler and the pawn grid), asks for each pawn due next tick and starts it;
-// SightSense hands its results to AIMemoryStore.
+// SightSense hands its results to AIMemoryWriter.
 //
 // When it runs: AISensingManager collects the pawns due next tick, and at the end of tick T (TickDriver.after_tick) asks for each
 // one (add_request) and calls start(T). The table is read then, so the job sees every pawn where tick T left it, which is exactly
@@ -61,7 +61,7 @@ public:
 	void set_geometry(const Ref<SightGeometry> &geometry);
 	~AISensingJob(); // finishes a run still going, which writes into this object
 	// Asks for observer's pass on the tick after the next start(): eyes facing eye_yaw, looking reach metres for at most
-	// max_candidates pawns, with its SightSense's settings (in AIMemoryStore.set_sight_settings' order). Where the eyes are is worked
+	// max_candidates pawns, with its SightSense's settings (in ai_sight_rules.h's order). Where the eyes are is worked
 	// out here, from the observer's position and eye_height. False if there's no setup or the observer isn't in the tree.
 	bool add_request(Object *observer, double eye_yaw, double reach, int64_t max_candidates, const PackedFloat64Array &sight_settings);
 	// Reads the table and starts the work for every request since the last start, for the passes on tick + 1. Results from the
@@ -71,11 +71,15 @@ public:
 	bool has_result(Object *observer, int64_t tick) const;
 	// The candidates found for observer's pass on this tick, as nodes, nearest first: for senses other than sight. Empty if none.
 	Array get_candidates(Object *observer, int64_t tick);
+	// Observer's sight result on this tick for GDScript, finishing the run first (memory's GDScript twin; the C++ table uses
+	// AIMemoryWriter.apply_sight, which calls take()). A Dictionary of parallel arrays, nearest first: "ids" (instance ids), "positions" (feet), "aims" (where the ray
+	// aims), "visibility", "ray" (-1 not tested here, 0 clear, 1 blocked), and "eye". Empty if there's no result.
+	Dictionary take_sight_results(Object *observer, int64_t tick);
 	// For readouts and tests: requests, results taken, and the same since the counts were reset.
 	Dictionary get_stats() const;
 	void reset_stats();
 
-	// For AIMemoryStore: observer's result on this tick, finishing the run first. Null if there's none. eye is where the eyes were.
+	// For AIMemoryWriter: observer's result on this tick, finishing the run first. Null if there's none. eye is where the eyes were.
 	const Candidate *take(Object *observer, int64_t tick, int64_t &count, Vector3 &eye);
 
 protected:

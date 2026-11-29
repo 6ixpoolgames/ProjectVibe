@@ -1968,7 +1968,7 @@ The recorder already reads every pawn's hot values once a tick, in C++. In tier 
 
 ---
 
-## 16. The pawn redesign *(agreed with the owner 2026-11-23 and 2026-11-24, component by component; the decisions and how they were reached are in [REDESIGN_LOG.md](REDESIGN_LOG.md). Steps 1 to 7 of 16.10 built; 8 to 11 to come)*
+## 16. The pawn redesign *(agreed with the owner 2026-11-23 and 2026-11-24, component by component; the decisions and how they were reached are in [REDESIGN_LOG.md](REDESIGN_LOG.md). Steps 1 to 8 of 16.10 built; 9 to 11 to come)*
 
 The pawn, its components and the AI, abilities and effects that run on them, rebuilt around data definitions, one shared step system, one modifier rule and a handful of shared services. This section is the design as decided; where it says **Today**, that's the code as it stood before the refactor. What's built is noted step by step in 16.10; [PAWN_CHECKPOINT.md](PAWN_CHECKPOINT.md) is a short refresher.
 

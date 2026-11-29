@@ -9,12 +9,12 @@
 ## Ticks since the last check (capped at [member max_gain_ticks]) make the checking rate not matter; the distance factor is 1 inside
 ## [member near_range] and falls to 0 at [member sight_range]; the angle factor is 1 in the central cone, [member periphery_multiplier]
 ## in the periphery, 0 outside. Line of sight is one ray from the eyes to the target, blocked only by [member sight_blocking_mask]. The
-## eyes face where the AI is looking, else the way the body faces (where the player looks while one has the pawn). The checks run in the
-## pawn's memory store ([code]AIMemoryStore[/code] in C++, else [AIMemoryStoreGD]); with C++ the ray is tested against
-## [SightGeometryFeeder]'s geometry, on worker threads when the sensing job runs. Refreshes check only the current target.
-## Design: pawn spec 10.4, scaling spec step 4.
-# REFACTOR: visibility_of() and has_line_of_sight() are a third copy of the sight rule (beside AIMemoryStoreGD and C++'s
-# ai_sight_rules.h). Asking the pawn's memory store would leave one GDScript copy to keep in step (reusable). See CHANGELOG.md.
+## eyes face where the AI is looking, else the way the body faces (where the player looks while one has the pawn). What it saw goes to
+## memory as an [AIStimulusBatch]: a seen target gains that much awareness and as much certainty; a checked target it didn't see is
+## a miss. With the navcore C++ library, the sensing job works out each candidate's visibility and, against [SightGeometryFeeder]'s
+## geometry, its line of sight on worker threads; this takes the job's numbers ([code]take_sight_results[/code]). Without it, or on a
+## refresh (only the current target), the same rule runs here: this is the GDScript twin of C++'s [code]ai_sight_rules.h[/code].
+## Design: pawn spec 10.4, scaling spec step 4; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli".
 class_name SightSense
 extends AISenseBase
 
@@ -67,14 +67,14 @@ extends AISenseBase
 
 # Reused for every ray, so checks create no new objects.
 var _ray := PhysicsRayQueryParameters3D.new()
-# The settings handed to memory's store and the sensing job, in the order AIMemoryStore.set_sight_settings takes them. Filled again
-# only when a setting or the match's tick rate changes, and sent to the store only then.
+# The settings handed to the sensing job, in the order it takes them (fill rate, near range, sight range, the cones' cosines,
+# periphery multiplier, max gain ticks, eye height, target height, blocking mask, sense interval). Filled again only when a setting or
+# the match's tick rate changes. The checks here read them too.
 var _settings := PackedFloat64Array()
 var _settings_dirty := true
 var _settings_rate := -1 # the tick rate they were filled at
-var _store_given: Object = null # the store that has these settings and the geometry below
-var _geometry_given: Object = null
 var _one_target: Array = [null] # reused for a refresh's single check
+var _batch := AIStimulusBatch.new() # reused for every pass
 
 
 ## Its [member sight_range].
@@ -82,20 +82,37 @@ func get_range() -> float:
 	return sight_range
 
 
-## The whole pass runs in memory's store (C++ when available, else GDScript), with this sense's settings.
+## Checks every candidate here, with this sense's rule, and hands memory what it saw.
 func full_pass(candidates: Array[Pawn], tick: int) -> void:
 	_check_all(candidates, tick)
 
 
 ## The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the
-## line of sight, on a worker thread; this records them, the same as full_pass would. AISensingManager calls it.
+## line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would.
+## AISensingManager calls it.
 func full_pass_prepared(job: Object, tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
 	if memory == null:
 		return
-	var store: Object = memory.get_store()
-	_give_store(store) # the settings ask_job used a tick ago, for this same pass
-	memory.announce_sight_results(store.sight_check_prepared(job, pawn, tick))
+	_settings_now() # the settings ask_job used a tick ago, for this same pass
+	if memory.apply_sight(job, _settings, notices, tick):
+		return # memory's C++ half did the whole pass
+	_batch.clear()
+	var results: Dictionary = job.take_sight_results(pawn, tick)
+	if not results.is_empty():
+		var ids: PackedInt64Array = results.ids
+		var positions: PackedVector3Array = results.positions
+		var aims: PackedVector3Array = results.aims
+		var visibility: PackedFloat64Array = results.visibility
+		var rays: PackedInt32Array = results.ray
+		var eye: Vector3 = results.eye
+		for c in ids.size():
+			# The same checks the GDScript pass makes before visibility: the job only knew the table, not whether a pawn has died or left.
+			var target := instance_from_id(ids[c]) as Node3D if is_instance_id_valid(ids[c]) else null
+			if target == null or not target.is_inside_tree() or _is_dead(target) or not is_foe(target) or not AIStimulusSource.can_be_seen(target):
+				continue
+			_sense_one(memory, target, eye, aims[c], positions[c], visibility[c], rays[c], tick)
+	memory.apply(_batch, tick)
 
 
 ## Asks the sensing job for next tick's full pass, with where the eyes face now and this sense's settings.
@@ -124,17 +141,11 @@ func visibility_of(target: Pawn) -> float:
 
 ## True if nothing in sight_blocking_mask is between the eyes and the target.
 func has_line_of_sight(target: Pawn) -> bool:
-	var space := pawn.get_world_3d().direct_space_state
-	_ray.from = pawn.global_position + Vector3(0.0, pawn.eye_height, 0.0) # the pawn's one eye height
-	_ray.to = target.global_position + Vector3(0.0, target_height, 0.0)
-	_ray.collision_mask = sight_blocking_mask
-	# Only when pawns can block sight: then the ray mustn't stop at either end's own body. With the default mask it can't, and
-	# skipping this saves making a new array for every ray.
-	if sight_blocking_mask & (pawn.collision_layer | target.collision_layer):
-		_ray.exclude = [pawn.get_rid(), target.get_rid()]
-	elif not _ray.exclude.is_empty():
-		_ray.exclude = []
-	return space.intersect_ray(_ray).is_empty()
+	var geometry: Object = SightGeometryFeeder.get_geometry()
+	if geometry:
+		geometry.sync(TickDriver.tick) # bodies added or moved since the last pass
+	var eye := pawn.global_position + Vector3(0.0, pawn.eye_height, 0.0) # the pawn's one eye height
+	return _clear_line(eye, target.global_position + Vector3(0.0, target_height, 0.0), target)
 
 
 # --- Internals ---
@@ -176,14 +187,64 @@ func _visibility(target: Pawn) -> float:
 	return distance_factor * angle_factor * StatusManager.detectability_of(target)
 
 
-# Hands the checks to memory's store, then lets memory wake a decision and send its signals.
+# Checks each target with this sense's rule and hands memory what it saw.
 func _check_all(targets: Array, tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
-	if memory == null:
+	if memory == null or not pawn.is_inside_tree():
 		return
-	var store: Object = memory.get_store()
-	_give_store(store)
-	memory.announce_sight_results(store.sight_check(pawn, _eye_yaw(), targets, tick))
+	_settings_now()
+	_begin_checks()
+	var geometry: Object = SightGeometryFeeder.get_geometry()
+	if geometry:
+		geometry.sync(tick) # what changed since the last tick; nothing to do most ticks
+	_batch.clear()
+	for candidate in targets:
+		var target := candidate as Node3D
+		if target == null or not target.is_inside_tree() or _is_dead(target) or not is_foe(target) or not AIStimulusSource.can_be_seen(target):
+			continue
+		var aim := target.global_position + Vector3(0.0, target_height, 0.0)
+		_sense_one(memory, target, _eye, aim, target.global_position, _visibility(target), -1, tick)
+	memory.apply(_batch, tick)
+
+
+# One target: seen if it's visible at all, some ticks have passed since its last check, and the line is clear (the job's answer when
+# it has one: ray 0 clear, 1 blocked; -1 tests it here). Seen, it's a stimulus of fill rate × ticks × visibility; not, a miss.
+func _sense_one(memory: AIMemory, target: Node3D, eye: Vector3, aim: Vector3, position: Vector3, visibility: float, ray: int, tick: int) -> void:
+	var ticks := clampi(memory.ticks_since_checked(target, tick, int(_settings[10])), 0, int(_settings[6]))
+	var seen := false
+	# The ray is the expensive part, so it's only cast when the target could be seen at all.
+	if visibility > 0.0 and ticks > 0:
+		seen = ray == 0 if ray >= 0 else _clear_line(eye, aim, target)
+	if seen:
+		var gain := _settings[0] * ticks * visibility
+		_batch.add(target, gain, gain, position)
+	else:
+		_batch.add_miss(target)
+
+
+# Nothing in sight_blocking_mask between the two points: against SightGeometry when there is one and pawns can't block sight (they
+# aren't in it), else a physics ray that mustn't stop at either end's own body.
+func _clear_line(from: Vector3, to: Vector3, target: Node3D) -> bool:
+	var target_body := target as CollisionObject3D
+	var layers := pawn.collision_layer | (target_body.collision_layer if target_body else 0)
+	var geometry: Object = SightGeometryFeeder.get_geometry()
+	if geometry and (sight_blocking_mask & layers) == 0:
+		return not geometry.is_blocked(from, to, sight_blocking_mask)
+	_ray.from = from
+	_ray.to = to
+	_ray.collision_mask = sight_blocking_mask
+	# Only when pawns can block sight: then the ray mustn't stop at either end's own body. With the default mask it can't, and
+	# skipping this saves making a new array for every ray.
+	if sight_blocking_mask & layers and target_body:
+		_ray.exclude = [pawn.get_rid(), target_body.get_rid()]
+	elif not _ray.exclude.is_empty():
+		_ray.exclude = []
+	return pawn.get_world_3d().direct_space_state.intersect_ray(_ray).is_empty()
+
+
+# Dead pawns aren't seen, and are forgotten.
+static func _is_dead(entity: Object) -> bool:
+	return entity.has_method(&"is_dead") and entity.is_dead()
 
 
 # The settings, filled again only if one changed or the tick rate did (most passes reuse them as they are).
@@ -193,25 +254,10 @@ func _settings_now() -> PackedFloat64Array:
 		_fill_settings()
 		_settings_dirty = false
 		_settings_rate = rate
-		_store_given = null # the store needs the new ones
 	return _settings
 
 
-# Gives memory's store the settings and, for line of sight in C++ (the C++ store), the geometry, only when it doesn't have them yet.
-# The GDScript store casts physics rays and has no geometry.
-func _give_store(store: Object) -> void:
-	var settings := _settings_now()
-	var geometry: Object = SightGeometryFeeder.get_geometry()
-	if store == _store_given and geometry == _geometry_given:
-		return
-	store.set_sight_settings(settings)
-	if store.has_method(&"set_sight_geometry"):
-		store.set_sight_geometry(geometry)
-	_store_given = store
-	_geometry_given = geometry
-
-
-# The settings for memory's store and the sensing job, in AIMemoryStore.set_sight_settings' order.
+# The settings for the sensing job and the checks here, in the job's order.
 func _fill_settings() -> void:
 	_settings.resize(11)
 	_settings[0] = TickDriver.per_tick_at_rate(fill_rate) # per tick at 60, so the same per second at any rate

@@ -1,10 +1,18 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://assets/scripts/ai/AISensingManager.gd" id="1_manager"]
 [ext_resource type="Script" path="res://assets/scripts/ai/senses/SightSense.gd" id="2_sight"]
+[ext_resource type="Script" path="res://assets/scripts/ai/senses/HearingSense.gd" id="3_hearing"]
+[ext_resource type="Script" path="res://assets/scripts/ai/senses/DamageSense.gd" id="4_damage"]
 
 [node name="AISensingManager" type="Node"]
 script = ExtResource("1_manager")
 
 [node name="Sight" type="Node" parent="."]
 script = ExtResource("2_sight")
+
+[node name="Hearing" type="Node" parent="."]
+script = ExtResource("3_hearing")
+
+[node name="Damage" type="Node" parent="."]
+script = ExtResource("4_damage")

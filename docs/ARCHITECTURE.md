@@ -54,7 +54,7 @@ flowchart LR
   end
   subgraph native[C++ library]
     PT[PawnTable + AIPawnGrid]
-    MEM[AIMemoryStore]
+    MEM[AIFactTable + AIMemoryWriter]
     BD[AIDecider, one per pawn]
     SENSE[AISensingJob]
     CB[CrowdBatch]

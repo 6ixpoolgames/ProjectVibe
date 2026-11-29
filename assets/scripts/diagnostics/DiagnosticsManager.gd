@@ -50,6 +50,7 @@ var _session: Node = null
 var _recorder: ReplayRecorder = null
 var _channel := ReplayDiagnosticsChannel.new()
 var _logger := DiagnosticsLogger.new()
+var _logger_added := false # whether the engine holds _logger, so it's removed once
 var _panels: DiagnosticsPanels = null
 var _marker: Node = null
 var _history: DiagnosticsFrameHistory = null # made once the network counters' names are known
@@ -118,6 +119,7 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 			_move_check = MoveSanityCheck.new()
 			_driver.after_tick.connect(_check_moves)
 	OS.add_logger(_logger)
+	_logger_added = true
 	_marker = FrameStartMarker.new()
 	_marker.manager = self
 	add_child(_marker)
@@ -148,7 +150,7 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 		if _driver.after_tick.is_connected(_check_moves):
 			_driver.after_tick.disconnect(_check_moves)
 	_move_check = null
-	OS.remove_logger(_logger)
+	_remove_logger()
 	_remove_monitors()
 	if game_mode.module_added.is_connected(_on_other_module):
 		game_mode.module_added.disconnect(_on_other_module)
@@ -168,9 +170,16 @@ func _check_moves(dt: float, tick: int) -> void:
 
 func _exit_tree() -> void:
 	# The game is closing: hand back what the engine holds that points here.
-	OS.remove_logger(_logger)
+	_remove_logger()
 	_remove_monitors()
 	_close_log()
+
+
+# Once only: remove_module calls _on_module_removed and then _exit_tree, and the engine reports an error for a logger it doesn't hold.
+func _remove_logger() -> void:
+	if _logger_added:
+		OS.remove_logger(_logger)
+		_logger_added = false
 
 
 func _remove_monitors() -> void:

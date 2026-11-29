@@ -79,7 +79,8 @@ enum Push {
 func allows(attacker: Pawn, target: Pawn, attacker_team: int) -> bool:
 	if target == attacker:
 		return hits_self
-	return hits_allies if target.team == attacker_team else hits_enemies
+	# Allies by the team attitude table: a team it never turns on. By default, its own team.
+	return hits_allies if TeamRegistry.is_friendly(attacker_team, target.team) else hits_enemies
 
 
 ## The direction a hit pushes: away from the attacker's position, or along the motion.

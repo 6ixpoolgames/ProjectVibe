@@ -4,7 +4,6 @@
 // two agree to the bit: a change to one goes in both, and ai_decider_selftest compares them.
 #include "ai_decider.h"
 #include "deterministic_random.h"
-#include "ai_memory_store.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -246,8 +245,8 @@ bool AIDecider::add_conditions(const Array &list, Brain &brain, int &first, int 
 			condition.salt = int64_t(described.get("salt", 0));
 			condition.key_slot = int(described.get("key_slot", -1));
 			condition.salt_slot = int(described.get("salt_slot", -1));
-		} else if (kind == "any") {
-			condition.kind = ConditionKind::ANY;
+		} else if (kind == "any" || kind == "all") {
+			condition.kind = kind == "any" ? ConditionKind::ANY : ConditionKind::ALL;
 			if (!add_conditions(described.get("conditions", Array()), brain, condition.first_child, condition.child_count)) {
 				return false;
 			}
@@ -313,6 +312,13 @@ bool AIDecider::passes(const Brain &brain, const Condition &condition, const Row
 				}
 			}
 			return false;
+		case ConditionKind::ALL:
+			for (int i = 0; i < condition.child_count; ++i) {
+				if (!passes(brain, brain.conditions[condition.first_child + i], row, behaviour_salt)) {
+					return false;
+				}
+			}
+			return true;
 	}
 	return true;
 }
@@ -835,6 +841,7 @@ enum InputKind : int32_t {
 	GROUP_FOUND,
 	ACTION_READY,
 	TICKS_SINCE_TARGET_SEEN,
+	SELECTOR, // [<source>:]<what>/<column> over the AI's fact tables: worked out in GDScript and asked, until the tables are ported
 };
 constexpr double FAR = 1.0e12; // AIInputs.FAR
 
@@ -870,55 +877,27 @@ double AIDecider::work_out_input(const PawnRow &p, LazyInputs &lazy, int slot) {
 		case GROUP_DISTANCE:
 		case GROUP_FOUND:
 		case ACTION_READY:
-			// Only GDScript works these out (a group's nearest node, an ability's readiness): asked.
+		case SELECTOR:
+			// Only GDScript works these out (a group's nearest node, an ability's readiness, a selector over the fact tables): asked.
 			return p.asker.is_valid() ? double(p.asker.call(int64_t(ASK_INPUT), int64_t(slot))) : 0.0;
 		case KEPT:
 			return kept;
-		default:
-			break;
-	}
-	AIMemoryStore *store = Object::cast_to<AIMemoryStore>(p.memory_store.ptr());
-	if (store == nullptr) {
-		return kept;
-	}
-	const Vector3 &position = lazy.position;
-	const int64_t tick = lazy.tick;
-	switch (kind) {
-		case TARGET_DISTANCE: {
-			const int64_t index = alive(p.target_id) != nullptr ? store->find_by_id(p.target_id) : -1;
-			return index >= 0 ? flat_distance(store->last_known_position_at(index), position) : FAR;
-		}
-		case MOST_AWARE_CERTAIN:
-		case MOST_AWARE_UNCERTAIN: {
-			if (lazy.most_aware == -2) {
-				lazy.most_aware = store->most_aware_index(position, tick);
-			}
-			const int64_t most_aware = lazy.most_aware;
-			const bool certain = most_aware >= 0 && store->is_certain_at(most_aware);
-			const bool wanted = kind == MOST_AWARE_CERTAIN ? certain : (most_aware >= 0 && !certain);
-			return wanted ? 1.0 : 0.0;
-		}
-		case TICKS_SINCE_UNKNOWN_HIT: {
-			// An attacker it remembers is known; one that's gone, or never noticed, isn't.
-			const bool known = alive(p.last_attacker_id) != nullptr && store->find_by_id(p.last_attacker_id) >= 0;
-			return (p.last_hit_tick >= 0 && !known) ? double(tick - p.last_hit_tick) : FAR;
-		}
 		case INCOMING_ATTACK: {
 			// AIManager.has_incoming_attack: not hit yet, and the attacker still there and alive.
 			Object *attacker = alive(p.incoming_attacker_id);
-			return (p.incoming_hit_tick >= tick && attacker != nullptr && !bool(attacker->get("dead"))) ? 1.0 : 0.0;
+			return (p.incoming_hit_tick >= lazy.tick && attacker != nullptr && !bool(attacker->get("dead"))) ? 1.0 : 0.0;
 		}
 		case INCOMING_ATTACK_TICK:
 			return double(p.incoming_start_tick);
 		case INCOMING_ATTACKER:
 			return alive(p.incoming_attacker_id) != nullptr ? double(p.incoming_attacker_number) : -1.0;
-		case TICKS_SINCE_TARGET_SEEN: {
-			const int64_t index = alive(p.target_id) != nullptr ? store->find_by_id(p.target_id) : -1;
-			return index >= 0 ? double(store->ticks_since_seen_at(index, tick)) : FAR;
-		}
 		default:
-			return kept;
+			break;
 	}
+	// The rest are the older memory kinds (target_distance, most_aware_*, ticks_since_*), which read the old C++ memory store; memory
+	// keeps its facts in a fact table now, and the built-in behaviours read selectors (asked of GDScript, SELECTOR), so they read as
+	// kept.
+	return kept;
 }
 
 PackedFloat64Array AIDecider::get_last_inputs() {
@@ -932,10 +911,9 @@ PackedFloat64Array AIDecider::get_last_inputs() {
 	return out;
 }
 
-void AIDecider::set_body(int row, int64_t body_id, Object *memory_store) {
+void AIDecider::set_body(int row, int64_t body_id) {
 	ERR_FAIL_COND(!row_ok(row));
 	_pawns[row].body_id = uint64_t(body_id);
-	_pawns[row].memory_store = Ref<RefCounted>(Object::cast_to<RefCounted>(memory_store));
 }
 
 void AIDecider::set_asker(int row, const Callable &asker) {
@@ -1106,7 +1084,7 @@ void AIDecider::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_pawn_state", "row"), &AIDecider::get_pawn_state);
 	ClassDB::bind_method(D_METHOD("stop_running", "row", "tick"), &AIDecider::stop_running);
 	ClassDB::bind_method(D_METHOD("decide_pawn", "row", "tick", "event_priority", "event_normal"), &AIDecider::decide_pawn);
-	ClassDB::bind_method(D_METHOD("set_body", "row", "body_id", "memory_store"), &AIDecider::set_body);
+	ClassDB::bind_method(D_METHOD("set_body", "row", "body_id"), &AIDecider::set_body);
 	ClassDB::bind_method(D_METHOD("set_asker", "row", "asker"), &AIDecider::set_asker);
 	ClassDB::bind_method(D_METHOD("set_owned_tags", "row", "words"), &AIDecider::set_owned_tags);
 	ClassDB::bind_method(D_METHOD("set_modifiers", "row", "changes", "curves", "blocked_mask"), &AIDecider::set_modifiers);

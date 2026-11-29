@@ -2,7 +2,7 @@
 
 # Step 8: memory and senses (proposal)
 
-**Status:** agreed with the owner (2026-11-28), with four additions from the review: the column flags and a column design step 9 reuses (8b), recorded columns in replay (8c), and attitude and hostility (8h). Being built: **8a built** (F11, `AIReadoutView`, in diagnostics); **8b built** (`AIFactTable`, `AIFactColumn`, the blackboard), not yet used by live memory (option C, below); **8c built** (`ReplayColumnChannel`, `recorded` on state entries and `Stat`).
+**Status:** agreed with the owner (2026-11-28), with four additions from the review: the column flags and a column design step 9 reuses (8b), recorded columns in replay (8c), and attitude and hostility (8h). Being built: **8a built** (F11, `AIReadoutView`, in diagnostics); **8b built** (`AIFactTable`, `AIFactColumn`, the blackboard), not yet used by live memory (option C, below); **8c built** (`ReplayColumnChannel`, `recorded` on state entries and `Stat`); **8d built** (memory on the fact table, `AIStimulusBatch`, certainty, `AISensingJob.take_sight_results`; every pawn decides in GDScript until 8j); **8e built** (selectors as `AIInputs` names, `AIConditionState`, `AIAllCondition`; `AIAwarenessState` gone); **8f built** (`AIQuery`, `AIQueryTerm`; the target selector runs the target query); **8g built** (`DamageSense`, `HearingSense`, `AINoise`, `AIStimulusSource`); **8h built** (the team attitude table, hostility as a computed column); **8i built** (`RunQueryStep`, `GrantTagStep`, `Step.selected_values`); **8j built**: the C++ decider decides again, asking GDScript for selectors; then, after the batched measurement, the C++ fact table (`AIFactTable`, twin `AIFactTableGD`), memory's C++ half (`AIMemoryWriter`: stimuli, sight's and hearing's passes) and the query in C++. Selectors stay in GDScript (cheap now that table reads are C++). See "Measured after 8j's first part" and "Measured after the port". From 8d on the owner batches the stress tests and measurements; validation suites run per part.
 
 The design is already agreed in [pawn spec 16.6](PAWN_SPEC.md); the reasons are in [REDESIGN_LOG.md](REDESIGN_LOG.md), "Memory and senses". This proposal is about **how to build it**:
 - the parts and their order;
@@ -46,7 +46,7 @@ Ten parts, in order. Each part:
 | **8g** | **The damage sense, hearing with footsteps, and `AIStimulusSource`** | the AI manager's last-hit facts | hits and footsteps make memory rows |
 | **8h** | **Attitude and hostility:** a team attitude table (a floor and a cap per pair) in the `TeamRegistry`, copied to C++, and a `hostility` meter per memory row. Senses notice by attitude | the `team != team` checks in sensing, hits and projectiles | none with the default table; a game adds neutrals and suspicion |
 | **8i** | **Steps that use memory:** `RunQuery`, `GrantTag`, and step values from selectors | what step 7 left | none |
-| **8j** | **The C++ port:** the fact table, applying stimuli, the selector operators and queries. The decider reads selectors. Parity tests against GDScript; measured | the C++ store's fixed fields, C++'s own inputs | none (the parity test) |
+| **8j** | **The C++ port:** the fact table, applying stimuli, the selector operators and queries. The decider reads selectors. Parity tests against GDScript; measured. *Built: the decider asks GDScript for selectors; the table, applying stimuli (with sight's and hearing's passes) and queries are C++; the selector operators stay GDScript over C++ reads* | the C++ store's fixed fields, C++'s own inputs | none (the parity test) |
 
 ### How the twin stays cheap
 
@@ -68,6 +68,35 @@ Two rules, from the earlier discussion:
 - Manual testing works as today until 8d; the owner is fine without it until the pass ends.
 
 **What stays C++ throughout:** the pawn grid, the sensing job, line of sight (`SightGeometry`), and the visibility rule (`ai_sight_rules.h`, with its GDScript fallback).
+
+
+### Measured after 8j's first part
+
+Mass battle, size 25, 3 runs, against step 8c (`build/profiles/`, `step8_batch` against `step8c_events`):
+
+| | 8c | Now |
+|---|---|---|
+| Tick | 10.9 ms, load step 1 | 11.8 ms, load step 4 (pawns think every 4th tick) |
+| AI, per call | 34 us | 342 us |
+| Sensing, per call | 7 us | 192 us (sight's full pass 261, hearing's 120) |
+| Target selection, per call | about 13 us | 171 us (the GDScript `AIQuery`) |
+| Forgetting, per call | small | 44 us |
+
+The tick still fits only because the load ladder stepped pawns down. At step 1 the AI would cost about 25 ms a tick. `ai_stress -- --breakdown` at 200 pawns: a full pass costs 740 us, 430 of it writing sight's results into the fact table. **The order to port (8j's rest):** applying stimuli, the target query, hearing's pass, forgetting. Decisions in C++ agree with GDScript on every decision (live shadow check, 42653 decisions), and 3 runs of the determinism check agree.
+
+### Measured after the port
+
+The same battle, against the batch above (`step8j_port` against `step8_batch`):
+
+| | Batch (GDScript memory) | After the port |
+|---|---|---|
+| Tick | 11.8 ms, load step 4 | 10.0 ms, load step 1.9 on average |
+| AI, per call | 342 us | 76 us |
+| Sensing, per call | 192 us | 24 us (sight's full pass 25, hearing's 19) |
+| Target selection, per call | 171 us | 32 us |
+| Forgetting, per call | 44 us | 6.5 us |
+
+*As built:* `AIFactTables` makes the tables (C++ when the library has it); the GDScript twin is `AIFactTableGD`. Hostility is a **floored column** in both twins: what was gained, raised to its team's floor once recognised, within its cap, the floor and cap written from the team attitude table each time the entity is sensed (so an attitude change counts from the next stimulus). `AIMemoryWriter` is memory's C++ half and `AIMemory.apply` its twin; `TeamRegistry` sends the attitude table to it. `AIQuery.run` uses `AIFactTable.run_query`. The old `AIMemoryStore` is gone. Twins checked: the fact table test runs every rule on both plus 4000 random steps; 240 random queries; and the determinism check gives the same 1200 ticks with C++ memory, GDScript memory on C++ tables, and GDScript tables. **Open:** the load ladder still spends some of the run at step 2 or more where 8c stayed at 1; what moves it (the march's spawns, a spike) isn't found yet.
 
 ## The shapes
 
@@ -146,6 +175,7 @@ A stimulus is what one sense noticed about one entity, on this tick:
 **Certainty replaces the certain flag:**
 - Sight gives a certainty gain equal to its awareness gain, so sight alone behaves as today.
 - "Certain" becomes `certainty ≥ 1`, and certainty fades too, so the latch goes.
+- *As built:* certainty fades as an uncertain entry's awareness does (held 300 ticks, then 300), so glimpses add up to certain no faster than before and a lost target stops being certain after 5 s. Awareness picks its fade by the certainty when it's written (the alternative fade is picked at the write), so it never jumps when certainty fades below 1. An entry already certain still refills its awareness, as today.
 
 **What changes:** a target lost from view for long enough stops being certain, while today it stays certain until its row is forgotten. I think that's the intended meaning, but it is a change (decision 3).
 
@@ -195,6 +225,13 @@ A selector is a name, `[<source>:]<what>/<column>`, worked out once per decision
   - "Known" today means the attacker was already in memory. After 8g every attacker has a row, so certainty stands in for "known". A hit alone gives +0.3, so an unseen attacker leaves the pawn in Alert.
 - Idle has none. `AIAwarenessState` goes.
 
+**As built (8e):**
+- Selectors are `AIInputs` names, worked out like its other inputs, so conditions, decision records and the readout need nothing new. Operators: `target`, `max`, `min` (added: "the most recent", as `min/last_seen`), `count` (rows above 0, true, or ever written), `nearest` (by last known position; its tag filter waits for observed tags), `self`.
+- Ticks columns read as ticks since at 60 a second, so thresholds are written as every AI timing is.
+- The hit rules stay inputs until the damage sense (8g): `ticks_since_unknown_hit` for Alert and a new `ticks_since_known_hit` for Combat.
+- Kept as they were: game inputs (`set_input`), the incoming attack (Parry's roll is salted by its raw start tick), `action_ready` (`self/action_ready/<a>` is the same), `group_*`.
+- Search runs on `max/certainty` at least 1; "half-noticed" is something in memory with nothing certain.
+
 ### Queries (8f)
 
 A query scores the rows of a source with weighted terms and writes the best to a `self` key. **The target query** is the first one:
@@ -210,6 +247,7 @@ A query scores the rows of a source with weighted terms and writes the best to a
 - **What changes:** a challenger must beat the current target by 0.3 every time. Today the bonus fades to 0 after 2 s, so after that a near-equal challenger wins. The margin is one number instead of a fade, as agreed in the log; it can be tuned.
 - **Custom target scoring:** `target_priority()` stays for scripted scoring, as `score()` does for behaviours.
 - **Other queries** (cover, a flank point) use the same class from a `RunQuery` step (8i).
+- *As built:* terms are `AIQueryTerm`s (a column, or the worked-out `distance` and `nearness` with a range); the filter is one column at least a value; distances are flat, as every AI distance is (today's target formula measured in 3D); a game's `target_priority()` replaces the terms but keeps the filter and the margin.
 
 ### The damage sense, hearing and stimulus sources (8g)
 
@@ -233,10 +271,17 @@ It replaces the AI manager's last hit and `ticks_since_unknown_hit`. **What chan
 - **Other-team only,** as sight is, so friendly footsteps never start a search (the loop the 2026-11-09 decision worried about). From 8h, "hostile only" by the attitude table, which is the same with the default table.
 - **Measured at crowd scale,** as the owner asked: it's why hearing is in tier 0.
 
+*As built (8g):*
+- Footsteps aren't sent by the moving pawn: the listener's hearing works out from each candidate's speed whether a step fell since it last listened, on a schedule offset by entity number (`AIStimulusSource.footstep_between`), so walking costs nothing until someone could hear it. Sprinting is above 7 m/s (walk 5, sprint 9).
+- Heard and felt stimuli carry no "seen": they never put an entity in view, move its last seen tick, or replace a sighting's position while it's in view.
+- Positions are blurred by precision with the AI's deterministic random numbers: up to half the distance times (1 - precision) away. The damage sense is exact within 3 m and 0.3 precise from 25 m.
+- Alert needs no hit rule (a hit gives full awareness); Combat's is `target/attacked_me_at` at most 120 and `target/certainty` at least 0.5, as proposed.
+- Only pawns are heard: `AINoise.report` takes a pawn as its source.
+
 **`AIStimulusSource`:**
 - **What it holds:** the senses that can detect the entity (sight and hearing by default), its kind as tags, and a loudness multiplier.
 - **Detectability** stays the stat it is today.
-- **Where it lives:** pawns get one as a default component. In tier 0 only pawns are sensed, since the pawn grid holds pawns; other entities are sensed once the entity registry exists (step 9).
+- **Where it lives:** pawns get one as a default component. *(As built: optional; a pawn without one gets the defaults, as Unreal auto-registers every pawn as a source.)* In tier 0 only pawns are sensed, since the pawn grid holds pawns; other entities are sensed once the entity registry exists (step 9).
 
 ### Attitude and hostility (8h)
 
@@ -271,11 +316,18 @@ It replaces the AI manager's last hit and `ticks_since_unknown_hit`. **What chan
 
 **Bandwidth:** none. The faction goes in the spawn message once; memory is never replicated.
 
+*As built (8h):*
+- The table is static on `TeamRegistry` (`set_attitude`, `hostility_floor`, `hostility_cap`, `is_friendly`, `is_hostile`), filled from `TeamAttitude` resources on the module, so hits and senses ask it with or without the module.
+- `hostility` is a **computed column**, a new kind in `AIFactTable`: worked out when read from `hostility_gained` (adding, held 300 ticks, fading over 900) and the floor and cap.
+- The target query's filter is a list (`AIQueryFilter`): awareness 0.3 and hostility 0.3. Attack, Chase and Keep Distance need `target/hostility` 1. Alert is unchanged (awareness covers a suspicious entry, which only enters memory by an act).
+- Not yet: hostile acts seen as tags (they need sight carrying observed tags), and the table's C++ copy (with the port, 8j).
+
 ### Steps that use memory (8i)
 
 - **`RunQuery`** runs a query and writes its result to a `self` key, for the steps after it (move to the chosen cover).
 - **`GrantTag`** owns a tag on the pawn while it runs.
 - **Selector values:** a step's value may name a selector (`goal: target/last_known`). It's read when the step starts and, for a moving value, again on the step's repath deadline.
+- *As built:* `Step.selected_values` (setting -> selector), read after the entry's values; a walking step re-reads before each new path (its repath rules decide when). `RunQueryStep` also writes the winner's position (`<writes>_position`), so a MoveTo can walk there. `GrantTagStep` only goes along by default; in an ability a rollback doesn't put its tags back.
 
 ## The first numbers
 
@@ -288,7 +340,7 @@ These are dials for the humanoid default, not tuning. They're chosen so the samp
 | Hearing: range at loudness 1; awareness; certainty; precision | 15 m; +0.25 falling to 0; +0.05; 0.5 |
 | Footsteps: interval; loudness | 30 ticks walking, 20 sprinting; 1 and 1.5 |
 | Damage: awareness; certainty | +1; +0.3 |
-| Certainty fade | as awareness's certain fade (0 + 1200 ticks) |
+| Certainty fade | 300 + 300 ticks, as an uncertain entry's awareness *(as built; was 0 + 1200)* |
 | `attacked_me` lifetime | 300 ticks |
 | Target switch margin | 0.3 |
 | Hostility: suspicious; hostile; faction recognised at | 0.3; 1; certainty 0.5 |

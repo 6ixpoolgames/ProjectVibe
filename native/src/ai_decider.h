@@ -127,8 +127,8 @@ public:
 	static void free_shared();
 	// --- Facts: what a decision is made from, written into the pawn's row when it changes; its owner (AIDeciderBridge) reads version
 	// counters before each decision to see which. ---
-	// The pawn's body (its instance id: its position is read from it) and its C++ memory store (AIMemoryStore).
-	void set_body(int row, int64_t body_id, Object *memory_store);
+	// The pawn's body (its instance id: its position is read from it).
+	void set_body(int row, int64_t body_id);
 	// What GDScript answers during a decision, as it's reached: func(what: Ask, slot) -> float. Asked whether a behaviour's action
 	// could start, a "given" behaviour's availability, a scripted_score behaviour's score, and the inputs only GDScript works out
 	// (action_ready, a group's nearest point). Without one, those are no, not available, the brain's score and 0.
@@ -205,6 +205,7 @@ private:
 		COMPARE, // AICompareCondition
 		CHANCE, // AIChanceCondition
 		ANY, // AIAnyCondition
+		ALL, // AIAllCondition: its children all pass
 	};
 	struct Condition {
 		ConditionKind kind = ConditionKind::ALWAYS;
@@ -304,7 +305,6 @@ private:
 		std::vector<int64_t> min_run; // at the match's rate
 		// Facts (write-through), written when they change.
 		uint64_t body_id = 0;
-		Ref<RefCounted> memory_store; // an AIMemoryStore
 		Callable asker;
 		std::vector<uint64_t> owned; // its owned tags' words
 		uint64_t blocked = 0;

@@ -1,8 +1,54 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=14 format=3]
 
 [ext_resource type="Script" path="res://assets/scripts/ai/AIStateManager.gd" id="1_manager"]
 [ext_resource type="Script" path="res://assets/scripts/ai/states/AIIdleState.gd" id="2_idle"]
-[ext_resource type="Script" path="res://assets/scripts/ai/states/AIAwarenessState.gd" id="3_awareness"]
+[ext_resource type="Script" path="res://assets/scripts/ai/states/AIConditionState.gd" id="3_condition_state"]
+[ext_resource type="Script" path="res://assets/scripts/ai/conditions/AICondition.gd" id="4_condition"]
+[ext_resource type="Script" path="res://assets/scripts/ai/conditions/AICompareCondition.gd" id="5_compare"]
+[ext_resource type="Script" path="res://assets/scripts/ai/conditions/AIAnyCondition.gd" id="6_any"]
+[ext_resource type="Script" path="res://assets/scripts/ai/conditions/AIAllCondition.gd" id="7_all"]
+
+[sub_resource type="Resource" id="Alert_aware"]
+script = ExtResource("5_compare")
+input = "max/awareness"
+comparison = 2
+value = 0.3
+
+[sub_resource type="Resource" id="Combat_certain"]
+script = ExtResource("5_compare")
+input = "target/certainty"
+comparison = 2
+value = 1.0
+
+[sub_resource type="Resource" id="Combat_seen"]
+script = ExtResource("5_compare")
+input = "target/last_seen"
+comparison = 0
+value = 120.0
+
+[sub_resource type="Resource" id="Combat_in_sight"]
+script = ExtResource("7_all")
+conditions = Array[ExtResource("4_condition")]([SubResource("Combat_certain"), SubResource("Combat_seen")])
+
+[sub_resource type="Resource" id="Combat_attacked"]
+script = ExtResource("5_compare")
+input = "target/attacked_me_at"
+comparison = 0
+value = 120.0
+
+[sub_resource type="Resource" id="Combat_fairly_sure"]
+script = ExtResource("5_compare")
+input = "target/certainty"
+comparison = 2
+value = 0.5
+
+[sub_resource type="Resource" id="Combat_hit_back"]
+script = ExtResource("7_all")
+conditions = Array[ExtResource("4_condition")]([SubResource("Combat_attacked"), SubResource("Combat_fairly_sure")])
+
+[sub_resource type="Resource" id="Combat_either"]
+script = ExtResource("6_any")
+conditions = Array[ExtResource("4_condition")]([SubResource("Combat_in_sight"), SubResource("Combat_hit_back")])
 
 [node name="AIStateManager" type="Node"]
 script = ExtResource("1_manager")
@@ -11,21 +57,11 @@ script = ExtResource("1_manager")
 script = ExtResource("2_idle")
 
 [node name="Alert" type="Node" parent="."]
-script = ExtResource("3_awareness")
+script = ExtResource("3_condition_state")
 priority = 10
-looks_at = 1
-min_awareness = 0.3
-requires_certain = false
-max_ticks_since_seen = -1
-hit_within_ticks = 300
-attacker = 2
+conditions = Array[ExtResource("4_condition")]([SubResource("Alert_aware")])
 
 [node name="Combat" type="Node" parent="."]
-script = ExtResource("3_awareness")
+script = ExtResource("3_condition_state")
 priority = 20
-looks_at = 0
-min_awareness = 0.0
-requires_certain = true
-max_ticks_since_seen = 120
-hit_within_ticks = 120
-attacker = 1
+conditions = Array[ExtResource("4_condition")]([SubResource("Combat_either")])

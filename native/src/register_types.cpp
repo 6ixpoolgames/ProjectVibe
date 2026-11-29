@@ -1,7 +1,8 @@
 // Written by Claude (claude-opus-5-5), 2026-11-03. History: native/CHANGELOG.md.
 // The navcore library's GDExtension entry point (bin/navcore.gdextension names navcore_library_init). It registers every class
 // GDScript can make, and the NavServer engine singleton. native/README.md lists the classes and which scripts use them.
-#include "ai_memory_store.h" // AI memory and sight in C++, pawn spec 10.11
+#include "ai_fact_table.h" // facts about entities in C++, the table behind AI memory (memory proposal, step 8j)
+#include "ai_memory_writer.h" // writes what senses noticed into memory's fact table (memory proposal, step 8j)
 #include "ai_pawn_grid.h" // who's near whom, for sensing and swing hits
 #include "nav_hooks.h"
 #include "nav_server.h"
@@ -33,12 +34,13 @@ static void initialize_navcore(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(NavHooks);
 	GDREGISTER_CLASS(NavServer);
 	GDREGISTER_CLASS(NetCodec);
-	GDREGISTER_CLASS(AIMemoryStore);
+	GDREGISTER_CLASS(AIFactTable);
 	GDREGISTER_CLASS(PawnTable); // before AIPawnGrid, which uses it
 	GDREGISTER_CLASS(AIPawnGrid);
 	GDREGISTER_CLASS(SightGeometry); // before the job and the store, which use it
 	GDREGISTER_CLASS(JobScheduler);
 	GDREGISTER_CLASS(AISensingJob); // after the grid and the scheduler it uses
+	GDREGISTER_CLASS(AIMemoryWriter);
 	GDREGISTER_CLASS(StateStore);
 	GDREGISTER_CLASS(ReplayMotionPacker);
 	GDREGISTER_CLASS(CrowdBatch); // after the scheduler and the geometry it uses

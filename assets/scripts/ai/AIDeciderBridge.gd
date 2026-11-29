@@ -104,7 +104,7 @@ func _init(for_manager: AIBehaviourManager) -> void:
 	if _row < 0:
 		return
 	copy_state()
-	decider.set_body(_row, pawn.get_instance_id(), context.memory.native_store())
+	decider.set_body(_row, pawn.get_instance_id())
 	decider.set_asker(_row, answer)
 
 
@@ -284,7 +284,4 @@ static func _gdscript_reason(for_manager: AIBehaviourManager) -> String:
 		return "the project setting"
 	if for_manager.decides_in == AIBehaviourManager.DecidesIn.GDSCRIPT:
 		return "its own setting"
-	var memory := for_manager.pawn.ai.memory
-	if memory == null or memory.native_store() == null:
-		return "the GDScript memory store" # a fade with its own value_at()
 	return ""

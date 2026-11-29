@@ -6,7 +6,7 @@ A refresher, not a spec. The design is [pawn spec 16](PAWN_SPEC.md); the reasons
 
 ## In one minute
 
-- **The pawn redesign is 7 of 11 steps in.** Foundations, steps, status, hits, input, AI decisions and behaviour steps are built. Next is **step 8, memory and senses**, the biggest AI step left.
+- **The pawn redesign is 8 of 11 steps in** (step 8, memory and senses, built 2026-11-29, see the table below). Foundations, steps, status, hits, input, AI decisions, behaviour steps, and memory and senses are built.
 - **Today the pawn has the 6 planned components:** ControllerManager, StatusManager, OwnedTags, AbilityManager, the AI tree, and PawnStreamingSource.
 - **Abilities and behaviours share one step system.** A behaviour acts only by starting steps (move, look, press), and the steps write the pawn's input.
 - **Cost:** about 75 µs of GDScript per AI pawn per tick. The mass battle at size 25 (about 94 pawns) runs a 10.5 ms tick, about 60% of the budget. GDScript tuning is done; the next big saving is common steps in C++, later.
@@ -88,7 +88,7 @@ Pawn (CharacterBody3D)             body, tick order, flags (dead, frozen, sleepi
 | 5 | Input blocked by tags; the AI tree; path follower in `MoveStep`; NavigationManager gone | Built | `ai_brain` still exists (goes in step 10) |
 | 6 | AI decisions: decider per manager, behaviour definitions, generic modifiers, inbox; AI scoring | Built | States as conditions, moved to step 8 |
 | 7 | Behaviour steps: the step library; behaviours act only through steps; order-stream hooks | Built | Query steps, grant-tag steps and selector values (step 8). The timeline in the state store (tier 1) |
-| **8** | **Memory and senses** | **Next** | |
+| **8** | **Memory and senses** | **Built** (2026-11-29; [proposal](MEMORY_AND_SENSES_PROPOSAL.md), parts 8a to 8i, and 8j's first part) | The C++ fact table, stimuli, selectors and queries (8j's rest), after the batched tests and measurement. Hostile acts seen as tags (needs observed tags) |
 | 9 | Entities: `EntityTable`, entity registry, tags on any entity, `facing`, linger, sleeping until the next deadline, significance manager | Not built | |
 | 10 | Units: `PawnDefinition`, ability and behaviour sets with grant and revoke, factions, spawn lists | Not built | |
 | 11 | Content and tests: swordsman and archer, four factions; the eight role scenes go | Not built | |

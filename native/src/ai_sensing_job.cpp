@@ -98,16 +98,16 @@ bool AISensingJob::add_request(Object *observer_object, double eye_yaw, double r
 	}
 	Request r;
 	if (!r.sight.read(sight_settings)) {
-		UtilityFunctions::push_error("AISensingJob.add_request: sight_settings needs 11 numbers, in AIMemoryStore.set_sight_settings' order.");
+		UtilityFunctions::push_error("AISensingJob.add_request: sight_settings needs 11 numbers, in ai_sight_rules.h's order.");
 		return false;
 	}
 	r.observer = observer->get_instance_id();
-	// Worked out exactly as AIMemoryStore.sight_check works it out, so the numbers are the same.
+	// Worked out exactly as SightSense works it out on the main thread, so the numbers are the same.
 	r.eye = observer->get_global_position() + Vector3(0.0, r.sight.eye_height, 0.0);
 	r.eye_yaw = eye_yaw;
 	r.reach = reach;
 	r.max_candidates = std::max<int64_t>(max_candidates, 0);
-	// As AIMemoryStore.check_one decides it, for the observer's side; the target's side is checked when
+	// As SightSense._clear_line decides it, for the observer's side; the target's side is checked when
 	// the result is used.
 	CollisionObject3D *body = Object::cast_to<CollisionObject3D>(observer);
 	r.use_geometry = _geometry.is_valid() && (r.sight.blocking_mask & (body ? body->get_collision_layer() : 0)) == 0;
@@ -209,6 +209,41 @@ const AISensingJob::Candidate *AISensingJob::take(Object *observer, int64_t tick
 	return _candidates.data() + r.first;
 }
 
+Dictionary AISensingJob::take_sight_results(Object *observer, int64_t tick) {
+	Dictionary out;
+	int64_t count = 0;
+	Vector3 eye;
+	const Candidate *candidates = take(observer, tick, count, eye);
+	if (candidates == nullptr) {
+		return out;
+	}
+	PackedInt64Array ids;
+	PackedVector3Array positions;
+	PackedVector3Array aims;
+	PackedFloat64Array visibility;
+	PackedInt32Array ray;
+	ids.resize(count);
+	positions.resize(count);
+	aims.resize(count);
+	visibility.resize(count);
+	ray.resize(count);
+	for (int64_t c = 0; c < count; ++c) {
+		const Candidate &candidate = candidates[c];
+		ids.set(c, int64_t(candidate.id));
+		positions.set(c, candidate.position);
+		aims.set(c, candidate.aim);
+		visibility.set(c, candidate.visibility);
+		ray.set(c, candidate.ray);
+	}
+	out["ids"] = ids;
+	out["positions"] = positions;
+	out["aims"] = aims;
+	out["visibility"] = visibility;
+	out["ray"] = ray;
+	out["eye"] = eye;
+	return out;
+}
+
 Array AISensingJob::get_candidates(Object *observer, int64_t tick) {
 	Array out;
 	const int64_t i = find_request(observer, tick);
@@ -248,6 +283,7 @@ void AISensingJob::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start", "tick"), &AISensingJob::start);
 	ClassDB::bind_method(D_METHOD("has_result", "observer", "tick"), &AISensingJob::has_result);
 	ClassDB::bind_method(D_METHOD("get_candidates", "observer", "tick"), &AISensingJob::get_candidates);
+	ClassDB::bind_method(D_METHOD("take_sight_results", "observer", "tick"), &AISensingJob::take_sight_results);
 	ClassDB::bind_method(D_METHOD("get_stats"), &AISensingJob::get_stats);
 	ClassDB::bind_method(D_METHOD("reset_stats"), &AISensingJob::reset_stats);
 }

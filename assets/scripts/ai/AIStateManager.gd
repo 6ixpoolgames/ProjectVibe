@@ -51,10 +51,13 @@ func get_states() -> Array[AIStateBase]:
 
 
 ## [method AIManager.think] calls this at each decision. Checks the states in order and moves to the first that fits.
-func update_state(_tick: int) -> void:
+func update_state(tick: int) -> void:
 	if pawn == null:
 		return
 	var context := pawn.ai
+	# States read inputs too (AIConditionState), and this runs before the decision starts its own pass, so they start afresh here.
+	if context.inputs:
+		context.inputs.begin_decision(tick)
 	for state in _states:
 		var started := PerfScopes.begin_detailed() # each state's check timed on its own, in detail (PerfScopes)
 		var fits := state.prerequisites_met(context)

@@ -1,6 +1,6 @@
 # Written by Claude (claude-opus-5-5), 2026-11-28. History: ai/CHANGELOG.md.
-## Facts about entities, a row per entity and an [AIFactColumn] per fact: the one table behind an AI's memory, its blackboard and
-## any shared table.
+## Facts about entities, a row per entity and an [AIFactColumn] per fact, in GDScript: the twin of the C++ [code]AIFactTable[/code],
+## the table behind an AI's memory, its blackboard and any shared table.
 ##
 ## Rows are keyed by entity number ([EntityNumber]), the same on every machine, and keep the entity's node while it lives. Columns
 ## are packed arrays grouped by type, never a dictionary per row. A write applies the column's write rule; a fading number column is
@@ -8,18 +8,22 @@
 ## the order they were made; readers break ties by entity number. Row indexes stay valid until a row is removed ([method forget],
 ## [method remove_row]), so use them within one tick.
 ## [br]
-## [b]Sources:[/b] an AI's own memory, its blackboard ([member AIManager.blackboard], one row), and shared tables (a squad's, the
-## world's) registered by name ([method register_shared]), with no autoload. Design: pawn spec 16.6;
-## docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table". GDScript until the design settles, then a C++ twin (step 8j).
+## Two kinds of number column are worked out when read: a computed one ([method add_computed_column], a Callable) and a floored one
+## ([method add_floored_column], memory's hostility).
+## [br]
+## [b]Which runs:[/b] [AIFactTables] makes the C++ table when the library is loaded, else this one; both have the same functions and
+## rules, and ai_fact_table_selftest runs both. [b]Sources:[/b] an AI's own memory, its blackboard ([member AIManager.blackboard],
+## one row), and shared tables (a squad's, the world's) registered by name ([method AIFactTables.register_shared]). Design: pawn spec
+## 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table". A change here goes in native/src/ai_fact_table.cpp too.
 ## [codeblock]
-## var table := AIFactTable.new()
+## var table := AIFactTables.make()
 ## var awareness := table.add_column(AIFactColumn.number(&"awareness", AIFactColumn.WriteRule.ADD, 0.0, 1.0))
 ## var row := table.add_row(EntityNumber.of(enemy), enemy)
 ## table.write_number(row, awareness, 0.25, tick)
 ## table.number_at(row, awareness, tick)            # faded, if the column fades
 ## table.forget(tick)                               # rows whose entity is gone or dead, or whose forget column faded out
 ## [/codeblock]
-class_name AIFactTable
+class_name AIFactTableGD
 extends RefCounted
 
 ## A column marked [member AIFactColumn.recorded] was added or written, so a replay channel reads it again.
@@ -36,20 +40,22 @@ var forget_dead := true
 ## Goes up by one with every change (a write, a row or column added or removed), so a reader that keeps a copy knows to look again.
 var version := 0
 
-static var _shared := {} # name -> AIFactTable
-
 var _columns: Array[AIFactColumn] = []
 var _column_index := {} # name -> column index
 var _slot := PackedInt32Array() # per column: its place in its type's storage
 var _written_slot := PackedInt32Array() # per column: its place in _written if it fades, else -1
 var _held_column := PackedInt32Array() # per column: the index of its held_by column, or -1
 var _alternative_column := PackedInt32Array() # per column: the index of its alternative_when column, or -1
+var _is_computed := PackedByteArray() # per column: 1 by a Callable (add_computed_column), 2 floored (add_floored_column), else 0
+var _getters := {} # computed column -> Callable(row, tick) -> float
+var _floored := {} # floored column -> [source, gate, gate_at_least, floor column, cap column]
 var _numbers: Array[PackedFloat64Array] = []
 var _ints: Array[PackedInt64Array] = [] # ticks and entity columns
 var _positions: Array[PackedVector3Array] = []
 var _flags: Array[PackedByteArray] = []
 var _tags: Array[PackedInt64Array] = [] # rows × _tag_words each
 var _written: Array[PackedInt64Array] = [] # the tick each fading column was last written, per row; -1: never
+var _picked_alternative: Array[PackedByteArray] = [] # beside _written: 1 where the alternative fade was picked at that write
 var _entities := PackedInt64Array() # entity number per row
 var _instance_ids := PackedInt64Array() # the row's node, 0 if none; for "is it gone?"
 var _row_of := {} # entity number -> row
@@ -58,23 +64,19 @@ var _forget_column := -1
 var _warned := {} # warnings given once
 
 
-# --- Shared tables ---
+## Used live here, from TickDriver; the C++ twin keeps the rate it's given. Nothing to do.
+func set_tick_rate(_rate: int) -> void:
+	pass
 
 
-## Registers a table under a name, so any AI can read it ([code]squad:target/threat[/code] once selectors exist). Replaces one of the
-## same name.
-static func register_shared(table_name: StringName, table: AIFactTable) -> void:
-	_shared[table_name] = table
+## Settled by the first tags column here, from TagRegistry; the C++ twin is told. Nothing to do.
+func set_tag_words(_words: int) -> void:
+	pass
 
 
-## The shared table of this name, or null.
-static func shared(table_name: StringName) -> AIFactTable:
-	return _shared.get(table_name)
-
-
-## Removes a shared table's name. The table itself lives on while anything holds it.
-static func unregister_shared(table_name: StringName) -> void:
-	_shared.erase(table_name)
+## Column settings are read live here; the C++ twin reads them again on this call. Nothing to do.
+func refresh_columns() -> void:
+	pass
 
 
 # --- Columns ---
@@ -136,15 +138,58 @@ func add_column(column: AIFactColumn) -> int:
 		ticks.resize(rows)
 		ticks.fill(-1)
 		_written.append(ticks)
+		var picked := PackedByteArray()
+		picked.resize(rows)
+		_picked_alternative.append(picked)
 	else:
 		_written_slot.append(-1)
 	_held_column.append(-1)
 	_alternative_column.append(-1)
+	_is_computed.append(0)
 	_link_columns()
 	version += 1
 	if column.recorded:
 		recorded_changed.emit()
 	return index
+
+
+## Adds a number column whose value is worked out when read, [code]getter.call(row, tick)[/code], from other columns or the world
+## (memory's hostility: what it gained, raised to the team attitude's floor). Writes to it change nothing. Returns its index.
+func add_computed_column(column_name: StringName, getter: Callable) -> int:
+	var index := add_column(AIFactColumn.number(column_name))
+	if index >= 0:
+		_is_computed[index] = 1
+		_getters[index] = getter
+	return index
+
+
+## Adds a number column read as [code]clamp(max(source, floor if gate >= gate_at_least else 0), 0, cap)[/code], from four other
+## number columns of this table, worked out when read (memory's hostility: what it gained, raised to its team's floor once recognised,
+## within its cap). Returns its index, or -1 with a warning if a column is missing or isn't a number column.
+func add_floored_column(column_name: StringName, source: StringName, gate: StringName, gate_at_least: float, floor_column: StringName,
+		cap_column: StringName) -> int:
+	var parts := [column_index(source), column_index(gate), column_index(floor_column), column_index(cap_column)]
+	for part: int in parts:
+		if part < 0 or _columns[part].type != AIFactColumn.Type.NUMBER:
+			push_warning("AIFactTable: floored column %s needs number columns %s, %s, %s and %s; it isn't added." % [column_name, source,
+				gate, floor_column, cap_column])
+			return -1
+	var index := add_column(AIFactColumn.number(column_name))
+	if index >= 0:
+		_is_computed[index] = 2
+		_floored[index] = [parts[0], parts[1], gate_at_least, parts[2], parts[3]]
+	return index
+
+
+## Changes a floored column's gate_at_least (a designer setting that can change while the game runs).
+func set_floored_threshold(column: int, gate_at_least: float) -> void:
+	if _floored.has(column):
+		_floored[column][2] = gate_at_least
+
+
+## True if the column is worked out when read.
+func is_computed(column: int) -> bool:
+	return _is_computed[column] != 0
 
 
 ## Adds a column with the type's defaults if there's none of this name (the blackboard's facts, made when first written), and returns
@@ -211,6 +256,7 @@ func add_row(entity_number: int, node: Object = null) -> int:
 				words.resize(words.size() + _tag_words)
 		if _written_slot[index] >= 0:
 			_written[_written_slot[index]].append(-1)
+			_picked_alternative[_written_slot[index]].append(0)
 	version += 1
 	return row
 
@@ -245,6 +291,8 @@ func remove_row(row: int) -> void:
 		for i in _tag_words:
 			values.remove_at(row * _tag_words)
 	for values in _written:
+		values.remove_at(row)
+	for values in _picked_alternative:
 		values.remove_at(row)
 	version += 1
 
@@ -292,6 +340,10 @@ func write_number(row: int, column: int, value: float, tick: int) -> void:
 	var written := _written_slot[column]
 	if written >= 0:
 		_written[written][row] = tick
+		# The fade is picked now, by the alternative column's value now, and kept until the next write: a column that picks by a fading
+		# one (awareness by certainty) would otherwise jump when that one crosses 1.
+		var alternative := _alternative_column[column]
+		_picked_alternative[written][row] = 1 if alternative >= 0 and settings.alternative_fade != null and _at_least_one(row, alternative, tick) else 0
 	_changed(column)
 
 
@@ -361,8 +413,15 @@ func write(row: int, column: int, value: Variant, tick: int) -> void:
 # --- Reading ---
 
 
-## A number column's value at this tick: faded since its last write if the column fades, unless its held_by deadline lasts.
+## A number column's value at this tick: faded since its last write if the column fades, unless its held_by deadline lasts; for a
+## computed column, worked out now.
 func number_at(row: int, column: int, tick: int) -> float:
+	if _is_computed[column] == 1:
+		return float(_getters[column].call(row, tick))
+	if _is_computed[column] == 2:
+		var parts: Array = _floored[column]
+		var floor_value := number_at(row, parts[3], tick) if number_at(row, parts[1], tick) >= parts[2] else 0.0
+		return clampf(maxf(number_at(row, parts[0], tick), floor_value), 0.0, number_at(row, parts[4], tick))
 	var value := _numbers[_slot[column]][row]
 	var written_slot := _written_slot[column]
 	if written_slot < 0:
@@ -376,8 +435,7 @@ func number_at(row: int, column: int, tick: int) -> float:
 	var settings := _columns[column]
 	var profile := settings.fade
 	var delay := settings.fade_delay_ticks
-	var alternative := _alternative_column[column]
-	if alternative >= 0 and settings.alternative_fade != null and _at_least_one(row, alternative, tick):
+	if _picked_alternative[written_slot][row] != 0:
 		profile = settings.alternative_fade
 		delay = settings.alternative_fade_delay_ticks
 	# value_at of a negative tick count is full, so the delay needs no special case.
@@ -419,6 +477,25 @@ func flag_at(row: int, column: int) -> bool:
 func tags_at(row: int, column: int) -> PackedInt64Array:
 	var start := row * _tag_words
 	return _tags[_slot[column]].slice(start, start + _tag_words)
+
+
+## Any column's value at this tick as one number, the way selectors and queries read it: a number column faded; a ticks column as
+## ticks since it was written, counted at 60 a second like every AI timing ([constant AIInputs.FAR] if never); a flag as 1 or 0; an
+## entity column as its entity number; a position or tags column as 0.
+func read_as_number(row: int, column: int, tick: int) -> float:
+	match _columns[column].type:
+		AIFactColumn.Type.NUMBER:
+			return number_at(row, column, tick)
+		AIFactColumn.Type.TICKS:
+			var written := ticks_at(row, column)
+			if written < 0:
+				return AIInputs.FAR
+			return float(tick - written) * TickDriver.REFERENCE_RATE / float(TickDriver.get_tick_rate())
+		AIFactColumn.Type.FLAG:
+			return 1.0 if flag_at(row, column) else 0.0
+		AIFactColumn.Type.ENTITY:
+			return float(entity_value_at(row, column))
+	return 0.0
 
 
 ## Any column's value at this tick as a Variant of its type.

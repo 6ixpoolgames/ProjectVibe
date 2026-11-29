@@ -1,0 +1,63 @@
+# Written by Claude (claude-opus-5-5), 2026-11-29. History: ai/CHANGELOG.md.
+## Noises anything can make for the AI to hear: a gunshot, a door, a shout (Unreal's noise events). Static, nothing to add to a scene.
+##
+## [method report] notes a noise on this tick; each listener's [HearingSense] hears the noises since it last listened, within its
+## range times the noise's loudness. Kept for a few ticks, so a pawn running every 4th tick still hears what happened between its
+## runs. Footsteps aren't reported here: hearing works them out itself ([method AIStimulusSource.footstep_between]). Report a noise
+## where the game is decided (offline or on the server), as the AI only runs there. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md,
+## "Hearing".
+## [codeblock]
+## AINoise.report(gun_owner, muzzle.global_position, 3.0)   # heard three times as far as a footstep
+## [/codeblock]
+class_name AINoise
+extends RefCounted
+
+## How many ticks a noise is kept, longer than any pawn's step between runs.
+const KEPT_TICKS := 8
+
+# Noises, oldest first: parallel arrays.
+static var _ticks := PackedInt64Array()
+static var _sources: Array = [] # the node that made it (untyped: it may be freed)
+static var _positions := PackedVector3Array()
+static var _loudness := PackedFloat32Array()
+
+
+## Notes a noise source made at position this tick, loudness times its stimulus source's (1: heard within a listener's range).
+static func report(source: Node, position: Vector3, loudness := 1.0) -> void:
+	if source == null:
+		return
+	var tick := TickDriver.tick
+	_forget_before(tick - KEPT_TICKS)
+	_ticks.append(tick)
+	_sources.append(source)
+	_positions.append(position)
+	_loudness.append(loudness * AIStimulusSource.loudness_of(source))
+
+
+## The noises after from_tick up to to_tick, as [tick, source, position, loudness], oldest first. Sources may have been freed since.
+static func between(from_tick: int, to_tick: int) -> Array:
+	var out: Array = []
+	for i in _ticks.size():
+		if _ticks[i] > from_tick and _ticks[i] <= to_tick:
+			out.append([_ticks[i], _sources[i], _positions[i], _loudness[i]])
+	return out
+
+
+## Forgets every noise. For tests.
+static func clear() -> void:
+	_ticks.clear()
+	_sources.clear()
+	_positions.clear()
+	_loudness.clear()
+
+
+static func _forget_before(tick: int) -> void:
+	var drop := 0
+	while drop < _ticks.size() and _ticks[drop] < tick:
+		drop += 1
+	if drop == 0:
+		return
+	_ticks = _ticks.slice(drop)
+	_sources = _sources.slice(drop)
+	_positions = _positions.slice(drop)
+	_loudness = _loudness.slice(drop)

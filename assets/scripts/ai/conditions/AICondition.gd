@@ -3,7 +3,7 @@
 ##
 ## A behaviour runs only while all its conditions pass ([method AIBehaviourBase.all_conditions]). A condition reads named numbers from
 ## the pawn's [AIInputs], never game objects, so the C++ decider ([code]AIDecider[/code]) can make the same check for a crowd. The
-## kinds, each a Resource made in the inspector, are [AICompareCondition], [AIChanceCondition] and [AIAnyCondition]. A new kind needs the
+## kinds, each a Resource made in the inspector, are [AICompareCondition], [AIChanceCondition], [AIAnyCondition] and [AIAllCondition]. A new kind needs the
 ## same check in C++ (native/src/ai_decider.cpp) and a [method describe] giving what C++ reads; most needs are met by a game
 ## writing its own input ([method AIInputs.set_input]) instead.
 ## Design: scaling spec 6.2.
@@ -11,9 +11,9 @@ class_name AICondition
 extends Resource
 
 ## The kinds the C++ decider reads ([method describe]'s "kind"). A behaviour with a condition of another kind is judged in GDScript.
-const CPP_KINDS: Array[String] = ["always", "compare", "chance", "any"]
+const CPP_KINDS: Array[String] = ["always", "compare", "chance", "any", "all"]
 ## The input names the inspector suggests. Any other name works too: it's a kept input that game code writes.
-const INPUT_SUGGESTIONS := "target_distance,most_aware_certain,most_aware_uncertain,ticks_since_unknown_hit,incoming_attack,incoming_attack_tick,incoming_attacker,group_distance/rally_point,group_found/rally_point,action_ready/primary"
+const INPUT_SUGGESTIONS := "target/distance,target/last_seen,target/certainty,target/hostility,max/hostility,max/awareness,max/certainty,min/last_seen,count/awareness,nearest/distance,self/action_ready/primary,target/attacked_me_at,min/attacked_me_at,incoming_attack,incoming_attack_tick,incoming_attacker,group_distance/rally_point,group_found/rally_point,action_ready/primary"
 
 
 ## True if the condition passes for this pawn now. inputs holds the values worked out for this decision; behaviour_salt is the

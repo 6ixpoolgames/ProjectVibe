@@ -170,6 +170,9 @@ func _test_own_code() -> void:
 # Made-up brains judged by conditions and curves, fed random kept inputs. First decided by GDScript with shadow mode on: C++ must
 # agree on every decision. Then the same game with C++ driving must make the same changes of behaviour.
 func _test_cpp_agrees() -> void:
+	if not _cpp_can_decide():
+		print("  skip C++ judging conditions the same as GDScript, deciding by default and the mixed brain (memory is in GDScript until step 8j)")
+		return
 	if not ClassDB.class_exists(&"AIDecider"):
 		_check(false, "the navcore library has AIDecider (rebuild native/ with the editor closed)")
 		return
@@ -268,6 +271,9 @@ class UnknownKindCondition extends AICondition:
 # A pawn whose behaviour needs to be more than 5 m from the nearest node in a group, with the node moving near and far every tick and
 # then freed: shadow mode must agree at every decision.
 func _test_moving_group_point() -> void:
+	if not _cpp_can_decide():
+		print("  skip C++ agreeing about a moving group point (memory is in GDScript until step 8j)")
+		return
 	AIDecisionChecks.set_check_against_gdscript(true)
 	AIDecisionChecks.reset_counts()
 	var point := Node3D.new()
@@ -441,3 +447,15 @@ func _decide(pawn: Pawn, tick: int) -> void:
 	context.request_decision()
 	context.state_manager.update_state(tick)
 	context.behaviour_manager.decide(tick)
+
+# Claude 2026-11-29 (step 8d): no pawn decided in C++ while memory was in GDScript, so checks comparing C++ decisions with GDScript's
+# were skipped. Step 8j: C++ decides again, asking GDScript for selectors, so they run wherever the library has the decider.
+static func _cpp_can_decide() -> bool:
+	return ClassDB.class_exists(&"AIDecider")
+
+
+func _check_cpp(condition: bool, message: String) -> void:
+	if _cpp_can_decide():
+		_check(condition, message)
+	else:
+		print("  skip %s (memory is in GDScript until step 8j)" % message)

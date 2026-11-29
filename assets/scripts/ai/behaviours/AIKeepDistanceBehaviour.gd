@@ -37,6 +37,7 @@ func own_conditions() -> Array[AICondition]:
 	var list: Array[AICondition] = [
 		AICompareCondition.make(AIInputs.TARGET_DISTANCE, AICompareCondition.Comparison.AT_LEAST, least),
 		AICompareCondition.make(AIInputs.TICKS_SINCE_TARGET_SEEN, AICompareCondition.Comparison.AT_MOST, _kind_settings.lost_after_ticks),
+		AICompareCondition.make(AIInputs.TARGET_HOSTILITY, AICompareCondition.Comparison.AT_LEAST, 1.0),
 	]
 	return list
 

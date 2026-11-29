@@ -71,7 +71,7 @@ func look_point() -> Vector3:
 		if hit.is_empty():
 			return end
 		var body := hit["collider"] as Pawn
-		if body == null or body.team != pawn.team or attempt == TEAMMATES_LOOKED_THROUGH:
+		if body == null or not TeamRegistry.is_friendly(pawn.team, body.team) or attempt == TEAMMATES_LOOKED_THROUGH:
 			return hit["position"]
 		passed.append(body.get_rid())
 	return end
@@ -116,7 +116,7 @@ func _warn_first_on_path(origin: Vector3, direction: Vector3) -> void:
 	var best_along := INF
 	for found: Object in SharedPawnTable.get_grid().find_touching(centres, fired.radius + 0.5, pawn, now):
 		var other := found as Pawn
-		if other == null or other.team == pawn.team or other.is_dead():
+		if other == null or TeamRegistry.is_friendly(pawn.team, other.team) or other.is_dead():
 			continue
 		var along := (other.global_position - origin).dot(direction)
 		if along > 0.0 and along < best_along:

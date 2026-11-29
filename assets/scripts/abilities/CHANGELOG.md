@@ -15,6 +15,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was redone as hit interceptors on 2026-11-17, then in pawn redesign step 4b as a running effect: `ParryAbility` is a plain timed stance whose running effect grants `status.parrying` and holds a `ParryModifier`; the hit ability blocks a parried hit. Nothing parry-specific is left in the manager or the base, and `guard()` is only read by the debug drawing and tests.
 
+## 2026-11-29
+
+- **Allies by the team attitude table** (step 8h of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md): `HitDefinition.allows`, the melee swing's and the projectile's incoming-attack warnings, and the shot's line of fire through teammates treat as allies the teams the table says are friendly (`TeamRegistry.is_friendly`); by default that's the same team, as before.
+
 ## 2026-11-28
 
 - **Death and Knockback are found by category, not class** (cleanup pass after the pawn checkpoint, docs/pawn/PAWN_CHECKPOINT.md): the manager's death is the first ability answering to `ability.death`, its knockback the first answering to `ability.combat.knockback`, so a game's own ability can fill either role without extending `DeathAbility` or `KnockbackAbility`. `get_knockback()` returns an `AbilityBase`.

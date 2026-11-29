@@ -12,11 +12,6 @@ extends AIBehaviourDefinition
 	set(value):
 		look_ticks = value
 		_changed(&"look_ticks", value)
-## How long after being hit by an unknown attacker it may still turn toward where the hit came from, in ticks.
-@export_range(0, 36000, 1, "or_greater") var hit_memory_ticks := 300:
-	set(value):
-		hit_memory_ticks = value
-		_changed(&"hit_memory_ticks", value)
 
 
 func _init() -> void:

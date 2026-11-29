@@ -1,0 +1,428 @@
+// Written by Claude (claude-opus-5-5), 2026-11-29. History: native/CHANGELOG.md.
+// AIMemoryWriter: described in ai_memory_writer.h. Every rule here mirrors AIMemory.apply and SightSense's full pass
+// (full_pass_prepared, _sense_one, _clear_line, AISenseBase.is_foe); a change to one goes in the other.
+#include "ai_memory_writer.h"
+
+#include "ai_fact_table.h"
+#include "ai_sensing_job.h"
+#include "deterministic_random.h"
+#include "fade_math.h"
+#include "sight_geometry.h"
+
+#include <godot_cpp/classes/character_body3d.hpp>
+#include <godot_cpp/classes/collision_object3d.hpp>
+#include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/physics_direct_space_state3d.hpp>
+#include <godot_cpp/classes/world3d.hpp>
+#include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/core/object.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
+#include <godot_cpp/variant/vector2.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <utility>
+
+using namespace godot;
+
+namespace {
+
+// The team attitude table's copy: (team, other team) -> (floor, cap).
+std::map<std::pair<int64_t, int64_t>, std::pair<double, double>> &attitudes() {
+	static std::map<std::pair<int64_t, int64_t>, std::pair<double, double>> table;
+	return table;
+}
+
+// Pawn.dead, which the Death ability keeps equal to Pawn.is_dead(): a property read, cheaper than calling is_dead().
+bool is_dead(Object *entity) {
+	static const StringName dead_name("dead");
+	return bool(entity->get(dead_name));
+}
+
+// Godot's clampf(value, 0, 1).
+inline double clamp_unit(double value) {
+	return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+}
+
+uint32_t layer_of(Object *node) {
+	CollisionObject3D *body = Object::cast_to<CollisionObject3D>(node);
+	return body ? body->get_collision_layer() : 0;
+}
+
+} // namespace
+
+AIMemoryWriter::AIMemoryWriter() {
+	_ray.instantiate();
+}
+
+void AIMemoryWriter::set_team_attitudes(const PackedInt64Array &teams, const PackedFloat64Array &floors, const PackedFloat64Array &caps) {
+	attitudes().clear();
+	for (int64_t i = 0; i < floors.size() && i < caps.size() && 2 * i + 1 < teams.size(); ++i) {
+		attitudes()[{ teams[2 * i], teams[2 * i + 1] }] = { floors[i], caps[i] };
+	}
+}
+
+double AIMemoryWriter::hostility_floor(int64_t team, int64_t other_team) {
+	auto found = attitudes().find({ team, other_team });
+	return found != attitudes().end() ? found->second.first : (team == other_team ? 0.0 : 1.0);
+}
+
+double AIMemoryWriter::hostility_cap(int64_t team, int64_t other_team) {
+	auto found = attitudes().find({ team, other_team });
+	return found != attitudes().end() ? found->second.second : (team == other_team ? 0.0 : 1.0);
+}
+
+bool AIMemoryWriter::setup(Object *table, Object *observer) {
+	_table = Ref<AIFactTable>(Object::cast_to<AIFactTable>(table));
+	_observer = observer ? observer->get_instance_id() : 0;
+	if (_table.is_null()) {
+		return false;
+	}
+	_awareness = _table->column_index("awareness");
+	_certainty = _table->column_index("certainty");
+	_last_known = _table->column_index("last_known");
+	_last_seen = _table->column_index("last_seen");
+	_last_checked = _table->column_index("last_checked");
+	_in_view = _table->column_index("in_view_until");
+	_hostility_gained = _table->column_index("hostility_gained");
+	_hostility_floor = _table->column_index("hostility_floor");
+	_hostility_cap = _table->column_index("hostility_cap");
+	const int64_t needed[] = { _awareness, _certainty, _last_known, _last_seen, _last_checked, _in_view, _hostility_gained,
+		_hostility_floor, _hostility_cap };
+	for (int64_t column : needed) {
+		if (column < 0) {
+			UtilityFunctions::push_warning("AIMemoryWriter: the table hasn't got memory's columns; it writes nothing.");
+			_table.unref();
+			return false;
+		}
+	}
+	return true;
+}
+
+Array AIMemoryWriter::apply(Object *batch, int64_t tick, int64_t continuous_ticks, int64_t observer_team, bool has_team) {
+	_stimuli.clear();
+	_missed.clear();
+	if (batch != nullptr) {
+		const PackedInt64Array entities = batch->get("entities");
+		const PackedInt64Array ids = batch->get("instance_ids");
+		const PackedFloat32Array awareness = batch->get("awareness_gains");
+		const PackedFloat32Array certainty = batch->get("certainty_gains");
+		const PackedVector3Array positions = batch->get("positions");
+		const PackedByteArray seen = batch->get("seen");
+		const PackedFloat32Array hostility = batch->get("hostility_gains");
+		const Array labels = batch->get("labels");
+		const PackedInt64Array teams = batch->get("teams");
+		const PackedByteArray team_known = batch->get("team_known");
+		const PackedInt64Array missed = batch->get("missed");
+		for (int64_t i = 0; i < entities.size(); ++i) {
+			Stimulus stimulus;
+			stimulus.entity = entities[i];
+			stimulus.instance_id = ids[i];
+			stimulus.awareness = awareness[i];
+			stimulus.certainty = certainty[i];
+			stimulus.position = positions[i];
+			stimulus.seen = seen[i] != 0;
+			stimulus.hostility = hostility[i];
+			stimulus.label = labels[i];
+			stimulus.has_team = i < team_known.size() && team_known[i] != 0;
+			stimulus.team = i < teams.size() ? teams[i] : 0;
+			_stimuli.push_back(stimulus);
+		}
+		for (int64_t i = 0; i < missed.size(); ++i) {
+			_missed.push_back(missed[i]);
+		}
+	}
+	return apply_stimuli(tick, continuous_ticks, observer_team, has_team);
+}
+
+Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &settings, int64_t notices, Object *geometry, int64_t tick,
+		int64_t continuous_ticks, int64_t observer_team) {
+	static const StringName team_name("team");
+	static const StringName entity_number_name("entity_number");
+	static const StringName seen_name("seen");
+	static const NodePath source_path("AIStimulusSource");
+	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	sight_rules::Settings sight;
+	if (job == nullptr || observer == nullptr || !observer->is_inside_tree() || _table.is_null() || !sight.read(settings)) {
+		return Array();
+	}
+	int64_t count = 0;
+	Vector3 eye;
+	const AISensingJob::Candidate *candidates = job->take(observer, tick, count, eye);
+	if (candidates == nullptr) {
+		return Array();
+	}
+	_stimuli.clear();
+	_missed.clear();
+	PhysicsDirectSpaceState3D *space = nullptr;
+	for (int64_t c = 0; c < count; ++c) {
+		const AISensingJob::Candidate &candidate = candidates[c];
+		// The checks SightSense makes before visibility: the job only knew the table, not whether a pawn has died or left.
+		Node3D *target = Object::cast_to<Node3D>(ObjectDB::get_instance(candidate.id));
+		if (target == nullptr || target == observer || !target->is_inside_tree() || is_dead(target)) {
+			continue;
+		}
+		const int64_t team = int64_t(target->get(team_name));
+		// AISenseBase.is_foe: hostile from the start, or (NOT_FRIENDLY) anyone it isn't friendly with.
+		const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
+		if (!foe) {
+			continue;
+		}
+		Node *source = target->get_node_or_null(source_path); // AIStimulusSource.can_be_seen
+		if (source != nullptr && !bool(source->get(seen_name))) {
+			continue;
+		}
+		// SightSense._sense_one.
+		const int64_t entity = int64_t(target->call(entity_number_name));
+		const int64_t row = _table->row_of(entity);
+		const int64_t checked = row >= 0 ? _table->ticks_at(row, _last_checked) : 0;
+		const int64_t since = row >= 0 ? tick - checked : sight.sense_interval;
+		const int64_t ticks = std::clamp<int64_t>(since, 0, sight.max_gain_ticks);
+		bool seen = false;
+		// The ray is the expensive part, so it's only cast when the target could be seen at all.
+		if (candidate.visibility > 0.0 && ticks > 0) {
+			seen = candidate.ray >= 0 ? candidate.ray == 0 : clear_line(observer, target, eye, candidate.aim, sight.blocking_mask, geometry, space);
+		}
+		if (seen) {
+			Stimulus stimulus;
+			stimulus.entity = entity;
+			stimulus.instance_id = int64_t(candidate.id);
+			// As the batch's PackedFloat32Array rounds it.
+			stimulus.awareness = float(sight.fill_rate * double(ticks) * candidate.visibility);
+			stimulus.certainty = stimulus.awareness;
+			stimulus.position = candidate.position;
+			stimulus.seen = true;
+			stimulus.has_team = true;
+			stimulus.team = team;
+			_stimuli.push_back(stimulus);
+		} else {
+			_missed.push_back(entity);
+		}
+	}
+	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+}
+
+Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
+		const PackedFloat64Array &noise_loudness, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
+		int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks, int64_t observer_team) {
+	static const StringName team_name("team");
+	static const StringName entity_number_name("entity_number");
+	static const StringName heard_name("heard"), footsteps_name("footsteps"), moving_speed_name("moving_speed");
+	static const StringName sprint_speed_name("sprint_speed"), sprint_step_name("sprint_step_ticks"), sprint_loudness_name("sprint_loudness");
+	static const StringName walk_step_name("walk_step_ticks"), walk_loudness_name("walk_loudness"), loudness_name("loudness");
+	static const NodePath source_path("AIStimulusSource");
+	// AIStimulusSource's defaults, for a pawn without one.
+	constexpr int64_t WALK_STEP_TICKS = 30, SPRINT_STEP_TICKS = 20;
+	constexpr double WALK_LOUDNESS = 1.0, SPRINT_LOUDNESS = 1.5, MOVING_SPEED = 0.5, SPRINT_SPEED = 7.0;
+	Array nothing;
+	nothing.push_back(false);
+	nothing.push_back(Array());
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	if (observer == nullptr || _table.is_null() || hearing.size() < 4) {
+		return nothing;
+	}
+	_stimuli.clear();
+	_missed.clear();
+	for (int64_t c = 0; c < candidates.size(); ++c) {
+		Object *object = candidates[c];
+		Node3D *candidate = Object::cast_to<Node3D>(object);
+		if (candidate == nullptr || candidate == observer) {
+			continue;
+		}
+		const int64_t team = int64_t(candidate->get(team_name));
+		const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
+		if (!foe || is_dead(candidate)) {
+			continue;
+		}
+		Node *own = candidate->get_node_or_null(source_path);
+		if (own != nullptr && !bool(own->get(heard_name))) {
+			continue; // AIStimulusSource.can_be_heard
+		}
+		// AIStimulusSource.footstep_between.
+		if (own != nullptr && !bool(own->get(footsteps_name))) {
+			continue;
+		}
+		CharacterBody3D *body = Object::cast_to<CharacterBody3D>(candidate);
+		const Vector3 velocity = body ? body->get_velocity() : Vector3();
+		const double speed = double(Vector2(velocity.x, velocity.z).length()); // a Vector2's 32-bit floats, as GDScript works it out
+		const double moving = own ? double(own->get(moving_speed_name)) : MOVING_SPEED;
+		if (speed <= moving || tick <= from_tick) {
+			continue;
+		}
+		const bool sprinting = speed > (own ? double(own->get(sprint_speed_name)) : SPRINT_SPEED);
+		const int64_t step_ticks = sprinting ? (own ? int64_t(own->get(sprint_step_name)) : SPRINT_STEP_TICKS)
+											 : (own ? int64_t(own->get(walk_step_name)) : WALK_STEP_TICKS);
+		const double step_loudness = sprinting ? (own ? double(own->get(sprint_loudness_name)) : SPRINT_LOUDNESS)
+											   : (own ? double(own->get(walk_loudness_name)) : WALK_LOUDNESS);
+		const int64_t every = std::max<int64_t>(1, fade_math::at_rate(step_ticks, rate));
+		const int64_t entity = int64_t(candidate->call(entity_number_name));
+		// A step falls on each tick where (tick + entity number) is a multiple of every; one fell if the count changed across the window.
+		// GDScript's ints wrap, and it divides them as floats.
+		const double now_steps = std::floor(double(int64_t(uint64_t(tick) + uint64_t(entity))) / double(every));
+		const double then_steps = std::floor(double(int64_t(uint64_t(from_tick) + uint64_t(entity))) / double(every));
+		if (now_steps == then_steps) {
+			continue;
+		}
+		const double loudness = step_loudness * (own ? double(own->get(loudness_name)) : 1.0);
+		if (loudness > 0.0) {
+			hear(observer, candidate, entity, team, candidate->get_global_position(), loudness, hearing, tick, salt, seed, observer_entity);
+		}
+	}
+	for (int64_t n = 0; n < noise_ids.size() && n < noise_positions.size() && n < noise_loudness.size(); ++n) {
+		Object *source = ObjectDB::get_instance(uint64_t(noise_ids[n]));
+		if (source == nullptr) {
+			continue;
+		}
+		hear(observer, source, int64_t(source->call(entity_number_name)), int64_t(source->get(team_name)), noise_positions[n],
+				noise_loudness[n], hearing, tick, salt, seed, observer_entity);
+	}
+	if (_stimuli.empty()) {
+		return nothing; // HearingSense applies nothing when it heard nothing
+	}
+	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+}
+
+void AIMemoryWriter::hear(Node3D *observer, Object *source, int64_t entity, int64_t team, const Vector3 &at, double loudness,
+		const PackedFloat64Array &hearing, int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity) {
+	const double reach = hearing[0] * loudness;
+	const double distance = double(observer->get_global_position().distance_to(at));
+	if (reach <= 0.0 || distance > reach) {
+		return;
+	}
+	const double strength = 1.0 - distance / reach;
+	const double precision = hearing[3];
+	Vector3 position = at;
+	if (precision < 1.0) {
+		// AISenseBase.blurred: up to half the distance times (1 - precision) away, flat, in a direction from the AI's random numbers.
+		const int64_t blur_salt = salt ^ entity;
+		const double away = (1.0 - clamp_unit(precision)) * distance * 0.5 * deterministic_random::unit(seed, observer_entity, tick, blur_salt);
+		const double angle = deterministic_random::unit(seed, observer_entity, tick, blur_salt + 1) * 6.283185307179586; // GDScript's TAU
+		position = at + Vector3(real_t(std::cos(angle) * away), 0.0f, real_t(std::sin(angle) * away));
+	}
+	Stimulus stimulus;
+	stimulus.entity = entity;
+	stimulus.instance_id = int64_t(source->get_instance_id());
+	stimulus.awareness = float(hearing[1] * strength);
+	stimulus.certainty = float(hearing[2] * strength);
+	stimulus.position = position;
+	stimulus.seen = false;
+	stimulus.has_team = true;
+	stimulus.team = team;
+	_stimuli.push_back(stimulus);
+}
+
+// SightSense._clear_line: against the geometry when there is one and pawns can't block sight (they aren't in it), else a physics ray
+// that mustn't stop at either end's own body.
+bool AIMemoryWriter::clear_line(Node3D *observer, Node3D *target, const Vector3 &eye, const Vector3 &aim, uint32_t mask, Object *geometry,
+		PhysicsDirectSpaceState3D *&space) {
+	const uint32_t layers = layer_of(observer) | layer_of(target);
+	SightGeometry *lines = Object::cast_to<SightGeometry>(geometry);
+	if (lines != nullptr && (mask & layers) == 0) {
+		return !lines->blocked(eye, aim, mask);
+	}
+	if (space == nullptr) {
+		space = observer->get_world_3d()->get_direct_space_state();
+	}
+	_ray->set_from(eye);
+	_ray->set_to(aim);
+	_ray->set_collision_mask(mask);
+	TypedArray<RID> exclude;
+	CollisionObject3D *target_body = Object::cast_to<CollisionObject3D>(target);
+	if ((mask & layers) && target_body) {
+		exclude.push_back(Object::cast_to<CollisionObject3D>(observer)->get_rid());
+		exclude.push_back(target_body->get_rid());
+	}
+	_ray->set_exclude(exclude);
+	return space != nullptr && space->intersect_ray(_ray).is_empty();
+}
+
+// AIMemory.apply's loop, on the stimuli and misses collected.
+Array AIMemoryWriter::apply_stimuli(int64_t tick, int64_t continuous_ticks, int64_t observer_team, bool has_observer_team) {
+	Array result;
+	Array became_certain;
+	bool added = false;
+	if (_table.is_null()) {
+		result.push_back(false);
+		result.push_back(became_certain);
+		return result;
+	}
+	AIFactTable &table = **_table;
+	_order.clear();
+	for (size_t i = 0; i < _stimuli.size(); ++i) {
+		_order.emplace_back(_stimuli[i].entity, i);
+	}
+	std::sort(_order.begin(), _order.end()); // by entity number, then place: the order a sense found them in never matters
+	for (const auto &entry : _order) {
+		const Stimulus &stimulus = _stimuli[entry.second];
+		Object *node = stimulus.instance_id != 0 ? ObjectDB::get_instance(uint64_t(stimulus.instance_id)) : nullptr;
+		int64_t row = table.row_of(stimulus.entity);
+		if (row < 0) {
+			row = table.add_row(stimulus.entity, node);
+			added = true;
+		}
+		const bool was_certain = table.number_at(row, _certainty, tick) >= 1.0;
+		table.write_number(row, _certainty, double(stimulus.certainty), tick); // first: awareness picks its fade by certainty
+		const bool certain = table.number_at(row, _certainty, tick) >= 1.0;
+		table.write_number(row, _awareness, certain ? 1.0 : double(stimulus.awareness), tick);
+		// A rough position (heard, felt) never replaces a sighting's while it's in view.
+		if (stimulus.seen || tick > table.ticks_at(row, _in_view)) {
+			table.write_position(row, _last_known, stimulus.position);
+		}
+		if (stimulus.seen) {
+			table.write_ticks(row, _last_seen, tick, tick);
+			table.write_ticks(row, _last_checked, tick, tick);
+			table.write_ticks(row, _in_view, tick + continuous_ticks, tick);
+		}
+		if (stimulus.hostility > 0.0f) {
+			table.write_number(row, _hostility_gained, double(stimulus.hostility), tick);
+		}
+		if (stimulus.has_team && has_observer_team) {
+			table.write_number(row, _hostility_floor, hostility_floor(observer_team, stimulus.team), tick);
+			table.write_number(row, _hostility_cap, hostility_cap(observer_team, stimulus.team), tick);
+		}
+		if (stimulus.label != StringName()) {
+			const int64_t column = label_column(stimulus.label);
+			if (column >= 0) {
+				table.write_ticks(row, column, tick, tick);
+			}
+		}
+		if (certain && !was_certain && Object::cast_to<Node3D>(node) != nullptr) {
+			became_certain.push_back(node);
+		}
+	}
+	for (int64_t entity : _missed) {
+		const int64_t row = table.row_of(entity);
+		if (row >= 0) {
+			table.write_ticks(row, _last_checked, tick, tick);
+			table.write_ticks(row, _in_view, -1, tick);
+		}
+	}
+	result.push_back(added);
+	result.push_back(became_certain);
+	return result;
+}
+
+// AIMemory._label_column: <label>_at, a ticks column marking the tick, made the first time it's marked.
+int64_t AIMemoryWriter::label_column(const StringName &label) {
+	const StringName name = String(label) + "_at";
+	const int64_t column = _table->column_index(name);
+	return column >= 0 ? column : _table->add_column(_table->make_column(name, AIFactTable::TICKS, AIFactTable::MARK_TICK));
+}
+
+void AIMemoryWriter::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("setup", "table", "observer"), &AIMemoryWriter::setup);
+	ClassDB::bind_method(D_METHOD("apply", "batch", "tick", "continuous_ticks", "observer_team", "has_team"), &AIMemoryWriter::apply);
+	ClassDB::bind_method(D_METHOD("apply_sight", "job", "sight_settings", "notices", "geometry", "tick", "continuous_ticks", "observer_team"),
+			&AIMemoryWriter::apply_sight);
+	ClassDB::bind_method(D_METHOD("apply_hearing", "candidates", "noise_ids", "noise_positions", "noise_loudness", "hearing", "notices",
+			"from_tick", "tick", "salt", "seed", "observer_entity", "rate", "continuous_ticks", "observer_team"), &AIMemoryWriter::apply_hearing);
+	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("set_team_attitudes", "teams", "floors", "caps"), &AIMemoryWriter::set_team_attitudes);
+	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_floor", "team", "other_team"), &AIMemoryWriter::hostility_floor);
+	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_cap", "team", "other_team"), &AIMemoryWriter::hostility_cap);
+}

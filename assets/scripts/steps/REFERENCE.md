@@ -19,11 +19,13 @@ Every class in `assets/scripts/steps/`, from its doc comments. The overview is i
 - [LookAtStep](#lookatstep)
 - [LookInDirectionStep](#lookindirectionstep)
 - [StopLookingStep](#stoplookingstep)
+- [RunQueryStep](#runquerystep)
 - [FollowStep](#followstep)
 - [KeepAwayFromStep](#keepawayfromstep)
 - [MoveStep](#movestep)
 - [MoveToStep](#movetostep)
 - [StopMovingStep](#stopmovingstep)
+- [GrantTagStep](#granttagstep)
 
 ## InputStep
 
@@ -56,6 +58,7 @@ Rollback: whether it runs and its count live in its timeline's state, which its 
 
 - `length_ticks: int` = `0`: How long it runs, in ticks at 60 a second (converted for the match's tick rate). 0: until tick() says DONE.
 - `keeps_owner_running: bool` = `true`: On: its owner keeps running while this step does. Off for a step that only goes along (a turn through a swing): once only such steps are left, the owner's run ends and they stop with "done".
+- `selected_values: Dictionary` = `{}`: Settings taken from the AI's facts as it starts: setting name -> a selector ([`AIInputs`](../ai/REFERENCE.md#aiinputs)), such as `{"goal": "target/last_known"}`. Read when it starts, after its timeline entry's values, and again by a walking step each time it finds a new path, so a moving value is followed. A selector with nothing to read leaves the setting as it was. Only where the pawn has an AI (its behaviours' steps).
 - `running: bool`: True while it runs. Worked out from its timeline's state, which rolls back.
 - `step_ticks: int`: Ticks counted since it started (those `counts_this_tick()` allowed); in `tick()`, the ticks before this one. 0 when not running.
 - `checks_release: bool` = `false`: On: its timeline asks `released_now()` each tick. Off (the default), so steps that can't be released cost no call; a subclass that can end on release keeps it up to date.
@@ -79,6 +82,7 @@ Rollback: whether it runs and its count live in its timeline's state, which its 
 - `exit(_reason: String) -> void`: Once, when it stops; reason is "done", "released", "failed" or "cancelled" (its owner ended, an interrupt, or another step).
 - `counts_this_tick() -> bool`: Whether this tick counts toward length_ticks. Always by default; a windup waiting for a turn says no.
 - `setup() -> void`: Once, when its timeline is built: for working out settings (an input bit, say), not for state.
+- `read_selected_values() -> void`: Reads `selected_values` into their settings now. Its timeline calls it as it starts; a step that follows a moving value calls it again.
 
 ## StepCondition
 
@@ -387,6 +391,25 @@ Stops every look step running on its timeline (LookAt, LookInDirection) as it st
 - `enter() -> void`
 - `tick(_dt: float) -> int`
 
+## RunQueryStep
+
+`res://assets/scripts/steps/memory/RunQueryStep.gd`, extends [`Step`](#step)
+
+Runs an AI query and writes the winner to the blackboard, for the steps after it: pick cover, then walk there.
+
+Runs `query` ([`AIQuery`](../ai/REFERENCE.md#aiquery)) once as it starts and is done on its first tick; `AIQuery.write_result()` puts the winner's entity number in the blackboard's `AIQuery.writes` column and its last known position in `<writes>_position`, so a following step takes either through a selector (`Step.selected_values`: a MoveTo's `{"goal": "self/cover_position"}`, a Follow's `{"target": "self/cover"}`) or code reads them. The blackboard's last answer counts as the current choice, so the query's switch margin keeps the AI from flicking between two near-equal rows across runs. With `fails_when_none` it fails when nothing wins, ending the run. AI behaviours only (the pawn's AI is asked). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Steps that use memory".
+
+### Settings and properties
+
+- `query: AIQuery`: The query it runs.
+- `fails_when_none: bool` = `false`: On: it fails (ending the whole run) when no row wins.
+- `result_row: int` = `-1`: The row that won this run's query, in its table; -1 for none. For code after it.
+
+### Functions
+
+- `enter() -> void`
+- `tick(_dt: float) -> int`
+
 ## FollowStep
 
 `res://assets/scripts/steps/movement/FollowStep.gd`, extends [`MoveStep`](#movestep)
@@ -483,3 +506,21 @@ Stops every move step running on its timeline (MoveTo, Follow, KeepAwayFrom) as 
 
 - `enter() -> void`
 - `tick(_dt: float) -> int`
+
+## GrantTagStep
+
+`res://assets/scripts/steps/tags/GrantTagStep.gd`, extends [`Step`](#step)
+
+Gives the pawn tags while it runs: "aiming", "in cover", "taunting", for other behaviours, abilities and conditions to read.
+
+The pawn owns `tags` (through [`OwnedTags`](../tags/REFERENCE.md#ownedtags), as a source of its own) from the moment it starts until it stops, however it stops. By default it only goes along (`Step.keeps_owner_running` off), so it lasts as long as its run does, or `Step.length_ticks` if set. For AI behaviours: in an ability, a rollback doesn't put its tags back (abilities give tags through their categories instead). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Steps that use memory".
+
+### Settings and properties
+
+- `tags: StringName[]` = `[]`: The tags the pawn owns while it runs.
+
+### Functions
+
+- `enter() -> void`
+- `tick(_dt: float) -> int`
+- `exit(_reason: String) -> void`

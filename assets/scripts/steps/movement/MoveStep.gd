@@ -64,6 +64,7 @@ func gave_up() -> bool:
 ## above calls for one. Call it once per tick, from [method Step.tick]: it moves the follower on.
 func steer() -> void:
 	if _walking and _needs_new_path():
+		read_selected_values() # a goal from a selector (target/last_known) may have moved
 		walk_to(current_goal())
 	var direction := follower.get_move_direction() if follower.is_under_way() else Vector3.ZERO
 	var press := follower.take_link_press()

@@ -24,10 +24,10 @@ func _settings_changed() -> void:
 	_kind_settings = settings as AIChaseDefinition
 
 
-## Only while the target was seen recently: within [member AIChaseDefinition.lost_after_ticks].
+## Only for a hostile target (not one it's only suspicious of), seen recently: within [member AIChaseDefinition.lost_after_ticks].
 func own_conditions() -> Array[AICondition]:
 	var list: Array[AICondition] = [AICompareCondition.make(AIInputs.TICKS_SINCE_TARGET_SEEN, AICompareCondition.Comparison.AT_MOST,
-		_kind_settings.lost_after_ticks)]
+		_kind_settings.lost_after_ticks), AICompareCondition.make(AIInputs.TARGET_HOSTILITY, AICompareCondition.Comparison.AT_LEAST, 1.0)]
 	return list
 
 

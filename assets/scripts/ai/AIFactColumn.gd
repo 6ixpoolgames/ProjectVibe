@@ -1,5 +1,5 @@
 # Written by Claude (claude-opus-5-5), 2026-11-28. History: ai/CHANGELOG.md.
-## One column of an [AIFactTable]: what it holds, how a write changes it, and how it fades.
+## One column of a fact table ([AIFactTables]): what it holds, how a write changes it, and how it fades.
 ##
 ## A designer resource. A fact table has a row per known entity and a column per fact about it: [code]awareness[/code],
 ## [code]last_known[/code], [code]threat[/code], or a game's own ([code]weak_to_fire[/code]). Columns are data, so a game's own column
@@ -51,8 +51,9 @@ enum WriteRule {
 ## A ticks column holding a deadline: while the current tick is at or before it, this column doesn't fade (memory's "still in view").
 ## Empty: never held.
 @export var held_by: StringName = &""
-## Another column that picks a second fade: while its value is 1 or more (a flag: true), [member alternative_fade] and
-## [member alternative_fade_delay_ticks] are used instead (a fade for certain rows, another for uncertain ones). Empty: one fade.
+## Another column that picks a second fade: if its value is 1 or more (a flag: true) when this column is written,
+## [member alternative_fade] and [member alternative_fade_delay_ticks] are used until the next write (a fade for rows seen while
+## certain, another for the rest). Picked at the write, so a fade never jumps when the other column changes later. Empty: one fade.
 @export var alternative_when: StringName = &""
 ## The fade used while [member alternative_when] is 1 or more.
 @export var alternative_fade: FadeProfile

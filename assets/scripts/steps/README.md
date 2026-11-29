@@ -16,6 +16,8 @@ One step system for everything that runs a sequence over ticks (pawn spec 16.7):
   | Looking (`looking/`) | `LookAtStep` (a point, or a target followed), `LookInDirectionStep`, `StopLookingStep` |
   | Buttons (`buttons/`) | `PressStep` (one tick), `HoldStep` (while it runs; `fresh_press`), `ReleaseStep` |
   | Flow (`flow/`) | `DelayStep` (Wait: a length or a deadline tick), `WaitUntilStep` (a condition), `RepeatStep` |
+  | Memory (`memory/`) | `RunQueryStep` (runs an `AIQuery`, writes the winner and its position to the blackboard) |
+  | Tags (`tags/`) | `GrantTagStep` (the pawn owns tags while it runs) |
 
 ## How to use it
 
@@ -24,6 +26,8 @@ One step system for everything that runs a sequence over ticks (pawn spec 16.7):
 **Give an AI behaviour steps.** Override `make_steps()` to return the steps it uses (`made_step(FollowStep, &"Follow")`), or add `Step` children to the behaviour node in its scene (one with the same name replaces the made one). Start them from its code with values: `start_step(&"Follow", {"target": target, "stop_distance": 1.2})`; stop one with `stop_step`. The AI controller runs the running behaviour's timeline each tick it's asked for input. A definition's `step_timeline` starts steps by rule instead, as an ability's does.
 
 **Write a step that writes input.** Extend `InputStep` (or `MoveStep` for walking along a nav path) and write into `input` in `tick()`: `write_move`, `write_look` or `look_at`, `write_held`. Each part takes the last write; held actions OR together. A part nothing wrote is the controller's.
+
+**Take a setting from the AI's facts.** Fill a step's `selected_values` with setting name -> selector: `{"goal": "target/last_known"}` on a MoveTo, `{"target": "self/target"}` on a LookAt, `{"goal": "self/cover_position"}` after a RunQuery that writes `cover`. Read as the step starts, after its timeline entry's values, and again by a walking step each time it finds a new path.
 
 ## How it works
 

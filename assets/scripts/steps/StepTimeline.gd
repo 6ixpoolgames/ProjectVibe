@@ -301,6 +301,7 @@ func start_entry(e: int) -> void:
 			host._timeline_runaway()
 		return
 	_apply_values(e)
+	step.read_selected_values()
 	_write_entry(e, now, -1, 0, now)
 	step.enter()
 	if host:

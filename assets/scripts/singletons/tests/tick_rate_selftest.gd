@@ -69,29 +69,26 @@ func _test_same_time() -> void:
 	swing.free()
 
 
-## The C++ and GDScript memory stores fade exactly alike at 30.
+## Claude 2026-11-29 (step 8d): memory fades at 30 as its settings, converted, say (it was the C++ and GDScript stores agreeing; the
+## GDScript store is gone, and the C++ one returns with the port, 8j).
 func _test_stores_agree() -> void:
-	if not ClassDB.class_exists(&"AIMemoryStore"):
-		print("  (no C++ library here, so there's no C++ store to compare)")
-		return
 	TickDriver.tick_rate = 30
 	var fade := FadeProfile.new()
 	fade.mode = FadeProfile.Mode.LINEAR
 	fade.hold_ticks = 20
 	fade.fade_ticks = 90
-	var native: Object = ClassDB.instantiate(&"AIMemoryStore")
-	native.set_tick_rate(30)
-	var script_store := AIMemoryStoreGD.new()
+	var memory := AIMemory.new()
+	memory.uncertain_fade = fade
+	memory.uncertain_fade_delay_ticks = 60 # 30 at 30 a second
 	var a := Node3D.new()
 	add_child(a)
-	for store in [native, script_store]:
-		store.configure_fades(fade, TickDriver.ticks_at_rate(60), false, fade, 0, false, TickDriver.ticks_at_rate(30))
-		store.record_sighting(a, 0.6, 100, Vector3.ZERO)
-		store.record_check(a, 101)
+	memory.record_sighting(a, 0.6, 100, Vector3.ZERO)
+	memory.record_check(a, 101)
 	var worst := 0.0
 	for tick in range(100, 260, 3):
-		worst = maxf(worst, absf(native.awareness_at(0, tick) - script_store.awareness_at(0, tick)))
-	_check(worst < 0.000001, "at 30, the C++ and GDScript stores fade exactly alike (largest difference %.7f)" % worst)
+		worst = maxf(worst, absf(memory.awareness_at(0, tick) - 0.6 * fade.value_at(tick - 100 - 30)))
+	_check(worst < 0.000001, "at 30, memory fades as its delay and profile, converted, say (largest difference %.7f)" % worst)
+	memory.free()
 	a.free()
 
 

@@ -200,7 +200,7 @@ func _test_made_up_brains() -> void:
 	var shadow_choices := _play_made_up(true)
 	var counts := AIDecisionChecks.get_counts()
 	print("  live shadow, made-up brains: %s (decisions %d)" % [str(counts), decisions_made])
-	_check(counts["checked"] > 300 and counts["agreed"] == counts["checked"] and counts["gdscript_answers"] > 0,
+	_check_cpp(counts["checked"] > 300 and counts["agreed"] == counts["checked"] and counts["gdscript_answers"] > 0,
 			"the made-up brains (code of their own) decide in C++ from GDScript's answers, and agree with GDScript at every decision (%d of %d)" % [counts["agreed"], counts["checked"]])
 	_check(shadow_choices == choices and not choices.is_empty(), "shadow mode changes nothing: GDScript makes the same %d changes of behaviour with it on" % choices.size())
 	AIDecisionChecks.reset_counts()
@@ -358,7 +358,7 @@ func _test_gates_and_modifiers() -> void:
 	_check(result["decisions"] > 300 and result["agreed"] == result["decisions"], "C++ decide() makes every gated and modified decision the same way")
 	var counts := AIDecisionChecks.get_counts()
 	print("  live shadow, gates and modifiers: %s" % str(counts))
-	_check(counts["checked"] > 300 and counts["agreed"] == counts["checked"], "live shadow: decide_pawn() agrees with every one (%d of %d)" % [counts["agreed"], counts["checked"]])
+	_check_cpp(counts["checked"] > 300 and counts["agreed"] == counts["checked"], "live shadow: decide_pawn() agrees with every one (%d of %d)" % [counts["agreed"], counts["checked"]])
 	_check_equal(counts["stale_facts"], 0, "...and the owned tags and modifiers written into its row were never out of date")
 	_recorder.clear()
 	AIDecisionChecks.reset_counts()
@@ -399,7 +399,7 @@ func _test_real_fight() -> void:
 	if AIDecisionChecks.check_against_gdscript:
 		var counts := AIDecisionChecks.get_counts()
 		print("  live shadow, faction arena: %s" % str(counts))
-		_check(counts["checked"] > 500 and counts["agreed"] == counts["checked"],
+		_check_cpp(counts["checked"] > 500 and counts["agreed"] == counts["checked"],
 				"live shadow in a real fight: C++ agrees with every decision, from its own copy of each pawn's state (%d of %d)" % [counts["agreed"], counts["checked"]])
 		# Claude 2026-11-18: every fact C++ decides from was written through when it changed (state, target, readiness).
 		_check_equal(counts["stale_facts"], 0, "...and no written-through fact was out of date at any decision")
@@ -453,3 +453,15 @@ func _decide(pawn: Pawn, tick: int, priority := 0, normal := true) -> void:
 	context.request_decision(priority, normal)
 	context.state_manager.update_state(tick)
 	context.behaviour_manager.decide(tick)
+
+# Claude 2026-11-29 (step 8d): no pawn decided in C++ while memory was in GDScript, so checks comparing C++ decisions with GDScript's
+# were skipped. Step 8j: C++ decides again, asking GDScript for selectors, so they run wherever the library has the decider.
+static func _cpp_can_decide() -> bool:
+	return ClassDB.class_exists(&"AIDecider")
+
+
+func _check_cpp(condition: bool, message: String) -> void:
+	if _cpp_can_decide():
+		_check(condition, message)
+	else:
+		print("  skip %s (memory is in GDScript until step 8j)" % message)

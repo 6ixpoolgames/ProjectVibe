@@ -10,11 +10,14 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIDeciderBridge](#aideciderbridge)
 - [AIDecisionRecord](#aidecisionrecord)
 - [AIFactColumn](#aifactcolumn)
-- [AIFactTable](#aifacttable)
+- [AIFactTableGD](#aifacttablegd)
+- [AIFactTables](#aifacttables)
 - [AIInputs](#aiinputs)
 - [AIManager](#aimanager)
 - [AIMemory](#aimemory)
-- [AIMemoryStoreGD](#aimemorystoregd)
+- [AIQuery](#aiquery)
+- [AIQueryFilter](#aiqueryfilter)
+- [AIQueryTerm](#aiqueryterm)
 - [AISenseBase](#aisensebase)
 - [AISensingManager](#aisensingmanager)
 - [AIStateBase](#aistatebase)
@@ -31,6 +34,7 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIParryBehaviour](#aiparrybehaviour)
 - [AISearchBehaviour](#aisearchbehaviour)
 - [AIWanderBehaviour](#aiwanderbehaviour)
+- [AIAllCondition](#aiallcondition)
 - [AIAnyCondition](#aianycondition)
 - [AIChanceCondition](#aichancecondition)
 - [AICompareCondition](#aicomparecondition)
@@ -46,9 +50,14 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIParryDefinition](#aiparrydefinition)
 - [AISearchDefinition](#aisearchdefinition)
 - [AIWanderDefinition](#aiwanderdefinition)
+- [AINoise](#ainoise)
+- [AIStimulusBatch](#aistimulusbatch)
+- [AIStimulusSource](#aistimulussource)
+- [DamageSense](#damagesense)
+- [HearingSense](#hearingsense)
 - [SightGeometryFeeder](#sightgeometryfeeder)
 - [SightSense](#sightsense)
-- [AIAwarenessState](#aiawarenessstate)
+- [AIConditionState](#aiconditionstate)
 - [AIIdleState](#aiidlestate)
 
 ## AIBehaviourBase
@@ -381,7 +390,7 @@ Design: scaling spec 6.2.
 
 `res://assets/scripts/ai/AIFactColumn.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-One column of an [`AIFactTable`](#aifacttable): what it holds, how a write changes it, and how it fades.
+One column of a fact table ([`AIFactTables`](#aifacttables)): what it holds, how a write changes it, and how it fades.
 
 A designer resource. A fact table has a row per known entity and a column per fact about it: `awareness`, `last_known`, `threat`, or a game's own (`weak_to_fire`). Columns are data, so a game's own column needs no code. The write rule says what a write does with the value already there; a number column can fade, worked out when read from the tick it was last written. Design: pawn spec 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table".
 
@@ -402,7 +411,7 @@ awareness.fade_delay_ticks = 300
 - `fade: FadeProfile`: A number column fades after its last write: its written value times this profile's value. Empty: no fade.
 - `fade_delay_ticks: int` = `0`: Ticks (at 60 a second) the value holds after its last write before the fade starts.
 - `held_by: StringName` = `&""`: A ticks column holding a deadline: while the current tick is at or before it, this column doesn't fade (memory's "still in view"). Empty: never held.
-- `alternative_when: StringName` = `&""`: Another column that picks a second fade: while its value is 1 or more (a flag: true), `alternative_fade` and `alternative_fade_delay_ticks` are used instead (a fade for certain rows, another for uncertain ones). Empty: one fade.
+- `alternative_when: StringName` = `&""`: Another column that picks a second fade: if its value is 1 or more (a flag: true) when this column is written, `alternative_fade` and `alternative_fade_delay_ticks` are used until the next write (a fade for rows seen while certain, another for the rest). Picked at the write, so a fade never jumps when the other column changes later. Empty: one fade.
 - `alternative_fade: FadeProfile`: The fade used while `alternative_when` is 1 or more.
 - `alternative_fade_delay_ticks: int` = `0`: The delay used while `alternative_when` is 1 or more, in ticks at 60 a second.
 - `recorded: bool` = `false`: Written to replays (step 8c), on disk only. Never sent to clients: memory stays on the server.
@@ -428,18 +437,20 @@ awareness.fade_delay_ticks = 300
 - `rule_suits_type() -> bool`: True if the write rule suits the type.
 - `fades() -> bool`: True if it fades: a number column with a fade.
 
-## AIFactTable
+## AIFactTableGD
 
-`res://assets/scripts/ai/AIFactTable.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+`res://assets/scripts/ai/AIFactTableGD.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-Facts about entities, a row per entity and an [`AIFactColumn`](#aifactcolumn) per fact: the one table behind an AI's memory, its blackboard and any shared table.
+Facts about entities, a row per entity and an [`AIFactColumn`](#aifactcolumn) per fact, in GDScript: the twin of the C++ `AIFactTable`, the table behind an AI's memory, its blackboard and any shared table.
 
 Rows are keyed by entity number ([`EntityNumber`](../entities/REFERENCE.md#entitynumber)), the same on every machine, and keep the entity's node while it lives. Columns are packed arrays grouped by type, never a dictionary per row. A write applies the column's write rule; a fading number column is worked out when read, from the tick it was last written, held while its `AIFactColumn.held_by` deadline lasts. Rows stay in the order they were made; readers break ties by entity number. Row indexes stay valid until a row is removed (`forget()`, `remove_row()`), so use them within one tick.
 
-**Sources:** an AI's own memory, its blackboard (`AIManager.blackboard`, one row), and shared tables (a squad's, the world's) registered by name (`register_shared()`), with no autoload. Design: pawn spec 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table". GDScript until the design settles, then a C++ twin (step 8j).
+Two kinds of number column are worked out when read: a computed one (`add_computed_column()`, a Callable) and a floored one (`add_floored_column()`, memory's hostility).
+
+**Which runs:** [`AIFactTables`](#aifacttables) makes the C++ table when the library is loaded, else this one; both have the same functions and rules, and ai_fact_table_selftest runs both. **Sources:** an AI's own memory, its blackboard (`AIManager.blackboard`, one row), and shared tables (a squad's, the world's) registered by name (`AIFactTables.register_shared()`). Design: pawn spec 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table". A change here goes in native/src/ai_fact_table.cpp too.
 
 ```gdscript
-var table := AIFactTable.new()
+var table := AIFactTables.make()
 var awareness := table.add_column(AIFactColumn.number(&"awareness", AIFactColumn.WriteRule.ADD, 0.0, 1.0))
 var row := table.add_row(EntityNumber.of(enemy), enemy)
 table.write_number(row, awareness, 0.25, tick)
@@ -459,10 +470,14 @@ table.forget(tick)                               # rows whose entity is gone or 
 
 ### Functions
 
-- `register_shared(table_name: StringName, table: AIFactTable) -> void` *(static)*: Registers a table under a name, so any AI can read it (`squad:target/threat` once selectors exist). Replaces one of the same name.
-- `shared(table_name: StringName) -> AIFactTable` *(static)*: The shared table of this name, or null.
-- `unregister_shared(table_name: StringName) -> void` *(static)*: Removes a shared table's name. The table itself lives on while anything holds it.
+- `set_tick_rate(_rate: int) -> void`: Used live here, from TickDriver; the C++ twin keeps the rate it's given. Nothing to do.
+- `set_tag_words(_words: int) -> void`: Settled by the first tags column here, from TagRegistry; the C++ twin is told. Nothing to do.
+- `refresh_columns() -> void`: Column settings are read live here; the C++ twin reads them again on this call. Nothing to do.
 - `add_column(column: AIFactColumn) -> int`: Adds a column and returns its index. A column of the same name already there is kept (with a warning if its type differs) and its index returned. Existing rows get the column's default.
+- `add_computed_column(column_name: StringName, getter: Callable) -> int`: Adds a number column whose value is worked out when read, `getter.call(row, tick)`, from other columns or the world (memory's hostility: what it gained, raised to the team attitude's floor). Writes to it change nothing. Returns its index.
+- `add_floored_column(column_name: StringName, source: StringName, gate: StringName, gate_at_least: float, floor_column: StringName, cap_column: StringName) -> int`: Adds a number column read as `clamp(max(source, floor if gate >= gate_at_least else 0), 0, cap)`, from four other number columns of this table, worked out when read (memory's hostility: what it gained, raised to its team's floor once recognised, within its cap). Returns its index, or -1 with a warning if a column is missing or isn't a number column.
+- `set_floored_threshold(column: int, gate_at_least: float) -> void`: Changes a floored column's gate_at_least (a designer setting that can change while the game runs).
+- `is_computed(column: int) -> bool`: True if the column is worked out when read.
 - `ensure_column(column_name: StringName, column_type: int) -> int`: Adds a column with the type's defaults if there's none of this name (the blackboard's facts, made when first written), and returns its index.
 - `column_index(column_name: StringName) -> int`: The index of the column of this name, or -1.
 - `get_column(index: int) -> AIFactColumn`: The column at an index.
@@ -482,7 +497,7 @@ table.forget(tick)                               # rows whose entity is gone or 
 - `write_flag(row: int, column: int, value: bool) -> void`: Writes a flag column.
 - `write_tags(row: int, column: int, words: PackedInt64Array) -> void`: Writes a tags column: added to those there with the add tags rule, else replacing them. words: one per tag category, as `OwnedTags.get_words()` gives.
 - `write(row: int, column: int, value: Variant, tick: int) -> void`: Writes any column from a Variant of its type (number, tick, Vector3, bool, tag words or entity number).
-- `number_at(row: int, column: int, tick: int) -> float`: A number column's value at this tick: faded since its last write if the column fades, unless its held_by deadline lasts.
+- `number_at(row: int, column: int, tick: int) -> float`: A number column's value at this tick: faded since its last write if the column fades, unless its held_by deadline lasts; for a computed column, worked out now.
 - `written_number_at(row: int, column: int) -> float`: A number column's value as last written, unfaded.
 - `written_tick_at(row: int, column: int) -> int`: The tick a fading column was last written at, or -1 (never, or it doesn't fade).
 - `ticks_at(row: int, column: int) -> int`: A ticks column's tick, or -1 for never.
@@ -490,15 +505,44 @@ table.forget(tick)                               # rows whose entity is gone or 
 - `position_at(row: int, column: int) -> Vector3`: A position column's point.
 - `flag_at(row: int, column: int) -> bool`: A flag column's value.
 - `tags_at(row: int, column: int) -> PackedInt64Array`: A tags column's words, one per tag category.
+- `read_as_number(row: int, column: int, tick: int) -> float`: Any column's value at this tick as one number, the way selectors and queries read it: a number column faded; a ticks column as ticks since it was written, counted at 60 a second like every AI timing (`AIInputs.FAR` if never); a flag as 1 or 0; an entity column as its entity number; a position or tags column as 0.
 - `value_at(row: int, column: int, tick: int) -> Variant`: Any column's value at this tick as a Variant of its type.
+
+## AIFactTables
+
+`res://assets/scripts/ai/AIFactTables.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Makes fact tables and keeps the shared ones by name: the C++ `AIFactTable` when the library is loaded, else its GDScript twin [`AIFactTableGD`](#aifacttablegd), with the same functions and rules.
+
+Code that holds a table types it as [`Object`](https://docs.godotengine.org/en/stable/classes/class_object.html), since the C++ class exists only with the library (as `TickDriver.store` does for the state store). Shared tables (a squad's, the world's) are registered by name, with no autoload; selectors read them as `<name>:<what>/<column>` and queries by `AIQuery.source`. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The fact table".
+
+```gdscript
+var table := AIFactTables.make()
+AIFactTables.register_shared(&"squad", table)
+AIFactTables.shared(&"squad")      # the table, or null
+```
+
+### Settings and properties
+
+- `use_native: bool` = `true`: On, `make()` makes the C++ table when the library has it. Off, always the GDScript twin: for comparison tests (`-- --gdscript-tables` in the AI tests).
+
+### Functions
+
+- `make() -> Object` *(static)*: A new, empty table: C++ when the library has it and `use_native` is on, else [`AIFactTableGD`](#aifacttablegd). Set up for this match's tick rate and tag categories.
+- `is_native(table: Object) -> bool` *(static)*: True if a table is the C++ one.
+- `register_shared(table_name: StringName, table: Object) -> void` *(static)*: Registers a table under a name, so any AI can read it. Replaces one of the same name.
+- `shared(table_name: StringName) -> Object` *(static)*: The shared table of this name, or null.
+- `unregister_shared(table_name: StringName) -> void` *(static)*: Removes a shared table's name. The table itself lives on while anything holds it.
 
 ## AIInputs
 
 `res://assets/scripts/ai/AIInputs.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-One pawn's AI inputs: the named numbers its behaviours' conditions read.
+One pawn's AI inputs: the named numbers its behaviours' and states' conditions read.
 
-Every name has a slot, the same for every pawn, so a crowd's inputs line up as one table the C++ decider reads. The built-in inputs (the constants below) are worked out the first time a condition reads them in a decision; any other name is a game's own, kept until written again (`set_input()`). Names starting `ticks_` are times in ticks, written for 60 a second. Design: scaling spec 6.2.
+Every name has a slot, the same for every pawn, so a crowd's inputs line up as one table the C++ decider reads. The built-in inputs (the constants below) are worked out the first time a condition reads them in a decision; any other name is a game's own, kept until written again (`set_input()`). Names starting `ticks_` are times in ticks, written for 60 a second.
+
+**Selectors** read the AI's fact tables: `[<source>:]<what>/<column>`. `<what>` is `target` (the current target's row), `max` or `min` (over every row), `count` (rows where the column is above 0, true, or ever written), `nearest` (the row whose last known position is nearest) or `self` (the blackboard, `AIManager.blackboard`). The source is the AI's own memory unless a shared table is named (`squad:target/threat`, `AIFactTables.register_shared()`). `distance` is worked out: flat metres to the row's `last_known`. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a second like every AI timing (`FAR` if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read (no target, no rows, no such column) gives `FAR` for distances and ticks, else 0. `self/action_ready/<action>` is the same as `action_ready/<action>`. Selectors are worked out here, in GDScript; the C++ decider asks for the ones its conditions read, as it does a group's nearest point. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
 
 ```gdscript
 pawn.ai.inputs.set_input(&"morale", 0.4)
@@ -512,14 +556,19 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 
 ### Constants
 
-- `TARGET_DISTANCE = &"target_distance"`: Flat distance to where the AI last knew its target to be; `FAR` with no target.
-- `MOST_AWARE_CERTAIN = &"most_aware_certain"`: 1 if the memory entry it's most aware of is certain, else 0.
-- `MOST_AWARE_UNCERTAIN = &"most_aware_uncertain"`: 1 if there's a most aware entry and it isn't certain yet, else 0.
-- `TICKS_SINCE_UNKNOWN_HIT = &"ticks_since_unknown_hit"`: Ticks since an attacker it doesn't remember hit it; `FAR` if none did, or the attacker is remembered.
+- `TARGET_DISTANCE = &"target/distance"`: Flat distance to where the AI last knew its target to be; `FAR` with no target. A selector.
+- `TICKS_SINCE_TARGET_SEEN = &"target/last_seen"`: Ticks since the AI last saw its target, at 60 a second; `FAR` with no target. Chase runs while it's low, GoToLastKnown once it isn't. A selector.
+- `TARGET_HOSTILITY = &"target/hostility"`: How much of an enemy the current target is, 0 to 1: suspicious from 0.3, hostile at 1 (`AIMemory.hostility_at()`). A selector.
+- `TARGET_CERTAINTY = &"target/certainty"`: The current target's certainty, 0 to 1; 1 is certain. A selector.
+- `MAX_AWARENESS = &"max/awareness"`: The highest awareness of anything in memory. A selector.
+- `MAX_CERTAINTY = &"max/certainty"`: The highest certainty of anything in memory; 1 when something is certain. A selector.
+- `MOST_AWARE_CERTAIN = &"most_aware_certain"`: 1 if the memory entry it's most aware of is certain, else 0. An older input the C++ decider reads; selectors say it as `MAX_CERTAINTY`.
+- `MOST_AWARE_UNCERTAIN = &"most_aware_uncertain"`: 1 if there's a most aware entry and it isn't certain yet, else 0. An older input the C++ decider reads.
+- `TICKS_SINCE_UNKNOWN_HIT = &"ticks_since_unknown_hit"`: Ticks since an attacker it doesn't remember hit it; `FAR` if none did, or the attacker is remembered. An older input the C++ decider reads: with the damage sense every attacker is remembered, so selectors say it as `min/attacked_me_at`.
+- `TARGET_ATTACKED_ME = &"target/attacked_me_at"`: Ticks since the current target last hit this pawn, at 60 a second (the damage sense's label); `FAR` if it never did. A selector.
 - `INCOMING_ATTACK = &"incoming_attack"`: 1 while a swing it was warned of hasn't hit yet.
 - `INCOMING_ATTACK_TICK = &"incoming_attack_tick"`: The tick that swing started.
 - `INCOMING_ATTACKER = &"incoming_attacker"`: The swinging pawn's number.
-- `TICKS_SINCE_TARGET_SEEN = &"ticks_since_target_seen"`: Ticks since the AI last saw its target; `FAR` with no target. Chase runs while it's low, GoToLastKnown once it isn't.
 - `GROUP_DISTANCE = "group_distance/"`: `group_distance/<group>`: flat distance to the group's nearest node; `FAR` if it has none.
 - `GROUP_FOUND = "group_found/"`: `group_found/<group>`: 1 while the group has a node. Pair it with a "further than" check on the distance.
 - `ACTION_READY = "action_ready/"`: `action_ready/<action>`: 1 while pressing the action could start an ability.
@@ -537,6 +586,15 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 - `Kind.GROUP_FOUND = 9`
 - `Kind.ACTION_READY = 10`
 - `Kind.TICKS_SINCE_TARGET_SEEN = 11`
+- `Kind.SELECTOR = 12`
+- `Selects.TARGET = 0`
+- `Selects.MAX = 1`
+- `Selects.MIN = 2`
+- `Selects.COUNT = 3`
+- `Selects.NEAREST = 4`
+- `Selects.SELF = 5`
+- `SELECTOR_WORDS = Array[String](["target", "max", "min", "count", "nearest", "self"])`: The words for `Selects`.
+- `DISTANCE = &"distance"`: The worked-out selector column: flat distance to the row's last known position.
 - `GROUP_LOOK_AGAIN_TICKS = 120`: How often a group's nearest node is looked for again, in ticks at 60 a second.
 
 ### Functions
@@ -549,13 +607,14 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 - `parameter_of(slot: int) -> StringName` *(static)*: The name after a slot's prefix (the group or action); &"" for others.
 - `kinds() -> PackedInt32Array` *(static)*: Every slot's `Kind`, for the C++ decider.
 - `is_ticks(slot: int) -> bool` *(static)*: True if the slot's input is a time in ticks.
-- `half_noticed_conditions(hit_memory_ticks: int) -> AICondition[]` *(static)*: The conditions for "something half-noticed", shared by Look Toward and Investigate: the most aware entry isn't certain yet, or an unknown attacker hit within hit_memory_ticks.
+- `half_noticed_conditions() -> AICondition[]` *(static)*: The conditions for "something half-noticed", shared by Look Toward and Investigate: something is in memory and nothing is certain. An unseen attacker counts, as the damage sense makes it an entry the AI is aware of but unsure about.
 - `set_input(input_name: StringName, amount: float) -> void`: Writes a game's own input; it stays until written again.
 - `set_slot(slot: int, amount: float) -> void`: Writes a value by slot. Writing a kept input raises `kept_version`.
 - `value(slot: int) -> float`: The value in a slot, working out a built-in one if it hasn't been yet this decision.
 - `value_of(input_name: StringName) -> float`: The value of an input by name.
 - `begin_decision(tick: int) -> void`: Starts a decision: built-in inputs are worked out again when next read.
 - `fill(slots: PackedInt32Array) -> void`: Works out every listed slot now, for something that needs them all (a decision record, shadow mode).
+- `selector_value(selector_name: StringName, tick: int = -1) -> Variant`: A selector's value in its column's own type, for a step's setting (`Step.selected_values`): a position as a Vector3 (`target/last_known`), a number as a float, a ticks column as ticks since at 60 a second, a flag as a bool, an entity column as the entity's node when memory knows it (else its entity number). null when there's nothing to read (no target, no such column). tick: when; -1 for the AI's current tick.
 - `nearest_in_group(group: StringName, tick: int) -> Node3D`: The group's nearest node (null if none), kept for 2 seconds while it exists. Go To Point walks to it.
 - `action_ready(action: StringName) -> bool`: True if pressing the action could start an ability. Asks the AbilityManager again only after its readiness_version moved on, or every time for an action whose readiness follows the body (Jump).
 
@@ -578,7 +637,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `current_target: Node3D` = `null`: What the AI is focused on, picked by the target selector. Null when there's none.
 - `facts_version: int` = `0`: Goes up by one whenever a fact the C++ decider works inputs out from changes: the target, the last hit, the swing coming at it ([`AIDeciderBridge`](#aideciderbridge) copies them again before the next decision).
 - `inputs: AIInputs` = `null`: The pawn's AI inputs, the numbers its behaviours' conditions read ([`AIInputs`](#aiinputs)). Worked out at each decision; a game writes its own with `inputs.set_input(name, value)`.
-- `blackboard: AIFactTable` = `null`: The AI's blackboard: facts about itself, one row (`BLACKBOARD_ROW`), a column per fact, made when first written (`AIFactTable.ensure_column()`). The `self` source of selectors (step 8e); facts move onto it from `inputs` and the last hit as step 8 goes on.
+- `blackboard: Object` = `null`: The AI's blackboard: facts about itself, one row (`BLACKBOARD_ROW`), a column per fact, made when first written (`ensure_column`). The `self` source of selectors (step 8e); facts move onto it from `inputs` and the last hit as step 8 goes on.
 - `controller: AIController`: The AI's hands, or null if it has no AIController. The pawn's ControllerManager puts it in charge while no player has the pawn.
 - `state_manager: AIStateManager`: The pawn's state manager, or null.
 - `behaviour_manager: AIBehaviourManager`: The pawn's behaviour manager, or null.
@@ -611,8 +670,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `clear_incoming_attack() -> void`: Forgets the noted swing, once it's been answered.
 - `was_hit_within(ticks: int) -> bool`: True if the pawn was hit within this many ticks, counted at 60 a second like every AI setting (converted to the match's rate).
 - `last_attacker_is_known() -> bool`: True if the last attacker is in memory.
-- `unknown_hit_point(within_ticks: int) -> Variant`: Where an unknown attacker hit from, if that was within this many ticks; null otherwise. Look Toward and Investigate head there when nothing else is half-noticed.
-- `point_of_interest(within_ticks: int) -> Variant`: Something half-noticed to look at or go and see: the most aware memory entry's last known position while it isn't certain yet, or else where an unremembered attacker hit from, within this many ticks (at 60 a second); null when neither. Their conditions check the same facts through `AIInputs.half_noticed_conditions()`, which the C++ decider can read.
+- `point_of_interest() -> Variant`: Something half-noticed to look at or go and see: the most aware memory entry's last known position while it isn't certain yet; null when there's none. An unseen attacker is such an entry (the damage sense). Their conditions check the same facts through `AIInputs.half_noticed_conditions()`.
 - `has_target() -> bool`: True when there's a current target, picked by the target selector.
 - `run_ai(tick: int) -> void`: The AI's step, called by the pawn in its input phase. Runs only where the AI runs (offline or the server), never while a rollback replays ticks. The pawn's orders for the tick come from `order_source` if one is set, else from `think()`.
 - `think(tick: int) -> void`: The AI thinking, in a fixed order (pawn spec 4, 10.9 and 16.5): the request inbox, sensing, a decision when one is due, the running behaviour. While a player has the pawn, only as far as `while_possessed` allows. `run_ai()` calls it; an `order_source` may too.
@@ -636,86 +694,153 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 
 `res://assets/scripts/ai/AIMemory.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
-What a pawn's AI has sensed, and how aware of each thing it is: awareness that rises when seen and fades when not.
+What a pawn's AI has sensed, and how aware and how certain of each thing it is: numbers that rise when sensed and fade when not.
 
-A component of the pawn's AIManager. One entry per sensed entity: its last known position, when it was last seen, its awareness (0 to 1), whether it's certain, and its threat. The entries live in a store, `AIMemoryStore` in the navcore C++ library or else [`AIMemoryStoreGD`](#aimemorystoregd) (same rules); this node keeps the settings and signals and passes calls on. It asks for a decision when an entity is first sensed or becomes certain. Indexes stay valid until the next `forget_old()`, so use them within one tick:
+A component of the pawn's AIManager. Its facts are a fact table (`table`, from [`AIFactTables`](#aifacttables)): a row per sensed entity, keyed by entity number, with the columns `awareness` and `certainty` (0 to 1), `last_known`, `last_seen`, `last_checked`, `in_view_until` (a deadline: awareness and certainty hold while it lasts), `threat`, a ticks column per interaction label (`attacked_me_at`), and `hostility`: how much of an enemy the entity is, 0 to 1 (suspicious from 0.3, hostile at 1), worked out when read from what it gained by its acts (`hostility_gained`, fading) and its team's floor and cap from the team attitude table ([`TeamRegistry`](../game_mode/REFERENCE.md#teamregistry); `hostility_floor` and `hostility_cap`, written each time the entity is sensed), the floor counting once the entity's team is recognised (certainty `recognise_at_certainty`). Senses hand it what they noticed as an [`AIStimulusBatch`](#aistimulusbatch) (`apply()`). An entity is "certain" while its certainty is 1; certainty fades like awareness does, so a target out of sight long enough stops being certain. It asks for a decision when an entity is first sensed or becomes certain. Row indexes stay valid until the next `forget_old()`, so use them within one tick:
 
 ```gdscript
 var i := pawn.ai.memory.find(entity)   # -1 when it isn't remembered
 pawn.ai.memory.awareness_at(i, tick)
-pawn.ai.memory.is_certain_at(i)
+pawn.ai.memory.is_certain_at(i, tick)
 pawn.ai.memory.add_threat(entity, 5.0)
 ```
 
-Design: pawn spec 10.5 and 10.11.
+The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). Design: pawn spec 10.5, 10.11 and 16.6; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md.
 
 ### Settings and properties
 
-- `uncertain_fade_delay_ticks: int` = `300`: Ticks (at 60 a second) an uncertain entry stays at full awareness after it was last seen, before its fade starts. 300 is 5 s, so a glimpse that reached Alert keeps the pawn Alert long enough to look and walk over.
-- `uncertain_fade: FadeProfile`: How awareness fades for uncertain entries after the delay. Empty: a straight line to nothing over 300 ticks.
-- `certain_fade_delay_ticks: int` = `0`: The same delay for certain entries. Longer keeps a pawn searching longer after losing sight of an enemy.
-- `certain_fade: FadeProfile`: How awareness fades for certain entries after the delay. Empty: a straight line to nothing over 1200 ticks (20 s).
-- `continuous_sighting_ticks: int` = `30`: Two sightings no more than this many ticks apart, with no unseen check between, count as one continuous look, so awareness doesn't fade between them. Keep it at least as long as the senses' gap between checks.
+- `uncertain_fade_delay_ticks: int` = `300`: Ticks (at 60 a second) awareness stays full after an uncertain entry was last seen, before its fade starts. 300 is 5 s, so a glimpse that reached Alert keeps the pawn Alert long enough to look and walk over.
+- `uncertain_fade: FadeProfile`: How awareness fades after the delay for an entry last seen uncertain. Empty: a straight line to nothing over 300 ticks.
+- `certain_fade_delay_ticks: int` = `0`: The same delay for an entry last seen certain. Longer keeps a pawn searching longer after losing sight of an enemy.
+- `certain_fade: FadeProfile`: How awareness fades after the delay for an entry last seen certain. Empty: a straight line to nothing over 1200 ticks (20 s).
+- `certainty_fade_delay_ticks: int` = `300`: Ticks certainty stays as it was after the entry was last seen, before it fades. While it's 1 the entry is certain. The defaults fade it as an uncertain entry's awareness fades, so glimpses add up to certain no faster than to full awareness, and a target out of sight stops being certain after 5 s.
+- `certainty_fade: FadeProfile`: How certainty fades after its delay. Empty: a straight line to nothing over 300 ticks.
+- `continuous_sighting_ticks: int` = `30`: Two sightings no more than this many ticks apart, with no missed check between, count as one continuous look, so awareness and certainty don't fade between them. Keep it at least as long as the senses' gap between checks.
+- `recognise_at_certainty: float` = `0.5`: Certainty at which an entity's team is recognised, so its team's hostility floor counts: a dim figure is "something's there" first, an enemy once recognised.
+- `hostility_fade_delay_ticks: int` = `300`: Ticks hostility gained by an act stays before it fades.
+- `hostility_fade: FadeProfile`: How gained hostility fades after its delay, so suspicion calms. Empty: a straight line to nothing over 900 ticks.
 - `threat_per_damage: float` = `0.01`: Threat added to an attacker's entry per health point of damage it does to this pawn (the StatusManager adds it); target selection weighs threat.
-- `use_native: bool` = `true`: Off, every AIMemory made from now on uses the GDScript store, even with the C++ library. For tests comparing the two. Read once, when each memory is made.
+- `table: Object` = `null`: The facts, a row per remembered entity. Read it through this node's functions, or directly by column for what they don't cover.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
+- `use_native_writer: bool` = `true`: On, memory's C++ half writes what senses notice when the table is C++. Off, `apply()` does it in GDScript into whichever table there is: for comparison tests (`-- --gdscript-memory`).
 
 ### Signals
 
-- `entity_became_certain(entity: Node3D)`: Sent when an entry first reaches full awareness.
+- `entity_became_certain(entity: Node3D)`: Sent when an entry's certainty reaches 1 (again, after fading below it).
 - `entity_forgotten(entity: Node3D)`: Sent when an entry is forgotten.
+
+### Constants
+
+- `AWARENESS = &"awareness"`
+- `CERTAINTY = &"certainty"`
+- `LAST_KNOWN = &"last_known"`
+- `LAST_SEEN = &"last_seen"`
+- `LAST_CHECKED = &"last_checked"`
+- `IN_VIEW_UNTIL = &"in_view_until"`
+- `THREAT = &"threat"`
+- `ATTACKED_ME = &"attacked_me"`: The damage sense's label (DamageSense): its column, attacked_me_at, is the tick an entity last hit this pawn.
+- `HOSTILITY = &"hostility"`
+- `HOSTILITY_GAINED = &"hostility_gained"`
+- `HOSTILITY_FLOOR = &"hostility_floor"`: The team attitude table's floor and cap for the entity's team, written each time it's sensed; an entity that isn't a pawn keeps 0 and 1, so its hostility is only what it gained.
+- `HOSTILITY_CAP = &"hostility_cap"`
 
 ### Functions
 
-- `is_native() -> bool`: True when the C++ store runs.
-- `get_store() -> Object`: The store itself, for SightSense and AITargetSelector, which hand it whole loops.
+- `writes_natively() -> bool`: True if memory's C++ half writes what senses notice (the table is C++ and `use_native_writer` is on).
 - `entry_count() -> int`: How many entries there are.
 - `find(entity: Object) -> int`: The entry for this entity, or -1.
 - `entity_at(index: int) -> Node3D`: The entity of an entry, or null if it's been freed.
-- `awareness_at(index: int, tick: int) -> float`: Awareness of an entry at this tick, faded since it was last seen.
-- `is_certain_at(index: int) -> bool`: True if the entry has reached full awareness since it was first sensed.
-- `last_known_position_at(index: int) -> Vector3`: Where the entry's entity was last seen.
-- `ticks_since_seen_at(index: int, tick: int) -> int`: Ticks since the entry's entity was last seen.
+- `awareness_at(index: int, tick: int) -> float`: Awareness of an entry at this tick, faded since it was last sensed.
+- `certainty_at(index: int, tick: int) -> float`: Certainty of an entry at this tick, faded since it was last sensed.
+- `is_certain_at(index: int, tick: int = -1) -> bool`: True while the entry's certainty is 1. tick: when; -1 for the AI's current tick.
+- `hostility_at(index: int, tick: int) -> float`: How much of an enemy the entry's entity is at this tick, 0 to 1: its gained hostility, raised to its team's floor once recognised, within its team's cap ([`TeamRegistry`](../game_mode/REFERENCE.md#teamregistry), as of the last time it was sensed). An entity without a team (not a pawn) has only what it gained.
+- `last_known_position_at(index: int) -> Vector3`: Where the entry's entity was last sensed.
+- `ticks_since_seen_at(index: int, tick: int) -> int`: Ticks since the entry's entity was last seen; `AIInputs.FAR` if it never was (only heard, or felt as a hit).
 - `threat_at(index: int) -> float`: The entry's threat (see `add_threat()`).
 - `ticks_since_checked(entity: Object, tick: int, fallback: int) -> int`: Ticks since a sense last checked this entity, or fallback if it isn't remembered.
-- `record_sighting(entity: Node3D, gain: float, tick: int, position: Vector3) -> void`: A sense saw this entity at this tick. gain is added to its awareness; a certain entry refills to 1.
-- `record_check(entity: Object, tick: int) -> void`: A sense checked this entity at this tick and didn't see it.
+- `apply(batch: AIStimulusBatch, tick: int) -> void`: Applies what senses noticed: each stimulus in entity-number order, then each miss. A sensed entity gains awareness and certainty (an entry already certain refills its awareness) and its last known position; seen (sight), it also moves the ticks it was last seen and checked and holds in view for `continuous_sighting_ticks`, while heard or felt it does neither, and its position only replaces one from a sighting once that's out of view. A stimulus's label (`attacked_me`) marks the tick in the column `<label>_at`. A missed entity is checked and no longer in view. Wakes a decision for a new entry or one that became certain, and sends `entity_became_certain`.
+- `apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, tick: int) -> bool`: Sight's full pass from the sensing job's result, all in C++ (`AIMemoryWriter.apply_sight`): what SightSense's GDScript pass and `apply()` do together. False if memory's C++ half isn't there or the job had no result, so the pass runs in GDScript.
+- `apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: Hearing's full pass in C++ (`AIMemoryWriter.apply_hearing`): footsteps of the candidates, then the noises (sources already checked: foes that can be heard). False if memory's C++ half isn't there, so the pass runs in GDScript.
+- `record_sighting(entity: Node3D, gain: float, tick: int, position: Vector3) -> void`: One sense saw this entity at this tick: gain to its awareness and its certainty. For tests and scripts; senses use `apply()`.
+- `record_check(entity: Node, tick: int) -> void`: A sense checked this entity at this tick and didn't see it. For tests and scripts; senses use `apply()`.
 - `add_threat(entity: Object, amount: float) -> void`: Adds threat to an entity's entry, if it's remembered; threat never goes below 0. Game mechanics call this, such as damage dealt.
-- `forget_old(tick: int) -> void`: Forgets entries whose fade has ended or whose entity is gone. The sensing manager calls this on each full pass.
-- `most_aware_index(tick: int) -> int`: The entry with the highest awareness now, or -1. Ties go to the nearer last known position, then the lower id.
-- `native_store() -> Object`: The C++ memory store (AIMemoryStore), or null when the GDScript one runs. The C++ decider reads it directly for the pawn's inputs.
+- `forget_old(tick: int) -> void`: Forgets entries whose awareness has faded out or whose entity is gone or dead. The sensing manager calls this on each full pass.
+- `most_aware_index(tick: int) -> int`: The entry with the highest awareness now, or -1. Ties go to the nearer last known position, then the lower entity number.
 - `clear() -> void`: Forgets everything.
-- `announce_sight_results(results: Array) -> void`: SightSense calls this after a sight check: wakes a decision for a new entry, and sends entity_became_certain.
 
-## AIMemoryStoreGD
+## AIQuery
 
-`res://assets/scripts/ai/AIMemoryStoreGD.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+`res://assets/scripts/ai/AIQuery.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-One pawn's AI memory in GDScript, plus the loops that read and write it: the sight check, the most aware entry, target scoring.
+Picks the best row of a fact table by a weighted score: the AI's target, a cover point, a flank (an AI query, as Unreal's EQS).
 
-Twin of `AIMemoryStore` in the navcore C++ library: same functions, same rules, used where that library isn't available or `AIMemory.use_native` is off. A change to one goes in the other; ai_perception_selftest expects the same results from each (on this one with `-- --gdscript-store`). [`AIMemory`](#aimemory) owns one and passes the settings in; other code goes through [`AIMemory`](#aimemory), not this. Design: pawn spec 10.4, 10.5 and 10.11.
+A designer resource. Each row of `source` that passes every one of its `filters` (and whose entity is still there) scores the sum of its `terms`. The best wins; ties go to the nearer, then the lower entity number. The row chosen last time (passed to `run()`) keeps winning unless a challenger beats it by `switch_margin`, so the AI doesn't flick between two near-equal rows. `run()` returns the row; `write_result()` puts its entity number in the blackboard's `writes` column. The target selector runs the target query (`make_target_query()`); other queries run from a step (step 8i). On a C++ table the loop runs in C++ (`AIFactTable.run_query`, the same rules), unless a score Callable is given. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+
+```gdscript
+var row := query.run(pawn.ai, tick, current_entity_number)
+query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's entity number, -1 for none
+```
+
+### Settings and properties
+
+- `source: StringName` = `&""`: The table it looks through: empty for the AI's own memory, else a shared table's name (`AIFactTables.register_shared()`).
+- `filters: AIQueryFilter[]` = `[]`: Rows need every one of these to be considered. Empty: every row.
+- `terms: AIQueryTerm[]` = `[]`: The score is the sum of these.
+- `switch_margin: float` = `0.3`: The row chosen last time stays chosen unless another scores more than this above it.
+- `writes: StringName` = `&"target"`: The blackboard column `write_result()` writes the winner's entity number to.
+- `use_native: bool` = `true`: On, a query on a C++ table runs its loop in C++. Off, always here: for comparison tests.
 
 ### Functions
 
-- `configure_fades(uncertain: FadeProfile, uncertain_delay: int, _uncertain_custom: bool, certain: FadeProfile, certain_delay: int, _certain_custom: bool, continuous_sighting_ticks: int) -> void`: The fades and their delays. custom isn't needed here: a profile's own value_at() is always called.
-- `entry_count() -> int`
-- `find(entity: Object) -> int`
-- `entity_at(index: int) -> Object`
-- `awareness_at(index: int, tick: int) -> float`
-- `is_certain_at(index: int) -> bool`
-- `last_known_position_at(index: int) -> Vector3`
-- `ticks_since_seen_at(index: int, tick: int) -> int`
-- `threat_at(index: int) -> float`
-- `ticks_since_checked(entity: Object, tick: int, fallback: int) -> int`
-- `record_sighting(entity: Object, gain: float, tick: int, position: Vector3) -> int`: Returns bits: 1 when a new entry was made, 2 when the entry became certain.
-- `record_check(entity: Object, tick: int) -> void`
-- `add_threat(entity: Object, amount: float) -> void`
-- `forget_old(tick: int) -> PackedInt64Array`: Forgets entries whose fade has ended or whose entity is gone or dead. Returns the ids of forgotten entities that still exist.
-- `most_aware_index(from: Vector3, tick: int) -> int`: The entry with the highest awareness now, or -1. Ties go to the nearer last known position, then the lower id.
-- `clear() -> void`
-- `best_target(from: Vector3, awareness_weight: float, distance_weight: float, threat_weight: float, distance_range: float, min_awareness: float, current_id: int, current_bonus: float, tick: int) -> int`: AITargetSelector's formula over every entry. Returns the winning index, or -1.
-- `set_sight_settings(settings: PackedFloat64Array) -> void`: SightSense's settings: fill_rate, near_range, sight_range, cos of half the central cone, cos of half the periphery, periphery_multiplier, max_gain_ticks, eye_height, target_height, sight_blocking_mask, sense_interval_ticks.
-- `sight_check(observer: Node3D, eye_yaw: float, candidates: Array, tick: int) -> Array`: Checks each candidate from observer's eyes, facing eye_yaw, and records what's seen. Returns [a new entry was made, entities that became certain]. See SightSense for the rules.
+- `make_target_query() -> AIQuery` *(static)*: The target query with the base's numbers: rows at awareness 0.3 or more and hostility 0.3 or more (suspicious at least), scored by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes `self/target`.
+- `table_for(context: AIManager) -> Object`: The table this query reads for this AI, or null.
+- `run(context: AIManager, tick: int, current: int, score: Callable = Callable()) -> int`: The winning row, or -1. current: the entity number chosen last time (-1 for none), which keeps winning unless beaten by the switch margin. score: optional, a game's own score for a row, `func(row: int) -> float`, used instead of the terms.
+- `write_result(context: AIManager, row: int, _tick: int) -> void`: Writes the winner's entity number (-1 for none) to the blackboard's `writes` column, and its last known position to `<writes>_position` (for a step's goal: `self/cover_position`); the position stays as it was with no winner.
+
+## AIQueryFilter
+
+`res://assets/scripts/ai/AIQueryFilter.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+One filter of an [`AIQuery`](#aiquery): a row is considered only if this column is at least a value.
+
+A designer resource. The column is read the way selectors read it (faded numbers, ticks since at 60 a second, flags as 1 or 0, worked-out columns such as hostility). A filter on a column the table hasn't got never passes. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+
+### Settings and properties
+
+- `column: StringName` = `&"awareness"`: The column it reads.
+- `at_least: float` = `0.3`: The lowest value a row can have and pass.
+
+### Functions
+
+- `make(column_name: StringName, value: float) -> AIQueryFilter` *(static)*: A filter for code.
+
+## AIQueryTerm
+
+`res://assets/scripts/ai/AIQueryTerm.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+One weighted term of an [`AIQuery`](#aiquery)'s score: a column's value, or how near the row's entity is, times a weight.
+
+A designer resource. The term reads `column` of each row the way selectors do (faded numbers, ticks since at 60 a second, flags as 1 or 0); two names are worked out instead: `distance` (flat metres to the row's last known position) and `nearness` (1 at the pawn, falling to 0 at `nearness_range` metres). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+
+```gdscript
+AIQueryTerm.make(&"awareness", 1.0)
+AIQueryTerm.make(&"nearness", 0.5, 25.0)
+```
+
+### Settings and properties
+
+- `column: StringName` = `&"awareness"`: The column it reads, or `distance` or `nearness`.
+- `weight: float` = `1.0`: What the value is multiplied by.
+- `nearness_range: float` = `25.0`: For `nearness`: the distance, in metres, at which nearness is 0. Usually the sight range.
+
+### Constants
+
+- `DISTANCE = &"distance"`: The worked-out column: flat metres to the row's last known position.
+- `NEARNESS = &"nearness"`: The worked-out column: 1 at the pawn, 0 at nearness_range.
+
+### Functions
+
+- `make(column_name: StringName, term_weight: float = 1.0, range_metres: float = 25.0) -> AIQueryTerm` *(static)*: A term for code.
 
 ## AISenseBase
 
@@ -723,20 +848,29 @@ Twin of `AIMemoryStore` in the navcore C++ library: same functions, same rules, 
 
 The base for one AI sense, such as sight: notices other pawns and writes what it found into memory.
 
-A child of the pawn's [`AISensingManager`](#aisensingmanager). A sense never decides anything: it writes into the pawn's [`AIMemory`](#aimemory), with a gain saying how strongly it noticed. Extend it and override `get_range()` (how far it reaches, so the manager's one shared query covers every sense), `full_pass()` (candidates are the other-team pawns in range) and `refresh()` (a cheap check of the current target between full passes). Only [`SightSense`](#sightsense) exists; hearing is deferred. Design: pawn spec 10.4 and 14.
+A child of the pawn's [`AISensingManager`](#aisensingmanager). A sense never decides anything: it writes into the pawn's [`AIMemory`](#aimemory), with a gain saying how strongly it noticed. Extend it and override `get_range()` (how far it reaches, so the manager's one shared query covers every sense), `full_pass()` (candidates are the other-team pawns in range) and `refresh()` (a cheap check of the current target between full passes). A sense that listens for events (a hit, for [`DamageSense`](#damagesense)) connects in `attached()`. Senses hand memory what they noticed as an [`AIStimulusBatch`](#aistimulusbatch) (`AIMemory.apply()`). [`SightSense`](#sightsense), [`HearingSense`](#hearingsense) and [`DamageSense`](#damagesense). Design: pawn spec 10.4 and 14; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli".
 
 ### Settings and properties
 
+- `notices: int` = `0`: Which entities this sense notices.
 - `manager: AISensingManager` = `null`: Set by the AISensingManager.
 - `pawn: Pawn` = `null`: The pawn this sense belongs to. Set by the AISensingManager.
 - `perf_full_name: StringName` = `&""`: The timing scope names for its full passes and its refreshes, such as &"ai.sense.Sight.full" and &"ai.sense.Sight.refresh" (see [`PerfScopes`](../diagnostics/REFERENCE.md#perfscopes)). Made once by the manager.
 - `perf_refresh_name: StringName` = `&""`
+
+### Constants
+
+- `Notices.HOSTILE = 0`: only those its team is hostile to from the start (another team, by default)
+- `Notices.NOT_FRIENDLY = 1`: any it isn't friendly with: neutrals too (the damage sense: an act brings them in)
 
 ### Functions
 
 - `get_range() -> float`: How far this sense reaches, in metres.
 - `full_pass(_candidates: Pawn[], _tick: int) -> void`: On each full pass. candidates are other-team pawns within the manager's query range.
 - `refresh(_tick: int) -> void`: Between full passes, for the current target.
+- `attached() -> void`: The sensing manager has set `manager` and `pawn`. Connect to what the sense listens to here.
+- `is_foe(entity: Node) -> bool`: True if the entity is one this sense notices: a pawn its team is hostile to, or (with `Notices.NOT_FRIENDLY`) any pawn it isn't friendly with. Only pawns are noticed in tier 0.
+- `blurred(position: Vector3, precision: float, distance: float, tick: int, salt: int) -> Vector3`: Where an entity seems to be when sensed this roughly: position itself at precision 1, else up to half its distance times (1 - precision) away, flat, in a direction from the AI's deterministic random numbers, so every machine and replay agrees.
 
 ## AISensingManager
 
@@ -752,6 +886,7 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 - `refresh_interval_ticks: int` = `5`: Ticks between cheap refreshes of what's already in memory.
 - `candidate_mask: int` = `2`: Physics layers the shared query looks on. Pawns are on layer 2.
 - `max_candidates: int` = `32`: The most pawns one query returns.
+- `use_native: bool` = `true`: Off, every sensing manager made from now on finds candidates with a physics query and checks sight on the main thread in GDScript, without the C++ pawn grid and sensing job. For tests comparing the two. Read once, when each manager is ready.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
 
 ### Functions
@@ -809,34 +944,25 @@ Design: pawn spec 10.6, 16.5.
 
 - `get_current_state() -> AIStateBase`: The current state, or null before the first pick.
 - `get_states() -> AIStateBase[]`: Every state, in the order they're checked.
-- `update_state(_tick: int) -> void`: `AIManager.think()` calls this at each decision. Checks the states in order and moves to the first that fits.
+- `update_state(tick: int) -> void`: `AIManager.think()` calls this at each decision. Checks the states in order and moves to the first that fits.
 
 ## AITargetSelector
 
 `res://assets/scripts/ai/AITargetSelector.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
-Picks the AI's current target from its memory, by priority: the standard threat or aggro table, kept small.
+Picks the AI's current target from its memory by running its target query: the standard threat or aggro table, kept small.
 
-A component of the pawn's AIManager. At each decision, before the state, every memory entry at `min_awareness` or more is a candidate; the highest priority wins (ties: the nearer, then the lower id) and becomes the context's current_target, which gets a fading bonus so the pawn doesn't flick between two close targets. A taunt is threat on the taunter's entry (no forcing).
+A component of the pawn's AIManager. At each decision, before the state, it runs `query` (an [`AIQuery`](#aiquery)) over memory: rows at 0.3 awareness or more, scored by awareness, nearness and threat; the current target stays until another beats it by the query's switch margin, so the pawn doesn't flick between two close targets. The winner becomes the context's current_target and the blackboard's `target` (`self/target`). A taunt is threat on the taunter's entry (no forcing).
 
 ```gdscript
-priority = awareness_weight × awareness
-         + distance_weight × (1 − distance / distance_range)     (distance to its last known position)
-         + threat_weight × threat
-         + current_target_bonus × current_target_fade's value    (only for the current target)
+score = 1 × awareness + 0.5 × nearness (1 at the pawn, 0 at 25 m) + 1 × threat     (the default query; tune it in the inspector)
 ```
 
-A game with its own rules overrides `target_priority()`; the loop then runs in GDScript instead of the memory store (`AIMemoryStore` in C++, whose `best_target` must match this formula). Listen to `target_changed`. Design: pawn spec 10.5, 10.11 and 16.5.
+A game with its own rules overrides `target_priority()`, which then scores each row instead of the query's terms (the filter and the switch margin still apply). Listen to `target_changed`. Design: pawn spec 10.5, 10.11 and 16.5; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ### Settings and properties
 
-- `awareness_weight: float` = `1.0`: How much awareness counts.
-- `distance_weight: float` = `0.5`: How much being near counts.
-- `threat_weight: float` = `1.0`: How much threat counts.
-- `distance_range: float` = `25.0`: Distance, in metres, at which nearness counts for nothing. Usually the sight range.
-- `min_awareness: float` = `0.3`: Entries below this awareness aren't targets, so a barely noticed shape isn't chased.
-- `current_target_bonus: float` = `0.3`: Added to the current target's priority, fading by current_target_fade.
-- `current_target_fade: FadeProfile`: How the current target bonus fades. Empty: full for 60 ticks, then a straight line to nothing over 60 more.
+- `query: AIQuery`: The target query. Empty: the base's (`AIQuery.make_target_query()`), made when ready.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
 
 ### Signals
@@ -847,7 +973,7 @@ A game with its own rules overrides `target_priority()`; the loop then runs in G
 
 - `get_current_target() -> Node3D`: The current target, or null.
 - `update_target(tick: int) -> void`: `AIManager.think()` calls this at each decision, before the state is checked.
-- `target_priority(memory: AIMemory, index: int, tick: int) -> float`: This entry's target priority. Override for a game's own rules.
+- `target_priority(memory: AIMemory, index: int, tick: int) -> float`: This entry's target priority, for a game's own rules: override it. The base's is the default query's terms; the query's filter and switch margin apply either way.
 
 ## FadeProfile
 
@@ -897,7 +1023,7 @@ Allowed in Combat. Available when the target's last known position is within the
 ### Functions
 
 - `make_default_definition() -> AIBehaviourDefinition`
-- `own_conditions() -> AICondition[]`: Close enough: the target is within the attack's reach - `AIAttackDefinition.approach_margin`, and no nearer than `AIAttackDefinition.min_distance` if that's set. With no attack on presses_action nothing is close enough, so it never runs. If the attack's range changes during play, call `AIBehaviourBase.rebuild_conditions()`.
+- `own_conditions() -> AICondition[]`: A hostile target (`target/hostility` 1: not one it's only suspicious of), close enough: the target is within the attack's reach - `AIAttackDefinition.approach_margin`, and no nearer than `AIAttackDefinition.min_distance` if that's set. With no attack on presses_action nothing is close enough, so it never runs. If the attack's range changes during play, call `AIBehaviourBase.rebuild_conditions()`.
 - `make_steps() -> Step[]`
 - `enter(context: AIManager) -> void`
 - `tick(context: AIManager) -> int`
@@ -913,7 +1039,7 @@ Allowed in Combat, while the target was seen within `AIChaseDefinition.lost_afte
 ### Functions
 
 - `make_default_definition() -> AIBehaviourDefinition`
-- `own_conditions() -> AICondition[]`: Only while the target was seen recently: within `AIChaseDefinition.lost_after_ticks`.
+- `own_conditions() -> AICondition[]`: Only for a hostile target (not one it's only suspicious of), seen recently: within `AIChaseDefinition.lost_after_ticks`.
 - `make_steps() -> Step[]`
 - `enter(context: AIManager) -> void`
 - `tick(context: AIManager) -> int`
@@ -961,12 +1087,12 @@ Allowed in Idle, scoring just above Wander (15 against 10), so an idle pawn marc
 
 Walks over to see what something half-noticed was.
 
-Allowed in Alert. Available while the most aware memory entry isn't certain yet (Search handles certain ones), or while an unknown attacker hit the pawn within `AIInvestigateDefinition.hit_memory_ticks`, when it walks to where the hit came from. It walks (a MoveTo step, without sprinting) to the entry's last known position and heads for a new one if that moves more than `AIInvestigateDefinition.repath_distance`. It succeeds on arriving and fails if there's no way there; its cooldown stops it walking to the same spot over and over. Design: pawn spec 10.7.
+Allowed in Alert. Available while something is in memory and nothing is certain (Search handles certain ones): a glimpse, a sound, or an unseen attacker (the damage sense), when it walks to roughly where the hit came from. It walks (a MoveTo step, without sprinting) to the entry's last known position and heads for a new one if that moves more than `AIInvestigateDefinition.repath_distance`. It succeeds on arriving and fails if there's no way there; its cooldown stops it walking to the same spot over and over. Design: pawn spec 10.7.
 
 ### Functions
 
 - `make_default_definition() -> AIBehaviourDefinition`
-- `own_conditions() -> AICondition[]`: Only for something half-noticed: an uncertain most aware entry, or a recent hit from an attacker it doesn't remember. Either will do.
+- `own_conditions() -> AICondition[]`: Only for something half-noticed: something in memory, nothing certain.
 - `make_steps() -> Step[]`
 - `enter(context: AIManager) -> void`
 - `tick(context: AIManager) -> int`
@@ -995,12 +1121,12 @@ Allowed in Combat while a ranged attack has shots left (the status.has_ammo.rang
 
 Stops and looks toward something half-noticed: the first reaction to a glimpse.
 
-Allowed in Alert. Available while the most aware memory entry isn't certain yet, or an unknown attacker hit the pawn within `AILookTowardDefinition.hit_memory_ticks` (then it looks where the hit came from). It stands and looks at that position for `AILookTowardDefinition.look_ticks` (a LookAt step, aimed again when the position moves); looking turns the AI's eyes, so a target still in view keeps filling awareness. It scores 60, above Investigate (50), because turning to look is the cheaper way to become certain; as it starts it gives itself -30 for 15 s (`AIBehaviourDefinition.modifier_on_start`), dropping it to 30, so Investigate wins and Look Toward doesn't catch again while it walks over. It runs again only when Investigate is cooling down. Design: pawn spec 10.7.
+Allowed in Alert. Available while something is in memory and nothing is certain: a glimpse, a sound, or an unseen attacker (the damage sense), when it looks roughly where the hit came from. It stands and looks at the most aware entry's last known position for `AILookTowardDefinition.look_ticks` (a LookAt step, aimed again when the position moves); looking turns the AI's eyes, so a target still in view keeps filling awareness. It scores 60, above Investigate (50), because turning to look is the cheaper way to become certain; as it starts it gives itself -30 for 15 s (`AIBehaviourDefinition.modifier_on_start`), dropping it to 30, so Investigate wins and Look Toward doesn't catch again while it walks over. It runs again only when Investigate is cooling down. Design: pawn spec 10.7.
 
 ### Functions
 
 - `make_default_definition() -> AIBehaviourDefinition`
-- `own_conditions() -> AICondition[]`: Only for something half-noticed: an uncertain most aware entry, or a recent hit from an attacker it doesn't remember. Either will do.
+- `own_conditions() -> AICondition[]`: Only for something half-noticed: something in memory, nothing certain.
 - `make_steps() -> Step[]`
 - `enter(context: AIManager) -> void`
 - `tick(context: AIManager) -> int`
@@ -1067,6 +1193,25 @@ Allowed in Idle, with a low fixed score. It picks a random point within `AIWande
 - `enter(_context: AIManager) -> void`
 - `tick(context: AIManager) -> int`
 - `exit(_context: AIManager, _reason: String) -> void`
+
+## AIAllCondition
+
+`res://assets/scripts/ai/conditions/AIAllCondition.gd`, extends [`AICondition`](#aicondition)
+
+A condition that passes if every one of its conditions passes: "this, and that", for inside an [`AIAnyCondition`](#aianycondition).
+
+A behaviour's or state's own list already needs all its conditions; this is for a group of them inside an "or" (Combat: the target is certain and seen lately, or a known attacker hit). Checked in order, stopping at the first that fails; an empty list passes. The C++ decider reads it too (kind "all"). Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "States become conditions".
+
+### Settings and properties
+
+- `conditions: AICondition[]` = `[]`: Passes if every one of these does.
+
+### Functions
+
+- `make(list: AICondition[]) -> AIAllCondition` *(static)*: Makes an "all of" condition in code.
+- `passes(inputs: AIInputs, context: AIManager, behaviour_salt: int) -> bool`
+- `describe() -> Dictionary`
+- `add_input_slots(slots: Dictionary) -> void`
 
 ## AIAnyCondition
 
@@ -1161,12 +1306,12 @@ target_distance  AT_MOST  -0.5, other_input "reach"     # within the "reach" inp
 
 The base for a condition: one check a behaviour needs to pass before it may run, made of plain data.
 
-A behaviour runs only while all its conditions pass (`AIBehaviourBase.all_conditions()`). A condition reads named numbers from the pawn's [`AIInputs`](#aiinputs), never game objects, so the C++ decider (`AIDecider`) can make the same check for a crowd. The kinds, each a Resource made in the inspector, are [`AICompareCondition`](#aicomparecondition), [`AIChanceCondition`](#aichancecondition) and [`AIAnyCondition`](#aianycondition). A new kind needs the same check in C++ (native/src/ai_decider.cpp) and a `describe()` giving what C++ reads; most needs are met by a game writing its own input (`AIInputs.set_input()`) instead. Design: scaling spec 6.2.
+A behaviour runs only while all its conditions pass (`AIBehaviourBase.all_conditions()`). A condition reads named numbers from the pawn's [`AIInputs`](#aiinputs), never game objects, so the C++ decider (`AIDecider`) can make the same check for a crowd. The kinds, each a Resource made in the inspector, are [`AICompareCondition`](#aicomparecondition), [`AIChanceCondition`](#aichancecondition), [`AIAnyCondition`](#aianycondition) and [`AIAllCondition`](#aiallcondition). A new kind needs the same check in C++ (native/src/ai_decider.cpp) and a `describe()` giving what C++ reads; most needs are met by a game writing its own input (`AIInputs.set_input()`) instead. Design: scaling spec 6.2.
 
 ### Constants
 
-- `CPP_KINDS = Array[String](["always", "compare", "chance", "any"])`: The kinds the C++ decider reads (`describe()`'s "kind"). A behaviour with a condition of another kind is judged in GDScript.
-- `INPUT_SUGGESTIONS = "target_distance,most_aware_certain,most_aware_uncertain,ticks_since_unknown_hit,incoming_attack,incoming_attack_tick,incoming_attacker,group_distance/rally_point,group_found/rally_point,action_ready/primary"`: The input names the inspector suggests. Any other name works too: it's a kept input that game code writes.
+- `CPP_KINDS = Array[String](["always", "compare", "chance", "any", "all"])`: The kinds the C++ decider reads (`describe()`'s "kind"). A behaviour with a condition of another kind is judged in GDScript.
+- `INPUT_SUGGESTIONS = "target/distance,target/last_seen,target/certainty,target/hostility,max/hostility,max/awareness,max/certainty,min/last_seen,count/awareness,nearest/distance,self/action_ready/primary,target/attacked_me_at,min/attacked_me_at,incoming_attack,incoming_attack_tick,incoming_attacker,group_distance/rally_point,group_found/rally_point,action_ready/primary"`: The input names the inspector suggests. Any other name works too: it's a kept input that game code writes.
 
 ### Functions
 
@@ -1280,7 +1425,6 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 
 - `repath_distance: float` = `2.0`: How far, in metres, the last known position must move before it heads for the new one.
 - `arrive_distance: float` = `1.0`: How close, in metres, counts as arrived.
-- `hit_memory_ticks: int` = `300`: How long after being hit by an unknown attacker it may still go to where the hit came from, in ticks.
 
 ## AIKeepDistanceDefinition
 
@@ -1312,7 +1456,6 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 ### Settings and properties
 
 - `look_ticks: int` = `60`: How long it looks, in ticks.
-- `hit_memory_ticks: int` = `300`: How long after being hit by an unknown attacker it may still turn toward where the hit came from, in ticks.
 
 ## AIParryDefinition
 
@@ -1355,6 +1498,148 @@ Its kind's own settings below; the ones every behaviour has come from [`AIBehavi
 - `min_pause_ticks: int` = `30`: The shortest stand between walks, in ticks.
 - `max_pause_ticks: int` = `120`: The longest stand between walks, in ticks.
 
+## AINoise
+
+`res://assets/scripts/ai/senses/AINoise.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Noises anything can make for the AI to hear: a gunshot, a door, a shout (Unreal's noise events). Static, nothing to add to a scene.
+
+`report()` notes a noise on this tick; each listener's [`HearingSense`](#hearingsense) hears the noises since it last listened, within its range times the noise's loudness. Kept for a few ticks, so a pawn running every 4th tick still hears what happened between its runs. Footsteps aren't reported here: hearing works them out itself (`AIStimulusSource.footstep_between()`). Report a noise where the game is decided (offline or on the server), as the AI only runs there. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Hearing".
+
+```gdscript
+AINoise.report(gun_owner, muzzle.global_position, 3.0)   # heard three times as far as a footstep
+```
+
+### Constants
+
+- `KEPT_TICKS = 8`: How many ticks a noise is kept, longer than any pawn's step between runs.
+
+### Functions
+
+- `report(source: Node, position: Vector3, loudness: float = 1.0) -> void` *(static)*: Notes a noise source made at position this tick, loudness times its stimulus source's (1: heard within a listener's range).
+- `between(from_tick: int, to_tick: int) -> Array` *(static)*: The noises after from_tick up to to_tick, as [tick, source, position, loudness], oldest first. Sources may have been freed since.
+- `clear() -> void` *(static)*: Forgets every noise. For tests.
+
+## AIStimulusBatch
+
+`res://assets/scripts/ai/senses/AIStimulusBatch.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+What one sense noticed in one pass: a stimulus per entity it sensed, and the entities it checked and missed. Memory applies it.
+
+Senses fill a batch and hand it to `AIMemory.apply()`; memory applies the stimuli with its columns' write rules, ordered by entity number, so the order a sense found them in never matters. Parallel packed arrays, one entry per stimulus, and no object per stimulus, so passing many around (footsteps in a crowd, from step 8g) stays cheap. A batch is reused: `clear()` it before a pass. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli".
+
+```gdscript
+batch.clear()
+batch.add(target, 0.25, 0.25, target.global_position)   # seen: awareness and certainty gained, where it seems to be
+batch.add_miss(other)                                    # checked, not seen: it stops being "in view"
+pawn.ai.memory.apply(batch, tick)
+```
+
+### Settings and properties
+
+- `entities: PackedInt64Array` = `PackedInt64Array()`: Each stimulus's entity number.
+- `instance_ids: PackedInt64Array` = `PackedInt64Array()`: Each stimulus's node, as an instance id (0 for none), kept by memory while it lives.
+- `awareness_gains: PackedFloat32Array` = `PackedFloat32Array()`: Awareness gained, 0 to 1.
+- `certainty_gains: PackedFloat32Array` = `PackedFloat32Array()`: Certainty gained, 0 to 1.
+- `positions: PackedVector3Array` = `PackedVector3Array()`: Where the entity seems to be.
+- `precisions: PackedFloat32Array` = `PackedFloat32Array()`: How exact the position is: 1 exact, less for a rough guess (hearing, a hit from far off). The sense has already blurred the position by it; memory keeps it.
+- `seen: PackedByteArray` = `PackedByteArray()`: 1 where the entity was seen (sight): it's then in view, and its last seen tick moves. Heard or felt, it isn't.
+- `hostility_gains: PackedFloat32Array` = `PackedFloat32Array()`: Hostility each stimulus adds, 0 to 1: an act that makes the entity more of an enemy (a hit), already scaled by how certain the act was. Most stimuli add none.
+- `labels: StringName[]` = `[]`: An interaction each stimulus brings (`attacked_me`), or empty: memory marks the tick in the column `<label>_at`.
+- `teams: PackedInt64Array` = `PackedInt64Array()`: Each stimulus's team, where team_known is 1 (a pawn): memory writes its team's floor and cap from the team attitude table.
+- `team_known: PackedByteArray` = `PackedByteArray()`
+- `missed: PackedInt64Array` = `PackedInt64Array()`: Entities checked and not sensed (entity numbers), with their nodes' instance ids beside them.
+- `missed_instance_ids: PackedInt64Array` = `PackedInt64Array()`
+
+### Functions
+
+- `add(entity: Node, awareness_gain: float, certainty_gain: float, position: Vector3, precision: float = 1.0, was_seen: bool = true, label: StringName = &"", hostility_gain: float = 0.0) -> void`: Adds a stimulus for this entity (a node). was_seen: false for a sense other than sight; label: an interaction, or empty; hostility_gain: what the act adds to its hostility.
+- `add_miss(entity: Node) -> void`: Adds an entity that was checked and not sensed.
+- `size() -> int`: How many stimuli there are (misses not counted).
+- `is_empty() -> bool`: True if there are no stimuli and no misses.
+- `clear() -> void`: Empties it for the next pass.
+
+## AIStimulusSource
+
+`res://assets/scripts/ai/senses/AIStimulusSource.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+What senses can notice about the entity it's on: whether it can be seen or heard, how loud it is, and its footsteps.
+
+Optional: a pawn without one is seen and heard with the defaults below, as Unreal registers every pawn as a stimulus source by default. Add a node of this class named `AIStimulusSource` under the pawn to change them (a ghost nobody hears, a heavy brute that's loud). How visible it is stays the Detectability stat. Footsteps aren't sent by the pawn: a listener's hearing works out, from the pawn's speed, whether a step fell since it last listened, on a fixed schedule per entity number, so walking costs nothing until someone is near enough to hear. Senses ask through the static functions, which give the defaults for an entity without one. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Hearing" and "AIStimulusSource".
+
+### Settings and properties
+
+- `seen: bool` = `true`: Sight can notice it.
+- `heard: bool` = `true`: Hearing can notice its noises and footsteps.
+- `loudness: float` = `1.0`: Every noise it makes is this many times as loud.
+- `footsteps: bool` = `true`: It makes footsteps while moving.
+- `walk_step_ticks: int` = `30`: Ticks (at 60 a second) between footsteps while walking.
+- `sprint_step_ticks: int` = `20`: Ticks between footsteps while sprinting.
+- `walk_loudness: float` = `1.0`: A walking footstep's loudness: heard within 15 m at 1.
+- `sprint_loudness: float` = `1.5`: A sprinting footstep's loudness.
+- `moving_speed: float` = `0.5`: Flat speed, in metres a second, above which it's moving (and makes footsteps).
+- `sprint_speed: float` = `7.0`: Flat speed above which its footsteps are a sprint's. Between the default walk (5) and sprint (9).
+
+### Constants
+
+- `NODE_NAME = NodePath("AIStimulusSource")`: The node name senses look for under an entity.
+- `WALK_STEP_TICKS = 30`: The defaults, for an entity without one.
+- `SPRINT_STEP_TICKS = 20`
+- `WALK_LOUDNESS = 1.0`
+- `SPRINT_LOUDNESS = 1.5`
+- `MOVING_SPEED = 0.5`
+- `SPRINT_SPEED = 7.0`
+
+### Functions
+
+- `of(entity: Node) -> AIStimulusSource` *(static)*: The entity's own stimulus source, or null (then the defaults apply).
+- `can_be_seen(entity: Node) -> bool` *(static)*: True if sight can notice the entity.
+- `can_be_heard(entity: Node) -> bool` *(static)*: True if hearing can notice the entity.
+- `loudness_of(entity: Node) -> float` *(static)*: How many times as loud the entity's noises are.
+- `footstep_between(entity: Node, entity_number: int, speed: float, from_tick: int, to_tick: int) -> float` *(static)*: The loudness of a footstep the entity took in the ticks after from_tick up to to_tick, or 0 if it took none: moving, on its schedule (offset by its entity number, so a crowd doesn't step together). speed: its flat speed now.
+
+## DamageSense
+
+`res://assets/scripts/ai/senses/DamageSense.gd`, extends [`AISenseBase`](#aisensebase)
+
+The damage sense: a hit tells the AI someone attacked it, and roughly from where, even if it never saw them.
+
+A child of the pawn's [`AISensingManager`](#aisensingmanager), listening to the AbilityManager's `AbilityManager.hit_arrived` (every hit that counts, blocked ones too). Each hit from a pawn it isn't friendly with (a neutral too) is a stimulus for the attacker: `awareness_gain` and `certainty_gain` (it knows something hit it, not exactly what), `hostility_gain` (so a neutral that hits it turns hostile, to this pawn only), the attacker's position blurred more the further away it was, and the label `attacked_me`, so `target/attacked_me_at` reads as ticks since it last hit. An unseen attacker becomes a memory entry the AI is fully aware of but unsure about: Alert, then Look Toward and Investigate toward roughly where it was, and Combat once it's seen. Threat from the damage is added as before (`AIMemory.threat_per_damage`). The hit already wakes a decision. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "The damage sense".
+
+### Settings and properties
+
+- `hostility_gain: float` = `1.0`: Hostility a hit adds to the attacker, 0 to 1: 1 makes a neutral that hits it hostile, to this pawn only.
+- `awareness_gain: float` = `1.0`: Awareness a hit gives, 0 to 1.
+- `certainty_gain: float` = `0.3`: Certainty a hit gives, 0 to 1: it knows something hit it, not exactly where the attacker is.
+- `exact_within: float` = `3.0`: Within this distance, in metres, the attacker's position is known exactly (a sword's reach).
+- `far_distance: float` = `25.0`: At this distance and beyond, in metres, the position's precision is `far_precision`.
+- `far_precision: float` = `0.3`: How exact the position is from `far_distance` away: 1 exact, 0 anywhere within half the distance.
+
+### Functions
+
+- `attached() -> void`
+
+## HearingSense
+
+`res://assets/scripts/ai/senses/HearingSense.gd`, extends [`AISenseBase`](#aisensebase)
+
+Hearing: footsteps and noises from other teams' pawns, within a range that grows with how loud they are.
+
+A child of the pawn's [`AISensingManager`](#aisensingmanager). On each full pass it listens to what happened since the last one: a footstep from any candidate (another team's pawn in range) that was moving (`AIStimulusSource.footstep_between()`), and every noise reported with `AINoise.report()` by another team's pawn. One is heard within `hearing_range` times its loudness (15 m at 1, a walking step; 22.5 m at 1.5, a sprinting one). Heard, it's a stimulus: `awareness_gain` at the listener, falling to nothing at the edge, a little certainty, and its position blurred by `precision`. It isn't seen: it never puts an entity in view or moves its last seen tick, and never replaces a sighting's position while that's in view. Friendly footsteps are never heard, so allies don't send each other searching. Only pawns are heard in tier 0. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Hearing".
+
+### Settings and properties
+
+- `hearing_range: float` = `15.0`: How far, in metres, a sound of loudness 1 is heard.
+- `awareness_gain: float` = `0.25`: Awareness a sound gives right at the listener, falling in a straight line to nothing at the edge of its range.
+- `certainty_gain: float` = `0.05`: Certainty a sound gives right at the listener, falling the same way.
+- `precision: float` = `0.5`: How exact a heard position is: 1 exact, 0 anywhere within half its distance.
+
+### Functions
+
+- `attached() -> void`
+- `get_range() -> float`: The range of the loudest common sound, a sprinting footstep, so the manager's one search finds every candidate it could hear.
+- `full_pass(candidates: Pawn[], tick: int) -> void`
+
 ## SightGeometryFeeder
 
 `res://assets/scripts/ai/senses/SightGeometryFeeder.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
@@ -1384,7 +1669,7 @@ if there's no line of sight: no gain
 gain = fill_rate × ticks_since_last_check × distance_factor × angle_factor × the target's detectability (its stat)
 ```
 
-Ticks since the last check (capped at `max_gain_ticks`) make the checking rate not matter; the distance factor is 1 inside `near_range` and falls to 0 at `sight_range`; the angle factor is 1 in the central cone, `periphery_multiplier` in the periphery, 0 outside. Line of sight is one ray from the eyes to the target, blocked only by `sight_blocking_mask`. The eyes face where the AI is looking, else the way the body faces (where the player looks while one has the pawn). The checks run in the pawn's memory store (`AIMemoryStore` in C++, else [`AIMemoryStoreGD`](#aimemorystoregd)); with C++ the ray is tested against [`SightGeometryFeeder`](#sightgeometryfeeder)'s geometry, on worker threads when the sensing job runs. Refreshes check only the current target. Design: pawn spec 10.4, scaling spec step 4.
+Ticks since the last check (capped at `max_gain_ticks`) make the checking rate not matter; the distance factor is 1 inside `near_range` and falls to 0 at `sight_range`; the angle factor is 1 in the central cone, `periphery_multiplier` in the periphery, 0 outside. Line of sight is one ray from the eyes to the target, blocked only by `sight_blocking_mask`. The eyes face where the AI is looking, else the way the body faces (where the player looks while one has the pawn). What it saw goes to memory as an [`AIStimulusBatch`](#aistimulusbatch): a seen target gains that much awareness and as much certainty; a checked target it didn't see is a miss. With the navcore C++ library, the sensing job works out each candidate's visibility and, against [`SightGeometryFeeder`](#sightgeometryfeeder)'s geometry, its line of sight on worker threads; this takes the job's numbers (`take_sight_results`). Without it, or on a refresh (only the current target), the same rule runs here: this is the GDScript twin of C++'s `ai_sight_rules.h`. Design: pawn spec 10.4, scaling spec step 4; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli".
 
 ### Settings and properties
 
@@ -1401,37 +1686,32 @@ Ticks since the last check (capped at `max_gain_ticks`) make the checking rate n
 ### Functions
 
 - `get_range() -> float`: Its `sight_range`.
-- `full_pass(candidates: Pawn[], tick: int) -> void`: The whole pass runs in memory's store (C++ when available, else GDScript), with this sense's settings.
-- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this records them, the same as full_pass would. AISensingManager calls it.
+- `full_pass(candidates: Pawn[], tick: int) -> void`: Checks every candidate here, with this sense's rule, and hands memory what it saw.
+- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would. AISensingManager calls it.
 - `ask_job(job: Object, reach: float, max_candidates: int) -> void`: Asks the sensing job for next tick's full pass, with where the eyes face now and this sense's settings.
 - `refresh(tick: int) -> void`: Only the current target, one ray. Refreshing every remembered entity costs more than the full passes in a crowd (measured with ai_stress), and keeping a tracked target fresh is what the refresh is for.
 - `visibility_of(target: Pawn) -> float`: How strongly this pawn would see the target now, before line of sight and the time factor: distance × angle × detectability. 0 when it's out of range or outside the periphery. Public so tests and debug readouts can show it.
 - `has_line_of_sight(target: Pawn) -> bool`: True if nothing in sight_blocking_mask is between the eyes and the target.
 
-## AIAwarenessState
+## AIConditionState
 
-`res://assets/scripts/ai/states/AIAwarenessState.gd`, extends [`AIStateBase`](#aistatebase)
+`res://assets/scripts/ai/states/AIConditionState.gd`, extends [`AIStateBase`](#aistatebase)
 
-One tunable state for every "how aware am I of an enemy" situation, such as Alert and Combat.
+A state that holds while all its conditions pass: "what situation am I in", as data.
 
-The default Alert and Combat are two nodes running this script with different settings, so a designer makes a new awareness state by adding a node and filling in the settings, with no code. Its prerequisites hold when the entry it looks at (the current target, or any entry in memory) meets `min_awareness`, `requires_certain` and `max_ticks_since_seen`, or separately when the pawn was hit within `hit_within_ticks` by an `attacker` of the right kind. So Combat holds when a known attacker hits, and Alert when an unknown one does (there is no damage sense). Design: pawn spec 10.6.
+The default Alert and Combat are two nodes running this script with different conditions, the same condition resources behaviours use, read from the pawn's [`AIInputs`](#aiinputs) and its selectors (`max/awareness`, `target/certainty`). So a designer makes a new state by adding a node and its conditions, with no code; use [`AIAnyCondition`](#aianycondition) for "or" and [`AIAllCondition`](#aiallcondition) inside it for "and". An empty list never holds, so a state left unfilled is never picked by mistake.
+
+```gdscript
+Alert:  max/awareness at least 0.3          (a hit from an unseen attacker gives full awareness: the damage sense)
+Combat: any of [all of [target/certainty at least 1, target/last_seen at most 120],
+                all of [target/attacked_me_at at most 120, target/certainty at least 0.5]]
+```
+
+Design: pawn spec 10.6 and 16.5; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "States become conditions".
 
 ### Settings and properties
 
-- `looks_at: int` = `1`: Which entries it looks at.
-- `min_awareness: float` = `0.3`: Awareness it needs, 0 to 1.
-- `requires_certain: bool` = `false`: On: only entries that became certain count.
-- `max_ticks_since_seen: int` = `-1`: Only entries seen within this many ticks (at 60 a second) count. -1: any time.
-- `hit_within_ticks: int` = `-1`: Or the pawn was hit within this many ticks (at 60 a second), by an attacker of the kind below. -1: off.
-- `attacker: int` = `0`: Which attackers count for hit_within_ticks.
-
-### Constants
-
-- `LooksAt.CURRENT_TARGET = 0`: the target the target selector picked
-- `LooksAt.ANY_ENTRY = 1`: any entry in memory
-- `Attacker.ANY = 0`: any attacker
-- `Attacker.KNOWN = 1`: one the pawn has in memory
-- `Attacker.UNKNOWN = 2`: one it doesn't
+- `conditions: AICondition[]` = `[]`: The state holds while all of these pass.
 
 ### Functions
 

@@ -1,0 +1,154 @@
+# Written by Claude (claude-opus-5-5), 2026-11-29. History: ai/CHANGELOG.md.
+## Picks the best row of a fact table by a weighted score: the AI's target, a cover point, a flank (an AI query, as Unreal's EQS).
+##
+## A designer resource. Each row of [member source] that passes every one of its [member filters] (and whose entity is still there)
+## scores the sum of its [member terms]. The best wins; ties go to the nearer, then the lower entity number. The row
+## chosen last time (passed to [method run]) keeps winning unless a challenger beats it by [member switch_margin], so the AI doesn't
+## flick between two near-equal rows. [method run] returns the row; [method write_result] puts its entity number in the blackboard's
+## [member writes] column. The target selector runs the target query ([method make_target_query]); other queries run from a step
+## (step 8i). On a C++ table the loop runs in C++ ([code]AIFactTable.run_query[/code], the same rules), unless a score Callable is
+## given. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+## [codeblock]
+## var row := query.run(pawn.ai, tick, current_entity_number)
+## query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's entity number, -1 for none
+## [/codeblock]
+class_name AIQuery
+extends Resource
+
+## The table it looks through: empty for the AI's own memory, else a shared table's name ([method AIFactTables.register_shared]).
+@export var source: StringName = &""
+## Rows need every one of these to be considered. Empty: every row.
+@export var filters: Array[AIQueryFilter] = []
+## The score is the sum of these.
+@export var terms: Array[AIQueryTerm] = []
+## The row chosen last time stays chosen unless another scores more than this above it.
+@export var switch_margin := 0.3
+## The blackboard column [method write_result] writes the winner's entity number to.
+@export var writes: StringName = &"target"
+
+
+## The target query with the base's numbers: rows at awareness 0.3 or more and hostility 0.3 or more (suspicious at least), scored
+## by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes [code]self/target[/code].
+static func make_target_query() -> AIQuery:
+	var query := AIQuery.new()
+	query.filters = [AIQueryFilter.make(&"awareness", 0.3), AIQueryFilter.make(AIMemory.HOSTILITY, 0.3)]
+	query.terms = [AIQueryTerm.make(&"awareness", 1.0), AIQueryTerm.make(AIQueryTerm.NEARNESS, 0.5, 25.0), AIQueryTerm.make(&"threat", 1.0)]
+	return query
+
+
+## The table this query reads for this AI, or null.
+func table_for(context: AIManager) -> Object:
+	if source == &"":
+		return context.memory.table if context and context.memory else null
+	return AIFactTables.shared(source)
+
+
+## The winning row, or -1. current: the entity number chosen last time (-1 for none), which keeps winning unless beaten by the
+## switch margin. score: optional, a game's own score for a row, [code]func(row: int) -> float[/code], used instead of the terms.
+func run(context: AIManager, tick: int, current: int, score := Callable()) -> int:
+	var table := table_for(context)
+	if table == null or context.pawn == null:
+		return -1
+	var filter_columns := PackedInt32Array()
+	for each in filters:
+		filter_columns.append(table.column_index(each.column) if each else -1)
+	var where: int = table.column_index(AIMemory.LAST_KNOWN)
+	var from := context.pawn.global_position
+	var columns := PackedInt32Array()
+	for term in terms:
+		var name := AIMemory.LAST_KNOWN if term and (term.column == AIQueryTerm.DISTANCE or term.column == AIQueryTerm.NEARNESS) else (term.column if term else &"")
+		columns.append(table.column_index(name) if term else -1)
+	if use_native and not score.is_valid() and AIFactTables.is_native(table):
+		return _run_native(table, filter_columns, columns, where, from, current, tick)
+	var best := -1
+	var best_score := -INF
+	var best_distance := INF
+	var current_row := -1
+	var current_score := -INF
+	for row in table.row_count():
+		if table.node_at(row) == null:
+			continue # its entity is gone
+		if not _passes_filters(table, row, filter_columns, tick):
+			continue
+		var distance := _flat(from, table.position_at(row, where)) if where >= 0 else 0.0
+		var result := float(score.call(row)) if score.is_valid() else _score(table, row, columns, distance, tick)
+		if table.entity_at(row) == current:
+			current_row = row
+			current_score = result
+		if result > best_score + 0.000001 or (absf(result - best_score) <= 0.000001
+				and (distance < best_distance or (distance == best_distance and table.entity_at(row) < table.entity_at(best)))):
+			best = row
+			best_score = result
+			best_distance = distance
+	if current_row >= 0 and best != current_row and best_score <= current_score + switch_margin:
+		return current_row # not beaten by the margin
+	return best
+
+
+## Writes the winner's entity number (-1 for none) to the blackboard's [member writes] column, and its last known position to
+## [code]<writes>_position[/code] (for a step's goal: [code]self/cover_position[/code]); the position stays as it was with no winner.
+func write_result(context: AIManager, row: int, _tick: int) -> void:
+	if context == null or context.blackboard == null or writes == &"":
+		return
+	var blackboard := context.blackboard
+	var table := table_for(context)
+	var number: int = table.entity_at(row) if table and row >= 0 else -1
+	blackboard.write_entity(AIManager.BLACKBOARD_ROW, blackboard.ensure_column(writes, AIFactColumn.Type.ENTITY), number)
+	var where: int = table.column_index(AIMemory.LAST_KNOWN) if table else -1
+	if row >= 0 and where >= 0:
+		var column: int = blackboard.ensure_column(StringName(String(writes) + "_position"), AIFactColumn.Type.POSITION)
+		blackboard.write_position(AIManager.BLACKBOARD_ROW, column, table.position_at(row, where))
+
+
+## On, a query on a C++ table runs its loop in C++. Off, always here: for comparison tests.
+static var use_native := true
+
+
+# The same loop in C++: the filters' and terms' settings as arrays (an empty filter as column -2, skipped).
+func _run_native(table: Object, filter_columns: PackedInt32Array, columns: PackedInt32Array, where: int, from: Vector3, current: int,
+		tick: int) -> int:
+	var at_least := PackedFloat64Array()
+	for i in filters.size():
+		if filters[i] == null:
+			filter_columns[i] = -2
+		at_least.append(filters[i].at_least if filters[i] else 0.0)
+	var kinds := PackedInt32Array()
+	var weights := PackedFloat64Array()
+	var ranges := PackedFloat64Array()
+	for term in terms:
+		kinds.append(0 if term == null or (term.column != AIQueryTerm.DISTANCE and term.column != AIQueryTerm.NEARNESS) else (1 if term.column == AIQueryTerm.DISTANCE else 2))
+		weights.append(term.weight if term else 0.0)
+		ranges.append(term.nearness_range if term else 1.0)
+	return table.run_query(filter_columns, at_least, columns, kinds, weights, ranges, where, from, current, switch_margin, tick)
+
+
+# Every filter passes; a filter on a column the table hasn't got never does.
+func _passes_filters(table: Object, row: int, columns: PackedInt32Array, tick: int) -> bool:
+	for i in filters.size():
+		if filters[i] == null:
+			continue
+		if columns[i] < 0 or table.read_as_number(row, columns[i], tick) < filters[i].at_least:
+			return false
+	return true
+
+
+func _score(table: Object, row: int, columns: PackedInt32Array, distance: float, tick: int) -> float:
+	var total := 0.0
+	for i in terms.size():
+		var term := terms[i]
+		if term == null or columns[i] < 0:
+			continue
+		var value := 0.0
+		match term.column:
+			AIQueryTerm.DISTANCE:
+				value = distance
+			AIQueryTerm.NEARNESS:
+				value = 1.0 - clampf(distance / term.nearness_range, 0.0, 1.0)
+			_:
+				value = table.read_as_number(row, columns[i], tick)
+		total += term.weight * value
+	return total
+
+
+static func _flat(a: Vector3, b: Vector3) -> float:
+	return Vector2(b.x - a.x, b.z - a.z).length()

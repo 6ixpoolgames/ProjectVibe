@@ -14,6 +14,9 @@
 ##   --terrain-seed=N         another floor: the terrain's noise_seed, so the check isn't tied to one map
 ##   --ladder                 leave the load ladder working (off by default: it follows how loaded the machine is)
 ##   --workers=N              the job scheduler's worker threads; 0 runs every job on the main thread
+##   --gdscript-tables        AI memory, blackboards and shared tables in GDScript (AIFactTableGD), not the C++ AIFactTable
+##   --gdscript-memory        the C++ tables, but memory applies what senses notice in GDScript (AIMemory.apply), not AIMemoryWriter
+##                            (Claude 2026-11-29, step 8j: run once with and once without, then --compare, to check the twins agree)
 ##   --dump=PATH --dump-from=T --dump-to=T   every row of those ticks, as text
 ## For finding where two machines part:
 ##   --trace=NAME --trace-from=T --trace-to=T   one pawn, unrounded, at each stage of those ticks (PATH.trace): position, velocity,
@@ -92,6 +95,10 @@ func _ready() -> void:
 				_ladder = true
 			"workers":
 				_workers = int(value)
+			"gdscript-tables": # Claude 2026-11-29 (step 8j)
+				AIFactTables.use_native = false
+			"gdscript-memory": # Claude 2026-11-29 (step 8j)
+				AIMemory.use_native_writer = false
 			"dump":
 				_dump_path = value
 			"dump-from":

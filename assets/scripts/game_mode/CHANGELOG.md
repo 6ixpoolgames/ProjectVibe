@@ -17,6 +17,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Split the tick-step rule out of `AIActivationManager` | `AIActivationManager.gd` | Two jobs in one module, freezing pawns and choosing their tick step, and the name says only the first. Apart, a game could swap either alone | M |
 | Reuse the free-spot query | `_is_free()` in `SpawnManager.gd` | A new shape and query object for every spot tried; made once and reused, a wave of spawns would allocate nothing | S |
 
+## 2026-11-29
+
+- **`TeamRegistry` sends the team attitude table to C++** (`AIMemoryWriter.set_team_attitudes`, on every `set_attitude` and `reset_attitudes`), with the same 32-bit numbers its `Vector2` entries hold, for memory's C++ half and sight's foe check (step 8j of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md).
+- **The team attitude table** (step 8h of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md): `TeamRegistry.set_attitude(team, other, floor, cap)`, `hostility_floor`, `hostility_cap`, `is_friendly`, `is_hostile`, `reset_attitudes` and `attitude_version`, static, so they work without the module; `TeamRegistry.attitudes`, a list of `TeamAttitude` resources (new), fills it when the module starts. Without an entry, the same team is friendly (0, 0) and other teams hostile (1, 1), as before.
+
 ## 2026-11-25
 
 - **No `NavigationManager` in the defaults** (pawn spec 16.10 step 5c): the defaults list is 6 parts. Paths are followed by whoever walks the pawn (`navigation/PathFollower`).

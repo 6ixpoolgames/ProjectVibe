@@ -2,7 +2,7 @@
 ## (pawn spec 10.4 and 10.5). Checks awareness filling and fading, spotting, forgetting, each part of sight's gain (distance, angle,
 ## line of sight, detectability, the time factor and its cap), which way the eyes face, teams, sensing on schedule and while
 ## possessed, and target selection with its bonus, threat and forced targets.
-## Claude 2026-11-09: add "-- --gdscript-store" to check the GDScript memory store where the C++ one is available.
+## Claude 2026-11-29: add "-- --gdscript-sensing" to check sight in GDScript where the C++ grid and job are available (was -- --gdscript-store).
 ## Exits 0 on success, 1 on failure. Run from the project folder:
 ##   godot --headless --path . "res://assets/scripts/ai/tests/ai_perception_selftest.tscn"
 extends SelfTest # Claude 2026-11-16 (wider audit): _check and _failures come from tests/SelfTest.gd now
@@ -18,9 +18,9 @@ func _ready() -> void:
 	# in a run at another rate (-- --tick-rate=30). tick_rate_selftest checks that converted settings last the same time at 30.
 	TickDriver.tick_rate = TickDriver.REFERENCE_RATE
 	print("--- AI perception self-test ---")
-	# Claude 2026-11-09: "-- --gdscript-store" runs the same checks on the GDScript memory store, where the C++ one is available.
-	AIMemory.use_native = not OS.get_cmdline_user_args().has("--gdscript-store")
-	print("  memory store: %s" % ("C++" if AIMemory.use_native and ClassDB.class_exists(&"AIMemoryStore") else "GDScript"))
+	# Claude 2026-11-29 (step 8d): "-- --gdscript-sensing" runs the same checks with sight in GDScript, without the C++ grid and job.
+	AISensingManager.use_native = not OS.get_cmdline_user_args().has("--gdscript-sensing")
+	print("  sensing: %s" % ("C++ grid and job" if AISensingManager.use_native and ClassDB.class_exists(&"AISensingJob") else "GDScript"))
 	_floor = _make_box(Vector3(0, -0.5, 0), Vector3(200, 1, 200))
 	await _test_memory()
 	await _test_held_in_view()
@@ -28,7 +28,6 @@ func _ready() -> void:
 	await _test_eyes()
 	await _test_scheduled_sensing()
 	await _test_target_selection()
-	await _test_stores_agree()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -97,19 +96,21 @@ func _test_held_in_view() -> void:
 	memory.record_check(observer, 8006) # a check of someone else changes nothing for a
 	memory.record_check(a, 8010) # a check that missed it
 	_check(is_equal_approx(memory.awareness_at(i, 8010), 1.0 - 5.0 / 1200.0), "a check that misses it: it fades from the last sighting, 5 ticks' worth (%.4f)" % memory.awareness_at(i, 8010))
-	for store in [ClassDB.instantiate(&"AIMemoryStore") if ClassDB.class_exists(&"AIMemoryStore") else null, AIMemoryStoreGD.new()]:
-		if store == null:
-			continue
-		var short := FadeProfile.new()
-		short.mode = FadeProfile.Mode.LINEAR
-		short.hold_ticks = 0
-		short.fade_ticks = 10
-		store.configure_fades(short, 0, false, short, 0, false, 30)
-		store.record_sighting(a, 1.0, 100, a.global_position)
-		store.forget_old(120)
-		var kept: bool = store.entry_count() == 1
-		store.forget_old(131)
-		_check(kept and store.entry_count() == 0, "%s store: a 10-tick fade isn't forgotten while held in view (20 ticks), and is once that ends" % ("C++" if store is not AIMemoryStoreGD else "GDScript"))
+	# Claude 2026-11-29 (step 8d): on memory itself, now that it's a fact table (the C++ store's turn is the port, 8j).
+	var short := FadeProfile.new()
+	short.mode = FadeProfile.Mode.LINEAR
+	short.hold_ticks = 0
+	short.fade_ticks = 10
+	memory.clear()
+	memory.uncertain_fade = short
+	memory.certain_fade = short
+	memory.uncertain_fade_delay_ticks = 0
+	memory.certain_fade_delay_ticks = 0
+	memory.record_sighting(a, 1.0, 100, a.global_position)
+	memory.forget_old(120)
+	var kept: bool = memory.entry_count() == 1
+	memory.forget_old(131)
+	_check(kept and memory.entry_count() == 0, "a 10-tick fade isn't forgotten while held in view (20 ticks), and is once that ends")
 	observer.free()
 	a.free()
 
@@ -231,25 +232,30 @@ func _test_target_selection() -> void:
 	# far: 0.9 + 0.5 × (1 - 20/25) = 1.0; near: 0.5 + 0.5 × (1 - 3/25) = 0.94
 	_check(selector.get_current_target() == far and observer.ai.current_target == far, "the highest priority is the target, and it goes on the context")
 	_check(changes.size() == 1 and changes[0][1] == far, "target_changed, once")
-	selector.distance_weight = 0.0 # awareness alone, from here, to see the bonus clearly
+	# Claude 2026-11-29 (step 8f): the target is a query; a challenger must beat the current target by the switch margin (0.3) every time,
+	# where the old bonus faded away after 2 s.
+	var nearness := selector.query.terms[1]
+	nearness.weight = 0.0 # awareness alone, from here, to see the margin clearly
 	_remember(memory, far, 0.8, near, 1.0, 7010)
 	selector.update_target(7010)
-	_check(selector.get_current_target() == far, "the current target's +0.3 bonus keeps it (1.1) against a higher priority (1.0)")
-	_remember(memory, far, 0.8, near, 1.0, 7070)
-	selector.update_target(7070)
-	_check(selector.get_current_target() == far, "still, 10 ticks into the bonus's fade (+0.25)")
+	_check(selector.get_current_target() == far, "the switch margin keeps the current target (0.8 + 0.3) against a higher score (1.0)")
 	_remember(memory, far, 0.8, near, 1.0, 7130)
 	selector.update_target(7130)
-	_check(selector.get_current_target() == near and changes.size() == 2, "once the bonus has faded, the higher priority wins")
+	_check(selector.get_current_target() == far, "still, any time later: the margin doesn't fade")
+	_remember(memory, far, 0.6, near, 1.0, 7140)
+	selector.update_target(7140)
+	_check(selector.get_current_target() == near and changes.size() == 2, "a challenger more than the margin ahead wins (1.0 against 0.6 + 0.3)")
+	_check(observer.ai.blackboard.read_as_number(AIManager.BLACKBOARD_ROW, observer.ai.blackboard.column_index(&"target"), 7140) == float(EntityNumber.of(near)),
+		"and it's the blackboard's target (self/target)")
 	_remember(memory, far, 0.5, near, 0.5, 7300)
-	selector.distance_weight = 0.5
+	nearness.weight = 0.5
 	selector.update_target(7300)
-	_check(selector.get_current_target() == near, "with equal awareness, the nearer is the target (distance_weight)")
-	selector.distance_weight = 0.0
+	_check(selector.get_current_target() == near, "with equal awareness, the nearer is the target (nearness)")
+	nearness.weight = 0.0
 	memory.add_threat(far, 1.0)
 	selector.update_target(7300)
-	_check(selector.get_current_target() == far, "threat counts: +1 threat puts the far one on top")
-	selector.distance_weight = 0.5
+	_check(selector.get_current_target() == far, "threat counts: +1 threat puts the far one on top, past the margin")
+	nearness.weight = 0.5
 	memory.clear()
 	memory.record_sighting(near, 0.2, 7200, near.global_position)
 	selector.update_target(7200)
@@ -278,62 +284,6 @@ class StepFade extends FadeProfile:
 
 	func ends_after() -> int:
 		return 50
-
-
-# Claude 2026-11-09: the C++ store and the GDScript store, given the same calls, give the same answers. Fades of every kind,
-# including a drawn curve and a script's own, delays, certainty, forgetting, most aware and target scoring.
-func _test_stores_agree() -> void:
-	if not ClassDB.class_exists(&"AIMemoryStore"):
-		print("  (no C++ library here, so there's no C++ store to compare)")
-		return
-	var native: Object = ClassDB.instantiate(&"AIMemoryStore")
-	var script_store := AIMemoryStoreGD.new()
-	var a := await _make_pawn(0, Vector3(0, 0, -5))
-	var b := await _make_pawn(0, Vector3(6, 0, -2))
-	var c := await _make_pawn(0, Vector3(-3, 0, -9))
-	var curve := Curve.new()
-	curve.add_point(Vector2(0.0, 1.0))
-	curve.add_point(Vector2(0.4, 0.8))
-	curve.add_point(Vector2(1.0, 0.0))
-	var drawn := FadeProfile.new()
-	drawn.mode = FadeProfile.Mode.CURVE
-	drawn.hold_ticks = 15
-	drawn.fade_ticks = 120
-	drawn.curve = curve
-	var halving := FadeProfile.new()
-	halving.mode = FadeProfile.Mode.HALF_LIFE
-	halving.hold_ticks = 10
-	halving.half_life_ticks = 25
-	var step: FadeProfile = StepFade.new()
-	var cases := [[drawn, false, halving, false], [step, true, drawn, false], [halving, false, step, true]]
-	var worst := 0.0
-	var same_choices := true
-	for case in cases:
-		for store in [native, script_store]:
-			store.clear()
-			store.configure_fades(case[0], 40, case[1], case[2], 20, case[3], 30)
-		for store in [native, script_store]:
-			store.record_sighting(a, 0.4, 100, a.global_position)
-			store.record_sighting(b, 0.7, 104, b.global_position)
-			store.record_sighting(c, 1.0, 108, c.global_position) # certain at once
-			store.record_check(a, 110)
-			store.record_sighting(a, 0.25, 118, a.global_position) # not in view all along: fades first
-			store.add_threat(b, 0.5)
-		for tick in range(100, 400, 7):
-			for i in native.entry_count():
-				worst = maxf(worst, absf(native.awareness_at(i, tick) - script_store.awareness_at(i, tick)))
-			same_choices = same_choices and native.most_aware_index(Vector3.ZERO, tick) == script_store.most_aware_index(Vector3.ZERO, tick)
-			same_choices = same_choices and native.best_target(Vector3.ZERO, 1.0, 0.5, 1.0, 25.0, 0.1, b.get_instance_id(), 0.2, tick) 					== script_store.best_target(Vector3.ZERO, 1.0, 0.5, 1.0, 25.0, 0.1, b.get_instance_id(), 0.2, tick)
-		var forgotten_native: PackedInt64Array = native.forget_old(260)
-		var forgotten_script: PackedInt64Array = script_store.forget_old(260)
-		forgotten_native.sort()
-		forgotten_script.sort()
-		same_choices = same_choices and forgotten_native == forgotten_script and native.entry_count() == script_store.entry_count()
-	_check(worst < 0.0001, "the C++ and GDScript stores give the same awareness, for curve, half-life and script-made fades (largest difference %.6f)" % worst)
-	_check(same_choices, "and the same most aware entry, target and forgotten entries at every tick checked")
-	a.free()
-	b.free()
-	c.free()
 
 
 # --- Helpers ---

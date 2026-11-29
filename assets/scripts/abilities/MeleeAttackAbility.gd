@@ -147,7 +147,7 @@ func _warn_targets() -> void:
 	var now: int = TickDriver.tick
 	for found in pawn.get_world_3d().direct_space_state.intersect_shape(query, 16):
 		var other := found.collider as Pawn
-		if other == null or other.team == pawn.team or other.is_dead():
+		if other == null or TeamRegistry.is_friendly(pawn.team, other.team) or other.is_dead():
 			continue
 		var to := other.global_position - pawn.global_position
 		to.y = 0.0

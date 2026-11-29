@@ -10,6 +10,10 @@ This folder holds the step core (pawn spec 16.7). Overview: [README.md](README.m
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-11-29
+
+- **Steps that use memory** (step 8i of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md). `Step.selected_values` (setting name -> selector), read by `read_selected_values()`: the timeline calls it as a step starts, after its entry's values, and `MoveStep` again before each new path, so a goal from `target/last_known` follows a moving target. A selector with nothing to read leaves the setting. **`RunQueryStep`** (`memory/`): runs an `AIQuery` as it starts, writes the winner and its position to the blackboard (the last answer counts as the current one, for the switch margin), done on its first tick or, with `fails_when_none`, failed on none. **`GrantTagStep`** (`tags/`): the pawn owns its tags (an `OwnedTags` source) while it runs; it only goes along by default. Test: `memory_steps_selftest` (new).
+
 ## 2026-11-28
 
 - **The timeline keeps a list of its running entries** (per-pawn cost proposal, cut A1; measured with the profiling suite (size 25, 3 runs each, against a baseline taken just before)). `_write_entry`, the one place entries start and stop, keeps it; `begin`, `build`, `loaded` and the new `set_state` (which `AbilityBase.timeline_state` uses for a rollback's state) work it out again. `run()` ticks a copy of it instead of scanning every entry twice: an AI behaviour's steps went from 16.8 to 14.4 us a tick (-0.15 ms a tick in all). Found on the way: packed arrays are shared by reference when assigned, so the copy is `duplicate()`; a plain assignment let a step started during a tick be ticked in the same one (ability_steps_selftest caught it).

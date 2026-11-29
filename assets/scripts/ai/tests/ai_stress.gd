@@ -12,7 +12,7 @@
 ##   --no-behaviours   the AI parts and senses, but no behaviours
 ##   --no-refresh      full passes only, no refreshes between them
 ##   --breakdown       200 pawns with AI only, timing each AI part separately (test-only subclasses that wrap each call)
-##   --gdscript-store  the GDScript memory store and physics query, even where the C++ library is available (Claude 2026-11-09)
+##   --gdscript-sensing  sight in GDScript with a physics query, even where the C++ grid and job are available (Claude 2026-11-29; was --gdscript-store)
 ##   --no-jobs         no worker jobs (TickJobs.enabled off), so sensing searches on the main thread (Claude 2026-11-09, step 2)
 ##   --workers=3       job worker threads (TickJobs.set_worker_count) (Claude 2026-11-09, step 2)
 ##   --physics-rays    line of sight with physics rays on the main thread instead of in C++ (SightGeometryFeeder.enabled off)
@@ -115,9 +115,9 @@ class TimedBehaviours extends AIBehaviourManager:
 		entry[0] += Time.get_ticks_usec() - started
 		entry[1] += 1
 		totals[part] = entry
-	func decide(tick: int) -> void:
+	func decide(tick: int, record: AIDecisionRecord = null) -> void: # Claude 2026-11-29: the record parameter, missed since 5586fe4
 		var started := Time.get_ticks_usec()
-		super(tick)
+		super(tick, record)
 		_note("behaviour decision", started)
 	func tick_running(tick: int) -> void:
 		var running := get_running_behaviour()
@@ -129,18 +129,21 @@ class TimedBehaviours extends AIBehaviourManager:
 
 
 func _ready() -> void:
+	# Claude 2026-11-29: the diagnostics module empties TickDriver.profile every frame for its own panels, so it's removed here; this
+	# test reads the profile itself.
+	GameMode.remove_module(GameMode.get_module(DiagnosticsManager))
 	var args := OS.get_cmdline_user_args()
 	_no_sensing = args.has("--no-sensing")
 	_no_behaviours = args.has("--no-behaviours")
 	_no_refresh = args.has("--no-refresh")
 	_breakdown = args.has("--breakdown")
-	AIMemory.use_native = not args.has("--gdscript-store")
+	AISensingManager.use_native = not args.has("--gdscript-sensing") # Claude 2026-11-29 (step 8d): was --gdscript-store
 	TickJobs.enabled = not args.has("--no-jobs") # Claude 2026-11-09 (step 2)
 	SightGeometryFeeder.enabled = not args.has("--physics-rays") # Claude 2026-11-09 (step 4)
 	for arg in args:
 		if arg.begins_with("--workers="):
 			TickJobs.set_worker_count(int(arg.trim_prefix("--workers=")))
-	print("memory store: %s" % ("C++ (AIMemoryStore, AIPawnGrid)" if AIMemory.use_native and ClassDB.class_exists(&"AIMemoryStore") else "GDScript (AIMemoryStoreGD, physics query)"))
+	print("sensing: %s" % ("C++ (AIPawnGrid, AISensingJob)" if AISensingManager.use_native and ClassDB.class_exists(&"AISensingJob") else "GDScript (physics query)"))
 	print("switches: %s" % (" ".join(args) if not args.is_empty() else "none"))
 	var floor_body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()

@@ -29,12 +29,13 @@ func _settings_changed() -> void:
 	_kind_settings = settings as AIAttackDefinition
 
 
-## Close enough: the target is within the attack's reach - [member AIAttackDefinition.approach_margin], and no nearer than [member AIAttackDefinition.min_distance] if
+## A hostile target ([code]target/hostility[/code] 1: not one it's only suspicious of), close enough: the target is within the attack's reach - [member AIAttackDefinition.approach_margin], and no nearer than [member AIAttackDefinition.min_distance] if
 ## that's set. With no attack on presses_action nothing is close enough, so it never runs. If the attack's range changes during play, call [method AIBehaviourBase.rebuild_conditions].
 func own_conditions() -> Array[AICondition]:
 	var attack := _find_attack()
 	var reach := attack.attack_reach() - _kind_settings.approach_margin if attack else -1.0
-	var list: Array[AICondition] = [AICompareCondition.make(AIInputs.TARGET_DISTANCE, AICompareCondition.Comparison.AT_MOST, reach)]
+	var list: Array[AICondition] = [AICompareCondition.make(AIInputs.TARGET_DISTANCE, AICompareCondition.Comparison.AT_MOST, reach),
+		AICompareCondition.make(AIInputs.TARGET_HOSTILITY, AICompareCondition.Comparison.AT_LEAST, 1.0)]
 	if _kind_settings.min_distance > 0.0:
 		list.append(AICompareCondition.make(AIInputs.TARGET_DISTANCE, AICompareCondition.Comparison.AT_LEAST, _kind_settings.min_distance))
 	return list

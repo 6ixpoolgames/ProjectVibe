@@ -52,9 +52,9 @@ var facts_version := 0
 ## own with [code]inputs.set_input(name, value)[/code].
 var inputs: AIInputs = null
 ## The AI's blackboard: facts about itself, one row ([constant BLACKBOARD_ROW]), a column per fact, made when first written
-## ([method AIFactTable.ensure_column]). The [code]self[/code] source of selectors (step 8e); facts move onto it from [member inputs]
+## ([code]ensure_column[/code]). The [code]self[/code] source of selectors (step 8e); facts move onto it from [member inputs]
 ## and the last hit as step 8 goes on.
-var blackboard: AIFactTable = null
+var blackboard: Object = null # an AIFactTable (C++) or AIFactTableGD, from AIFactTables.make()
 
 ## The blackboard's one row.
 const BLACKBOARD_ROW := 0
@@ -71,7 +71,7 @@ func _init() -> void:
 	set_process(false)
 	set_physics_process(false)
 	inputs = AIInputs.new(self)
-	blackboard = AIFactTable.new()
+	blackboard = AIFactTables.make()
 	blackboard.forget_dead = false # the row is the AI itself, never forgotten
 	blackboard.add_row(BLACKBOARD_ROW)
 	# A component added or removed: look again next time one is asked for.
@@ -288,22 +288,14 @@ func last_attacker_is_known() -> bool:
 	return remembered != null and is_instance_valid(last_attacker) and remembered.find(last_attacker) >= 0
 
 
-## Where an unknown attacker hit from, if that was within this many ticks; null otherwise. Look Toward and
-## Investigate head there when nothing else is half-noticed.
-func unknown_hit_point(within_ticks: int) -> Variant:
-	if was_hit_within(within_ticks) and not last_attacker_is_known():
-		return last_hit_from
-	return null
-
-
-## Something half-noticed to look at or go and see: the most aware memory entry's last known position while it isn't certain yet,
-## or else where an unremembered attacker hit from, within this many ticks (at 60 a second); null when neither. Their conditions
-## check the same facts through [method AIInputs.half_noticed_conditions], which the C++ decider can read.
-func point_of_interest(within_ticks: int) -> Variant:
+## Something half-noticed to look at or go and see: the most aware memory entry's last known position while it isn't certain yet;
+## null when there's none. An unseen attacker is such an entry (the damage sense). Their conditions check the same facts through
+## [method AIInputs.half_noticed_conditions].
+func point_of_interest() -> Variant:
 	var index := most_aware_index()
 	if index >= 0 and not memory.is_certain_at(index):
 		return memory.last_known_position_at(index)
-	return unknown_hit_point(within_ticks)
+	return null
 
 
 # The C++ decider works the pawn's inputs out from these facts, so it copies them again when this goes up (scaling spec 6.2).

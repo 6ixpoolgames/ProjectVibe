@@ -214,10 +214,10 @@ func _on_blackboard_changed(id: int) -> void:
 
 func _refresh_read_every_tick(watched: Watched) -> void:
 	var every_tick := watched.tick_state != null and watched.tick_state.has_recorded(true)
-	var table: AIFactTable = watched.pawn.ai.blackboard if is_instance_valid(watched.pawn) and watched.pawn.ai else null
+	var table: Object = watched.pawn.ai.blackboard if is_instance_valid(watched.pawn) and watched.pawn.ai else null
 	if table:
 		for column in table.column_count():
-			var settings := table.get_column(column)
+			var settings: AIFactColumn = table.get_column(column)
 			every_tick = every_tick or (settings.recorded and settings.fades())
 	if every_tick != watched.read_every_tick:
 		_every_tick += 1 if every_tick else -1
@@ -236,7 +236,7 @@ func _gather(pawn: Pawn, tick_state: TickStateComponent, tick: int, into: Dictio
 				names.append(String(tag))
 		names.sort()
 		into["tags"] = names
-	var table: AIFactTable = pawn.ai.blackboard if pawn.ai else null
+	var table: Object = pawn.ai.blackboard if pawn.ai else null
 	if table:
 		for column in table.column_count():
 			if table.get_column(column).recorded:

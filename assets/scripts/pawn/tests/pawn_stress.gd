@@ -38,6 +38,9 @@ var _tick_started_usec := 0
 
 
 func _ready() -> void:
+	# Claude 2026-11-29: the diagnostics module empties TickDriver.profile every frame for its own panels, so it's removed here; this
+	# test reads the profile itself.
+	GameMode.remove_module(GameMode.get_module(DiagnosticsManager))
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--sizes="):
 			_sizes.clear()
@@ -66,8 +69,8 @@ func _ready() -> void:
 	shape.position.y = -0.5
 	floor_body.add_child(shape)
 	add_child(floor_body)
-	print("--- Pawn stress: ms per tick (memory store: %s; state store: %s, every tick) ---" % [
-		"C++" if ClassDB.class_exists(&"AIMemoryStore") else "GDScript",
+	# Claude 2026-11-29: AI memory is the GDScript fact table since step 8d, whatever the library has, so it isn't listed.
+	print("--- Pawn stress: ms per tick (AI memory: GDScript; state store: %s, every tick) ---" % [
 		"GDScript" if TickDriver.store is StateStoreGD else "C++"]) # Claude 2026-11-09, 2026-11-19
 	# Claude 2026-11-09 (step 2)
 	var scheduler: Object = TickJobs.get_scheduler()

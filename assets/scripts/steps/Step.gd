@@ -21,6 +21,11 @@ enum Status {
 ## On: its owner keeps running while this step does. Off for a step that only goes along (a turn through a swing): once only such
 ## steps are left, the owner's run ends and they stop with "done".
 @export var keeps_owner_running := true
+## Settings taken from the AI's facts as it starts: setting name -> a selector ([AIInputs]), such as
+## [code]{"goal": "target/last_known"}[/code]. Read when it starts, after its timeline entry's values, and again by a walking step
+## each time it finds a new path, so a moving value is followed. A selector with nothing to read leaves the setting as it was. Only
+## where the pawn has an AI (its behaviours' steps).
+@export var selected_values: Dictionary = {}
 
 ## True while it runs. Worked out from its timeline's state, which rolls back.
 var running: bool:
@@ -97,3 +102,14 @@ func counts_this_tick() -> bool:
 ## Once, when its timeline is built: for working out settings (an input bit, say), not for state.
 func setup() -> void:
 	pass
+
+
+## Reads [member selected_values] into their settings now. Its timeline calls it as it starts; a step that follows a moving value
+## calls it again.
+func read_selected_values() -> void:
+	if selected_values.is_empty() or pawn == null or pawn.ai == null or pawn.ai.inputs == null:
+		return
+	for setting: Variant in selected_values:
+		var value: Variant = pawn.ai.inputs.selector_value(StringName(str(selected_values[setting])))
+		if value != null:
+			set(StringName(str(setting)), value)

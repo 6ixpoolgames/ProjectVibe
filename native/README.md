@@ -36,7 +36,8 @@ Registered in `src/register_types.cpp`.
 | `AIPawnGrid` | Who's near whom, from the table: sensing's search and hits (`find_touching`) | `SharedPawnTable` (makes it), `AISensingManager`, `HitQuery` |
 | `JobScheduler` | The worker threads every per-tick job shares, learning what each job costs | `jobs/TickJobs` (makes it) |
 | `AISensingJob` | Sensing's search, visibility and line of sight on the workers | `AISensingManager` |
-| `AIMemoryStore` | One pawn's AI memory, sight checks and target scoring | `AIMemory`, `SightSense`, `AITargetSelector` (fallback `AIMemoryStoreGD`) |
+| `AIFactTable` | Facts about entities, a row per entity and a column per fact: AI memory, blackboards, shared tables; `run_query` for `AIQuery` | `AIFactTables` (makes it; twin: `AIFactTableGD`), `AIMemory`, `AIManager`, `AIQuery`, `AIInputs` |
+| `AIMemoryWriter` | Memory's C++ half: applies stimuli, and sight's and hearing's full passes, into a C++ fact table; the team attitude table's copy | `AIMemory` (twin: its `apply`), `SightSense`, `HearingSense`, `TeamRegistry` |
 | `SightGeometry` | A thread-safe copy of the level's collision: rays for sight, ground for the crowd | `ai/senses/SightGeometryFeeder` (makes it), `AISensingManager`, `CrowdMover` |
 | `AIDecider` | AI behaviour decisions, the same as `AIBehaviourManager.decide()` (scaling spec 6.2, pawn spec 16.5), the game's main path: one per pawn, the brains shared by all | `AIDeciderBridge` (each behaviour manager's); `ai/tests/decision_replay.gd` (comparing with GDScript) |
 | `CrowdBatch` | The crowd mover's batch on the workers, walking pawns along the nav mesh | `CrowdMover` (`use_cpp_batch`; fallback `_move_batch`) |

@@ -1,7 +1,9 @@
 ## Written by Claude (claude-opus-5-5), 2026-11-17: replays a saved decision recording through the C++ AIDecider and prints how
 ## many decisions agree with GDScript's, and what decide() cost (scaling spec 6.2, the shadow decider). Not pass/fail; the self-test
 ## (ai_decider_selftest) is. Record a fight first:
-##   godot --headless --fixed-fps 60 --path . "res://assets/scripts/samples/tests/mass_battle_measure.tscn" -- --size=200 --spawn-distance=40 --record-decisions=<file>
+##   godot --headless --fixed-fps 60 --path . "res://assets/scripts/samples/tests/mass_battle_measure.tscn" -- --size=100 --seconds=40 --spawn-distance=40 --ai-gdscript --record-decisions=<file>
+## (Claude 2026-11-29: --ai-gdscript, so GDScript makes the recorded decisions; a recording of C++'s own decisions has no availability
+## answers and compares as "asked differs". For a quick check, --ai-shadow on the measure compares live instead.)
 ## then compare it:
 ##   godot --headless --path . "res://assets/scripts/ai/tests/ai_decider_compare.tscn" -- --file=<file>
 extends Node

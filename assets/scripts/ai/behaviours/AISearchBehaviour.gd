@@ -31,7 +31,7 @@ func _settings_changed() -> void:
 
 ## Only for an enemy it became certain of: the most aware entry in memory exists and is certain. Its score is its base_score.
 func own_conditions() -> Array[AICondition]:
-	var list: Array[AICondition] = [AICompareCondition.make(AIInputs.MOST_AWARE_CERTAIN, AICompareCondition.Comparison.EQUAL, 1.0)]
+	var list: Array[AICondition] = [AICompareCondition.make(AIInputs.MAX_CERTAINTY, AICompareCondition.Comparison.AT_LEAST, 1.0)]
 	return list
 
 

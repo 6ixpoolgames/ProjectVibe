@@ -28,6 +28,10 @@ extends Node
 ## The most pawns one query returns.
 @export_range(1, 256, 1, "or_greater") var max_candidates := 32
 
+## Off, every sensing manager made from now on finds candidates with a physics query and checks sight on the main thread in
+## GDScript, without the C++ pawn grid and sensing job. For tests comparing the two. Read once, when each manager is ready.
+static var use_native := true
+
 ## The pawn this is a part of, or null.
 var pawn: Pawn = null
 
@@ -80,10 +84,11 @@ func _ready() -> void:
 			child.perf_full_name = StringName("ai.sense.%s.full" % child.name)
 			child.perf_refresh_name = StringName("ai.sense.%s.refresh" % child.name)
 			_senses.append(child)
+			child.attached()
 			if _sight == null and child is SightSense:
 				_sight = child
 	_query.shape = _sphere
-	_use_grid = _shared_grid() != null and AIMemory.use_native
+	_use_grid = _shared_grid() != null and use_native
 	# get_scheduler() is null with TickJobs.enabled off, even once the shared job exists.
 	_use_job = _use_grid and _sight != null and TickJobs.get_scheduler() != null and _shared_job() != null
 
@@ -211,7 +216,11 @@ static func _start_job(_dt: float, tick: int) -> void:
 	if not _due_later.is_empty():
 		for at: int in _due_later.keys():
 			if at == tick:
-				due.append_array(_due_later[at])
+				# One at a time: a manager freed since it asked (its pawn removed) can't go into the typed list, and append_array
+				# would refuse the whole batch.
+				for manager: Variant in _due_later[at]:
+					if is_instance_valid(manager):
+						due.append(manager)
 			if at <= tick:
 				_due_later.erase(at)
 	for manager in due:

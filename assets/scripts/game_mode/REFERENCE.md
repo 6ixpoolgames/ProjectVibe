@@ -9,6 +9,7 @@ Every class in `assets/scripts/game_mode/`, from its doc comments. The overview 
 - [PawnInitializer](#pawninitializer)
 - [PossessionCoordinator](#possessioncoordinator)
 - [SpawnManager](#spawnmanager)
+- [TeamAttitude](#teamattitude)
 - [TeamRegistry](#teamregistry)
 
 ## AIActivationManager
@@ -195,16 +196,45 @@ Points are chosen by team and group, shuffled with the tick's random numbers (re
 - `_team_of(type_name: String) -> int`: A pawn type's team, read from its scene once: an instance is made, read and freed, without entering the tree.
 - `spawns_left_this_tick() -> int`: How many more pawns spawners may spawn this tick (`max_spawns_per_tick`); a large number with no limit.
 
+## TeamAttitude
+
+`res://assets/scripts/game_mode/TeamAttitude.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+How one team sees another: the floor and the cap of an AI's hostility towards it (Unreal's team attitude, as numbers).
+
+A designer resource, listed on the [`TeamRegistry`](#teamregistry) module (`TeamRegistry.attitudes`). Hostility runs from 0 to 1: suspicious from 0.3, hostile at 1. The floor is where it starts once the AI recognises the other's team; the cap is the most it can reach. Without an entry, the same team is friendly (0, 0) and other teams hostile (1, 1). A neutral pair is (0, 1): it never starts hostile but can become so, through what it does (a hit). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Attitude and hostility".
+
+### Settings and properties
+
+- `team: int` = `0`: The team looking.
+- `other_team: int` = `1`: The team looked at.
+- `hostility_floor: float` = `0.0`: Hostility it starts at, once recognised.
+- `hostility_cap: float` = `1.0`: The most hostility can reach: 0 never hostile, not even suspicious (friends), 1 can become hostile.
+- `both_ways: bool` = `true`: Also sets how other_team sees team, the same way.
+
 ## TeamRegistry
 
-`res://assets/scripts/game_mode/TeamRegistry.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+`res://assets/scripts/game_mode/TeamRegistry.gd`, extends [`GameModeModule`](#gamemodemodule)
 
 How many pawns are on each team, kept current as pawns enter and leave the tree and change team.
 
 A module of GameMode (GameMode.team_registry). AI sensing asks it whether anyone is on another team at all, and skips looking when nobody is (pawn spec 10.4). It counts the pawns in Pawn.GROUP when it starts, then follows the tree's node_added and node_removed and each pawn's team_changed. Without this module nothing breaks: sensing just looks every time.
 
+It also holds the **team attitude table**: how each team sees each other, as the floor and the cap of an AI's hostility ([`TeamAttitude`](#teamattitude)). Static, so senses, hits and memory ask it whether the module is there or not (`is_friendly()`, `is_hostile()`, `hostility_floor()`, `hostility_cap()`); `attitudes` fills it when the module starts. Without an entry, the same team is friendly and other teams are hostile, which is how teams worked before the table. Design: pawn spec 10.4; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Attitude and hostility".
+
+### Settings and properties
+
+- `attitudes: TeamAttitude[]` = `[]`: The team attitude table's entries, put in when the module starts. Pairs not listed keep the default.
+- `attitude_version: int` = `0`: Goes up by one whenever the attitude table changes. The C++ copy (AIMemoryWriter's, for memory and sight) is sent each change.
+
 ### Functions
 
+- `set_attitude(team: int, other_team: int, hostility_from: float, hostility_most: float, both_ways: bool = true) -> void` *(static)*: Sets how team sees other_team: hostility starts at hostility_from once recognised and never passes hostility_most (both 0 to 1). both_ways: other_team sees team the same way.
+- `reset_attitudes() -> void` *(static)*: Back to the default for every pair: the same team friendly, other teams hostile.
+- `hostility_floor(team: int, other_team: int) -> float` *(static)*: The hostility team's AI starts at towards other_team, once recognised.
+- `hostility_cap(team: int, other_team: int) -> float` *(static)*: The most hostility team's AI can have towards other_team.
+- `is_friendly(team: int, other_team: int) -> bool` *(static)*: True if team never turns on other_team (its cap is 0): its allies, for hits and senses.
+- `is_hostile(team: int, other_team: int) -> bool` *(static)*: True if team is hostile to other_team from the start (its floor is 1).
 - `count_on_team(team: int) -> int`: How many pawns in the tree are on this team.
 - `count_not_on_team(team: int) -> int`: How many pawns in the tree are on any team but this one. AI sensing skips looking when it's 0.
 - `get_counts() -> Dictionary`: Every team with pawns on it, and how many: a copy, so changing it changes nothing here.
