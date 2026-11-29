@@ -32,6 +32,8 @@ python tools/test_lock.py hello --doing "setting up"
 bash tools/godot_run.sh --headless --import --path .   # its own import cache, once (exclusive, a few minutes)
 ```
 
+**Building the C++ library in a worktree** (its owner only): the two submodules under `native/thirdparty/` are empty in a new worktree. Link them to the main checkout's copies instead of downloading them again (PowerShell: `New-Item -ItemType Junction -Path native\thirdparty\godot-cpp -Target <main checkout>\native\thirdparty\godot-cpp`, the same for `recastnavigation`), then `git config extensions.worktreeConfig true` and `git config --worktree diff.ignoreSubmodules all`, so `git status` doesn't trip over the links.
+
 **Moving work you already have in the main checkout** into your worktree: copy your new files across, re-apply your edits to tracked files (`git diff -- <your files> > my.patch` in the main checkout, `git apply my.patch` in the worktree), check them there, then delete them from the main checkout. Move only your own files.
 
 ## Every session
