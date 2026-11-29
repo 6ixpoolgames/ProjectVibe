@@ -1,0 +1,46 @@
+[gd_resource type="AudioBusLayout" format=3 uid="uid://cnr3t1686l7lx"]
+
+[sub_resource type="AudioEffectHardLimiter" id="AudioEffectHardLimiter_j3pel"]
+
+[sub_resource type="AudioEffectCompressor" id="AudioEffectCompressor_g28q7"]
+threshold = -30.0
+attack_us = 20000.0
+release_ms = 400.0
+sidechain = &"Voice"
+
+[sub_resource type="AudioEffectHighPassFilter" id="AudioEffectHighPassFilter_n8wo2"]
+cutoff_hz = 80.0
+
+[sub_resource type="AudioEffectCompressor" id="AudioEffectCompressor_5t1r3"]
+threshold = -18.0
+ratio = 3.0
+attack_us = 10000.0
+release_ms = 150.0
+
+[resource]
+bus/0/effect/0/effect = SubResource("AudioEffectHardLimiter_j3pel")
+bus/0/effect/0/enabled = true
+bus/1/name = &"Music"
+bus/1/solo = false
+bus/1/mute = false
+bus/1/bypass_fx = false
+bus/1/volume_db = 0.0
+bus/1/send = &"Master"
+bus/1/effect/0/effect = SubResource("AudioEffectCompressor_g28q7")
+bus/1/effect/0/enabled = false
+bus/2/name = &"SFX"
+bus/2/solo = false
+bus/2/mute = false
+bus/2/bypass_fx = false
+bus/2/volume_db = 0.0
+bus/2/send = &"Master"
+bus/3/name = &"Voice"
+bus/3/solo = false
+bus/3/mute = false
+bus/3/bypass_fx = false
+bus/3/volume_db = 0.0
+bus/3/send = &"Master"
+bus/3/effect/0/effect = SubResource("AudioEffectHighPassFilter_n8wo2")
+bus/3/effect/0/enabled = true
+bus/3/effect/1/effect = SubResource("AudioEffectCompressor_5t1r3")
+bus/3/effect/1/enabled = true
