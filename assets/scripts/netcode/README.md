@@ -96,6 +96,8 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `history_size` | `TickStateComponent` | 64 | Ticks of history kept (about 1 s) |
 | `skip_unchanged_entities` | `NetworkSession` | on | Leave an entity out of a client's snapshot while nothing it gets changed |
 | `packet_compression` | `NetworkSession` | range coder | ENet's compression of every packet, the same on both ends |
+| `snapshot_bytes_per_second` | `NetworkSession` | 512 KB | Snapshot bytes a client gets a second at most; what doesn't fit waits for the next snapshot |
+| `enet_throttle` | `NetworkSession` | off | ENet's own packet throttle, which drops unreliable packets when the round trip rises |
 | `input_redundancy_on_loss` | `NetworkSession` | 6 | Inputs a packet while the server has been missing this client's inputs lately |
 | `flood_disconnect_seconds` | `NetworkSession` | 5 | Seconds in a row over the packet limits before a client is disconnected |
 

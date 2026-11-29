@@ -24,6 +24,8 @@
 ##                   peak-capacity test: they meet within seconds
 ##   --compression=X Claude 2026-11-30: ENet's packet compression on every machine (none, range, fastlz, zlib, zstd; none by default);
 ##                   each machine's totals then add the bytes ENet really sent and received, after compressing
+##                   (Claude 2026-11-30) after each row, an ENet row: what the game handed ENet against what it sent, and each
+##                   connection's packet throttle, loss and round trip; and any packet over 10 KB is named
 ## Anything else is passed on to every machine, so the sample's own settings work too: --near-middle, --tick-rate=30, --no-record.
 ##
 ## Each row, per machine, is diagnostics v0's summary over those seconds (DiagnosticsManager.get_summary):
@@ -195,7 +197,7 @@ func _play() -> void:
 			next_row += _every * 1000
 			@warning_ignore("integer_division") # whole seconds on purpose
 			_print_row((Time.get_ticks_msec() - started) / 1000, diagnostics.get_summary(_every))
-			_count_wire_bytes()
+			_print_enet_row()
 	_count_wire_bytes()
 	_print_totals()
 	NetworkSession.leave()
@@ -219,12 +221,39 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 		_row("       net: not connected")
 
 
-# Claude 2026-11-30: what ENet put on the wire since the last count (after compression; pop_statistic starts its count again).
-func _count_wire_bytes() -> void:
+# Claude 2026-11-30: what ENet put on the wire since the last count (after compression; pop_statistic starts its count again). Returns
+# [sent, received] since then.
+func _count_wire_bytes() -> Array:
 	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	if enet and enet.host:
-		_wire_sent += int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
-		_wire_received += int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
+	if enet == null or enet.host == null:
+		return [0, 0]
+	var sent := int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
+	var received := int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
+	_wire_sent += sent
+	_wire_received += received
+	return [sent, received]
+
+
+var _app_sent_before := 0 # NetworkSession's bytes_sent at the last ENet row
+# Claude 2026-11-30: a row on ENet itself, to trace sent bytes that never reach the wire: what the game handed ENet against what ENet
+# sent, and per connection ENet's packet throttle (out of 32: below 32, ENet drops that share of unreliable packets before sending),
+# its loss (out of 65536) and round trip.
+func _print_enet_row() -> void:
+	var wire: Array = _count_wire_bytes()
+	var app := int(NetworkSession.stats.bytes_sent)
+	var handed := app - _app_sent_before
+	_app_sent_before = app
+	var text := "enet: handed %.0f KB/s, on the wire %.0f KB/s" % [handed / 1024.0 / _every, wire[0] / 1024.0 / _every]
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet:
+		for id in multiplayer.get_peers():
+			var peer := enet.get_peer(id)
+			if peer == null:
+				continue
+			text += " | peer %d: throttle %d/32 (limit %d), loss %d, round trip %d ms" % [id, int(peer.get_statistic(ENetPacketPeer.PEER_PACKET_THROTTLE)),
+				int(peer.get_statistic(ENetPacketPeer.PEER_PACKET_THROTTLE_LIMIT)), int(peer.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS)),
+				int(peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))]
+	_row("      " + text)
 
 
 func _print_totals() -> void:

@@ -339,6 +339,13 @@ func _test_cut_into_parts() -> void:
 	_check(capped.size() == NetworkSessionSingleton.MAX_SNAPSHOT_PARTS and biggest <= NetworkSessionSingleton.SNAPSHOT_PART_BYTES,
 		"parts: at most %d parts, none past its size (%d parts, biggest %d bytes)" % [NetworkSessionSingleton.MAX_SNAPSHOT_PARTS, capped.size(), biggest])
 	_check(left_out.size() == 300 - NetworkSessionSingleton.MAX_SNAPSHOT_PARTS and left_out.has(300) and not left_out.has(1), "parts: the rest are left out, named for the next snapshot (%d)" % left_out.size())
+	# And a byte budget (snapshot_bytes_per_second): 20 KB takes 20 of them.
+	var budgeted := {}
+	var within := session._cut_into_parts(many, many_ids, budgeted, 20 * 1000)
+	var sent := 0
+	for part in within:
+		sent += part.ids.size()
+	_check(sent == 20 and budgeted.size() == 280 and budgeted.has(21) and not budgeted.has(20), "parts: a budget of 20 KB sends 20 of them, and names the rest (%d sent)" % sent)
 
 
 # Claude 2026-11-16 (networking T1.0): N2: input that can't be used doesn't count towards a client's timing (time dilation): an empty packet, one claiming a

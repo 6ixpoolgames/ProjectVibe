@@ -125,6 +125,16 @@ const MARGIN_LONG_WINDOW := 300
 ## The longest an unchanged entity is left out of a client's snapshots, in ticks. Below [constant DELTA_MAX_BASELINE_AGE], or it
 ## would come back in full.
 @export_range(2, 47, 1) var unchanged_refresh_ticks: int = 24
+## The most snapshot bytes one client is sent a second (before compression), spread evenly over the snapshots. What doesn't fit waits
+## for the next snapshot and goes first in it, so a big change (a client joining 300 pawns, each sent in full) arrives over several
+## snapshots instead of flooding the link: a flood makes ENet's packet throttle drop most snapshot packets before sending, and those
+## that never arrive go in full again (measured: 3.9 MB/s handed to ENet, 0.2 MB/s on the wire, for about 6 s). 0: no budget.
+@export var snapshot_bytes_per_second: int = 512 * 1024
+## On, ENet's own packet throttle runs: when a connection's round trip rises, it drops a share of unreliable packets (snapshots,
+## inputs) before sending them. Off (the default), it never does, and the snapshot budget ([member snapshot_bytes_per_second]) is what
+## holds sending to what a link carries. The throttle reacts to round-trip spikes, not to loss: a client busy spawning 300 pawns
+## answered late, and ENet dropped nearly every snapshot packet to it for about 2 s, which arrived only as more full resends.
+@export var enet_throttle: bool = false
 ## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). By
 ## default the range coder, ENet's own: in the mass battle it took 44% off the bytes on the wire, as zstd did, for less CPU.
 @export var packet_compression: PacketCompression = PacketCompression.RANGE_CODER
@@ -966,9 +976,21 @@ func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
 # --- Handshake ---------------------------------------------------------------------------------
 
 func _on_peer_connected(peer: int) -> void:
+	_configure_throttle(peer)
 	if _mode == Mode.SERVER:
 		_peers[peer] = _new_peer(false) # PeerRecord holds everything the server keeps about it
 		_links[peer] = _new_link()
+
+
+# ENet's packet throttle for this connection ([member enet_throttle]): left as ENet sets it, or held at its top so it never drops
+# unreliable packets (no deceleration).
+func _configure_throttle(peer: int) -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	var connection: ENetPacketPeer = enet.get_peer(peer) if enet else null
+	if connection == null or enet_throttle:
+		return
+	# ENet's own interval (5000 ms) and top (32), and no deceleration, so it stays at the top.
+	connection.throttle_configure(5000, 32, 0)
 
 
 func _on_peer_disconnected(peer: int) -> void:
@@ -1677,25 +1699,35 @@ func _send_snapshots(tick: int) -> void:
 				continue
 			chunks.append(made[0])
 			ids.append(entity.entity_id)
-		# Those the last snapshot had no room for go first, so a snapshot too big for its parts never leaves the same ones out twice.
-		if not info.left_out.is_empty():
-			var first_chunks: Array[PackedByteArray] = []
-			var first_ids := PackedInt32Array()
-			var rest_chunks: Array[PackedByteArray] = []
-			var rest_ids := PackedInt32Array()
-			for k in ids.size():
-				if info.left_out.has(ids[k]):
-					first_chunks.append(chunks[k])
-					first_ids.append(ids[k])
-				else:
-					rest_chunks.append(chunks[k])
-					rest_ids.append(ids[k])
-			first_chunks.append_array(rest_chunks)
-			first_ids.append_array(rest_ids)
-			chunks = first_chunks
-			ids = first_ids
+		# In order: the client's own entities, then those the last snapshot had no room for, then the rest, so a snapshot over its
+		# budget or its parts never leaves the same ones out twice.
+		var own: Array[PackedByteArray] = []
+		var own_ids := PackedInt32Array()
+		var waited: Array[PackedByteArray] = []
+		var waited_ids := PackedInt32Array()
+		var rest: Array[PackedByteArray] = []
+		var rest_ids := PackedInt32Array()
+		for k in ids.size():
+			var owned: bool = _entities.has(ids[k]) and (_entities[ids[k]] as NetworkEntity).owner_peer == peer
+			if owned:
+				own.append(chunks[k])
+				own_ids.append(ids[k])
+			elif info.left_out.has(ids[k]):
+				waited.append(chunks[k])
+				waited_ids.append(ids[k])
+			else:
+				rest.append(chunks[k])
+				rest_ids.append(ids[k])
+		own.append_array(waited)
+		own.append_array(rest)
+		own_ids.append_array(waited_ids)
+		own_ids.append_array(rest_ids)
+		chunks = own
+		ids = own_ids
 		info.left_out = {}
-		var parts := _cut_into_parts(chunks, ids, info.left_out)
+		@warning_ignore("integer_division") # whole bytes
+		var budget: int = snapshot_bytes_per_second / maxi(snapshot_rate, 1) if snapshot_bytes_per_second > 0 else 0
+		var parts := _cut_into_parts(chunks, ids, info.left_out, budget)
 		stats["entities_without_room"] = int(stats.get("entities_without_room", 0)) + info.left_out.size()
 		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
 		var part_ids: Array[PackedInt32Array] = []
@@ -1893,13 +1925,20 @@ static func _apply_record_patch(base: Variant, patch: Array) -> Variant:
 
 
 ## Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at
-## least one part, so an empty snapshot still arrives; at most [constant MAX_SNAPSHOT_PARTS]. Entities that don't fit in those are left
-## out, and their ids put in left_out: the next snapshot sends them first.
-func _cut_into_parts(chunks: Array[PackedByteArray], ids: PackedInt32Array, left_out: Dictionary = {}) -> Array[SnapshotPart]:
+## least one part, so an empty snapshot still arrives; at most [constant MAX_SNAPSHOT_PARTS], and at most max_bytes of entities in all
+## (0: no limit; the first always goes). Entities that don't fit are left out, and their ids put in left_out: the next snapshot sends
+## them first.
+func _cut_into_parts(chunks: Array[PackedByteArray], ids: PackedInt32Array, left_out: Dictionary = {}, max_bytes := 0) -> Array[SnapshotPart]:
 	var parts: Array[SnapshotPart] = []
 	var part := SnapshotPart.new()
+	var total := 0
 	for i in chunks.size():
 		var chunk := chunks[i]
+		if max_bytes > 0 and total > 0 and total + chunk.size() > max_bytes:
+			for k in range(i, chunks.size()):
+				left_out[ids[k]] = true
+			break
+		total += chunk.size()
 		if not part.ids.is_empty() and part.bytes.size() + chunk.size() > SNAPSHOT_PART_BYTES:
 			if parts.size() + 1 >= MAX_SNAPSHOT_PARTS:
 				# No part left. Putting the rest in the last one made a packet of hundreds of KB, cut into ENet fragments: one lost
