@@ -161,6 +161,10 @@ func _build_chrome() -> void:
 		close_button.tooltip_text = "Close"
 		close_button.focus_mode = Control.FOCUS_NONE
 		close_button.pressed.connect(close)
+		# Square, whatever its skin: as wide as the title bar makes it tall (painted close buttons would stretch otherwise).
+		close_button.resized.connect(func() -> void:
+			if not is_equal_approx(close_button.custom_minimum_size.x, close_button.size.y):
+				close_button.custom_minimum_size.x = close_button.size.y)
 		bar.add_child(close_button)
 	# Content bigger than the window scrolls, either way as needed: a window can be resized smaller than what it shows.
 	scroll = ScrollContainer.new()

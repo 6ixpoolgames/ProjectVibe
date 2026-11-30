@@ -126,6 +126,24 @@ func _open_widgets_window() -> void:
 	field.placeholder_text = "A text field"
 	field.tooltip_text = "A sample text field."
 	rows.add_child(field)
+	# Fixed-size buttons: all 140 pixels wide, their text fitted inside, one size for the row. Off, they grow to their text.
+	var fixed_row := HBoxContainer.new()
+	var fixed_buttons: Array[Button] = []
+	for label in ["Accept", "Inventory", "Character sheet"]:
+		var fixed := Button.new()
+		fixed.text = label
+		fixed.tooltip_text = "A fixed-size button: its text fits inside rather than widening it."
+		fixed_row.add_child(fixed)
+		fixed_buttons.append(fixed)
+	var fixed_toggle := CheckButton.new()
+	fixed_toggle.text = "Fixed-size buttons"
+	fixed_toggle.tooltip_text = "On: the buttons below keep one width and their text shrinks to fit (never below the skin's smallest size). Off: they grow with their text."
+	fixed_toggle.toggled.connect(func(on: bool) -> void:
+		for fixed in fixed_buttons:
+			UITextFit.set_fixed_size(fixed, Vector2(140, 0) if on else Vector2.ZERO))
+	rows.add_child(fixed_toggle)
+	rows.add_child(fixed_row)
+	fixed_toggle.button_pressed = true
 	var hints := Label.new()
 	hints.theme_type_variation = UISkin.SMALL
 	hints.text = "Hover the Iron Sword for a rich tooltip; right-click it for a menu. Sell asks first."

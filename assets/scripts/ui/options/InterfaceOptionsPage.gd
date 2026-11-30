@@ -26,8 +26,12 @@ func _build() -> void:
 	scale_slider.drag_ended.connect(func(_changed: bool) -> void:
 		_dragging = false
 		settings.ui_scale = scale_slider.value)
+	add_toggle("Scale with window", "On: menus keep their share of the screen at any resolution. Off: they keep their size in pixels at the UI scale above, so a bigger screen shows more around them.",
+		settings.scale_with_window, func(on: bool) -> void: settings.scale_with_window = on)
 	add_slider("Panel opacity", "How solid the backgrounds of menus, windows and the dialogue box are. Lower lets you see the game through them; text stays solid.",
 		UIPlayerSettings.OPACITY_MIN, 1.0, 0.05, settings.panel_opacity, func(value: float) -> void: settings.panel_opacity = value, as_percent)
+	add_slider("Menu backdrop", "How dark the game gets behind menus. 0% leaves it as it is.",
+		0.0, 1.0, 0.05, settings.backdrop_opacity, func(value: float) -> void: settings.backdrop_opacity = value, as_percent)
 	add_toggle("Fade text too", "Off: only backgrounds turn see-through. On: the HUD and windows fade whole, text included. Menus always stay solid.",
 		settings.fade_text_too, func(on: bool) -> void: settings.fade_text_too = on)
 	add_choice("Font", "The font for all UI text. Atkinson Hyperlegible is designed so letters are hard to mix up.",

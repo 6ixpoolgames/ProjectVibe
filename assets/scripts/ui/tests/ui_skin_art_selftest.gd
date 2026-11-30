@@ -16,6 +16,7 @@ func _ready() -> void:
 	_test_toggles()
 	_test_frames()
 	_test_sounds_and_overlay()
+	_test_art_presets()
 	await _test_transitions()
 	for screen in UIManager.open_screens():
 		UIManager.close(screen)
@@ -71,6 +72,12 @@ func _test_frames() -> void:
 	_check_equal(half.texture.get_width(), roundi(full_width * 0.5), "frame scale 0.5 draws the frame at half its size")
 	_check_near(half.texture_margin_left, skin.frame_margin * 0.5, 0.01, "with its slice margin halved to match")
 	_check(skin.build_theme().get_stylebox(&"panel", &"PanelContainer").texture == half.texture, "and the resized frame is kept for the next restyle")
+	# Content margins: in pixels of the image, scaled with it, each side its own; unset, the frame margin (clearing the corners).
+	skin.frame_content_top = 100
+	var blocked := skin.build_theme().get_stylebox(&"panel", &"PanelContainer") as StyleBoxTexture
+	_check_near(blocked.content_margin_top, 100 * 0.5 + 4.0, 0.01, "a content margin keeps content clear of the frame's drawing, scaled")
+	_check_near(blocked.content_margin_left, maxf(skin.panel_margin, skin.frame_margin * 0.5 + 4.0), 0.01, "an unset side clears the corners")
+	skin.frame_content_top = -1
 	skin.frame_scale = 1.0
 	# Tabs: flat until there's tab art; then painted, at their own scale, the chosen one tinted when it has no frame of its own.
 	_check(theme.get_stylebox(&"normal", UISkin.TAB) is StyleBoxFlat, "tab buttons look like flat tabs without tab art")
@@ -88,6 +95,61 @@ func _test_frames() -> void:
 		"tab buttons use the same frames")
 	skin.tab_frame = null
 	skin.tab_frame_scale = -1.0
+	# Buttons: their own margins and scale, and a state with its own frame drawn untinted.
+	skin.button_hover_frame = skin.panel_frame
+	skin.button_frame_margin_x = 30
+	skin.button_frame_margin_y = 10
+	skin.button_frame_scale = 0.5
+	var buttons := skin.build_theme()
+	var plain := buttons.get_stylebox(&"normal", &"Button") as StyleBoxTexture
+	var over := buttons.get_stylebox(&"hover", &"Button") as StyleBoxTexture
+	_check_near(plain.texture_margin_left, 15.0, 0.01, "a button frame keeps its own end margins, scaled")
+	_check_near(plain.texture_margin_top, 5.0, 0.01, "and its own top and bottom")
+	_check(over.texture.get_width() == roundi(skin.panel_frame.get_width() * 0.5) and over.modulate_color == Color.WHITE,
+		"a hover frame of its own is used as it is")
+	skin.button_content_left = 60
+	var padded := skin.build_theme().get_stylebox(&"normal", &"Button") as StyleBoxTexture
+	_check_near(padded.content_margin_left, 30.0, 0.01, "a button's content margin keeps text off its end caps, scaled")
+	_check(skin.build_theme().get_stylebox(&"focus", &"Button") is StyleBoxTexture, "painted buttons show focus as their own frame, not a flat box")
+	_check(is_equal_approx((skin.build_theme().get_stylebox(&"disabled", &"Button") as StyleBoxTexture).modulate_color.a, 0.45),
+		"a disabled painted button fades rather than darkens")
+	skin.button_content_left = -1
+	# The small pieces: a slider handle at its size, upright scroll art the bar's width, the close button drawn whole.
+	skin.slider_handle = skin.button_frame
+	skin.slider_handle_size = 20
+	skin.scroll_track_frame = skin.button_frame
+	skin.scroll_bar_width = 12
+	skin.close_button_frame = skin.button_frame
+	var pieces := skin.build_theme()
+	var handle := pieces.get_icon(&"grabber", &"HSlider")
+	_check(maxi(handle.get_width(), handle.get_height()) == 20, "the slider handle art is drawn at the handle size, though the same art was scaled before (%d)" % handle.get_width())
+	var track := pieces.get_stylebox(&"scroll", &"VScrollBar") as StyleBoxTexture
+	_check(track != null and track.texture.get_width() == 12, "scroll art is drawn the bar's width")
+	_check(pieces.get_stylebox(&"normal", UISkin.WINDOW_CLOSE_BUTTON) is StyleBoxTexture
+		and pieces.get_color(&"font_color", UISkin.WINDOW_CLOSE_BUTTON).a == 0.0, "close button art replaces its x")
+	skin.slider_handle = null
+	skin.scroll_track_frame = null
+	skin.close_button_frame = null
+	skin.button_hover_frame = null
+	skin.button_frame_margin_x = -1
+	skin.button_frame_margin_y = -1
+	skin.button_frame_scale = -1.0
+
+
+# The art skins (tools/ui/make_art_skins.gd): each loads and builds a theme drawn from its painted frames.
+func _test_art_presets() -> void:
+	for file in ["art_gilded_night", "art_ironbound", "art_tavern", "art_parchment"]:
+		var path := "res://assets/ui/skins/%s.tres" % file
+		var skin := load(path) as UISkin if ResourceLoader.exists(path) else null
+		_check(skin != null and skin.panel_frame != null and skin.button_frame != null and skin.tab_frame != null, "%s loads with its art" % file)
+		if skin == null:
+			continue
+		var theme := skin.build_theme()
+		var panel := theme.get_stylebox(&"panel", &"PanelContainer") as StyleBoxTexture
+		var button := theme.get_stylebox(&"normal", &"Button") as StyleBoxTexture
+		var tab := theme.get_stylebox(&"tab_selected", &"TabBar") as StyleBoxTexture
+		_check(panel != null and button != null and tab != null, "%s: panels, buttons and tabs are painted" % file)
+		_check(panel.content_margin_left < 40.0 and button.get_minimum_size().y < 60.0, "%s: sized for 1280 x 720 (padding %d, button %d tall)" % [file, panel.content_margin_left, button.get_minimum_size().y])
 
 
 func _test_sounds_and_overlay() -> void:
@@ -125,10 +187,22 @@ func _test_transitions() -> void:
 	preset.skin = skin
 	UIManager.apply_preset(preset)
 	var menu := UIManager.open(&"pause_menu")
-	_check(menu.modulate.a < 0.5 and menu.scale.x < 1.0, "a menu starts its open transition faded and small")
+	_check(menu.modulate.a < 0.6 and menu.scale.x < 1.0, "a menu starts its open transition faded and small")
 	for i in 12:
 		await get_tree().process_frame
 	_check(is_equal_approx(menu.modulate.a, 1.0) and menu.scale.is_equal_approx(Vector2.ONE), "and ends solid at full size")
+	# Options over the pause menu: the backdrop stays as it was, and only the panel in front moves.
+	var options := UIManager.open(&"options_menu")
+	var dim := options.get_node(^"Dim") as Control
+	var front := options.get_node(^"Center") as Control
+	_check(is_equal_approx(options.modulate.a, 1.0) and is_equal_approx(dim.modulate.a, 1.0), "a menu replacing another keeps the backdrop solid")
+	_check(front.modulate.a < 1.0, "while what's in front fades in")
+	UIManager.close(options)
+	skin.transition_strength = 0.0
+	options = UIManager.open(&"options_menu")
+	_check(is_equal_approx((options.get_node(^"Center") as Control).modulate.a, 1.0), "strength 0: it just appears")
+	UIManager.close(options)
+	skin.transition_strength = 0.5
 	UIManager.close(menu)
 	_check(not UIManager.is_open(&"pause_menu"), "closing is at once")
 	skin.open_transition = UISkin.Transition.NONE

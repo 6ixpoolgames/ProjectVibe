@@ -15,7 +15,7 @@ The UI framework every game builds its interface from: layers and screens opened
 
 ## Designing the UI: the skin editor
 
-Open `assets/scenes/samples/ui_sample.tscn` (F6). The **Skin editor** window has a row for every setting of the skin (fonts, sizes, colours, corners, borders, slant, shadow, rarity colours, painted frames, a window overlay, sounds, transitions), each with its description as a tooltip; every change shows at once on everything. **Save** writes the skin into the project (`res://assets/ui/skins/`, when run from the editor), **Load** opens a saved one, **Style** starts from a preset, **Undo** takes back changes, and **Use as game default** makes it what every game without its own skin starts from. The **Widgets** window shows the skin on every kind of control and opens the demos (Inventory, Stash, Quests, Skills); the HUD shows bars and a hotbar. `sample_framed` (Load) shows an art skin: painted frames, corner ornaments, Cinzel and Literata, sounds.
+Open `assets/scenes/samples/ui_sample.tscn` (F6). The **Skin editor** window has a row for every setting of the skin (fonts, sizes, colours, corners, borders, slant, shadow, rarity colours, painted frames, a window overlay, sounds, transitions), each with its description as a tooltip; every change shows at once on everything. **Save** writes the skin into the project (`res://assets/ui/skins/`, when run from the editor), **Load** opens a saved one, **Style** starts from a preset, **Undo** takes back changes, and **Use as game default** makes it what every game without its own skin starts from. The **Widgets** window shows the skin on every kind of control and opens the demos (Inventory, Stash, Quests, Skills); the HUD shows bars and a hotbar. `hud_test_sample` is the HUD on the real game: the arena behind a start menu (offline, host, dedicated, join, settings, match options), with one goblin per player. `sample_framed` (Load) shows an art skin: painted frames, corner ornaments, Cinzel and Literata, sounds.
 
 A setting added to `UISkin` appears in the editor by itself.
 
@@ -41,6 +41,8 @@ UIManager (autoload)  ── preset: UIPreset (the game's skin and screens by na
 - **`UILayers`**: the layers and their canvas layer values.
 
 **Look**
+- **`UIButton`**: a button with the text settings in the inspector (fixed size and width, text group), for buttons placed in scenes.
+- **`UITextFit`**: auto-size button text. A button too narrow for its text gets smaller text, and buttons of a group (siblings, or a named group) share the size the tightest needs, so buttons of a kind read alike. It runs on every button in the UI's screens.
 - **`UISkin`**: the look as settings, built into the theme every screen uses: fonts and sizes by role (`Body`, `Small`, `Heading`, `Mono`), colours, shapes (corners rounded or bevelled, borders, button slant, shadow), rarity colours, art (nine-slice panel, button and tab frames, each drawn at a set share of its image size so high-resolution art matches the trim around it, and a window overlay); buttons used as tabs take the `Tab` and `TabSelected` variations, sounds (hover, click, open, close, error), the open transition, and a hand-made theme laid over it all. Toggle graphics are drawn in its colours.
 - **`UIFonts`**: the fonts the base ships with (Inter, Space Grotesk, Atkinson Hyperlegible, Literata, Cinzel, Silkscreen, JetBrains Mono): [assets/fonts/README.md](../../fonts/README.md).
 - **`SkinEditor`** (`tools/`): the editor above, a window any scene can open on any skin.

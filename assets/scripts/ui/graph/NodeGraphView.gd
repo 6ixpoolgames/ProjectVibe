@@ -11,9 +11,9 @@ extends Control
 signal node_pressed(id: StringName)
 
 ## The gap between grid cells, in pixels at zoom 1: a node at (2, 1) sits 2 cells across and 1 down.
-@export var cell_size := Vector2(110, 90)
+@export var cell_size := Vector2(140, 90)
 ## A node's size, in pixels at zoom 1.
-@export var node_size := Vector2(78, 52)
+@export var node_size := Vector2(112, 52)
 ## Nodes show their titles (and ranks). Off: icons only, the title in the tooltip.
 @export var show_titles := true
 ## A lit link's width, in pixels at zoom 1 (an unlit one is two thirds of it).

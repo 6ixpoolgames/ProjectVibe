@@ -11,6 +11,11 @@ const TABS := ["Character", "Inventory", "Skills", "Map", "Journal"]
 ## The owner's generated art (docs/ui/ART_REQUESTS.md), used when present.
 const PANEL_ART := "res://assets/ui/art/panel_frame.png"
 const TAB_ART := "res://assets/ui/art/tab_normal.png"
+## A skill node's size on screen.
+const NODE_SIZE := 60.0
+## The generated icon for each drawn glyph kind (flame depends on the branch, in _skill_icon).
+const SKILL_ICONS := {"sword": "icon_sword", "shield": "icon_shield", "gem": "icon_crystal", "spiral": "icon_vortex", "arrow": "icon_lightning",
+	"leaf": "icon_leaf", "eye": "icon_arcane", "star": "icon_arcane"}
 
 ## The skin and the menu screen.
 var skin: UISkin
@@ -109,8 +114,6 @@ func _make_skin() -> UISkin:
 	made.frame_margin = 116 if painted else 20
 	made.frame_scale = 0.25 if painted else 1.0
 	made.panel_margin = 18
-	# Its edges are thin: content can sit inside the corner ornaments' reach.
-	made.frame_padding = 16 if painted else -1
 	# The generated tab plate, drawn at the tabs' height (46 of 96 pixels). Its end caps sit inside 24 of 384 pixels and its top and
 	# bottom edges inside 8 of 96. There's no gold one yet: the chosen tab is it with its dark interior gilded. Otherwise drawn ones.
 	var tab_art: Texture2D = load(TAB_ART) if ResourceLoader.exists(TAB_ART) else null
@@ -119,6 +122,26 @@ func _make_skin() -> UISkin:
 	made.tab_frame_margin_x = 30 if tab_art else 10
 	made.tab_frame_margin_y = 10
 	made.tab_frame_scale = 46.0 / 96.0 if tab_art else 1.0
+	# The generated button plates (463 x 119: end caps inside 48 pixels, edges inside 24), at about a third.
+	var plate := ConceptArt.painted("button_plate")
+	if plate:
+		made.button_frame = plate
+		made.button_hover_frame = ConceptArt.painted("button_plate_hover")
+		made.button_pressed_frame = ConceptArt.painted("button_plate_pressed")
+		made.button_frame_margin_x = 48
+		made.button_frame_margin_y = 24
+		made.button_frame_scale = 0.3
+		made.button_content_left = 72
+		made.button_content_right = 72
+		made.button_content_top = 26
+		made.button_content_bottom = 26
+	var gem := ConceptArt.painted("gem")
+	if gem:
+		made.slider_handle = gem
+		made.slider_handle_size = 20
+		made.scroll_track_frame = ConceptArt.painted("scroll_track")
+		made.scroll_grip_frame = ConceptArt.painted("scroll_grip")
+		made.scroll_frame_margin = 30
 	made.corner_radius = 2
 	made.open_transition = UISkin.Transition.FADE
 	made.theme_overrides = _make_overrides(made)
@@ -146,14 +169,15 @@ func _make_overrides(base: UISkin) -> Theme:
 		var selected: bool = String(variation).ends_with("Selected")
 		var small: bool = String(variation).contains("Small") or variation == &"ConceptButton"
 		if small:
-			theme.set_type_variation(variation, UISkin.TAB_SELECTED if selected else UISkin.TAB)
+			theme.set_type_variation(variation, &"Button" if variation == &"ConceptButton" else (UISkin.TAB_SELECTED if selected else UISkin.TAB))
 		theme.set_font(&"font", variation, cinzel if variation != &"ConceptButton" else literata)
 		theme.set_font_size(&"font_size", variation, 15 if small else 21)
 		for color_name in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color"]:
 			theme.set_color(color_name, variation, ConceptArt.GOLD_BRIGHT.lerp(Color.WHITE, 0.4) if selected else ConceptArt.TEXT)
 	# Parchment cards and their ink.
 	theme.set_type_variation(&"Parchment", &"PanelContainer")
-	theme.set_stylebox(&"panel", &"Parchment", textured.call(ConceptArt.parchment(), 24, Vector2(18, 16)))
+	var page := ConceptArt.painted("parchment_page")
+	theme.set_stylebox(&"panel", &"Parchment", textured.call(page, 40, Vector2(24, 22)) if page else textured.call(ConceptArt.parchment(), 24, Vector2(18, 16)))
 	theme.set_type_variation(&"Ink", &"Label")
 	theme.set_color(&"font_color", &"Ink", ConceptArt.INK)
 	theme.set_type_variation(&"InkHeading", &"Label")
@@ -176,8 +200,12 @@ func _make_overrides(base: UISkin) -> Theme:
 	# Skill nodes: round, branch-coloured, glowing once taken.
 	var branches := {&"Red": Color(0.62, 0.1, 0.12), &"Blue": Color(0.15, 0.3, 0.75), &"Green": Color(0.15, 0.55, 0.2),
 		&"Gold": Color(0.62, 0.45, 0.15), &"Grey": Color(0.3, 0.32, 0.36)}
+	var glow_ring := ConceptArt.painted("node_ring_taken")
 	for branch in branches:
 		var tone: Color = branches[branch]
+		if glow_ring:
+			_painted_nodes(theme, branch, glow_ring)
+			continue
 		var looks := {
 			&"GraphNodeTaken": _node_box(tone, ConceptArt.GOLD_BRIGHT, 3, tone.lightened(0.3), 12),
 			&"GraphNodeAvailable": _node_box(ConceptArt.NAVY.lerp(tone, 0.35), tone.lightened(0.35), 2, Color(tone, 0.5), 6),
@@ -197,7 +225,7 @@ func _make_overrides(base: UISkin) -> Theme:
 # The tab art with its dark interior recoloured to a warm gold gradient, keeping the painted border (the chosen tab, until there's
 # art for one).
 func _gilded(texture: Texture2D) -> Texture2D:
-	var image := texture.get_image()
+	var image := texture.get_image().duplicate() as Image # a copy, so the plain tab art isn't recoloured too
 	if image.is_compressed():
 		image.decompress()
 	image.convert(Image.FORMAT_RGBA8)
@@ -209,6 +237,26 @@ func _gilded(texture: Texture2D) -> Texture2D:
 			if pixel.a > 0.5 and light < 0.3:
 				image.set_pixel(x, y, Color(gold.lerp(pixel, light), pixel.a))
 	return ImageTexture.create_from_image(image)
+
+
+# Skill nodes with the generated art: the icons carry their own rings, so a node draws nothing behind its icon but, once taken, the
+# glowing gold ring a little larger; one that can be taken is dimmed until the pointer is over it.
+func _painted_nodes(theme: Theme, branch: StringName, glow_ring: Texture2D) -> void:
+	var empty := StyleBoxEmpty.new()
+	var glow := StyleBoxTexture.new()
+	glow.texture = glow_ring
+	glow.set_expand_margin_all(9)
+	var looks := {&"GraphNodeTaken": [glow, Color.WHITE, Color.WHITE], &"GraphNodeAvailable": [empty, Color(0.62, 0.62, 0.66), Color.WHITE],
+		&"GraphNodeLocked": [empty, Color(0.85, 0.85, 0.85), Color(0.85, 0.85, 0.85)]}
+	for state in looks:
+		var variation := StringName(String(state) + String(branch))
+		theme.set_type_variation(variation, state)
+		for box_state in [&"normal", &"hover", &"pressed", &"focus"]:
+			theme.set_stylebox(box_state, variation, empty if box_state == &"focus" else looks[state][0])
+		theme.set_color(&"icon_normal_color", variation, looks[state][1])
+		theme.set_color(&"icon_focus_color", variation, looks[state][1])
+		theme.set_color(&"icon_hover_color", variation, looks[state][2])
+		theme.set_color(&"icon_pressed_color", variation, looks[state][2])
 
 
 func _node_box(fill: Color, border: Color, width: int, glow: Color, glow_size: int) -> StyleBoxFlat:
@@ -288,11 +336,11 @@ func _show(tab: String) -> void:
 func _make_skills() -> void:
 	skills.points = 4
 	var add := func(id: String, title: String, angle: float, radius: float, style: StringName, kind: String, rank := 0, max_rank := 1, cost := 1) -> GraphNodeView:
-		var at := Vector2.from_angle(deg_to_rad(angle)) * radius - Vector2(27, 27)
+		var at := Vector2.from_angle(deg_to_rad(angle)) * radius - Vector2(NODE_SIZE, NODE_SIZE) / 2.0
 		var node := skills.add(GraphNodeView.make(StringName(id), title, at, cost, max_rank))
 		node.rank = rank
 		node.style = style
-		node.icon = ConceptArt.glyph(kind)
+		node.icon = _skill_icon(kind, style)
 		var tones := {&"Red": Color(1.0, 0.55, 0.45), &"Blue": Color(0.5, 0.7, 1.0), &"Green": Color(0.5, 0.95, 0.45), &"Gold": ConceptArt.GOLD_BRIGHT, &"Grey": Color(0.6, 0.6, 0.65)}
 		node.link_color = ConceptArt.GOLD if style in [&"Red", &"Gold"] else tones[style]
 		node.description = "A made-up %s skill for the concept mockup." % String(style).to_lower()
@@ -326,9 +374,19 @@ func _make_skills() -> void:
 		skills.link(StringName(link[0]), StringName(link[1]))
 	skills.node(&"b1").description = "Unleashes a swirling celestial vortex that pulls nearby enemies inward and deals Arcane damage over 4 seconds."
 	skills.node(&"b1").stats = {"+15%": "Arcane Spell Damage", "+20%": "Vortex Radius & Duration"}
+	var locked: Texture2D = ConceptArt.painted("node_ring_locked")
 	for node in skills.nodes:
-		node.locked_icon = ConceptArt.padlock()
+		node.locked_icon = locked if locked else ConceptArt.padlock()
 	_selected = &"b1"
+
+
+# The generated icon for a glyph kind, or the drawn glyph.
+func _skill_icon(kind: String, style: StringName) -> Texture2D:
+	var piece: String = SKILL_ICONS.get(kind, "")
+	if kind == "flame":
+		piece = "icon_leaf" if style == &"Green" else "icon_sword"
+	var art := ConceptArt.painted(piece)
+	return art if art else ConceptArt.glyph(kind)
 
 
 func _skills_page() -> Control:
@@ -344,7 +402,7 @@ func _skills_page() -> Control:
 	graph_view.position = circle.position
 	graph_view.size = circle.size
 	graph_view.cell_size = Vector2.ONE
-	graph_view.node_size = Vector2(54, 54)
+	graph_view.node_size = Vector2(NODE_SIZE, NODE_SIZE)
 	graph_view.show_titles = false
 	graph_view.link_width = 5.0
 	graph_view.min_zoom = 0.6
@@ -361,10 +419,10 @@ func _skills_page() -> Control:
 	panel.size = panel.custom_minimum_size
 	page.add_child(panel)
 	var rows := VBoxContainer.new()
-	rows.add_theme_constant_override(&"separation", 8)
+	rows.add_theme_constant_override(&"separation", 5)
 	panel.add_child(rows)
 	var icon := _GlowIcon.new()
-	icon.custom_minimum_size = Vector2(0, 116)
+	icon.custom_minimum_size = Vector2(0, 112)
 	rows.add_child(icon)
 	var title := Label.new()
 	title.theme_type_variation = &"DetailTitle"
@@ -383,10 +441,7 @@ func _skills_page() -> Control:
 	description.theme_type_variation = UISkin.SMALL
 	description.add_theme_color_override(&"font_color", ConceptArt.TEXT)
 	rows.add_child(description)
-	var rule := ColorRect.new()
-	rule.color = Color(ConceptArt.GOLD, 0.45)
-	rule.custom_minimum_size = Vector2(0, 1)
-	rows.add_child(rule)
+	rows.add_child(_divider())
 	var bonus := RichTextLabel.new()
 	bonus.bbcode_enabled = true
 	bonus.fit_content = true
@@ -415,6 +470,44 @@ func _skills_page() -> Control:
 	return page
 
 
+# A gold rule: the generated divider, or a thin line.
+func _divider() -> Control:
+	var art := ConceptArt.painted("divider_gem")
+	if art == null:
+		var line := ColorRect.new()
+		line.color = Color(ConceptArt.GOLD, 0.45)
+		line.custom_minimum_size = Vector2(0, 1)
+		return line
+	var rule := TextureRect.new()
+	rule.texture = art
+	rule.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rule.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rule.custom_minimum_size = Vector2(0, 22)
+	return rule
+
+
+# A round button from the generated art (close, plus, minus; its "_hover" piece under the pointer), or a plain one with
+# [param text].
+func _art_button(piece: String, text: String, tip: String, side := 30.0) -> BaseButton:
+	var art := ConceptArt.painted(piece)
+	if art == null:
+		var plain := Button.new()
+		plain.text = text
+		plain.tooltip_text = tip
+		plain.focus_mode = Control.FOCUS_NONE
+		return plain
+	var button := TextureButton.new()
+	button.texture_normal = art
+	button.texture_hover = ConceptArt.painted(piece + "_hover")
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	button.custom_minimum_size = Vector2(side, side)
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.tooltip_text = tip
+	button.focus_mode = Control.FOCUS_NONE
+	return button
+
+
 func _on_skill_pressed(id: StringName) -> void:
 	_selected = id
 	_refresh_detail()
@@ -434,7 +527,11 @@ func _refresh_detail() -> void:
 		child.queue_free()
 	for i in node.max_rank:
 		var diamond := TextureRect.new()
-		diamond.texture = ConceptArt.rank_diamond(i < node.rank)
+		var art := ConceptArt.painted("rank_full" if i < node.rank else "rank_empty")
+		diamond.texture = art if art else ConceptArt.rank_diamond(i < node.rank)
+		diamond.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		diamond.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		diamond.custom_minimum_size = Vector2(26, 26)
 		ranks.add_child(diamond)
 	(_detail["rank_text"] as Label).text = "%d/%d" % [node.rank, node.max_rank]
 	(_detail["description"] as Label).text = node.description
@@ -490,17 +587,15 @@ func _map_page() -> Control:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
-	var close := Button.new()
-	close.text = "x"
-	close.tooltip_text = "Close (Escape)"
-	close.focus_mode = Control.FOCUS_NONE
-	close.add_theme_color_override(&"font_color", Color(1.0, 0.85, 0.8))
-	var red := StyleBoxFlat.new()
-	red.bg_color = Color(0.55, 0.12, 0.1)
-	red.border_color = ConceptArt.GOLD
-	red.set_border_width_all(1)
-	red.set_content_margin_all(4)
-	close.add_theme_stylebox_override(&"normal", red)
+	var close := _art_button("close_button", "x", "Close (Escape)", 32.0)
+	if close is Button:
+		close.add_theme_color_override(&"font_color", Color(1.0, 0.85, 0.8))
+		var red := StyleBoxFlat.new()
+		red.bg_color = Color(0.55, 0.12, 0.1)
+		red.border_color = ConceptArt.GOLD
+		red.set_border_width_all(1)
+		red.set_content_margin_all(4)
+		close.add_theme_stylebox_override(&"normal", red)
 	close.pressed.connect(func() -> void: UIManager.close(screen))
 	top.add_child(close)
 	var tabs := HBoxContainer.new()
@@ -579,10 +674,19 @@ func _show_quest(quest: String) -> void:
 	kind.text = data[1]
 	kind.theme_type_variation = &"Ink"
 	names.add_child(kind)
-	var rule := ColorRect.new()
-	rule.color = Color(ConceptArt.INK, 0.4)
-	rule.custom_minimum_size = Vector2(0, 1)
-	_quest_card.add_child(rule)
+	var thin := ConceptArt.painted("divider_thin")
+	if thin:
+		var rule := TextureRect.new()
+		rule.texture = thin
+		rule.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		rule.stretch_mode = TextureRect.STRETCH_SCALE
+		rule.custom_minimum_size = Vector2(0, 10)
+		_quest_card.add_child(rule)
+	else:
+		var rule := ColorRect.new()
+		rule.color = Color(ConceptArt.INK, 0.4)
+		rule.custom_minimum_size = Vector2(0, 1)
+		_quest_card.add_child(rule)
 	var body := Label.new()
 	body.text = data[2]
 	body.theme_type_variation = &"Ink"
@@ -592,7 +696,8 @@ func _show_quest(quest: String) -> void:
 	for objective in data[3]:
 		var row := HBoxContainer.new()
 		var mark := TextureRect.new()
-		mark.texture = ConceptArt.rank_diamond(true)
+		var gem := ConceptArt.painted("rank_full")
+		mark.texture = gem if gem else ConceptArt.rank_diamond(true)
 		mark.custom_minimum_size = Vector2(18, 18)
 		mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -610,14 +715,14 @@ func _show_quest(quest: String) -> void:
 	rewards_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_quest_card.add_child(rewards_title)
 	var rewards := InventoryViewModel.make(3, "Rewards")
-	var gold := ItemView.make(&"gold", "Pouch of Gold", ConceptArt.reward_icon(Color(0.62, 0.42, 0.22), "gem"), 250, 999, 0)
+	var gold := ItemView.make(&"gold", "Pouch of Gold", _reward_icon("reward_pouch", Color(0.62, 0.42, 0.22), "gem"), 250, 999, 0)
 	gold.description = "250 gold coins."
 	rewards.set_item(0, gold)
-	var ring := ItemView.make(&"ring", "Ring of the Tides", ConceptArt.reward_icon(Color(0.4, 0.55, 1.0), "eye"), 1, 1, 3)
+	var ring := ItemView.make(&"ring", "Ring of the Tides", _reward_icon("reward_ring", Color(0.4, 0.55, 1.0), "eye"), 1, 1, 3)
 	ring.description = "A sapphire ring, cold to the touch."
 	ring.stats = {"Arcane Power": "+12"}
 	rewards.set_item(1, ring)
-	var xp := ItemView.make(&"xp", "Experience", ConceptArt.reward_icon(Color(0.4, 0.75, 0.3), "star"), 1, 1, 1)
+	var xp := ItemView.make(&"xp", "Experience", _reward_icon("reward_shield", Color(0.4, 0.75, 0.3), "star"), 1, 1, 1)
 	xp.description = "1,200 experience."
 	rewards.set_item(2, xp)
 	var slots := HBoxContainer.new()
@@ -631,13 +736,21 @@ func _show_quest(quest: String) -> void:
 		slot.bind(rewards, i)
 
 
+func _reward_icon(piece: String, color: Color, kind: String) -> Texture2D:
+	var art := ConceptArt.painted(piece)
+	return art if art else ConceptArt.reward_icon(color, kind)
+
+
 func _legend() -> HBoxContainer:
 	var legend := HBoxContainer.new()
 	legend.position = Vector2(440, 676)
 	legend.add_theme_constant_override(&"separation", 14)
-	for entry in [["Fast Travel", "star", Color(0.5, 0.75, 1.0)], ["Waypoint", "gem", Color(0.4, 0.65, 1.0)], ["Quest Marker", "eye", ConceptArt.GOLD]]:
+	for entry in [["Fast Travel", "star", Color(0.5, 0.75, 1.0), "map_pin_lit"], ["Waypoint", "gem", Color(0.4, 0.65, 1.0), "map_pin"],
+			["Quest Marker", "eye", ConceptArt.GOLD, "map_marker_lit"]]:
 		var icon := TextureRect.new()
-		icon.texture = ConceptArt.glyph(entry[1], entry[2])
+		var art := ConceptArt.painted(entry[3])
+		icon.texture = art if art else ConceptArt.glyph(entry[1], entry[2])
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.custom_minimum_size = Vector2(26, 26)
 		icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -646,10 +759,7 @@ func _legend() -> HBoxContainer:
 		label.text = String(entry[0]).to_upper()
 		label.theme_type_variation = &"Legend"
 		legend.add_child(label)
-	var minus := Button.new()
-	minus.text = "-"
-	minus.tooltip_text = "Zoom out"
-	minus.focus_mode = Control.FOCUS_NONE
+	var minus := _art_button("round_minus", "-", "Zoom out")
 	legend.add_child(minus)
 	var zoom := HSlider.new()
 	zoom.min_value = 1.0
@@ -660,10 +770,7 @@ func _legend() -> HBoxContainer:
 	zoom.tooltip_text = "Zoom the map (or use the wheel over it; drag to pan)."
 	zoom.focus_mode = Control.FOCUS_NONE
 	legend.add_child(zoom)
-	var plus := Button.new()
-	plus.text = "+"
-	plus.tooltip_text = "Zoom in"
-	plus.focus_mode = Control.FOCUS_NONE
+	var plus := _art_button("round_plus", "+", "Zoom in")
 	legend.add_child(plus)
 	var filter := Label.new()
 	filter.text = "FILTER"
@@ -781,6 +888,10 @@ class _Emblem extends Control:
 
 	func _draw() -> void:
 		var centre := size / 2.0
+		var art := ConceptArt.painted("emblem_gold")
+		if art:
+			draw_texture_rect(art, Rect2(Vector2.ZERO, size), false)
+			return
 		draw_circle(centre, 38.0, Color(0.06, 0.09, 0.13))
 		draw_arc(centre, 38.0, 0.0, TAU, 48, ConceptArt.GOLD, 3.0, true)
 		draw_arc(centre, 31.0, 0.0, TAU, 48, Color(ConceptArt.GOLD, 0.5), 1.5, true)
@@ -812,12 +923,18 @@ class _RuneCircle extends Control:
 				var a := at + side * random.randf_range(-4, 4) + up * random.randf_range(-6, 6)
 				var b := at + side * random.randf_range(-4, 4) + up * random.randf_range(-6, 6)
 				draw_line(a, b, color, 1.5, true)
-		draw_circle(centre, 64.0, Color(0.05, 0.07, 0.1))
-		draw_arc(centre, 64.0, 0.0, TAU, 64, gold, 3.0, true)
-		draw_arc(centre, 56.0, 0.0, TAU, 64, Color(gold, 0.5), 1.5, true)
-		for i in 12:
-			var dir := Vector2.UP.rotated(i * TAU / 12.0)
-			draw_line(centre + dir * 64.0, centre + dir * 76.0, Color(gold, 0.7), 2.0, true)
+		var medallion := ConceptArt.painted("skill_medallion")
+		if medallion:
+			var across := 190.0
+			var tall := across * medallion.get_height() / medallion.get_width()
+			draw_texture_rect(medallion, Rect2(centre - Vector2(across, tall) / 2.0, Vector2(across, tall)), false)
+		else:
+			draw_circle(centre, 64.0, Color(0.05, 0.07, 0.1))
+			draw_arc(centre, 64.0, 0.0, TAU, 64, gold, 3.0, true)
+			draw_arc(centre, 56.0, 0.0, TAU, 64, Color(gold, 0.5), 1.5, true)
+			for i in 12:
+				var dir := Vector2.UP.rotated(i * TAU / 12.0)
+				draw_line(centre + dir * 64.0, centre + dir * 76.0, Color(gold, 0.7), 2.0, true)
 		draw_rect(Rect2(-40, 180, 24, 420), Color(0.04, 0.06, 0.09))
 		draw_rect(Rect2(-40, 180, 24, 420), Color(gold, 0.5), false, 1.5)
 		for k in 14:
@@ -835,6 +952,11 @@ class _GlowIcon extends Control:
 
 	func _draw() -> void:
 		var centre := size / 2.0
+		# Generated icons (imported files) carry their own ring and glow: drawn as they are.
+		if texture and texture.resource_path != "":
+			var side := size.y
+			draw_texture_rect(texture, Rect2(centre - Vector2(side, side) / 2.0, Vector2(side, side)), false)
+			return
 		for k in 6:
 			draw_circle(centre, 62.0 - k * 4.0, Color(0.3, 0.5, 1.0, 0.05))
 		draw_circle(centre, 48.0, Color(0.04, 0.07, 0.16))
@@ -847,6 +969,11 @@ class _GlowIcon extends Control:
 # A red wax seal with a gold glyph, hanging from a dark ribbon.
 class _Seal extends Control:
 	func _draw() -> void:
+		var art := ConceptArt.painted("wax_seal")
+		if art:
+			var side := minf(size.x, size.y)
+			draw_texture_rect(art, Rect2((size - Vector2(side, side)) / 2.0, Vector2(side, side)), false)
+			return
 		var centre := Vector2(size.x / 2.0, 34.0)
 		draw_rect(Rect2(centre.x - 14, 0, 28, size.y), Color(0.25, 0.08, 0.08))
 		for k in 10:

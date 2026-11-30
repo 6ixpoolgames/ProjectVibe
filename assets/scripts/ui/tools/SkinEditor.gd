@@ -154,6 +154,8 @@ func use_as_default() -> Error:
 func saved_skins() -> PackedStringArray:
 	var found := PackedStringArray()
 	for folder: String in ([folder_override] if not folder_override.is_empty() else [PROJECT_FOLDER, USER_FOLDER]):
+		if not DirAccess.dir_exists_absolute(folder):
+			continue # no user skins saved yet
 		for file in DirAccess.get_files_at(folder):
 			# Godot lists an exported project's resources by their remapped name.
 			var path := folder.path_join(file.trim_suffix(".remap"))
@@ -197,6 +199,12 @@ func rebuild_rows() -> void:
 		_add_row(property)
 
 
+## The text size group of the editor's own buttons and dropdowns ([UITextFit]).
+const TOOLBAR := &"skin_editor_toolbar"
+## The text size group of the settings' dropdowns and buttons, one per row.
+const VALUES := &"skin_editor_values"
+
+
 func _build_top(column: VBoxContainer) -> void:
 	var name_row := HBoxContainer.new()
 	column.add_child(name_row)
@@ -215,6 +223,7 @@ func _build_top(column: VBoxContainer) -> void:
 	_load = OptionButton.new()
 	_load.tooltip_text = "Open a saved skin to keep working on it."
 	_load.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_load.size_flags_stretch_ratio = 1.6
 	_load.fit_to_longest_item = false
 	_load.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_load.item_selected.connect(func(index: int) -> void:
@@ -222,19 +231,28 @@ func _build_top(column: VBoxContainer) -> void:
 		if not path.is_empty():
 			load_skin(path))
 	load_row.add_child(_load)
-	_button(load_row, "New", "Start a new skin from the base defaults.", func() -> void:
+	UITextFit.set_group(_load, TOOLBAR)
+	# Load has its row to itself, so a long skin name shows; New and Style share the next.
+	var style_row := HBoxContainer.new()
+	column.add_child(style_row)
+	_button(style_row, "New", "Start a new skin from the base defaults.", func() -> void:
 		edit(UISkin.new())
 		_say("A new skin, from the base defaults."))
 	var style := OptionButton.new()
 	style.tooltip_text = "Start from a style: it sets the corners, borders, slant and shadow, which you can then tune."
 	style.add_item("Style...")
+	# Shares the row with Load rather than taking the width of its longest style name.
+	style.fit_to_longest_item = false
+	style.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	style.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	for style_name in STYLES:
 		style.add_item(style_name)
 	style.item_selected.connect(func(index: int) -> void:
 		if index > 0:
 			apply_style(style.get_item_text(index))
 		style.select(0))
-	load_row.add_child(style)
+	style_row.add_child(style)
+	UITextFit.set_group(style, TOOLBAR)
 	var default_row := HBoxContainer.new()
 	column.add_child(default_row)
 	_button(default_row, "Use as game default", "Save this skin as the one every game without its own starts from (" + UISkin.DEFAULT_PATH + "). From the editor.",
@@ -361,6 +379,7 @@ func _file_row(row: HBoxContainer, key: StringName, type_name: String, value: Re
 	pick.text = value.resource_path.get_file() if value and not value.resource_path.is_empty() else ("(set)" if value else "None: pick a file...")
 	pick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	pick.clip_text = true
+	UITextFit.leave_alone(pick) # a file name: cut short, not shrunk
 	var filters := {"Texture2D": "*.png, *.jpg, *.jpeg, *.webp, *.svg ; Images", "AudioStream": "*.wav, *.ogg ; Sounds",
 		"Theme": "*.tres, *.theme ; Themes", "PackedScene": "*.tscn, *.scn ; Scenes"}
 	pick.pressed.connect(func() -> void: _pick_file(key, PackedStringArray([filters.get(type_name, "*.tres ; Resources")])))
@@ -447,6 +466,8 @@ func _fill(row: HBoxContainer, control: Control, tooltip: String) -> void:
 	control.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if control is BaseButton:
 		control.focus_mode = Control.FOCUS_NONE
+	if control is Button:
+		UITextFit.set_group(control, VALUES) # every row's dropdown and picker reads at one size
 	row.add_child(control)
 
 
@@ -456,6 +477,7 @@ func _button(parent: Control, text: String, tooltip: String, action: Callable) -
 	button.tooltip_text = tooltip
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(action)
+	UITextFit.set_group(button, TOOLBAR) # the toolbar's buttons share one text size
 	parent.add_child(button)
 
 

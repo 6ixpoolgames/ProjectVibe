@@ -34,6 +34,7 @@ func _ready() -> void:
 	await _test_windows()
 	await _test_dialogue_screen()
 	await _test_layout()
+	await _test_text_fit()
 	_close_all()
 	for path in [SETTINGS_PATH, LAYOUT_PATH, AUDIO_PATH, DIALOGUE_PATH]:
 		DirAccess.remove_absolute(path)
@@ -42,6 +43,108 @@ func _ready() -> void:
 	UIManager.forget_window_placements()
 	_finish()
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+# Auto-size text: a row too narrow for its buttons' text gives them all one smaller size, the largest where all fit; with room
+# they keep their usual size; a named group shares one size across rows.
+func _test_text_fit() -> void:
+	var screen := _screen("TextFit", UILayers.Layer.MENUS)
+	var row := HBoxContainer.new()
+	row.size = Vector2(240, 40)
+	screen.add_child(row)
+	var texts := ["Ok", "Inventory", "Character sheet"]
+	var buttons: Array[Button] = []
+	for text in texts:
+		var button := Button.new()
+		button.text = text
+		button.clip_text = true # the room it's given, not its text, sets its width
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(button)
+		buttons.append(button)
+	UIManager.open_screen(screen)
+	for i in 4:
+		await get_tree().process_frame
+	var usual := UIManager.theme.get_font_size(&"font_size", &"Button") if UIManager.theme.has_font_size(&"font_size", &"Button") else UIManager.theme.default_font_size
+	var sizes := buttons.map(func(button: Button) -> int: return UITextFit.size_of(button))
+	_check(sizes[0] == sizes[1] and sizes[1] == sizes[2], "buttons in a row share one text size (%s)" % [sizes])
+	_check(sizes[0] < usual, "smaller than usual when the row is too narrow (%d, usual %d)" % [sizes[0], usual])
+	var all_fit := buttons.all(func(button: Button) -> bool: return UITextFit.text_width(button, sizes[0]) <= UITextFit.room_for_text(button) + 0.5)
+	_check(all_fit or sizes[0] == roundi(usual * UIManager.text_fit.min_share), "the largest size where all fit, or the smallest allowed")
+	_check(buttons.all(func(button: Button) -> bool: return button.alignment == HORIZONTAL_ALIGNMENT_CENTER), "button text is centred")
+	row.size = Vector2(900, 40)
+	for i in 4:
+		await get_tree().process_frame
+	_check(UITextFit.size_of(buttons[2]) == usual and not buttons[2].has_theme_font_size_override(&"font_size"), "with room, the usual size again")
+	# A named group: one button in another row joins the narrow ones.
+	row.size = Vector2(240, 40)
+	var other := Button.new()
+	other.text = "Go"
+	screen.add_child(other)
+	for button in [buttons[2], other]:
+		UITextFit.set_group(button, &"test_group")
+	UIManager.text_fit.fit(UITextFit.group_of(other))
+	_check(UITextFit.size_of(other) == UITextFit.size_of(buttons[2]), "a named group shares one size across rows")
+	# Fixed size: the button keeps its width whatever its text; the text fits inside, never below the smallest size.
+	var fixed := Button.new()
+	fixed.text = "Inventory"
+	screen.add_child(fixed)
+	UITextFit.set_fixed_size(fixed, Vector2(90, 0))
+	for i in 4:
+		await get_tree().process_frame
+	_check(is_equal_approx(fixed.size.x, 90.0), "a fixed-size button keeps its width (%d)" % fixed.size.x)
+	_check(UITextFit.text_width(fixed, UITextFit.size_of(fixed)) <= UITextFit.room_for_text(fixed) + 0.5, "its text fits inside it")
+	fixed.text = "A far too long label for any button"
+	for i in 4:
+		await get_tree().process_frame
+	_check(is_equal_approx(fixed.size.x, 90.0) and UITextFit.size_of(fixed) >= UIManager.text_fit.min_size,
+		"text too long stays readable (%d px), cut short, the button its size" % UITextFit.size_of(fixed))
+	UITextFit.set_fixed_size(fixed, Vector2.ZERO)
+	_check(not UITextFit.is_fixed_size(fixed) and not fixed.clip_text, "and back to growing with its text")
+	# Optical centring: button text moves so its capitals are centred, keeping the margins' total.
+	var skin := UISkin.new()
+	var shift := UISkin.optical_shift(ThemeDB.fallback_font, skin.body_size)
+	var themed := skin.build_theme()
+	var box := themed.get_stylebox(&"normal", &"Button")
+	_check_near(box.content_margin_top - box.content_margin_bottom, shift * 2.0, 0.01, "button text is centred on its capitals (shift %.1f)" % shift)
+	skin.button_text_nudge = 2.0
+	var nudged := skin.build_theme().get_stylebox(&"normal", &"Button")
+	_check_near(nudged.content_margin_top - box.content_margin_top, 2.0, 0.01, "and nudged by the skin's setting")
+	# Dropdowns: room on the left to match their arrow, so centred text is centred on the whole button.
+	var drop := themed.get_stylebox(&"normal", &"OptionButton")
+	_check(drop.content_margin_left > box.content_margin_left + 8.0, "a dropdown's text is balanced against its arrow")
+	# The skin's fixed-size flag: plain buttons get its width; dropdowns and buttons with a role don't.
+	var flagged := UISkin.new()
+	flagged.fixed_size_buttons = true
+	flagged.fixed_button_width = 150
+	var preset := UIPreset.new()
+	preset.skin = flagged
+	UIManager.apply_preset(preset)
+	var plain := Button.new()
+	plain.text = "Plain"
+	var dropdown := OptionButton.new()
+	dropdown.add_item("A dropdown")
+	screen.add_child(plain)
+	screen.add_child(dropdown)
+	for i in 3:
+		await get_tree().process_frame
+	_check(UITextFit.is_fixed_size(plain) and is_equal_approx(plain.size.x, 150.0), "the skin's flag fixes plain buttons' width")
+	_check(not UITextFit.is_fixed_size(dropdown), "but not dropdowns")
+	UIManager.apply_preset(null)
+	_check(not UITextFit.is_fixed_size(plain), "and off again with the flag")
+	# UIButton: the same as flags in the inspector.
+	var placed := UIButton.new()
+	placed.text = "Placed"
+	placed.fixed_size = true
+	placed.fixed_width = 130
+	_check(UITextFit.is_fixed_size(placed) and placed.custom_minimum_size.x == 130.0, "a UIButton's fixed size flag")
+	placed.free()
+	# Manual scaling: the window's stretch off, the player's scale alone.
+	var settings := UIManager.player_settings
+	settings.scale_with_window = false
+	_check(get_tree().root.content_scale_mode == Window.CONTENT_SCALE_MODE_DISABLED, "manual scaling turns the window stretch off")
+	settings.scale_with_window = true
+	_check(get_tree().root.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED, "and back to scaling with the window")
+	UIManager.close(screen)
 
 
 func _close_all() -> void:
@@ -205,6 +308,10 @@ func _test_opacity_and_fades() -> void:
 	settings.panel_opacity = 0.0
 	_check_near(settings.panel_opacity, UIPlayerSettings.OPACITY_MIN, 0.001, "opacity never goes below its floor")
 	settings.panel_opacity = 1.0
+	var dark := (UIManager.theme.get_stylebox(&"panel", UISkin.DIM) as StyleBoxFlat).bg_color.a
+	settings.backdrop_opacity = 0.5
+	_check_near((UIManager.theme.get_stylebox(&"panel", UISkin.DIM) as StyleBoxFlat).bg_color.a, dark * 0.5, 0.001, "the menu backdrop 50%: half as dark")
+	settings.backdrop_opacity = 1.0
 
 
 func _test_options_pages() -> void:

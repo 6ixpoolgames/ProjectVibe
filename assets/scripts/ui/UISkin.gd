@@ -14,6 +14,10 @@ extends Resource
 const SMALL := &"Small"
 const HEADING := &"Heading"
 const MONO := &"Mono"
+## Text drawn straight over the game (a HUD's labels): outlined so it reads over a bright sky or dark ground. Small text over the
+## game is [constant HUD_SMALL].
+const HUD_TEXT := &"HudText"
+const HUD_SMALL := &"HudSmall"
 ## The backdrop behind a menu: a [Panel] with this variation darkens the game under it.
 const DIM := &"Dim"
 ## A window's parts ([UIWindow]): its frame (a [PanelContainer]), title (a [Label]), close button (a [Button]) and resize grip (a
@@ -109,16 +113,58 @@ enum CornerStyle { ROUNDED, BEVELLED }
 ## A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
 ## flat panels above.
 @export var panel_frame: Texture2D
-## A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed).
+## Where button text sits, dropdowns' included: left, centre or right.
+@export_enum("Left", "Centre", "Right") var button_text_alignment := 1
+## How small button text may get to fit its button, as a share of its size; the buttons beside it get the same size
+## ([UITextFit]). Below that it's cut short, and a warning says to reword it.
+@export_range(0.4, 1.0, 0.05) var button_text_min_share := 0.7
+## The smallest button text may get to fit, in pixels, whatever the share: text stays readable.
+@export_range(6, 32, 1) var button_text_min_size := 12
+## Buttons have one fixed width (dropdowns, tabs and buttons with a role of their own excepted): their text fits inside, never
+## widening them ([UITextFit]). Off: buttons grow with their text.
+@export var fixed_size_buttons := false
+## The width of fixed-size buttons, in pixels.
+@export_range(40, 600, 1) var fixed_button_width := 160
+## Moves button and tab text down (or up, below 0) by this many pixels, after centring its capitals: for art whose plate
+## isn't centred in its image.
+@export_range(-12.0, 12.0, 0.5) var button_text_nudge := 0.0
+## A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed) unless the states
+## below have their own.
 @export var button_frame: Texture2D
+## The button frame under the pointer. Empty: the button frame tinted.
+@export var button_hover_frame: Texture2D
+## The button frame while pressed. Empty: the button frame tinted in the accent.
+@export var button_pressed_frame: Texture2D
+## How far in the button frame's ends reach, in pixels of the image. -1: [member frame_margin].
+@export_range(-1, 256, 1) var button_frame_margin_x := -1
+## How far in its top and bottom edges reach. -1: [member frame_margin].
+@export_range(-1, 256, 1) var button_frame_margin_y := -1
+## Draws the button frames at this share of their image's size. -1: [member frame_scale].
+@export_range(-1.0, 2.0, 0.01) var button_frame_scale := -1.0
+## The button frame's content margins: how far in from each edge a button's text and icon start, in pixels of the image (scaled
+## with it), so they stay clear of its end caps and trim. -1: the button frame's margins.
+@export_range(-1, 512, 1) var button_content_left := -1
+## The top content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
+@export_range(-1, 512, 1) var button_content_top := -1
+## The right content margin, in pixels of the image. -1: the frame's end margin.
+@export_range(-1, 512, 1) var button_content_right := -1
+## The bottom content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
+@export_range(-1, 512, 1) var button_content_bottom := -1
 ## How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
 @export_range(0, 256, 1) var frame_margin := 12
 ## Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
 ## to the rest of the UI, or to use high-resolution art small.
 @export_range(0.05, 2.0, 0.01) var frame_scale := 1.0
-## How far in from a painted frame's edge content starts, in pixels. -1: the frame margin (right when the whole border is thick);
-## smaller suits a frame whose ornaments are only in its corners, with thin edges between.
-@export_range(-1, 128, 1) var frame_padding := -1
+## The panel frame's content margins: how far in from each edge content starts, in pixels of the image (scaled with it), so the
+## frame's drawn features (corner ornaments, a header band, runes along the bottom) stay clear of what's inside. -1: the frame
+## margin, which clears the corners. Content also keeps at least [member panel_margin] from the edge.
+@export_range(-1, 512, 1) var frame_content_left := -1
+## The top content margin, in pixels of the image. -1: the frame margin.
+@export_range(-1, 512, 1) var frame_content_top := -1
+## The right content margin, in pixels of the image. -1: the frame margin.
+@export_range(-1, 512, 1) var frame_content_right := -1
+## The bottom content margin, in pixels of the image. -1: the frame margin.
+@export_range(-1, 512, 1) var frame_content_bottom := -1
 ## A painted frame for tabs (tab bars, tab containers, [constant TAB] buttons): the unchosen ones, lighter under the pointer.
 ## Empty: flat tabs.
 @export var tab_frame: Texture2D
@@ -130,6 +176,28 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export_range(0, 256, 1) var tab_frame_margin_y := 12
 ## Draws tab frames at this share of their image's size. -1: [member frame_scale]. Tabs are often drawn larger than panel trim.
 @export_range(-1.0, 2.0, 0.01) var tab_frame_scale := -1.0
+## A window's close button, drawn whole (not sliced) in place of its "x". Empty: a small plain button.
+@export var close_button_frame: Texture2D
+## Draws the close button at this share of its image's size, so its detail matches the frames' (-1: [member frame_scale]), as
+## long as that's within [member close_button_tolerance] of the window title's height.
+@export_range(-1.0, 2.0, 0.01) var close_button_scale := -1.0
+## How far the close button's size may stray from the window title's height, as a share of it.
+@export_range(0.0, 1.0, 0.05) var close_button_tolerance := 0.25
+## The close button under the pointer. Empty: the close button tinted lighter.
+@export var close_button_hover_frame: Texture2D
+## A slider's handle, drawn at the slider handle size. Empty: a round knob in the skin's colours.
+@export var slider_handle: Texture2D
+## How big a slider's handle is, in pixels on screen.
+@export_range(8, 64, 1) var slider_handle_size := 18
+## A scroll bar's track, upright, as a nine-slice stretched along its length; drawn [member scroll_bar_width] wide. Empty: a
+## flat track in the skin's colours. Sideways scroll bars always use the flat one.
+@export var scroll_track_frame: Texture2D
+## A scroll bar's grip (the part dragged), upright, the same way. Empty: a flat grip in the skin's colours.
+@export var scroll_grip_frame: Texture2D
+## How far in the scroll art's ends reach, in pixels of the image: what its nine-slice keeps unstretched.
+@export_range(0, 256, 1) var scroll_frame_margin := 24
+## How wide scroll bars are, in pixels on screen.
+@export_range(4, 32, 1) var scroll_bar_width := 10
 ## A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
 @export var window_overlay: PackedScene
 
@@ -152,6 +220,8 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export var open_transition := Transition.FADE
 ## How long it takes.
 @export_range(0.0, 1.0, 0.01, "suffix:s") var transition_seconds := 0.12
+## How strong it is, 0 to 1: how faint a screen starts, how far it slides and how small it starts. 0: it just appears.
+@export_range(0.0, 1.0, 0.01) var transition_strength := 0.5
 
 @export_group("Overrides")
 ## A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
@@ -166,8 +236,9 @@ var _scaled_frames := {}
 
 
 ## The theme for this skin. [param use_readable_font] swaps the text font for Atkinson Hyperlegible, and [param panel_opacity]
-## scales how solid panels, windows and tooltips are (both player settings). Text and buttons stay solid.
-func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
+## scales how solid panels, windows and tooltips are, and [param backdrop_opacity] how dark the backdrop behind menus is (all player
+## settings). Text and buttons stay solid.
+func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opacity := 1.0) -> Theme:
 	_opacity = panel_opacity
 	var theme := Theme.new()
 	var body: Font = load(READABLE_FONT_PATH) if use_readable_font else body_font
@@ -193,6 +264,11 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
 	theme.set_font_size(&"font_size", HEADING, heading_size)
 	if heading_font:
 		theme.set_font(&"font", HEADING, heading_font)
+	for variation in [HUD_TEXT, HUD_SMALL]:
+		theme.set_type_variation(variation, &"Label")
+		theme.set_constant(&"outline_size", variation, maxi(roundi(body_size / 4.5), 3))
+		theme.set_color(&"font_outline_color", variation, Color(0, 0, 0, 0.85))
+	theme.set_font_size(&"font_size", HUD_SMALL, small_size)
 	theme.set_type_variation(MONO, &"Label")
 	theme.set_font(&"font", MONO, mono)
 	theme.set_font_size(&"font_size", MONO, mono_size)
@@ -204,6 +280,7 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
 	theme.set_type_variation(DIM, &"Panel")
 	var dim := StyleBoxFlat.new()
 	dim.bg_color = dim_color
+	dim.bg_color.a *= backdrop_opacity
 	theme.set_stylebox(&"panel", DIM, dim)
 	var normal := _button_box(button_color)
 	var hover := _button_box(button_color.lerp(accent_color, 0.45))
@@ -305,18 +382,240 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
 	if panel_frame:
 		for type in [&"PanelContainer", WINDOW_FRAME, &"PopupMenu"]:
 			theme.set_stylebox(&"panel", type, _frame_box(panel_frame, Color(1, 1, 1, _opacity), panel_margin))
+		# A painted frame's corner says "drag here" itself; the plain grip square would sit over its ornament.
+		theme.set_stylebox(&"panel", WINDOW_GRIP, StyleBoxEmpty.new())
 	if button_frame:
-		var tints := {&"normal": Color.WHITE, &"hover": Color.WHITE.lerp(accent_color, 0.35), &"pressed": accent_color,
-			&"disabled": Color(0.55, 0.55, 0.55)}
-		for type in [&"Button", &"OptionButton", &"MenuButton"]:
-			for state in tints:
-				theme.set_stylebox(state, type, _frame_box(button_frame, tints[state], button_padding))
+		_add_button_frames(theme)
 	_add_tab_buttons(theme)
 	if tab_frame:
 		_add_tab_frames(theme)
+	_add_sliders(theme)
+	_add_scroll_bars(theme)
+	if close_button_frame:
+		_add_close_button_art(theme)
+	_centre_text(theme, body)
+	_balance_dropdowns(theme)
 	if theme_overrides:
 		theme.merge_with(theme_overrides)
 	return theme
+
+
+# Optical centring: Godot centres a button's line box (the font's ascent and descent), so a font with tall ascenders draws its
+# capitals off centre. This moves button and tab text by the difference (and the nudge), keeping each box's total margin.
+func _centre_text(theme: Theme, font: Font) -> void:
+	var shift := optical_shift(font if font else ThemeDB.fallback_font, body_size) + button_text_nudge
+	if is_zero_approx(shift):
+		return
+	var moved := {} # a style box shared by several types is moved once
+	var places := []
+	for type in [&"Button", &"OptionButton", &"MenuButton", TAB, TAB_SELECTED]:
+		for state in [&"normal", &"hover", &"pressed", &"disabled", &"focus", &"hover_pressed"]:
+			places.append([state, type])
+	for type in [&"TabBar", &"TabContainer"]:
+		for state in [&"tab_selected", &"tab_unselected", &"tab_hovered", &"tab_disabled", &"tab_focus"]:
+			places.append([state, type])
+	for place in places:
+		if not theme.has_stylebox(place[0], place[1]):
+			continue
+		var box := theme.get_stylebox(place[0], place[1])
+		if moved.has(box):
+			continue
+		moved[box] = true
+		var top := box.content_margin_top
+		var bottom := box.content_margin_bottom
+		box.content_margin_top = maxf(top + shift, 0.0)
+		box.content_margin_bottom = maxf(bottom - shift, 0.0)
+
+
+# Horizontal optical centring for dropdowns: Godot centres a dropdown's text in the room left of its arrow, so centred text sat
+# left of the button's middle. Matching room on the left centres it on the whole button.
+func _balance_dropdowns(theme: Theme) -> void:
+	if button_text_alignment != HORIZONTAL_ALIGNMENT_CENTER:
+		return
+	var arrow: Texture2D = theme.get_icon(&"arrow", &"OptionButton") if theme.has_icon(&"arrow", &"OptionButton") \
+		else ThemeDB.get_default_theme().get_icon(&"arrow", &"OptionButton")
+	var gap := ThemeDB.get_default_theme().get_constant(&"arrow_margin", &"OptionButton")
+	var extra := float(arrow.get_width() + gap) if arrow else 0.0
+	for state in [&"normal", &"hover", &"pressed", &"disabled", &"focus", &"hover_pressed"]:
+		if not theme.has_stylebox(state, &"OptionButton"):
+			continue
+		var box := theme.get_stylebox(state, &"OptionButton").duplicate() as StyleBox # shared with Button: a copy
+		box.content_margin_left += extra
+		theme.set_stylebox(state, &"OptionButton", box)
+
+
+## How far (pixels, down positive) [param font]'s capitals sit from the middle of its line box at [param size]: what centring
+## them needs. From the capital H's height.
+static func optical_shift(font: Font, size: int) -> float:
+	var server := TextServerManager.get_primary_interface()
+	if font == null or server == null or font.get_rids().is_empty():
+		return 0.0
+	var rid: RID = font.get_rids()[0]
+	var glyph := server.font_get_glyph_index(rid, size, "H".unicode_at(0), 0)
+	var at := Vector2i(size, 0)
+	server.font_render_glyph(rid, at, glyph)
+	var cap_height := -server.font_get_glyph_offset(rid, at, glyph).y
+	if cap_height <= 0.0:
+		return 0.0
+	return roundf((font.get_descent(size) - font.get_ascent(size) + cap_height) / 2.0)
+
+
+# Sliders: a thin sunken track, the part up to the handle filled in the accent, and a handle (the skin's art, or a knob drawn in
+# its colours). Godot's default handle and track are grey on every skin.
+func _add_sliders(theme: Theme) -> void:
+	var track := _box(panel_color.darkened(0.35), 0, 0)
+	track.bg_color.a = 1.0
+	track.border_color = border_color
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(3)
+	var filled := track.duplicate() as StyleBoxFlat
+	filled.bg_color = accent_color.darkened(0.15)
+	filled.border_color = accent_color
+	var filled_hover := filled.duplicate() as StyleBoxFlat
+	filled_hover.bg_color = accent_color
+	var handle: Texture2D = _scaled_to(slider_handle, slider_handle_size) if slider_handle else _knob_image(slider_handle_size, false)
+	var handle_hover: Texture2D = handle if slider_handle else _knob_image(slider_handle_size, true)
+	for type in [&"HSlider", &"VSlider"]:
+		var thick := track.duplicate() as StyleBoxFlat
+		var across := &"content_margin_top" if type == &"HSlider" else &"content_margin_left"
+		var across_other := &"content_margin_bottom" if type == &"HSlider" else &"content_margin_right"
+		for box in [thick, filled, filled_hover]:
+			box.set(across, 3)
+			box.set(across_other, 3)
+		theme.set_stylebox(&"slider", type, thick)
+		theme.set_stylebox(&"grabber_area", type, filled)
+		theme.set_stylebox(&"grabber_area_highlight", type, filled_hover)
+		theme.set_icon(&"grabber", type, handle)
+		theme.set_icon(&"grabber_highlight", type, handle_hover)
+		theme.set_icon(&"grabber_disabled", type, handle)
+		theme.set_constant(&"center_grabber", type, 0)
+
+
+# A round slider handle: the text colour with an accent ring (brighter under the pointer).
+func _knob_image(size: int, lit: bool) -> ImageTexture:
+	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	var centre := Vector2(size, size) / 2.0
+	var radius := size / 2.0 - 0.5
+	var ring := accent_color.lightened(0.25) if lit else accent_color
+	for y in size:
+		for x in size:
+			var d := Vector2(x + 0.5, y + 0.5).distance_to(centre)
+			var color := _over(Color.TRANSPARENT, Color(0, 0, 0, 0.35), radius - d + 0.5)
+			color = _over(color, ring, radius - 1.0 - d)
+			color = _over(color, text_color, radius * 0.62 - d)
+			image.set_pixel(x, y, color)
+	return ImageTexture.create_from_image(image)
+
+
+# A texture resized (smoothly) to fit a square of size pixels, keeping its shape.
+func _scaled_to(texture: Texture2D, size: int) -> Texture2D:
+	return _scaled_frame(texture, float(size) / maxf(texture.get_width(), texture.get_height()))
+
+
+# Scroll bars: thin, a faint track and a grip in the muted text colour (the accent while held or under the pointer); upright ones
+# can be the skin's art.
+func _add_scroll_bars(theme: Theme) -> void:
+	var half := scroll_bar_width / 2.0
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(panel_color.darkened(0.4), 0.55)
+	track.set_corner_radius_all(roundi(half))
+	var grip := StyleBoxFlat.new()
+	grip.bg_color = Color(muted_text_color, 0.6)
+	grip.set_corner_radius_all(roundi(half))
+	var grip_hover := grip.duplicate() as StyleBoxFlat
+	grip_hover.bg_color = Color(accent_color, 0.85)
+	var grip_held := grip.duplicate() as StyleBoxFlat
+	grip_held.bg_color = accent_color
+	for type in [&"VScrollBar", &"HScrollBar"]:
+		var across := [&"content_margin_left", &"content_margin_right"] if type == &"VScrollBar" else [&"content_margin_top", &"content_margin_bottom"]
+		var boxes := {&"scroll": track.duplicate(), &"scroll_focus": track.duplicate(), &"grabber": grip.duplicate(),
+			&"grabber_highlight": grip_hover.duplicate(), &"grabber_pressed": grip_held.duplicate()}
+		if type == &"VScrollBar" and scroll_track_frame:
+			boxes[&"scroll"] = _scroll_art(scroll_track_frame, Color.WHITE)
+			boxes[&"scroll_focus"] = boxes[&"scroll"]
+		if type == &"VScrollBar" and scroll_grip_frame:
+			boxes[&"grabber"] = _scroll_art(scroll_grip_frame, Color.WHITE)
+			boxes[&"grabber_highlight"] = _scroll_art(scroll_grip_frame, Color(1.25, 1.25, 1.25))
+			boxes[&"grabber_pressed"] = _scroll_art(scroll_grip_frame, Color.WHITE.lerp(accent_color, 0.4))
+		for style in boxes:
+			var box: StyleBox = boxes[style]
+			box.set(across[0], half)
+			box.set(across[1], half)
+			theme.set_stylebox(style, type, box)
+		for arrow in [&"increment", &"increment_highlight", &"increment_pressed", &"decrement", &"decrement_highlight", &"decrement_pressed"]:
+			theme.set_icon(arrow, type, ImageTexture.new())
+
+
+# Upright scroll art as a nine-slice the bar's width, its ends kept.
+func _scroll_art(texture: Texture2D, tint: Color) -> StyleBoxTexture:
+	var scale_by := float(scroll_bar_width) / texture.get_width()
+	var box := StyleBoxTexture.new()
+	box.texture = _scaled_frame(texture, scale_by)
+	box.modulate_color = tint
+	box.texture_margin_top = scroll_frame_margin * scale_by
+	box.texture_margin_bottom = scroll_frame_margin * scale_by
+	return box
+
+
+# The skin's close button art on windows' close buttons, drawn whole, its "x" hidden. Its size matches the frames' pixel density
+# (the art drawn at the same share of its size), kept within the tolerance of the title's height.
+func _add_close_button_art(theme: Theme) -> void:
+	var title_size := roundi(lerpf(body_size, heading_size, 0.35))
+	var title_font: Font = heading_font if heading_font else (body_font if body_font else ThemeDB.fallback_font)
+	var title_height := title_font.get_height(title_size)
+	var density := close_button_scale if close_button_scale > 0.0 else frame_scale
+	var natural := maxf(close_button_frame.get_width(), close_button_frame.get_height()) * density
+	var side := roundi(clampf(natural, title_height * (1.0 - close_button_tolerance), title_height * (1.0 + close_button_tolerance)))
+	var looks := {&"normal": [close_button_frame, Color.WHITE],
+		&"hover": [close_button_hover_frame, Color.WHITE] if close_button_hover_frame else [close_button_frame, Color(1.2, 1.2, 1.2)],
+		&"pressed": [close_button_frame, Color(0.8, 0.8, 0.8)]}
+	for state in looks:
+		var box := StyleBoxTexture.new()
+		box.texture = _scaled_to(looks[state][0], side)
+		box.modulate_color = looks[state][1]
+		box.set_content_margin_all(side / 2.0) # the size comes from the margins; the hidden "x" takes no room (size 1)
+		theme.set_stylebox(state, WINDOW_CLOSE_BUTTON, box)
+	theme.set_font_size(&"font_size", WINDOW_CLOSE_BUTTON, 1)
+	theme.set_stylebox(&"focus", WINDOW_CLOSE_BUTTON, StyleBoxEmpty.new())
+	for color_name in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color"]:
+		theme.set_color(color_name, WINDOW_CLOSE_BUTTON, Color.TRANSPARENT)
+
+
+# Painted button frames: each state its own frame, or the button frame tinted.
+func _add_button_frames(theme: Theme) -> void:
+	var scale_by := button_frame_scale if button_frame_scale > 0.0 else frame_scale
+	var margins := Vector2(button_frame_margin_x if button_frame_margin_x >= 0 else frame_margin,
+		button_frame_margin_y if button_frame_margin_y >= 0 else frame_margin) * scale_by
+	var sides := [
+		_button_side(button_content_left, margins.x / scale_by, scale_by, button_padding),
+		_button_side(button_content_top, margins.y * 0.75 / scale_by, scale_by, button_padding / 2.0),
+		_button_side(button_content_right, margins.x / scale_by, scale_by, button_padding),
+		_button_side(button_content_bottom, margins.y * 0.75 / scale_by, scale_by, button_padding / 2.0),
+	]
+	var looks := {
+		&"normal": [button_frame, Color.WHITE],
+		&"hover": [button_hover_frame, Color.WHITE] if button_hover_frame else [button_frame, Color.WHITE.lerp(accent_color, 0.35)],
+		&"pressed": [button_pressed_frame, Color.WHITE] if button_pressed_frame else [button_frame, accent_color],
+		# Faded rather than darkened, so it reads as unavailable on light skins too.
+		&"disabled": [button_frame, Color(1, 1, 1, 0.45)],
+	}
+	for type in [&"Button", &"OptionButton", &"MenuButton"]:
+		for state in looks:
+			var box := _sliced(looks[state][0], scale_by, margins, Vector2.ZERO, looks[state][1])
+			box.content_margin_left = sides[0]
+			box.content_margin_top = sides[1]
+			box.content_margin_right = sides[2]
+			box.content_margin_bottom = sides[3]
+			theme.set_stylebox(state, type, box)
+		# Focus (keyboard, and gamepad later): the frame again, in the accent, faintly over the button, instead of a flat
+		# rectangle across the art.
+		var focus := _sliced(button_frame, scale_by, margins, Vector2.ZERO, Color(accent_color, 0.4))
+		theme.set_stylebox(&"focus", type, focus)
+
+
+# One side of a painted button's content margin, on screen: its own (in pixels of the image), or the default, never under least.
+func _button_side(side: int, default: float, scale_by: float, least: float) -> float:
+	return maxf(least, (float(side) if side >= 0 else default) * scale_by)
 
 
 # Buttons as tabs, in the tab bar's flat styles (painted frames go over them in _add_tab_frames).
@@ -339,7 +638,7 @@ func _add_tab_buttons(theme: Theme) -> void:
 func _add_tab_frames(theme: Theme) -> void:
 	var scale_by := tab_frame_scale if tab_frame_scale > 0.0 else frame_scale
 	var margins := Vector2(tab_frame_margin_x, tab_frame_margin_y) * scale_by
-	var padding := Vector2(maxf(button_padding, margins.x), maxf(button_padding / 3.0, margins.y * 0.5))
+	var padding := Vector2(maxf(button_padding, margins.x), maxf(button_padding / 3.0, margins.y * 0.8))
 	var chosen_texture := tab_selected_frame if tab_selected_frame else tab_frame
 	var chosen_tint := Color.WHITE if tab_selected_frame else Color.WHITE.lerp(accent_color, 0.6)
 	var other := _sliced(tab_frame, scale_by, margins, padding, Color.WHITE)
@@ -356,9 +655,10 @@ func _add_tab_frames(theme: Theme) -> void:
 		theme.set_stylebox(state, TAB_SELECTED, chosen)
 
 
-# A graph's node buttons by state: locked dim, available outlined in the accent, taken filled with it.
+# A graph's node buttons by state: locked faded into the panel (on light skins and dark alike), available outlined in the accent,
+# taken filled with it.
 func _add_graph_nodes(theme: Theme) -> void:
-	var locked := _button_box(button_color.darkened(0.45))
+	var locked := _button_box(button_color.lerp(Color(panel_color, 1.0), 0.6))
 	var available := _button_box(button_color)
 	available.border_color = accent_color
 	available.set_border_width_all(2)
@@ -404,12 +704,18 @@ func _frame_box(texture: Texture2D, tint: Color, padding: int) -> StyleBoxTextur
 	box.texture_margin_right = margin
 	box.texture_margin_top = margin
 	box.texture_margin_bottom = margin
-	var inset := float(frame_padding) if frame_padding >= 0 else float(frame_margin)
-	box.content_margin_left = maxf(padding, inset)
-	box.content_margin_right = maxf(padding, inset)
-	box.content_margin_top = maxf(padding / 2.0, inset * 0.75)
-	box.content_margin_bottom = maxf(padding / 2.0, inset * 0.75)
+	# The content margins clear the frame's drawn features, with a little room after them.
+	var gap := 4.0
+	box.content_margin_left = maxf(padding, _content_side(frame_content_left) * frame_scale + gap)
+	box.content_margin_right = maxf(padding, _content_side(frame_content_right) * frame_scale + gap)
+	box.content_margin_top = maxf(padding / 2.0, _content_side(frame_content_top) * frame_scale + gap)
+	box.content_margin_bottom = maxf(padding / 2.0, _content_side(frame_content_bottom) * frame_scale + gap)
 	return box
+
+
+# One side's content margin in pixels of the image: its own, or the frame margin.
+func _content_side(side: int) -> float:
+	return float(side) if side >= 0 else float(frame_margin)
 
 
 # The frame resized to scale_by (smoothly), kept for the next restyle; the frame itself at a scale of 1.
@@ -418,7 +724,8 @@ func _scaled_frame(texture: Texture2D, scale_by: float) -> Texture2D:
 		return texture
 	var key := [texture.get_instance_id(), snappedf(scale_by, 0.01)]
 	if not _scaled_frames.has(key):
-		var image := texture.get_image()
+		# A copy: get_image() can hand back the texture's own cached image, which resizing in place would shrink for every later use.
+		var image := texture.get_image().duplicate() as Image
 		if image.is_compressed():
 			image.decompress()
 		image.resize(maxi(roundi(image.get_width() * scale_by), 1), maxi(roundi(image.get_height() * scale_by), 1), Image.INTERPOLATE_LANCZOS)
@@ -430,7 +737,8 @@ func _scaled_frame(texture: Texture2D, scale_by: float) -> Texture2D:
 # defaults are faint on dark panels. A hand-made theme in theme_overrides can replace them.
 func _add_toggle_icons(theme: Theme) -> void:
 	var height := maxi(roundi(body_size * 1.0), 12)
-	var off_track := button_color.lightened(0.12)
+	# Off: the text colour half faded into the panel, which reads on light skins and dark ones alike.
+	var off_track := text_color.lerp(Color(panel_color, 1.0), 0.55)
 	var on_track := accent_color
 	var knob := text_color
 	var faded := func(color: Color) -> Color: return Color(color, color.a * 0.4)

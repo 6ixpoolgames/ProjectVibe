@@ -1,0 +1,70 @@
+[gd_resource type="Resource" script_class="UISkin" format=3]
+
+[ext_resource type="FontFile" path="res://assets/fonts/inter/Inter-Variable.ttf" id="1_k4voe"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/button_plate.png" id="2_uh7a7"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/button_plate_hover.png" id="3_83yi6"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/button_plate_pressed.png" id="4_r5jlo"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/click.wav" id="5_wxpec"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/close_button.png" id="6_befvq"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/close_button_hover.png" id="7_pv6hw"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/close.wav" id="8_3xfs3"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/error.wav" id="9_dpqp1"]
+[ext_resource type="FontFile" path="res://assets/fonts/cinzel/Cinzel-Variable.ttf" id="10_cf5dx"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/hover.wav" id="11_d17r4"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/open.wav" id="12_4hw34"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/frame_iron_filled.png" id="13_r3v4b"]
+[ext_resource type="Script" path="res://assets/scripts/ui/UISkin.gd" id="14_omkjv"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/scroll_grip.png" id="15_t42w5"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/scroll_track.png" id="16_p425s"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/gem.png" id="17_nwcna"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/plate_dark.png" id="18_7o3i2"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/fantasy/plate_gold.png" id="19_r2xn6"]
+
+[resource]
+script = ExtResource("14_omkjv")
+body_font = ExtResource("1_k4voe")
+heading_font = ExtResource("10_cf5dx")
+body_size = 17
+heading_size = 24
+text_color = Color(0.86, 0.88, 0.9, 1)
+muted_text_color = Color(0.58, 0.62, 0.66, 1)
+panel_color = Color(0.07, 0.075, 0.085, 0.97)
+button_color = Color(0.13, 0.14, 0.16, 1)
+accent_color = Color(0.3, 0.8, 0.85, 1)
+border_color = Color(0.3, 0.32, 0.35, 1)
+rarity_colors = PackedColorArray(0.62, 0.64, 0.68, 1, 0.4, 0.8, 0.4, 1, 0.35, 0.6, 1, 1, 0.7, 0.45, 0.95, 1, 1, 0.6, 0.2, 1)
+panel_frame = ExtResource("13_r3v4b")
+button_frame = ExtResource("2_uh7a7")
+button_hover_frame = ExtResource("3_83yi6")
+button_pressed_frame = ExtResource("4_r5jlo")
+button_frame_margin_x = 48
+button_frame_margin_y = 24
+button_frame_scale = 0.3
+button_content_left = 72
+button_content_top = 26
+button_content_right = 72
+button_content_bottom = 26
+frame_margin = 112
+frame_scale = 0.3
+frame_content_left = 44
+frame_content_top = 112
+frame_content_right = 44
+frame_content_bottom = 98
+tab_frame = ExtResource("18_7o3i2")
+tab_selected_frame = ExtResource("19_r2xn6")
+tab_frame_margin_x = 40
+tab_frame_margin_y = 22
+tab_frame_scale = 0.38
+close_button_frame = ExtResource("6_befvq")
+close_button_hover_frame = ExtResource("7_pv6hw")
+slider_handle = ExtResource("17_nwcna")
+slider_handle_size = 20
+scroll_track_frame = ExtResource("16_p425s")
+scroll_grip_frame = ExtResource("15_t42w5")
+scroll_frame_margin = 30
+hover_sound = ExtResource("11_d17r4")
+click_sound = ExtResource("5_wxpec")
+open_sound = ExtResource("12_4hw34")
+close_sound = ExtResource("8_3xfs3")
+error_sound = ExtResource("9_dpqp1")
+transition_strength = 0.4

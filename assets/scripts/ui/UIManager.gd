@@ -57,13 +57,17 @@ var _tooltip_rest := 0.0
 var debug_keys := DebugKeys.new()
 ## The last UI sound played, by kind (hover, click, open, close, error); empty before any.
 var last_sound := &""
+## Auto-sizes and aligns the text of every button in the UI's screens, by the skin's settings.
+var text_fit := UITextFit.new()
 var _sound_player: AudioStreamPlayer = null
+var _project_scale_mode := -1 # the window's stretch mode from the project, kept to go back to from manual scaling
 var _hovered_button: BaseButton = null
 
 
 func _ready() -> void:
 	# Menus work while the game is paused.
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().node_added.connect(_on_node_added)
 	preset = UIPreset.new()
 	set_player_settings(UIPlayerSettings.load_settings(player_settings_path))
 
@@ -93,12 +97,19 @@ func restyle() -> void:
 	# With text fading too, the whole layer fades instead, so backgrounds stay solid within it rather than fading twice.
 	var whole := player_settings.fade_text_too
 	theme = preset.skin_in_use().build_theme(player_settings.font == UIPlayerSettings.UIFont.READABLE,
-		1.0 if whole else player_settings.panel_opacity)
+		1.0 if whole else player_settings.panel_opacity, player_settings.backdrop_opacity)
 	for root: Control in _roots.values():
 		root.theme = theme
 	for layer in _roots:
 		_apply_alpha(layer)
-	get_tree().root.content_scale_factor = player_settings.ui_scale
+	var skin := preset.skin_in_use()
+	text_fit.alignment = skin.button_text_alignment as HorizontalAlignment
+	text_fit.min_share = skin.button_text_min_share
+	text_fit.min_size = skin.button_text_min_size
+	text_fit.fixed_width = skin.fixed_button_width if skin.fixed_size_buttons else 0
+	for root: Control in _roots.values():
+		text_fit.refresh(root)
+	_apply_scale()
 
 
 func _process(delta: float) -> void:
@@ -122,6 +133,29 @@ func _input(event: InputEvent) -> void:
 		var focused := get_viewport().gui_get_focus_owner() as BaseButton
 		if focused and not focused.disabled:
 			play_sound(&"click")
+
+
+# The UI scale: with the window (the project's stretch mode: the UI keeps its share of the screen at any resolution) times the
+# player's scale, or manual (no stretch: the UI keeps its pixel size, so a bigger screen shows more around it) at the player's
+# scale alone.
+func _apply_scale() -> void:
+	var root := get_tree().root
+	if _project_scale_mode < 0:
+		_project_scale_mode = root.content_scale_mode
+	root.content_scale_mode = _project_scale_mode as Window.ContentScaleMode if player_settings.scale_with_window \
+		else Window.CONTENT_SCALE_MODE_DISABLED
+	root.content_scale_factor = player_settings.ui_scale
+
+
+# Every button that joins one of the UI's layers gets its text fitted and aligned.
+func _on_node_added(node: Node) -> void:
+	var button := node as Button
+	if button == null:
+		return
+	for root: Control in _roots.values():
+		if root.is_ancestor_of(button):
+			text_fit.watch(button)
+			return
 
 
 ## Plays one of the skin's UI sounds on the UI bus: [code]hover[/code], [code]click[/code], [code]open[/code], [code]close[/code] or
@@ -250,7 +284,7 @@ func open_screen(screen: UIScreen, view_model: Variant = null, screen_name := &"
 	_open.append(screen)
 	screen._on_opened()
 	if screen.first_focus:
-		screen.first_focus.grab_focus.call_deferred()
+		_focus_later(screen.first_focus)
 	_update_pause()
 	_show_top_menu()
 	if screen.layer in ANIMATED_LAYERS:
@@ -275,9 +309,17 @@ func close(target: Variant) -> bool:
 	_show_top_menu()
 	var top := top_screen()
 	if top and top.first_focus:
-		top.first_focus.grab_focus.call_deferred()
+		_focus_later(top.first_focus)
 	screen_closed.emit(screen)
 	return true
+
+
+# Focus at the end of the frame, once the screen is laid out; skipped if by then it's gone, hidden or can't take focus (a screen
+# closed in the same frame it opened, say).
+func _focus_later(control: Control) -> void:
+	(func() -> void:
+		if is_instance_valid(control) and control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
+			control.grab_focus()).call_deferred()
 
 
 ## The player's HUD, opened on first use: its [member HUDScreen.regions] take the HUD's panels.
@@ -395,25 +437,39 @@ func _apply_alpha(layer: UILayers.Layer) -> void:
 	(_roots[layer] as Control).modulate.a = alpha
 
 
-# The skin's open transition: a fade, a short slide up, or a slight scale up, all with a fade. Tweened on the screen itself, so it
-# stops if the screen closes first.
+# The skin's open transition: a fade, a short slide up, or a slight scale up, all with a fade, as strong as its transition_strength.
+# A menu replacing another (Options from the pause menu) keeps the backdrop as it was: only what's in front of it moves, so the
+# game behind doesn't flash undimmed. Tweened on the screen itself, so it stops if the screen closes first.
 func _play_open_transition(screen: UIScreen) -> void:
 	var skin := preset.skin_in_use()
-	if skin.open_transition == UISkin.Transition.NONE or skin.transition_seconds <= 0.0:
+	var strength := skin.transition_strength
+	if skin.open_transition == UISkin.Transition.NONE or skin.transition_seconds <= 0.0 or strength <= 0.0:
 		return
+	var replacing := false
+	for other in _open:
+		if other != screen and other.layer == screen.layer and screen.layer == UILayers.Layer.MENUS:
+			replacing = true
+	var moving: Array[Control] = []
+	if replacing:
+		for child in screen.get_children():
+			if child is Control and (child as Control).theme_type_variation != UISkin.DIM:
+				moving.append(child)
+	else:
+		moving.append(screen)
 	var seconds := skin.transition_seconds
-	screen.modulate.a = 0.0
 	var tween := screen.create_tween().set_parallel().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
-	tween.tween_property(screen, ^"modulate:a", 1.0, seconds)
-	match skin.open_transition:
-		UISkin.Transition.SLIDE_UP:
-			var resting := screen.position
-			screen.position.y += 24.0
-			tween.tween_property(screen, ^"position", resting, seconds)
-		UISkin.Transition.SCALE:
-			screen.pivot_offset = screen.size / 2.0
-			screen.scale = Vector2(0.94, 0.94)
-			tween.tween_property(screen, ^"scale", Vector2.ONE, seconds)
+	for control in moving:
+		control.modulate.a = 1.0 - strength
+		tween.tween_property(control, ^"modulate:a", 1.0, seconds)
+		match skin.open_transition:
+			UISkin.Transition.SLIDE_UP:
+				var resting := control.position
+				control.position.y += 48.0 * strength
+				tween.tween_property(control, ^"position", resting, seconds)
+			UISkin.Transition.SCALE:
+				control.pivot_offset = control.size / 2.0
+				control.scale = Vector2.ONE * (1.0 - 0.12 * strength)
+				tween.tween_property(control, ^"scale", Vector2.ONE, seconds)
 
 
 func _layout() -> ConfigFile:

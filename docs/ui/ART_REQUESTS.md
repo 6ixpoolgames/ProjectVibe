@@ -64,6 +64,6 @@
 
 ---
 
-**Back so far (2026-11-30):** 1 (the panel frame, 512 × 512: edges a 16 px band, corner ornaments reaching 113 px, so it slices at 116 px, used at a quarter size (`frame_scale` 0.25) with `frame_padding` 16) and the normal tab of 2 (384 × 96: end caps inside 24 px, top and bottom edges inside 8 px). The selected tab is the normal one with its dark interior recoloured gold until there's art for it. Both are in `assets/ui/art/` and used by `ui_concept_sample`.
+**Back so far (2026-11-30):** 1 (the panel frame, 512 × 512: edges a 16 px band, corner ornaments reaching 113 px, so it slices at 116 px, used at a quarter size (`frame_scale` 0.25), content kept clear of its corners) and the normal tab of 2 (384 × 96: end caps inside 24 px, top and bottom edges inside 8 px). The selected tab is the normal one with its dark interior recoloured gold until there's art for it. Both are in `assets/ui/art/` and used by `ui_concept_sample`.
 
 **When they come back:** put them in `assets/ui/art/` with plain names (`panel_frame.png`, `tab_normal.png`...). Load them into the skin in the skin editor (Art: Panel Frame, Button Frame, Tab Frame, Tab Selected Frame), or tell me and I'll wire the concept mockup to use them.

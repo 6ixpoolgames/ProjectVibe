@@ -35,6 +35,20 @@ const OPACITY_MIN := 0.2
 		if not is_equal_approx(clamped, panel_opacity):
 			panel_opacity = clamped
 			emit_changed()
+## On: the UI scales with the window, keeping its share of the screen at any resolution (then times [member ui_scale]). Off:
+## manual scaling: the UI keeps its pixel size at [member ui_scale], so a bigger screen shows more around it.
+@export var scale_with_window := true:
+	set(value):
+		if value != scale_with_window:
+			scale_with_window = value
+			emit_changed()
+## How dark the backdrop behind menus is, as a share of the skin's (0: none, the game shows through clearly; 1: the skin's).
+@export_range(0.0, 1.0, 0.05) var backdrop_opacity := 1.0:
+	set(value):
+		var clamped := clampf(value, 0.0, 1.0)
+		if not is_equal_approx(clamped, backdrop_opacity):
+			backdrop_opacity = clamped
+			emit_changed()
 ## The opacity fades text too: the HUD and windows fade whole, not just their backgrounds. Menus and dialogs stay solid.
 @export var fade_text_too := false:
 	set(value):
@@ -56,6 +70,8 @@ func save_settings(path := PATH) -> Error:
 	file.set_value("ui", "font", UIFont.keys()[font])
 	file.set_value("ui", "panel_opacity", panel_opacity)
 	file.set_value("ui", "fade_text_too", fade_text_too)
+	file.set_value("ui", "backdrop_opacity", backdrop_opacity)
+	file.set_value("ui", "scale_with_window", scale_with_window)
 	return file.save(path)
 
 
@@ -68,4 +84,6 @@ static func load_settings(path := PATH) -> UIPlayerSettings:
 		settings.font = maxi(UIFont.keys().find(file.get_value("ui", "font", "SKIN")), 0) as UIFont
 		settings.panel_opacity = file.get_value("ui", "panel_opacity", 1.0)
 		settings.fade_text_too = file.get_value("ui", "fade_text_too", false)
+		settings.backdrop_opacity = file.get_value("ui", "backdrop_opacity", 1.0)
+		settings.scale_with_window = file.get_value("ui", "scale_with_window", true)
 	return settings

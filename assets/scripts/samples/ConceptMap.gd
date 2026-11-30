@@ -128,6 +128,10 @@ func _draw_castle(at: Vector2, scale_by: float) -> void:
 
 
 func _draw_marker(at: Vector2) -> void:
+	var art := ConceptArt.painted("map_marker_lit")
+	if art:
+		draw_texture_rect(art, Rect2(at - Vector2(17, 20), Vector2(34, 40)), false)
+		return
 	draw_circle(at, 16.0, Color(ConceptArt.GOLD_BRIGHT, 0.18))
 	var r := 11.0
 	var diamond := PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0)])
@@ -137,6 +141,10 @@ func _draw_marker(at: Vector2) -> void:
 
 
 func _draw_pin(at: Vector2) -> void:
+	var art := ConceptArt.painted("map_pin_lit")
+	if art:
+		draw_texture_rect(art, Rect2(at - Vector2(13, 40), Vector2(26, 40)), false)
+		return
 	var blue := Color(0.3, 0.6, 1.0)
 	draw_circle(at + Vector2(0, -18), 16.0, Color(blue, 0.2))
 	draw_colored_polygon(PackedVector2Array([at + Vector2(-8, -18), at, at + Vector2(8, -18)]), blue)
@@ -145,6 +153,10 @@ func _draw_pin(at: Vector2) -> void:
 
 
 func _draw_compass(at: Vector2) -> void:
+	var art := ConceptArt.painted("compass")
+	if art:
+		draw_texture_rect(art, Rect2(at - Vector2(60, 68), Vector2(120, 133)), false)
+		return
 	var ink := ConceptArt.INK
 	draw_arc(at, 34.0, 0.0, TAU, 48, ink, 1.5, true)
 	draw_arc(at, 28.0, 0.0, TAU, 48, Color(ink, 0.5), 1.0, true)

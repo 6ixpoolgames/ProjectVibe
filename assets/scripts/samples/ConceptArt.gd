@@ -17,7 +17,20 @@ const INK := Color(0.23, 0.16, 0.1)
 const PARCHMENT := Color(0.86, 0.78, 0.6)
 const BONUS := Color(0.45, 0.85, 0.4)
 
+## Where the owner's generated art is, one PNG per piece (cut from sheets by tools/ui/slice_sheet.gd).
+const PAINTED := "res://assets/ui/art/fantasy/"
+
 static var _cache := {}
+
+
+## A piece of the generated art by name ("icon_sword", "compass"), or null when it isn't there, so callers fall back to drawn art.
+## Kept once loaded: a texture loaded inside a _draw and dropped at its end is freed before it's drawn (a white box).
+static func painted(piece: String) -> Texture2D:
+	var key := StringName("painted_" + piece)
+	if not _cache.has(key):
+		var path := PAINTED + piece + ".png"
+		_cache[key] = load(path) if piece != "" and ResourceLoader.exists(path) else null
+	return _cache[key]
 
 
 ## A dark panel with a double gold line, corner brackets and small teal gems: a nine-slice, 20 px corners.

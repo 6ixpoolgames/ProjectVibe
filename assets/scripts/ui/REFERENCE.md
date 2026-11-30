@@ -9,6 +9,7 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 - [MatchOptionsPanel](#matchoptionspanel)
 - [OptionsPage](#optionspage)
 - [RichTooltip](#richtooltip)
+- [UIButton](#uibutton)
 - [UIFonts](#uifonts)
 - [UILayers](#uilayers)
 - [UIManagerSingleton](#uimanagersingleton)
@@ -16,6 +17,7 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 - [UIPreset](#uipreset)
 - [UIScreen](#uiscreen)
 - [UISkin](#uiskin)
+- [UITextFit](#uitextfit)
 - [UITooltipData](#uitooltipdata)
 - [UIViewModel](#uiviewmodel)
 - [UIWindow](#uiwindow)
@@ -40,10 +42,7 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 
 `res://assets/scripts/ui/DebugKeys.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-Debug keys as input actions, registered in one place: each system names its debug action and default key here instead of checking a
-`KEY_F*` constant in code. The action lands in the InputMap (so it can be rebound, and Shift+F1 lists it), and two
-actions on the same key warn at once instead of fighting silently.
-One registry lives on the UI manager (`UIManagerSingleton.debug_keys`).
+Debug keys as input actions, registered in one place: each system names its debug action and default key here instead of checking a `KEY_F*` constant in code. The action lands in the InputMap (so it can be rebound, and Shift+F1 lists it), and two actions on the same key warn at once instead of fighting silently. One registry lives on the UI manager (`UIManagerSingleton.debug_keys`).
 
 ```gdscript
 UIManager.debug_keys.register(&"debug_nav_view", KEY_F9, "Show the navigation mesh")
@@ -52,8 +51,7 @@ if event.is_action_pressed(&"debug_nav_view"): ...
 
 ### Functions
 
-- `register(action: StringName, key: int, description: String = "", modifiers: int = 0) -> void`: Registers `action` on `key` (with Shift, Ctrl or Alt as `modifiers`, a `KeyModifierMask`) and adds it to the
-  InputMap if it isn't there. Warns if another registered action has the same key. Registering the same action again changes nothing.
+- `register(action: StringName, key: int, description: String = "", modifiers: int = 0) -> void`: Registers `action` on `key` (with Shift, Ctrl or Alt as `modifiers`, a `KeyModifierMask`) and adds it to the InputMap if it isn't there. Warns if another registered action has the same key. Registering the same action again changes nothing.
 - `clashes() -> Array`: Every pair of registered actions that share a key, as `[first, second, key name]`.
 - `describe() -> PackedStringArray`: The registered actions with their keys and descriptions, as lines for a help panel.
 - `is_registered(action: StringName) -> bool`: Whether `action` is registered.
@@ -154,6 +152,18 @@ The panel that shows a [`UITooltipData`](#uitooltipdata): [`UIManagerSingleton`]
 - `show_for(data: UITooltipData, pointer: Vector2) -> void`: Fills it from `data` and shows it by `pointer` (in the viewport's coordinates), kept on screen.
 - `place(pointer: Vector2) -> void`: Puts it by `pointer`, flipped to the other side where it would leave the screen.
 
+## UIButton
+
+`res://assets/scripts/ui/UIButton.gd`, extends [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)
+
+A button with the UI's text settings in the inspector: a fixed size (its text fitted inside it, never widening it), and the text size group it shares a size with. A plain [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html) gets the same through [`UITextFit`](#uitextfit) in code; this is for buttons placed in scenes.
+
+### Settings and properties
+
+- `fixed_size: bool` = `false`: On: the button keeps `fixed_width` whatever its text; the text shrinks to fit, to the skin's smallest size, then is cut short (and a warning says to reword it). Off: it grows with its text.
+- `fixed_width: float` = `160.0`: Its width while `fixed_size` is on, in pixels.
+- `text_group: StringName` = `&""`: The group it shares a text size with, anywhere in the UI. Empty: its siblings.
+
 ## UIFonts
 
 `res://assets/scripts/ui/UIFonts.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
@@ -226,6 +236,7 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 - `theme: Theme`: The theme every screen is drawn with: the skin's, with the player's font.
 - `debug_keys: DebugKeys` = `<unknown>`: Debug keys as input actions, in one registry that warns when two share a key.
 - `last_sound: StringName` = `&""`: The last UI sound played, by kind (hover, click, open, close, error); empty before any.
+- `text_fit: UITextFit` = `<unknown>`: Auto-sizes and aligns the text of every button in the UI's screens, by the skin's settings.
 
 ### Signals
 
@@ -282,14 +293,19 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 
 `res://assets/scripts/ui/UIPlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The player's own UI settings: how big the UI is, which font it uses, and how see-through its backgrounds are. Accessibility settings, so they belong to the player, not to a game's skin. Saved in the user folder.
+The player's own UI settings: how big the UI is, which font it uses, and how see-through its backgrounds are. Accessibility settings, so they belong to the player, not
+to a game's skin. Saved in the user folder.
 
-[`UIManagerSingleton`](#uimanagersingleton) applies them to every screen at once, and again whenever one changes (the resource's own `Resource.changed`).
+[`UIManagerSingleton`](#uimanagersingleton) applies them to every screen at once, and again whenever one changes (the resource's own
+`Resource.changed`).
 
 ### Settings and properties
 
 - `ui_scale: float` = `1.0`: How big the UI is: 1 is its size at 1280 × 720 scaled to the window, 2 twice that.
 - `panel_opacity: float` = `1.0`: How solid the UI's backgrounds are (panels, windows, the dialogue box), from see-through (0.2) to solid (1). Text stays solid.
+- `scale_with_window: bool` = `true`: On: the UI scales with the window, keeping its share of the screen at any resolution (then times `ui_scale`). Off:
+  manual scaling: the UI keeps its pixel size at `ui_scale`, so a bigger screen shows more around it.
+- `backdrop_opacity: float` = `1.0`: How dark the backdrop behind menus is, as a share of the skin's (0: none, the game shows through clearly; 1: the skin's).
 - `fade_text_too: bool` = `false`: The opacity fades text too: the HUD and windows fade whole, not just their backgrounds. Menus and dialogs stay solid.
 - `font: int` = `0`: Which font the UI's text uses.
 
@@ -311,17 +327,14 @@ The player's own UI settings: how big the UI is, which font it uses, and how see
 
 `res://assets/scripts/ui/UIPreset.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) ([method
-UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
+A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) (`UIManagerSingleton.apply_preset()`); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
 
 ### Settings and properties
 
 - `skin: UISkin`: The look. Empty: the game's default skin, or the base skin if there's none.
-- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the
-  same name (a game's own pause menu, say).
+- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the same name (a game's own pause menu, say).
 - `pause_screen: StringName` = `&"pause_menu"`: The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
-- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base
-  pages it keeps and adds its own.
+- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base pages it keeps and adds its own.
 
 ### Constants
 
@@ -405,18 +418,54 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `slot_color: Color` = `Color(0.07, 0.08, 0.1, 0.9)`: An item slot's background.
 - `panel_frame: Texture2D`: A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
   flat panels above.
-- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed).
+- `button_text_alignment: int` = `1`: Where button text sits, dropdowns' included: left, centre or right.
+- `button_text_min_share: float` = `0.7`: How small button text may get to fit its button, as a share of its size; the buttons beside it get the same size
+  ([`UITextFit`](#uitextfit)). Below that it's cut short, and a warning says to reword it.
+- `button_text_min_size: int` = `12`: The smallest button text may get to fit, in pixels, whatever the share: text stays readable.
+- `fixed_size_buttons: bool` = `false`: Buttons have one fixed width (dropdowns, tabs and buttons with a role of their own excepted): their text fits inside, never
+  widening them ([`UITextFit`](#uitextfit)). Off: buttons grow with their text.
+- `fixed_button_width: int` = `160`: The width of fixed-size buttons, in pixels.
+- `button_text_nudge: float` = `0.0`: Moves button and tab text down (or up, below 0) by this many pixels, after centring its capitals: for art whose plate
+  isn't centred in its image.
+- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed) unless the states
+  below have their own.
+- `button_hover_frame: Texture2D`: The button frame under the pointer. Empty: the button frame tinted.
+- `button_pressed_frame: Texture2D`: The button frame while pressed. Empty: the button frame tinted in the accent.
+- `button_frame_margin_x: int` = `-1`: How far in the button frame's ends reach, in pixels of the image. -1: `frame_margin`.
+- `button_frame_margin_y: int` = `-1`: How far in its top and bottom edges reach. -1: `frame_margin`.
+- `button_frame_scale: float` = `-1.0`: Draws the button frames at this share of their image's size. -1: `frame_scale`.
+- `button_content_left: int` = `-1`: The button frame's content margins: how far in from each edge a button's text and icon start, in pixels of the image (scaled
+  with it), so they stay clear of its end caps and trim. -1: the button frame's margins.
+- `button_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
+- `button_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: the frame's end margin.
+- `button_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
 - `frame_margin: int` = `12`: How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
 - `frame_scale: float` = `1.0`: Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
   to the rest of the UI, or to use high-resolution art small.
-- `frame_padding: int` = `-1`: How far in from a painted frame's edge content starts, in pixels. -1: the frame margin (right when the whole border is thick);
-  smaller suits a frame whose ornaments are only in its corners, with thin edges between.
+- `frame_content_left: int` = `-1`: The panel frame's content margins: how far in from each edge content starts, in pixels of the image (scaled with it), so the
+  frame's drawn features (corner ornaments, a header band, runes along the bottom) stay clear of what's inside. -1: the frame
+  margin, which clears the corners. Content also keeps at least `panel_margin` from the edge.
+- `frame_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: the frame margin.
+- `frame_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: the frame margin.
+- `frame_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: the frame margin.
 - `tab_frame: Texture2D`: A painted frame for tabs (tab bars, tab containers, `TAB` buttons): the unchosen ones, lighter under the pointer.
   Empty: flat tabs.
 - `tab_selected_frame: Texture2D`: The chosen tab's frame. Empty: `tab_frame` tinted in the accent.
 - `tab_frame_margin_x: int` = `12`: How far in a tab frame's end caps reach, in pixels of the image: what its nine-slice keeps at each end.
 - `tab_frame_margin_y: int` = `12`: How far in a tab frame's top and bottom edges reach, in pixels of the image.
 - `tab_frame_scale: float` = `-1.0`: Draws tab frames at this share of their image's size. -1: `frame_scale`. Tabs are often drawn larger than panel trim.
+- `close_button_frame: Texture2D`: A window's close button, drawn whole (not sliced) in place of its "x". Empty: a small plain button.
+- `close_button_scale: float` = `-1.0`: Draws the close button at this share of its image's size, so its detail matches the frames' (-1: `frame_scale`), as
+  long as that's within `close_button_tolerance` of the window title's height.
+- `close_button_tolerance: float` = `0.25`: How far the close button's size may stray from the window title's height, as a share of it.
+- `close_button_hover_frame: Texture2D`: The close button under the pointer. Empty: the close button tinted lighter.
+- `slider_handle: Texture2D`: A slider's handle, drawn at the slider handle size. Empty: a round knob in the skin's colours.
+- `slider_handle_size: int` = `18`: How big a slider's handle is, in pixels on screen.
+- `scroll_track_frame: Texture2D`: A scroll bar's track, upright, as a nine-slice stretched along its length; drawn `scroll_bar_width` wide. Empty: a
+  flat track in the skin's colours. Sideways scroll bars always use the flat one.
+- `scroll_grip_frame: Texture2D`: A scroll bar's grip (the part dragged), upright, the same way. Empty: a flat grip in the skin's colours.
+- `scroll_frame_margin: int` = `24`: How far in the scroll art's ends reach, in pixels of the image: what its nine-slice keeps unstretched.
+- `scroll_bar_width: int` = `10`: How wide scroll bars are, in pixels on screen.
 - `window_overlay: PackedScene`: A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
 - `hover_sound: AudioStream`: Played when the pointer moves onto a button.
 - `click_sound: AudioStream`: Played when a button is pressed.
@@ -426,6 +475,7 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `sound_volume_db: float` = `-6.0`: The sounds' volume, before the player's Interface sounds volume.
 - `open_transition: int` = `1`: How menus, windows and dialogs appear as they open.
 - `transition_seconds: float` = `0.12`: How long it takes.
+- `transition_strength: float` = `0.5`: How strong it is, 0 to 1: how faint a screen starts, how far it slides and how small it starts. 0: it just appears.
 - `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
   the dials don't cover.
 
@@ -434,6 +484,9 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `SMALL = &"Small"`: The type variations, by role.
 - `HEADING = &"Heading"`
 - `MONO = &"Mono"`
+- `HUD_TEXT = &"HudText"`: Text drawn straight over the game (a HUD's labels): outlined so it reads over a bright sky or dark ground. Small text over the
+  game is `HUD_SMALL`.
+- `HUD_SMALL = &"HudSmall"`
 - `DIM = &"Dim"`: The backdrop behind a menu: a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html) with this variation darkens the game under it.
 - `WINDOW_FRAME = &"WindowFrame"`: A window's parts ([`UIWindow`](#uiwindow)): its frame (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)), title (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), close button (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and resize grip (a
   [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
@@ -459,9 +512,64 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 
 ### Functions
 
-- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity`
-  scales how solid panels, windows and tooltips are (both player settings). Text and buttons stay solid.
+- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0, backdrop_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity`
+  scales how solid panels, windows and tooltips are, and `backdrop_opacity` how dark the backdrop behind menus is (all player
+  settings). Text and buttons stay solid.
+- `optical_shift(font: Font, size: int) -> float` *(static)*: How far (pixels, down positive) `font`'s capitals sit from the middle of its line box at `size`: what centring
+  them needs. From the capital H's height.
 - `rarity_color(rarity: int) -> Color`: The edge colour for an item of rarity `rarity`: the last one for any rarity past the list.
+
+## UITextFit
+
+`res://assets/scripts/ui/UITextFit.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Auto-size text for buttons (TextMeshPro's "auto size", with its shared size groups): a button whose text doesn't fit the room
+it's given gets smaller text, and the buttons of its group all get the same size, the one the tightest needs, so buttons of a
+kind read alike. Buttons with room keep their size (they grow to their text as usual). Below `min_share` of the size
+the text is cut short instead. It also aligns button text (`alignment`).
+
+[`UIManagerSingleton`](#uimanagersingleton) runs one, `UIManagerSingleton.text_fit`, on every button in its screens; nothing else needs doing.
+A group is a button's siblings (a row of tabs, a column of menu buttons) unless it's named with `set_group()`, which joins
+buttons anywhere in the UI. Check boxes and toggles are left alone.
+
+A button can have a fixed size (`set_fixed_size()`): it keeps its size whatever its text, and the text fits inside it. Text
+never gets smaller than `min_share` of its size or `min_size` pixels: text that still doesn't fit is cut short and
+a warning names it, as the fix is shorter wording (or a bigger button), not unreadable text.
+
+```gdscript
+UITextFit.set_group(button, &"quest_choices")   # every button in this group shares one text size
+UITextFit.set_fixed_size(button, Vector2(140, 0))   # 140 pixels wide whatever its text; its height as usual
+```
+
+### Settings and properties
+
+- `min_share: float` = `0.7`: How small text may get, as a share of its usual size, before it's cut short instead.
+- `min_size: int` = `12`: The smallest text may get, in pixels, whatever the share.
+- `fixed_width: int` = `0`: The skin's fixed button width (`UISkin.fixed_size_buttons`): plain buttons (no role of their own, no icon) get it.
+  0: off.
+- `alignment: int` = `1`: Where button text sits: Godot's `HorizontalAlignment`. Dropdowns too.
+
+### Constants
+
+- `GROUP_META = &"ui_text_group"`: The meta naming a button's group; `set_group()` sets it.
+
+### Functions
+
+- `set_group(button: Button, group: StringName) -> void` *(static)*: Puts `button` in the group named `group`: all its buttons share one text size. Empty: back to its siblings.
+- `set_fixed_size(button: Button, fixed: Vector2) -> void` *(static)*: Gives `button` a fixed size: `fixed` (a 0 keeps that side as it is: its minimum, or what its container gives), its
+  text fitting inside it rather than widening it. `Vector2.ZERO`: back to growing with its text.
+- `leave_alone(button: Button) -> void` *(static)*: Leaves `button`'s text as it is: no fitting, no warning. For text that's data rather than a label (a file name, a
+  player's name), which is better cut short than shrunk. Call it before the button joins the UI.
+- `is_fixed_size(button: Button) -> bool` *(static)*: True if `button` has a fixed size (`set_fixed_size()`).
+- `watch(button: Button) -> void`: Starts looking after `button`: aligns its text, and fits it (with its group) now and whenever it's resized or restyled.
+- `refresh(root: Node) -> void`: Fits every watched button under `root` again, and aligns them: after a restyle.
+- `size_of(button: Button) -> int` *(static)*: The text size `button` has now.
+- `group_of(button: Button) -> Button[]` *(static)*: The members of `button`'s group: its named group, or its watched siblings that aren't in a named one.
+- `fit(buttons: Button[]) -> int`: Gives `buttons` one text size: their usual size if all fit, else the largest that fits them all, down to
+  `min_share` of it. Returns the size.
+- `text_width(button: Button, font_size: int) -> float` *(static)*: How wide `button`'s text is at `font_size`.
+- `room_for_text(button: Button) -> float` *(static)*: How much width `button` has for its text: its width less its style's content margins, its icon and a dropdown's arrow.
+  Before it's laid out (no width yet), endless.
 
 ## UITooltipData
 
@@ -558,8 +666,7 @@ It opens at `placement`, or where the player last left it (`remember_placement`)
 
 `res://assets/scripts/ui/graph/GraphNodeView.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-One node of a [`GraphViewModel`](#graphviewmodel) as the UI shows it: a skill in a tree, a technology, a stop on a run's map. A game's adapter makes
-these from its own data.
+One node of a [`GraphViewModel`](#graphviewmodel) as the UI shows it: a skill in a tree, a technology, a stop on a run's map. A game's adapter makes these from its own data.
 
 ### Settings and properties
 
@@ -572,8 +679,7 @@ these from its own data.
 - `max_rank: int` = `1`
 - `description: String` = `""`: What it does: BBCode.
 - `stats: Dictionary[String, String]` = `{}`: Stats as rows, name to value.
-- `style: StringName` = `&""`: A style name added to its state's skin variation (a branch's colour): "Red" draws it as `GraphNodeTakenRed` and so
-  on, which a skin or a hand-made theme defines. Empty: the plain state styles.
+- `style: StringName` = `&""`: A style name added to its state's skin variation (a branch's colour): "Red" draws it as `GraphNodeTakenRed` and so on, which a skin or a hand-made theme defines. Empty: the plain state styles.
 - `locked_icon: Texture2D`: The icon shown while it's locked (a padlock, say). Empty: its own icon.
 - `link_color: Color` = `Color(1, 1, 1, 0)`: The colour of a lit link leading to it. Transparent: the skin's accent.
 
@@ -620,16 +726,14 @@ The default rules suit a skill tree, so a sample needs no game code: a node is a
 
 `res://assets/scripts/ui/graph/NodeGraphView.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
 
-A graph on a canvas the player pans and zooms: a skill tree, a tech tree, a map. Nodes are buttons styled by their state (the skin's
-`UISkin.GRAPH_NODE_LOCKED`, `UISkin.GRAPH_NODE_AVAILABLE` and `UISkin.GRAPH_NODE_TAKEN`) with rich
-tooltips; links are drawn between them, lit once the node they lead from is started. Clicking an available node takes it.
+A graph on a canvas the player pans and zooms: a skill tree, a tech tree, a map. Nodes are buttons styled by their state (the skin's `UISkin.GRAPH_NODE_LOCKED`, `UISkin.GRAPH_NODE_AVAILABLE` and `UISkin.GRAPH_NODE_TAKEN`) with rich tooltips; links are drawn between them, lit once the node they lead from is started. Clicking an available node takes it.
 
 Drag empty space to pan (left or middle button); the wheel zooms around the pointer. `fit_view()` frames the whole graph.
 
 ### Settings and properties
 
-- `cell_size: Vector2` = `Vector2(110, 90)`: The gap between grid cells, in pixels at zoom 1: a node at (2, 1) sits 2 cells across and 1 down.
-- `node_size: Vector2` = `Vector2(78, 52)`: A node's size, in pixels at zoom 1.
+- `cell_size: Vector2` = `Vector2(140, 90)`: The gap between grid cells, in pixels at zoom 1: a node at (2, 1) sits 2 cells across and 1 down.
+- `node_size: Vector2` = `Vector2(112, 52)`: A node's size, in pixels at zoom 1.
 - `show_titles: bool` = `true`: Nodes show their titles (and ranks). Off: icons only, the title in the tooltip.
 - `link_width: float` = `3.0`: A lit link's width, in pixels at zoom 1 (an unlit one is two thirds of it).
 - `min_zoom: float` = `0.4`: How far out and in the player can zoom.
@@ -888,8 +992,7 @@ The base options menu: one tab per [`OptionsPage`](#optionspage) in the preset (
 
 `res://assets/scripts/ui/screens/PauseMenu.gd`, extends [`UIScreen`](#uiscreen)
 
-The base pause menu: Resume, Options and Quit (which asks first). Escape opens it when nothing else is open (the preset's
-`UIPreset.pause_screen`); a game replaces it by giving its own scene the same name in its preset.
+The base pause menu: Resume, Options and Quit (which asks first). Escape opens it when nothing else is open (the preset's `UIPreset.pause_screen`); a game replaces it by giving its own scene the same name in its preset.
 
 ## SkinEditor
 
@@ -922,6 +1025,8 @@ UIManager.open_screen(SkinEditor.new(my_skin), null, &"skin_editor")
 - `USER_FOLDER = "user://skins"`: Where skins are saved in a build (the project's files are read-only there).
 - `UNDO_LIMIT = 50`: How many changes Undo remembers.
 - `STYLES = {"Bevelled": {"border_width": 2, "button_border_width": 1, "button_skew": 0.0, "corner_radius": 10, "corner_style": 1, "shadow_size": 0}, "Rounded": {"border_width": 0, "button_border_width": 0, "button_skew": 0.0, "corner_radius": 8, "corner_style": 0, "shadow_size": 0}, "Sharp": {"border_width": 1, "button_border_width": 0, "button_skew": 0.0, "corner_radius": 2, "corner_style": 0, "shadow_size": 0}, "Slanted": {"border_width": 1, "button_border_width": 0, "button_skew": 0.2, "corner_radius": 0, "corner_style": 0, "shadow_size": 8}, "Thin line": {"border_width": 1, "button_border_width": 1, "button_skew": 0.0, "corner_radius": 0, "corner_style": 0, "shadow_size": 0}}`: Style presets: starting points that set the shape settings only (corners, borders, slant, shadow).
+- `TOOLBAR = &"skin_editor_toolbar"`: The text size group of the editor's own buttons and dropdowns ([`UITextFit`](#uitextfit)).
+- `VALUES = &"skin_editor_values"`: The text size group of the settings' dropdowns and buttons, one per row.
 
 ### Functions
 
