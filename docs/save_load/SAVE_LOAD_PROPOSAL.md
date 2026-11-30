@@ -2,7 +2,7 @@
 
 # Save and load: proposal
 
-**Status:** a proposal, awaiting the owner's review. Nothing here is built yet.
+**Status:** agreed (the owner, 2026-11-30): every recommendation below, except that AI memory **is** saved (decision 2). Nothing built yet.
 
 **Goal:** save a running game (offline, or on the server or host) and load it back so it carries on as if nothing happened. That covers checkpoints, autosaves and quitting mid-game. A player-hosted world must stay loadable long after any official service ends (netcode targets).
 
@@ -20,7 +20,7 @@
   - The tick scheduler keeps its bookings.
   - `TickDriver` keeps the tick.
   - Random numbers come from the tick and a seed (`DeterministicRandom`).
-- **AI memory:** a fact table per pawn, not persisted by design (the AI design decisions, 2026-11-24).
+- **AI memory:** a fact table per pawn (C++ `AIFactTable`), kept only while the game runs: "no persistence" in the AI design decisions (2026-11-24) meant no carrying it across sessions, which saving now adds.
 - **Replays** record every pawn every tick, but they're for playback, not for resuming.
 
 ## Proposal
@@ -41,8 +41,11 @@
   - the game mode's own rules: scores and phases
   - the tick scheduler's bookings (point 5 below)
   - `TickDriver`: the tick and the seed
+- **The AI's mind** (the owner's call: a game saved and loaded over and over mustn't make the AI forget, the way Skyrim's AI loses its place after a reload):
+  - each pawn's memory (its fact table: awareness, certainty, hostility, last known positions, labels such as "attacked me"), by entity id, which loading keeps the same
+  - its state, target and running behaviour with its timers (tick deadlines), and its blackboard
+  - **A setting:** on by default, for single-player and small co-op; a large server can switch it off for smaller, faster saves (the AI then senses afresh).
 - **Not saved:**
-  - AI memory: the AI senses again within a second, which is what "no persistence" already means
   - visuals
   - anything a tick works out fresh: paths, scores, sensing schedules
 
@@ -105,6 +108,7 @@ Between ticks, in this order:
 
 1. The `unsaved` flag; the file format with its header, sections and checks; saving entities and loading them offline; the round-trip test.
 2. `SaveParticipant` and the first participants (terrain, spawners, team registry, tick and seed).
+2a. The AI's mind: each pawn's fact table, state, target, running behaviour and blackboard, with a round-trip test that a pawn hunting a foe before the save hunts the same foe after it.
 3. Scheduled actions by name.
 4. Loading with clients connected (through relevancy), and the networked test.
 5. The writer thread, measured on the mass battle.
@@ -112,7 +116,7 @@ Between ticks, in this order:
 ## Decisions for the owner
 
 1. **Saved by default, or by choice?** *Recommended:* every rollback entry by default, with `unsaved` to leave one out. Forgetting to mark one breaks loads quietly; this way, forgetting costs a few bytes.
-2. **AI memory?** *Recommended:* not saved in v0. The AI senses again, which matches "no persistence". A game that needs it saves chosen columns later.
+2. **AI memory?** *Decided: saved* (the owner, 2026-11-30), for single-player and small co-op, so reloading never makes the AI lose its place (Skyrim's AI after a reload is the example to avoid). A setting switches it off for large servers. The recommendation had been not to save it.
 3. **Loading with clients connected?** *Recommended:* they stay connected, and relevancy re-introduces the loaded world. The alternative is disconnecting them and having them rejoin, which is simpler but rougher.
 4. **Format?** *Recommended:* binary values (`NetPackets`) compressed with zstd, plus a JSON export for debugging.
 5. **Player profiles?** *Recommended:* kept apart from world saves, and later (v1).
