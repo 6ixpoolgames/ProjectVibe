@@ -44,6 +44,8 @@ func _init() -> void:
 	compressor.release_ms = 150.0
 	AudioServer.add_bus_effect(voice, compressor)
 
+	_add_bus(&"UI")
+
 	var error := ResourceSaver.save(AudioServer.generate_bus_layout(), LAYOUT_PATH)
 	print("make_bus_layout: %s %s (%d buses)" % ["wrote" if error == OK else "FAILED to write", LAYOUT_PATH, AudioServer.bus_count])
 	quit(0 if error == OK else 1)

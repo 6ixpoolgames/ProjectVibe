@@ -14,7 +14,9 @@ Every class in `assets/scripts/audio/`, from its doc comments. The overview is i
 
 The project's audio buses by name, and the few things code does with them: find one, and set its volume.
 
-The buses themselves are in `res://default_bus_layout.tres` (made by `tools/audio/make_bus_layout.gd`, then edited in the editor's Audio panel). Godot plays a sound whose bus doesn't exist on Master without a word, so `index_or_master()` warns once per missing name, and a typo shows up.
+The buses themselves are in `res://default_bus_layout.tres` (made by `tools/audio/make_bus_layout.gd`, then
+edited in the editor's Audio panel). Godot plays a sound whose bus doesn't exist on Master without a word, so
+`index_or_master()` warns once per missing name, and a typo shows up.
 
 ### Constants
 
@@ -22,6 +24,7 @@ The buses themselves are in `res://default_bus_layout.tres` (made by `tools/audi
 - `MUSIC = &"Music"`: Music. Has a ducking compressor keyed from `VOICE`, off by default.
 - `SFX = &"SFX"`: Sound effects.
 - `VOICE = &"Voice"`: Spoken dialogue, the mumble voice included. Has a compressor and a gentle high-pass.
+- `UI = &"UI"`: The interface's own sounds: hovers, clicks, menus opening.
 
 ### Functions
 
@@ -39,8 +42,8 @@ The options menu's Audio page: a volume per bus ([`AudioPlayerSettings`](#audiop
 
 ### Constants
 
-- `TOOLTIPS = {&"Master": "Everything\'s volume.", &"Music": "Music\'s volume.", &"SFX": "Sound effects\' volume.", &"Voice": "Spoken dialogue\'s volume, the characters\' mumble voices included."}`
-- `NAMES = {&"Master": "Master volume", &"Music": "Music", &"SFX": "Sound effects", &"Voice": "Voices"}`
+- `TOOLTIPS = {&"Master": "Everything\'s volume.", &"Music": "Music\'s volume.", &"SFX": "Sound effects\' volume.", &"UI": "The interface\'s own sounds: hovering, clicking, menus opening.", &"Voice": "Spoken dialogue\'s volume, the characters\' mumble voices included."}`
+- `NAMES = {&"Master": "Master volume", &"Music": "Music", &"SFX": "Sound effects", &"UI": "Interface sounds", &"Voice": "Voices"}`
 
 ### Functions
 
@@ -50,7 +53,8 @@ The options menu's Audio page: a volume per bus ([`AudioPlayerSettings`](#audiop
 
 `res://assets/scripts/audio/AudioPlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The player's volumes, one per bus (Master, Music, SFX, Voice), from 0 (silent) to 1 (as mixed). Saved in the user folder and set on the buses; the options menu's Audio page changes them.
+The player's volumes, one per bus (Master, Music, SFX, Voice), from 0 (silent) to 1 (as mixed). Saved in the user folder and set
+on the buses; the options menu's Audio page changes them.
 
 ### Settings and properties
 
@@ -59,7 +63,7 @@ The player's volumes, one per bus (Master, Music, SFX, Voice), from 0 (silent) t
 
 ### Constants
 
-- `BUSES = Array[StringName]([&"Master", &"Music", &"SFX", &"Voice"])`: The buses a player sets the volume of, in the order the Audio page shows them.
+- `BUSES = Array[StringName]([&"Master", &"Music", &"SFX", &"Voice", &"UI"])`: The buses a player sets the volume of, in the order the Audio page shows them.
 
 ### Functions
 

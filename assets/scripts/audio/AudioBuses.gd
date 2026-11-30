@@ -15,6 +15,8 @@ const MUSIC := &"Music"
 const SFX := &"SFX"
 ## Spoken dialogue, the mumble voice included. Has a compressor and a gentle high-pass.
 const VOICE := &"Voice"
+## The interface's own sounds: hovers, clicks, menus opening.
+const UI := &"UI"
 
 # Bus names already warned about, so each is said once.
 static var _warned := {}

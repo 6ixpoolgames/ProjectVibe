@@ -8,8 +8,9 @@ const TOOLTIPS := {
 	AudioBuses.MUSIC: "Music's volume.",
 	AudioBuses.SFX: "Sound effects' volume.",
 	AudioBuses.VOICE: "Spoken dialogue's volume, the characters' mumble voices included.",
+	AudioBuses.UI: "The interface's own sounds: hovering, clicking, menus opening.",
 }
-const NAMES := {AudioBuses.MASTER: "Master volume", AudioBuses.MUSIC: "Music", AudioBuses.SFX: "Sound effects", AudioBuses.VOICE: "Voices"}
+const NAMES := {AudioBuses.MASTER: "Master volume", AudioBuses.MUSIC: "Music", AudioBuses.SFX: "Sound effects", AudioBuses.VOICE: "Voices", AudioBuses.UI: "Interface sounds"}
 
 
 func _init() -> void:

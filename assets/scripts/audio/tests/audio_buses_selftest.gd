@@ -14,9 +14,9 @@ func _ready() -> void:
 
 
 func _test_layout() -> void:
-	_check_equal(AudioServer.bus_count, 4, "four buses load: Master, Music, SFX, Voice")
+	_check_equal(AudioServer.bus_count, 5, "five buses load: Master, Music, SFX, Voice, UI")
 	_check(AudioServer.get_bus_effect(0, 0) is AudioEffectHardLimiter, "Master has a limiter")
-	for bus in [AudioBuses.MUSIC, AudioBuses.SFX, AudioBuses.VOICE]:
+	for bus in [AudioBuses.MUSIC, AudioBuses.SFX, AudioBuses.VOICE, AudioBuses.UI]:
 		var index := AudioServer.get_bus_index(bus)
 		_check(index > 0 and AudioServer.get_bus_send(index) == AudioBuses.MASTER, "%s exists and sends to Master" % bus)
 	var music := AudioServer.get_bus_index(AudioBuses.MUSIC)

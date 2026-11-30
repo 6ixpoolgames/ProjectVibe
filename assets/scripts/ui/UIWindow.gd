@@ -10,11 +10,11 @@
 class_name UIWindow
 extends UIScreen
 
-## The skin's type variations for a window's parts.
-const FRAME := &"WindowFrame"
-const TITLE := &"WindowTitle"
-const CLOSE_BUTTON := &"WindowCloseButton"
-const GRIP := &"WindowGrip"
+## The skin's type variations for a window's parts (defined on [UISkin]).
+const FRAME := UISkin.WINDOW_FRAME
+const TITLE := UISkin.WINDOW_TITLE
+const CLOSE_BUTTON := UISkin.WINDOW_CLOSE_BUTTON
+const GRIP := UISkin.WINDOW_GRIP
 ## The resize grip's size, in pixels.
 const GRIP_SIZE := 14.0
 
@@ -174,6 +174,14 @@ func _build_chrome() -> void:
 	scroll.add_child(content)
 	for child in own_content:
 		child.reparent(content, false)
+	var overlay_scene := UIManager.preset.skin_in_use().window_overlay
+	if overlay_scene:
+		var overlay := overlay_scene.instantiate() as Control
+		if overlay:
+			overlay.name = "Overlay"
+			overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+			overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			add_child(overlay)
 	if resizable:
 		var grip := Panel.new()
 		grip.name = "Grip"

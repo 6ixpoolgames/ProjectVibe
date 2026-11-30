@@ -1,0 +1,50 @@
+[gd_resource type="Resource" script_class="UISkin" format=3]
+
+[ext_resource type="FontFile" path="res://assets/fonts/literata/Literata-Variable.ttf" id="1_v7wac"]
+[ext_resource type="Texture2D" path="res://assets/ui/samples/button_frame.png" id="2_kemji"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/click.wav" id="3_nu1gg"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/close.wav" id="4_uhfpv"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/error.wav" id="5_kqknb"]
+[ext_resource type="FontFile" path="res://assets/fonts/cinzel/Cinzel-Variable.ttf" id="6_cj1el"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/hover.wav" id="7_uti64"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/open.wav" id="8_itqmi"]
+[ext_resource type="Texture2D" path="res://assets/ui/samples/frame_gold.png" id="9_we1oi"]
+[ext_resource type="Script" path="res://assets/scripts/ui/UISkin.gd" id="10_mrjgr"]
+[ext_resource type="PackedScene" path="res://assets/ui/samples/window_corners.tscn" id="11_d3ode"]
+
+[resource]
+script = ExtResource("10_mrjgr")
+body_font = ExtResource("1_v7wac")
+heading_font = ExtResource("6_cj1el")
+body_size = 18
+small_size = 14
+heading_size = 26
+mono_size = 16
+text_color = Color(0.93, 0.89, 0.8, 1)
+muted_text_color = Color(0.68, 0.63, 0.54, 1)
+panel_color = Color(0.1, 0.08, 0.06, 0.95)
+dim_color = Color(0, 0, 0, 0.5)
+button_color = Color(0.22, 0.18, 0.13, 1)
+accent_color = Color(0.85, 0.66, 0.3, 1)
+corner_radius = 2
+corner_style = 0
+border_width = 1
+button_border_width = 0
+border_color = Color(0.55, 0.44, 0.24, 1)
+button_skew = 0.0
+shadow_size = 0
+shadow_color = Color(0, 0, 0, 0.45)
+panel_margin = 14
+button_padding = 12
+panel_frame = ExtResource("9_we1oi")
+button_frame = ExtResource("2_kemji")
+frame_margin = 14
+window_overlay = ExtResource("11_d3ode")
+hover_sound = ExtResource("7_uti64")
+click_sound = ExtResource("3_nu1gg")
+open_sound = ExtResource("8_itqmi")
+close_sound = ExtResource("4_uhfpv")
+error_sound = ExtResource("5_kqknb")
+sound_volume_db = -6.0
+open_transition = 3
+transition_seconds = 0.12

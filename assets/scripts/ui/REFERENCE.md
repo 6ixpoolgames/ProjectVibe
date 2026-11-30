@@ -4,8 +4,11 @@
 
 Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [README.md](README.md).
 
+- [DebugKeys](#debugkeys)
+- [ListView](#listview)
 - [MatchOptionsPanel](#matchoptionspanel)
 - [OptionsPage](#optionspage)
+- [RichTooltip](#richtooltip)
 - [UIFonts](#uifonts)
 - [UILayers](#uilayers)
 - [UIManagerSingleton](#uimanagersingleton)
@@ -13,10 +16,80 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 - [UIPreset](#uipreset)
 - [UIScreen](#uiscreen)
 - [UISkin](#uiskin)
+- [UITooltipData](#uitooltipdata)
+- [UIViewModel](#uiviewmodel)
 - [UIWindow](#uiwindow)
+- [GraphNodeView](#graphnodeview)
+- [GraphViewModel](#graphviewmodel)
+- [NodeGraphView](#nodegraphview)
+- [HUDScreen](#hudscreen)
+- [ScreenRegions](#screenregions)
+- [StatBar](#statbar)
+- [WorldLabels](#worldlabels)
+- [InventoryViewModel](#inventoryviewmodel)
+- [ItemGrid](#itemgrid)
+- [ItemSlot](#itemslot)
+- [ItemView](#itemview)
 - [InterfaceOptionsPage](#interfaceoptionspage)
+- [ConfirmDialog](#confirmdialog)
 - [OptionsMenu](#optionsmenu)
 - [PauseMenu](#pausemenu)
+- [SkinEditor](#skineditor)
+
+## DebugKeys
+
+`res://assets/scripts/ui/DebugKeys.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Debug keys as input actions, registered in one place: each system names its debug action and default key here instead of checking a
+`KEY_F*` constant in code. The action lands in the InputMap (so it can be rebound, and Shift+F1 lists it), and two
+actions on the same key warn at once instead of fighting silently.
+One registry lives on the UI manager (`UIManagerSingleton.debug_keys`).
+
+```gdscript
+UIManager.debug_keys.register(&"debug_nav_view", KEY_F9, "Show the navigation mesh")
+if event.is_action_pressed(&"debug_nav_view"): ...
+```
+
+### Functions
+
+- `register(action: StringName, key: int, description: String = "", modifiers: int = 0) -> void`: Registers `action` on `key` (with Shift, Ctrl or Alt as `modifiers`, a `KeyModifierMask`) and adds it to the
+  InputMap if it isn't there. Warns if another registered action has the same key. Registering the same action again changes nothing.
+- `clashes() -> Array`: Every pair of registered actions that share a key, as `[first, second, key name]`.
+- `describe() -> PackedStringArray`: The registered actions with their keys and descriptions, as lines for a help panel.
+- `is_registered(action: StringName) -> bool`: Whether `action` is registered.
+- `unregister(action: StringName) -> void`: Forgets `action` (its InputMap entry stays). For tests and hot reloading.
+
+## ListView
+
+`res://assets/scripts/ui/ListView.gd`, extends [`ScrollContainer`](https://docs.godotengine.org/en/stable/classes/class_scrollcontainer.html)
+
+A scrolling list of rows (a quest log, chat, a crafting list) where only the rows in view exist, so a thousand entries cost about what twenty do. Each row is made by `make_row` and filled by `fill_row`; by default a label showing the entry as text. Clicking a row selects it.
+
+```gdscript
+var quests := ListView.new()
+quests.fill_row = func(row: Control, quest: Variant, _index: int) -> void: (row as Label).text = quest.title
+quests.set_items(all_quests)
+```
+
+### Settings and properties
+
+- `row_height: float` = `30.0`: A row's height, in pixels.
+- `make_row: Callable` = `Callable()`: Makes an empty row: a function taking nothing and giving a Control. Default: a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html).
+- `fill_row: Callable` = `Callable()`: Fills a row with an entry: a function taking (row, entry, index). Default: the entry as text.
+- `items: Array` = `[]`: The entries shown.
+- `selected: int` = `-1`: The selected entry's index, or -1.
+
+### Signals
+
+- `item_selected(index: int)`: A row was clicked.
+
+### Functions
+
+- `set_items(entries: Array) -> void`: Shows `entries` (from the top, selection cleared).
+- `refresh() -> void`: Fills the rows in view again, after their entries changed.
+- `row_node(index: int) -> Control`: The row showing entry `index`, or null if it's out of view.
+- `row_node_count() -> int`: How many row nodes exist.
+- `select(index: int) -> void`: Selects entry `index` (-1: none), scrolls it into view, and says so.
 
 ## MatchOptionsPanel
 
@@ -51,10 +124,7 @@ panel.add_from_autoloads()   # the tick driver's and network session's, which na
 
 One tab of the options menu: a titled set of rows, one per setting, each with a label and a tooltip that says what it does.
 
-Each system that has player settings gives a page (Interface, Audio, Dialogue...), listed in the preset's
-`UIPreset.option_pages`; a game adds its own the same way. A page fills itself in `_build()` with `add_slider()`,
-`add_choice()` and `add_toggle()`, each given the setting's current value and what to do when it changes, so changes
-show at once. `save()` runs when the menu closes.
+Each system that has player settings gives a page (Interface, Audio, Dialogue...), listed in the preset's `UIPreset.option_pages`; a game adds its own the same way. A page fills itself in `_build()` with `add_slider()`, `add_choice()` and `add_toggle()`, each given the setting's current value and what to do when it changes, so changes show at once. `save()` runs when the menu closes.
 
 ### Settings and properties
 
@@ -64,10 +134,25 @@ show at once. `save()` runs when the menu closes.
 
 - `_build() -> void`: Fills the page with its rows. Each page's own.
 - `save() -> void`: Saves the page's settings. Called as the options menu closes.
-- `add_slider(label: String, tooltip: String, low: float, high: float, step: float, value: float, on_change: Callable, shown: Callable = Callable()) -> HSlider`: A slider row. `on_change` gets the new value as it moves; `shown` turns a value into the text beside it (by default,
-  the value to the slider's step).
+- `add_slider(label: String, tooltip: String, low: float, high: float, step: float, value: float, on_change: Callable, shown: Callable = Callable()) -> HSlider`: A slider row. `on_change` gets the new value as it moves; `shown` turns a value into the text beside it (by default, the value to the slider's step).
 - `add_choice(label: String, tooltip: String, items: PackedStringArray, selected: int, on_change: Callable) -> OptionButton`: A drop-down row. `on_change` gets the chosen item's index.
 - `add_toggle(label: String, tooltip: String, on: bool, on_change: Callable) -> CheckButton`: An on/off row. `on_change` gets true or false.
+
+## RichTooltip
+
+`res://assets/scripts/ui/RichTooltip.gd`, extends [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)
+
+The panel that shows a [`UITooltipData`](#uitooltipdata): [`UIManagerSingleton`](#uimanagersingleton) keeps one on the Popups layer and fills it as the pointer rests on a control that has one. Styled by the skin like Godot's own tooltips (`TooltipPanel`).
+
+### Constants
+
+- `MAX_WIDTH = 340.0`: The widest it grows, in pixels, before its body wraps.
+- `OFFSET = Vector2(16, 18)`: How far from the pointer it sits.
+
+### Functions
+
+- `show_for(data: UITooltipData, pointer: Vector2) -> void`: Fills it from `data` and shows it by `pointer` (in the viewport's coordinates), kept on screen.
+- `place(pointer: Vector2) -> void`: Puts it by `pointer`, flipped to the other side where it would leave the screen.
 
 ## UIFonts
 
@@ -118,9 +203,13 @@ The UI's layers, bottom to top, and the [`CanvasLayer`](https://docs.godotengine
 
 `res://assets/scripts/ui/UIManager.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
-The UI: every window and menu opens through it (the `UIManager` autoload). It keeps one canvas layer per `UILayers.Layer`, opens screens by name from the game's [`UIPreset`](#uipreset), decides what Back (Escape) closes, pauses the game for screens that ask, says when the game shouldn't take input, and styles everything with the preset's skin and the player's settings. Menus are a stack: only the newest shows. Windows, popups and dialogs all show at once, newest in front.
+The UI: every window and menu opens through it (the `UIManager` autoload). It keeps one canvas layer per
+`UILayers.Layer`, opens screens by name from the game's [`UIPreset`](#uipreset), decides what Back (Escape) closes, pauses the game for
+screens that ask, says when the game shouldn't take input, and styles everything with the preset's skin and the player's settings.
+Menus are a stack: only the newest shows. Windows, popups and dialogs all show at once, newest in front.
 
-A game sets it up once, usually from its GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`. With no preset, the base one gives a pause menu and an options menu.
+A game sets it up once, usually from its GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`.
+With no preset, the base one gives a pause menu and an options menu.
 
 ```gdscript
 UIManager.open(&"inventory", inventory_view_model)
@@ -135,6 +224,8 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 - `player_settings_path: String` = `"user://ui_settings.cfg"`: Where the player's UI settings are saved. Tests point it elsewhere, so they never change the player's own.
 - `window_layout_path: String` = `"user://ui_layout.cfg"`: Where windows' remembered placements are saved. Tests point it elsewhere too.
 - `theme: Theme`: The theme every screen is drawn with: the skin's, with the player's font.
+- `debug_keys: DebugKeys` = `<unknown>`: Debug keys as input actions, in one registry that warns when two share a key.
+- `last_sound: StringName` = `&""`: The last UI sound played, by kind (hover, click, open, close, error); empty before any.
 
 ### Signals
 
@@ -144,6 +235,7 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 ### Constants
 
 - `UILayers.Layer[].FADING_LAYERS = Array[int]([0, 1])`: The layers the player's opacity fades whole when `UIPlayerSettings.fade_text_too` is on. Menus and dialogs stay solid.
+- `UILayers.Layer[].ANIMATED_LAYERS = Array[int]([1, 2, 4])`: The layers whose screens animate as they open and play the open and close sounds: not the HUD or debug overlays.
 - `UILayers.Layer[].BACK_ORDER = Array[int]([4, 3, 2, 1])`: Back's order: the top screen of the first of these layers that has one is what Back closes.
 
 ### Functions
@@ -152,17 +244,32 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 - `set_player_settings(settings: UIPlayerSettings) -> void`: Uses `settings` as the player's settings, restyling now and whenever they change.
 - `save_player_settings() -> int`: Saves the player's UI settings to `player_settings_path`.
 - `restyle() -> void`: Builds the theme again from the skin and the player's settings, and applies it and the UI scale.
-- `fade_layer(layer: int, alpha: float, seconds: float = 0.25) -> void`: Fades a whole layer (text and all) to `alpha` over `seconds`, for the game's context: the HUD fading while the player is idle or in a cutscene, windows fading in combat. It multiplies with the player's own opacity setting, never replacing it. `fade_layer(UILayers.Layer.HUD, 1.0)` brings it back.
+- `play_sound(kind: StringName) -> bool`: Plays one of the skin's UI sounds on the UI bus: `hover`, `click`, `open`, `close` or
+  `error`. False if the skin has none for it.
+- `update_tooltip(hovered: Control, pointer: Vector2, delta: float) -> void`: Shows the rich tooltip ([`UITooltipData`](#uitooltipdata)) of `hovered` once the pointer has rested on it for Godot's tooltip delay, at
+  `pointer`; hides it when the pointer leaves. What each frame does; a gamepad's focus can call it the same way.
+- `shown_tooltip() -> RichTooltip`: The rich tooltip panel showing now, or null.
+- `confirm(title: String, text: String, choices: PackedStringArray = PackedStringArray(...), cancel_choice: int = -1) -> ConfirmDialog`: Asks a question on the Modal layer, above everything, and gives back the dialog: [code]var choice: int = await
+  UIManager.confirm("Quit?", "Unsaved progress is lost.").chosen[/code]. `choices` are its buttons, left to right; Back (Escape)
+  picks `cancel_choice` (-1: the last).
+- `context_menu(items: PackedStringArray, at: Vector2 = Vector2(-1, -1)) -> PopupMenu`: A right-click menu at `at` (the pointer, by default): `items` are labels, or "-" for a separator. It reports the
+  chosen item's index through its `PopupMenu.index_pressed` and frees itself once closed.
+- `fade_layer(layer: int, alpha: float, seconds: float = 0.25) -> void`: Fades a whole layer (text and all) to `alpha` over `seconds`, for the game's context: the HUD fading while the player
+  is idle or in a cutscene, windows fading in combat. It multiplies with the player's own opacity setting, never replacing it.
+  `fade_layer(UILayers.Layer.HUD, 1.0)` brings it back.
 - `layer_fade(layer: int) -> float`: A layer's context fade, from `fade_layer()` (1 when it hasn't been faded).
-- `open(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen named `screen_name` in the preset, with `view_model` as its data. If it's already open, brings it to the front of its layer instead. Null, with a warning, if the preset has no screen by that name.
+- `open(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen named `screen_name` in the preset, with `view_model` as its data. If it's already open, brings it to
+  the front of its layer instead. Null, with a warning, if the preset has no screen by that name.
 - `open_screen(screen: UIScreen, view_model: Variant = null, screen_name: StringName = &"") -> UIScreen`: Opens a screen made in code. `screen_name` defaults to the node's name.
 - `close(target: Variant) -> bool`: Closes a screen, given itself or its name. False if it isn't open.
+- `hud() -> HUDScreen`: The player's HUD, opened on first use: its `HUDScreen.regions` take the HUD's panels.
 - `toggle(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen if it's closed, closes it if it's open. The screen if it's now open, else null.
 - `is_open(screen_name: StringName) -> bool`: True if a screen of that name is open.
 - `get_screen(screen_name: StringName) -> UIScreen`: The open screen of that name, or null.
 - `open_screens() -> UIScreen[]`: The screens open, oldest first.
 - `top_screen() -> UIScreen`: The screen Back would close: the newest on the highest of `BACK_ORDER`'s layers that has one. Null if none.
-- `back() -> bool`: What Back (Escape) does: closes the top screen (or, if it can't be closed by Back, does nothing, as a dialog waits for its answer); with nothing open, opens the preset's pause screen. True if Back was used.
+- `back() -> bool`: What Back (Escape) does: closes the top screen (or, if it can't be closed by Back, does nothing, as a dialog waits for its
+  answer); with nothing open, opens the preset's pause screen. True if Back was used.
 - `blocks_game_input() -> bool`: True while an open screen takes all input (`UIScreen.InputMode.UI_ONLY`): a player's input handling skips the game then.
 - `window_at(point: Vector2) -> UIWindow`: The window in front at `point` (in the viewport's coordinates), or null.
 - `window_placement(screen_name: StringName) -> Rect2`: Where the window named `screen_name` was last left (position and size), or an empty rectangle if it never was.
@@ -175,11 +282,9 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 
 `res://assets/scripts/ui/UIPlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The player's own UI settings: how big the UI is, which font it uses, and how see-through its backgrounds are. Accessibility settings, so they belong to the player, not
-to a game's skin. Saved in the user folder.
+The player's own UI settings: how big the UI is, which font it uses, and how see-through its backgrounds are. Accessibility settings, so they belong to the player, not to a game's skin. Saved in the user folder.
 
-[`UIManagerSingleton`](#uimanagersingleton) applies them to every screen at once, and again whenever one changes (the resource's own
-`Resource.changed`).
+[`UIManagerSingleton`](#uimanagersingleton) applies them to every screen at once, and again whenever one changes (the resource's own `Resource.changed`).
 
 ### Settings and properties
 
@@ -211,7 +316,7 @@ UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game
 
 ### Settings and properties
 
-- `skin: UISkin`: The look. Empty: the base skin.
+- `skin: UISkin`: The look. Empty: the game's default skin, or the base skin if there's none.
 - `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the
   same name (a game's own pause menu, say).
 - `pause_screen: StringName` = `&"pause_menu"`: The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
@@ -226,7 +331,7 @@ UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game
 ### Functions
 
 - `scene_for(screen_name: StringName) -> PackedScene`: The scene for the screen `screen_name`, or null if there's none by that name.
-- `skin_in_use() -> UISkin`: The skin, or a base one if none is set.
+- `skin_in_use() -> UISkin`: The skin, or the game's default skin (`UISkin.DEFAULT_PATH`) if none is set, or the base skin if there's no default.
 - `option_pages_in_use() -> Script[]`: The options menu's pages in use: `option_pages`, or the base ones.
 
 ## UIScreen
@@ -296,6 +401,31 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `shadow_color: Color` = `Color(0, 0, 0, 0.45)`: The shadow's colour.
 - `panel_margin: int` = `14`: Space inside panels, in pixels.
 - `button_padding: int` = `12`: Space inside buttons, in pixels (left and right; half of it above and below).
+- `rarity_colors: PackedColorArray` = `PackedColorArray(...)`: Items' edge colours by rarity, from common up: grey, green, blue, purple, orange by default.
+- `slot_color: Color` = `Color(0.07, 0.08, 0.1, 0.9)`: An item slot's background.
+- `panel_frame: Texture2D`: A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
+  flat panels above.
+- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed).
+- `frame_margin: int` = `12`: How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
+- `frame_scale: float` = `1.0`: Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
+  to the rest of the UI, or to use high-resolution art small.
+- `frame_padding: int` = `-1`: How far in from a painted frame's edge content starts, in pixels. -1: the frame margin (right when the whole border is thick);
+  smaller suits a frame whose ornaments are only in its corners, with thin edges between.
+- `tab_frame: Texture2D`: A painted frame for tabs (tab bars, tab containers, `TAB` buttons): the unchosen ones, lighter under the pointer.
+  Empty: flat tabs.
+- `tab_selected_frame: Texture2D`: The chosen tab's frame. Empty: `tab_frame` tinted in the accent.
+- `tab_frame_margin_x: int` = `12`: How far in a tab frame's end caps reach, in pixels of the image: what its nine-slice keeps at each end.
+- `tab_frame_margin_y: int` = `12`: How far in a tab frame's top and bottom edges reach, in pixels of the image.
+- `tab_frame_scale: float` = `-1.0`: Draws tab frames at this share of their image's size. -1: `frame_scale`. Tabs are often drawn larger than panel trim.
+- `window_overlay: PackedScene`: A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
+- `hover_sound: AudioStream`: Played when the pointer moves onto a button.
+- `click_sound: AudioStream`: Played when a button is pressed.
+- `open_sound: AudioStream`: Played when a menu, window or dialog opens.
+- `close_sound: AudioStream`: Played when one closes.
+- `error_sound: AudioStream`: Played on a refusal: a drop that isn't allowed, a locked choice.
+- `sound_volume_db: float` = `-6.0`: The sounds' volume, before the player's Interface sounds volume.
+- `open_transition: int` = `1`: How menus, windows and dialogs appear as they open.
+- `transition_seconds: float` = `0.12`: How long it takes.
 - `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
   the dials don't cover.
 
@@ -305,8 +435,25 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `HEADING = &"Heading"`
 - `MONO = &"Mono"`
 - `DIM = &"Dim"`: The backdrop behind a menu: a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html) with this variation darkens the game under it.
+- `WINDOW_FRAME = &"WindowFrame"`: A window's parts ([`UIWindow`](#uiwindow)): its frame (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)), title (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), close button (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and resize grip (a
+  [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
+- `WINDOW_TITLE = &"WindowTitle"`
+- `WINDOW_CLOSE_BUTTON = &"WindowCloseButton"`
+- `WINDOW_GRIP = &"WindowGrip"`
+- `ITEM_SLOT = &"ItemSlot"`: An item slot's background ([`ItemSlot`](#itemslot), a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)).
+- `GRAPH_NODE_LOCKED = &"GraphNodeLocked"`: A graph's nodes by state ([`NodeGraphView`](#nodegraphview), buttons): not yet, can be taken, taken.
+- `GRAPH_NODE_AVAILABLE = &"GraphNodeAvailable"`
+- `GRAPH_NODE_TAKEN = &"GraphNodeTaken"`
+- `TAB = &"Tab"`: Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [`TabBar`](https://docs.godotengine.org/en/stable/classes/class_tabbar.html)): the other pages, and the chosen one. They
+  look like tab bars' tabs, painted frames included.
+- `TAB_SELECTED = &"TabSelected"`
 - `READABLE_FONT_PATH = "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"`: The readable font players may choose instead of the skin's (`UIPlayerSettings.font`).
+- `DEFAULT_PATH = "res://assets/ui/skins/default_skin.tres"`: The skin every game without its own starts from, once one is saved there (the skin editor's "Use as game default").
 - `MONO_FONT_PATH = "res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"`: The monospaced font the base skin uses for numbers and tables.
+- `Transition.NONE = 0`
+- `Transition.FADE = 1`
+- `Transition.SLIDE_UP = 2`
+- `Transition.SCALE = 3`
 - `CornerStyle.ROUNDED = 0`
 - `CornerStyle.BEVELLED = 1`
 
@@ -314,6 +461,50 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 
 - `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity`
   scales how solid panels, windows and tooltips are (both player settings). Text and buttons stay solid.
+- `rarity_color(rarity: int) -> Color`: The edge colour for an item of rarity `rarity`: the last one for any rarity past the list.
+
+## UITooltipData
+
+`res://assets/scripts/ui/UITooltipData.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+A rich tooltip's content: a title, a body, a list of stats, an icon and a footer, for items, skills and anything plain text can't say. Set on any control with `set_for()`; [`UIManagerSingleton`](#uimanagersingleton) shows it after the usual delay, kept on screen.
+
+A control with only `Control.tooltip_text` keeps Godot's own plain tooltip.
+
+### Settings and properties
+
+- `title: String` = `""`: The heading, in `accent`.
+- `body: String` = `""`: The body: BBCode, as a [`RichTextLabel`](https://docs.godotengine.org/en/stable/classes/class_richtextlabel.html) reads it.
+- `stats: Dictionary[String, String]` = `{}`: Stats as rows, name to value, in order ("Damage": "12-18").
+- `icon: Texture2D`: An icon beside the title. Empty: none.
+- `footer: String` = `""`: A note at the bottom in small, muted text: a hint ("Right-click to use") or flavour.
+- `accent: Color` = `Color(1, 1, 1, 0)`: The title's colour: a rarity, a school of magic. Transparent: the skin's text colour.
+
+### Constants
+
+- `META = &"ui_tooltip"`: The meta key a control's rich tooltip is kept under.
+
+### Functions
+
+- `set_for(control: Control, data: UITooltipData) -> void` *(static)*: Gives `control` this rich tooltip (null removes it). The control needs to take the mouse (`Control.mouse_filter` stop or pass) to be hovered.
+- `of(control: Control) -> UITooltipData` *(static)*: The rich tooltip on `control`, or null.
+- `make(tooltip_title: String, tooltip_body: String = "", tooltip_stats: Dictionary[String, String] = {}, tooltip_footer: String = "") -> UITooltipData` *(static)*: A tooltip made in code.
+
+## UIViewModel
+
+`res://assets/scripts/ui/UIViewModel.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The base of a screen's data (a view model): what it shows, and the actions it can ask for. The UI reads and binds to it; the game fills it and acts on its requests. So the UI never owns game data, and the same data shows in any look.
+
+A game's adapter builds one from its own state (an inventory, a skill tree) and calls `notify()` when that changes; screens listening to `changed` update. The UI asks for changes through the view model's methods; whether they happen is the game's call.
+
+### Signals
+
+- `changed(what: StringName)`: Something it shows changed. `what` names the part ("slots", "points"), or is empty for everything.
+
+### Functions
+
+- `notify(what: StringName = &"") -> void`: Says it changed, so the screens showing it update.
 
 ## UIWindow
 
@@ -345,7 +536,7 @@ It opens at `placement`, or where the player last left it (`remember_placement`)
 
 ### Constants
 
-- `FRAME = &"WindowFrame"`: The skin's type variations for a window's parts.
+- `FRAME = &"WindowFrame"`: The skin's type variations for a window's parts (defined on [`UISkin`](#uiskin)).
 - `TITLE = &"WindowTitle"`
 - `CLOSE_BUTTON = &"WindowCloseButton"`
 - `GRIP = &"WindowGrip"`
@@ -363,6 +554,289 @@ It opens at `placement`, or where the player last left it (`remember_placement`)
 - `_on_opened() -> void`: Called by [`UIManagerSingleton`](#uimanagersingleton) as it opens: placed, then kept on screen.
 - `keep_on_screen() -> void`: Moves and shrinks it as needed so it's wholly on screen, never below `min_size`.
 
+## GraphNodeView
+
+`res://assets/scripts/ui/graph/GraphNodeView.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+One node of a [`GraphViewModel`](#graphviewmodel) as the UI shows it: a skill in a tree, a technology, a stop on a run's map. A game's adapter makes
+these from its own data.
+
+### Settings and properties
+
+- `id: StringName` = `&""`: Its id: links name nodes by it.
+- `title: String` = `""`: Its name.
+- `icon: Texture2D`: Its picture.
+- `position: Vector2` = `Vector2(0, 0)`: Where it sits, in grid cells (`NodeGraphView.cell_size` apart): (0, 0) top left, x across, y down.
+- `cost: int` = `1`: What taking a rank costs, in the graph's points.
+- `rank: int` = `0`: Ranks taken so far, and the most there are. Taken once `rank` reaches `max_rank`.
+- `max_rank: int` = `1`
+- `description: String` = `""`: What it does: BBCode.
+- `stats: Dictionary[String, String]` = `{}`: Stats as rows, name to value.
+- `style: StringName` = `&""`: A style name added to its state's skin variation (a branch's colour): "Red" draws it as `GraphNodeTakenRed` and so
+  on, which a skin or a hand-made theme defines. Empty: the plain state styles.
+- `locked_icon: Texture2D`: The icon shown while it's locked (a padlock, say). Empty: its own icon.
+- `link_color: Color` = `Color(1, 1, 1, 0)`: The colour of a lit link leading to it. Transparent: the skin's accent.
+
+### Functions
+
+- `make(node_id: StringName, node_title: String, at: Vector2, node_cost: int = 1, ranks: int = 1) -> GraphNodeView` *(static)*: A node made in code.
+- `is_started() -> bool`: Whether any rank is taken.
+
+## GraphViewModel
+
+`res://assets/scripts/ui/graph/GraphViewModel.gd`, extends [`UIViewModel`](#uiviewmodel)
+
+A graph as the UI sees it: nodes ([`GraphNodeView`](#graphnodeview)), links between them, and points to spend. A skill tree, a tech tree, a map. [`NodeGraphView`](#nodegraphview) shows it.
+
+The default rules suit a skill tree, so a sample needs no game code: a node is available once every node linked into it has a rank and there are points enough, and taking a rank spends its cost. A game's adapter extends it: `state()` and `take()` ask the game.
+
+### Settings and properties
+
+- `title: String` = `"Skills"`: Its title, for the window showing it.
+- `nodes: GraphNodeView[]` = `[]`: The nodes.
+- `links: Array` = `[]`: The links, each `[from id, to id]`: "to" needs "from" first.
+- `points: int` = `0`: Points to spend.
+
+### Signals
+
+- `node_changed(id: StringName)`: A node changed (a rank taken): the view redraws it and those after it.
+
+### Constants
+
+- `NodeState.LOCKED = 0`: Not yet: a node before it has no rank, or there aren't points enough.
+- `NodeState.AVAILABLE = 1`: Can take a rank now.
+- `NodeState.TAKEN = 2`: Every rank taken.
+
+### Functions
+
+- `add(node: GraphNodeView) -> GraphNodeView`: Adds a node.
+- `link(from: StringName, to: StringName) -> void`: Links `from` to `to`: `to` needs `from` first.
+- `node(id: StringName) -> GraphNodeView`: The node with id `id`, or null.
+- `requirements(id: StringName) -> StringName[]`: The nodes linked into `id`: what it needs first.
+- `state(id: StringName) -> int`: How the node is now. Overridden by a game; the default is the skill-tree rule above.
+- `take(id: StringName) -> bool`: Takes a rank of the node if it's available: spends its cost. True if it did. Overridden by a game to ask its own rules first.
+
+## NodeGraphView
+
+`res://assets/scripts/ui/graph/NodeGraphView.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
+
+A graph on a canvas the player pans and zooms: a skill tree, a tech tree, a map. Nodes are buttons styled by their state (the skin's
+`UISkin.GRAPH_NODE_LOCKED`, `UISkin.GRAPH_NODE_AVAILABLE` and `UISkin.GRAPH_NODE_TAKEN`) with rich
+tooltips; links are drawn between them, lit once the node they lead from is started. Clicking an available node takes it.
+
+Drag empty space to pan (left or middle button); the wheel zooms around the pointer. `fit_view()` frames the whole graph.
+
+### Settings and properties
+
+- `cell_size: Vector2` = `Vector2(110, 90)`: The gap between grid cells, in pixels at zoom 1: a node at (2, 1) sits 2 cells across and 1 down.
+- `node_size: Vector2` = `Vector2(78, 52)`: A node's size, in pixels at zoom 1.
+- `show_titles: bool` = `true`: Nodes show their titles (and ranks). Off: icons only, the title in the tooltip.
+- `link_width: float` = `3.0`: A lit link's width, in pixels at zoom 1 (an unlit one is two thirds of it).
+- `min_zoom: float` = `0.4`: How far out and in the player can zoom.
+- `max_zoom: float` = `2.5`
+- `graph: GraphViewModel`: The graph it shows.
+- `zoom: float` = `1.0`: The zoom: 1 is the cell size as set.
+
+### Signals
+
+- `node_pressed(id: StringName)`: A node was clicked (whether or not it could be taken).
+
+### Functions
+
+- `bind(shown_graph: GraphViewModel) -> void`: Shows `shown_graph`, following its changes, and frames it.
+- `button_for(id: StringName) -> Button`: The button showing node `id`, or null.
+- `set_zoom(new_zoom: float, around: Vector2 = Vector2(-1, -1)) -> void`: Zooms to `new_zoom` (within the limits), keeping the point `around` (in this view's coordinates) where it is.
+- `pan(offset: Vector2) -> void`: Moves the graph by `offset` pixels.
+- `to_view(at: Vector2) -> Vector2`: Where the graph's point `at` (in its pixels at zoom 1) shows in this view.
+- `fit_view() -> void`: Zooms and pans so the whole graph fits, centred; it keeps doing so as the view's size changes, until the player pans or zooms.
+
+## HUDScreen
+
+`res://assets/scripts/ui/hud/HUDScreen.gd`, extends [`UIScreen`](#uiscreen)
+
+The player's HUD: a screen on the HUD layer holding [`ScreenRegions`](#screenregions), always beside play (it never takes the game's input or pauses it). `UIManagerSingleton.hud()` opens it on first use.
+
+### Settings and properties
+
+- `regions: ScreenRegions`: Where its panels go.
+
+## ScreenRegions
+
+`res://assets/scripts/ui/hud/ScreenRegions.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
+
+Nine regions of the screen (the corners, the edges' middles, the centre) where HUD panels stack instead of overlapping: a panel asks for a region rather than a position. Panels in a region stack in their order (top regions downward, bottom ones upward).
+
+```gdscript
+UIManager.hud().regions.add(health_bar, ScreenRegions.Region.TOP_LEFT)
+```
+
+### Settings and properties
+
+- `margin: float` = `16.0`: The gap kept from the screen's edges, in pixels.
+- `spacing: float` = `8.0`: The gap between panels in a region, in pixels.
+
+### Constants
+
+- `Region.TOP_LEFT = 0`
+- `Region.TOP = 1`
+- `Region.TOP_RIGHT = 2`
+- `Region.LEFT = 3`
+- `Region.CENTER = 4`
+- `Region.RIGHT = 5`
+- `Region.BOTTOM_LEFT = 6`
+- `Region.BOTTOM = 7`
+- `Region.BOTTOM_RIGHT = 8`
+
+### Functions
+
+- `add(panel: Control, region: int, order: int = 0) -> Control`: Puts `panel` in `region`, at `order` among the panels there (lower first; equal orders keep the order added).
+- `region_node(region: int) -> VBoxContainer`: The container for `region`: its panels are its children.
+
+## StatBar
+
+`res://assets/scripts/ui/hud/StatBar.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
+
+A bar for health, mana, stamina or progress: a fill, a trail that shows what was just lost and then catches up, a colour change when low, and an optional readout ("96 / 120"). Set `value` and `max_value`; the drawing follows. Its frame and readout are the skin's; its colours are its own settings, as a game picks them per bar.
+
+### Settings and properties
+
+- `value: float` = `100.0`: The bar's value now.
+- `max_value: float` = `100.0`: Its most.
+- `fill_color: Color` = `Color(0.82, 0.25, 0.25, 1)`: The fill's colour.
+- `low_color: Color` = `Color(1, 0.55, 0.15, 1)`: The fill's colour at or below `low_share` of the most.
+- `low_share: float` = `0.25`: Below this share of the most, the fill turns `low_color`. 0: never.
+- `trail_color: Color` = `Color(1, 0.92, 0.75, 0.7)`: The trail's colour: what was just lost.
+- `trail_hold: float` = `0.35`: How long the trail waits before catching up, in seconds.
+- `trail_speed: float` = `1.5`: How fast it catches up, in shares of the bar a second.
+- `show_readout: bool` = `true`: Shows "value / max" over the bar.
+
+### Functions
+
+- `snap() -> void`: Moves the trail to the value at once: no loss shown. Done as it enters the screen, so values set before then show no trail; call it after a jump that isn't a loss (a respawn, a new target).
+- `trail() -> float`: The trail's value: where the bar was before the latest loss, catching up.
+- `current_fill_color() -> Color`: The colour the fill is drawn in now.
+- `advance(seconds: float) -> void`: Moves time on by `seconds`: what each frame does. The trail catches up once its wait is over.
+
+## WorldLabels
+
+`res://assets/scripts/ui/hud/WorldLabels.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Labels over things in the 3D world (names over pawns, debug readouts) set up one way: facing the camera, the same size on screen at any distance, outlined so they read over anything, drawn over the world, fading out past a distance, in the skin's font.
+
+```gdscript
+pawn.add_child(WorldLabels.make("Goblin", 2.2))
+```
+
+### Constants
+
+- `FONT_SIZE = 28`: Text size, in pixels on screen.
+- `HIDE_BEYOND = 45.0`: Past this distance (metres) the label isn't drawn.
+
+### Functions
+
+- `make(text: String, height: float = 2.0) -> Label3D` *(static)*: A label showing `text`, `height` metres above where it's added.
+- `apply(label: Label3D) -> void` *(static)*: Gives an existing label the preset's settings.
+
+## InventoryViewModel
+
+`res://assets/scripts/ui/inventory/InventoryViewModel.gd`, extends [`UIViewModel`](#uiviewmodel)
+
+An inventory as the UI sees it: a row of slots, each empty or holding an [`ItemView`](#itemview), and what the UI may ask (move an item, use one). [`ItemGrid`](#itemgrid)s show it; dragging between grids, even between inventories, asks `move()`.
+
+The defaults work on their own (moving swaps, same items merge into stacks), so a sample needs no game code. A game's adapter extends it: `can_move()` and `move()` call the game's inventory and then update the slots, and `action_requested` carries "Use", "Drop" and the rest to the game.
+
+### Settings and properties
+
+- `title: String` = `"Inventory"`: Its title, for the window showing it.
+- `slots: ItemView[]` = `[]`: Its slots: an [`ItemView`](#itemview), or null for an empty one.
+
+### Signals
+
+- `slot_changed(index: int)`: One slot changed (its item, count or cooldown).
+- `action_requested(index: int, action: String)`: The player picked an action on an item (`actions()`): the game does it.
+
+### Functions
+
+- `make(slot_count: int, inventory_title: String = "Inventory") -> InventoryViewModel` *(static)*: An inventory of `slot_count` empty slots.
+- `size() -> int`: How many slots it has.
+- `item(index: int) -> ItemView`: The item in slot `index`, or null.
+- `set_item(index: int, new_item: ItemView) -> void`: Puts `new_item` (or null) in slot `index`, and says so.
+- `refresh(index: int) -> void`: Says slot `index` changed in place (a count or a cooldown).
+- `first_empty() -> int`: The first empty slot, or -1.
+- `can_move(from: InventoryViewModel, from_index: int, to_index: int) -> bool`: Whether the item in `from`'s slot `from_index` may go to this inventory's slot `to_index`. Overridden by a game (an equipment slot only takes armour, say). The default: anything goes.
+- `move(from: InventoryViewModel, from_index: int, to_index: int) -> bool`: Moves the item in `from`'s slot `from_index` into this inventory's slot `to_index`: onto an empty slot, it moves; onto the same kind of item, the stacks merge (what doesn't fit stays behind); onto anything else, the two swap. True if anything moved. A game overrides it to ask its own inventory first.
+- `actions(index: int) -> PackedStringArray`: The actions offered for the item in slot `index`, in order: the right-click menu's items. The first is what a double-click does. Overridden by a game. The default: Use and Drop.
+- `request_action(index: int, action: String) -> void`: Asks for `action` on slot `index`: emits `action_requested` for the game.
+
+## ItemGrid
+
+`res://assets/scripts/ui/inventory/ItemGrid.gd`, extends [`ScrollContainer`](https://docs.godotengine.org/en/stable/classes/class_scrollcontainer.html)
+
+An inventory's slots in a scrolling grid. Only the slots in view exist (a few rows more than fit), moved and rebound as it scrolls, so a 500-slot stash costs about what a 20-slot bag does.
+
+```gdscript
+var grid := ItemGrid.new()
+grid.columns = 8
+grid.bind(backpack)   # an InventoryViewModel
+```
+
+### Settings and properties
+
+- `columns: int` = `8`: Slots a row.
+- `slot_size: float` = `52.0`: A slot's size, in pixels.
+- `spacing: float` = `4.0`: The gap between slots, in pixels.
+- `inventory: InventoryViewModel`: The inventory it shows.
+
+### Functions
+
+- `bind(shown_inventory: InventoryViewModel) -> void`: Shows `shown_inventory`, following its changes.
+- `slot_node(index: int) -> ItemSlot`: The slot node showing slot `index`, or null if it's out of view.
+- `slot_node_count() -> int`: How many slot nodes exist: the ones in view, a few rows more, and spares.
+- `scroll_to_slot(index: int) -> void`: Scrolls so slot `index` is in view.
+
+## ItemSlot
+
+`res://assets/scripts/ui/inventory/ItemSlot.gd`, extends [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)
+
+One slot of an inventory: an item's icon, its stack count, an edge in its rarity's colour, a cooldown sweep, and its rich tooltip. Items drag between slots (of any grid, any window); a drop the inventory refuses plays the skin's error sound. Right-click lists the item's actions; a double-click does the first.
+
+[`ItemGrid`](#itemgrid) makes and reuses these; it binds each to an inventory and an index with `bind()`. The look is the skin's (`UISkin.ITEM_SLOT`, `UISkin.rarity_colors`).
+
+### Settings and properties
+
+- `inventory: InventoryViewModel`: The inventory it shows a slot of, and which slot.
+- `index: int` = `-1`
+
+### Functions
+
+- `bind(shown_inventory: InventoryViewModel, slot_index: int) -> void`: Shows slot `slot_index` of `shown_inventory`, and follows its changes (so a slot on its own, an equipment slot say, stays up to date).
+- `refresh() -> void`: Shows the slot's item as it is now.
+- `item() -> ItemView`: The item it shows, or null.
+- `drag_data() -> Variant`: What dragging this slot carries (`{"inventory", "index"}`), or null if it's empty: what a drop target receives. A keyboard or gamepad move can use it too.
+
+## ItemView
+
+`res://assets/scripts/ui/inventory/ItemView.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+One item as the UI shows it: name, icon, stack count, rarity, description, stats, a cooldown. Part of an [`InventoryViewModel`](#inventoryviewmodel); a game's adapter makes these from its own items. Nothing here is the game's item itself.
+
+### Settings and properties
+
+- `id: StringName` = `&""`: What kind of item it is: stacks only merge with the same id.
+- `name: String` = `""`: Its name.
+- `icon: Texture2D`: Its picture.
+- `count: int` = `1`: How many are in this stack.
+- `max_stack: int` = `1`: The most a stack holds (1: it doesn't stack).
+- `rarity: int` = `0`: Its rarity, from 0 (common) up: picks its edge colour from the skin's `UISkin.rarity_colors`.
+- `description: String` = `""`: A description: BBCode.
+- `stats: Dictionary[String, String]` = `{}`: Stats as rows, name to value ("Damage": "12-18").
+- `cooldown: float` = `0.0`: How much of its cooldown is left, from 0 (ready) to 1 (just used): drawn as a sweep over the slot.
+
+### Functions
+
+- `make(item_id: StringName, item_name: String, item_icon: Texture2D = null, item_count: int = 1, item_max_stack: int = 1, item_rarity: int = 0) -> ItemView` *(static)*: An item made in code.
+- `tooltip(skin: UISkin = null) -> UITooltipData`: Its rich tooltip: the name in its rarity's colour, the description, the stats, and how many if it stacks.
+
 ## InterfaceOptionsPage
 
 `res://assets/scripts/ui/options/InterfaceOptionsPage.gd`, extends [`OptionsPage`](#optionspage)
@@ -376,6 +850,25 @@ The options menu's Interface page: the UI's size and font ([`UIPlayerSettings`](
 ### Functions
 
 - `save() -> void`
+
+## ConfirmDialog
+
+`res://assets/scripts/ui/screens/ConfirmDialog.gd`, extends [`UIScreen`](#uiscreen)
+
+A question on the Modal layer that must be answered before anything below takes input: a title, a text and a row of choices. Made by `UIManagerSingleton.confirm()`; Back (Escape) picks its cancel choice. It closes itself once answered.
+
+### Signals
+
+- `chosen(index: int)`: Answered: the index of the choice picked.
+
+### Constants
+
+- `SCENE = "res://assets/scenes/ui/confirm_dialog.tscn"`: The scene it's made from.
+
+### Functions
+
+- `setup(title: String, text: String, choices: PackedStringArray, cancel_choice: int) -> void`: Sets its title, text, choices and which one Back picks. Before it opens.
+- `answer(index: int) -> void`: Picks choice `index`, as its button does.
 
 ## OptionsMenu
 
@@ -395,4 +888,51 @@ The base options menu: one tab per [`OptionsPage`](#optionspage) in the preset (
 
 `res://assets/scripts/ui/screens/PauseMenu.gd`, extends [`UIScreen`](#uiscreen)
 
-The base pause menu: Resume, Options and Quit. Escape opens it when nothing else is open (the preset's `UIPreset.pause_screen`); a game replaces it by giving its own scene the same name in its preset.
+The base pause menu: Resume, Options and Quit (which asks first). Escape opens it when nothing else is open (the preset's
+`UIPreset.pause_screen`); a game replaces it by giving its own scene the same name in its preset.
+
+## SkinEditor
+
+`res://assets/scripts/ui/tools/SkinEditor.gd`, extends [`UIWindow`](#uiwindow)
+
+A window for designing a [`UISkin`](#uiskin) while the game runs: every setting the skin exports as a row (sliders, dropdowns, switches,
+colour pickers, font and file pickers), grouped as in the inspector, with the code's own descriptions as tooltips. Every change
+restyles the whole UI at once. Skins are saved, loaded, started from a style, undone, and one can be made the game's default.
+
+Rows are built from the skin's exported properties, so a setting added to [`UISkin`](#uiskin) shows up here with nothing else to do. Run from
+the editor, skins save into the project (`PROJECT_FOLDER`); in a build, into the user folder.
+
+```gdscript
+UIManager.open_screen(SkinEditor.new(my_skin), null, &"skin_editor")
+```
+
+### Settings and properties
+
+- `folder_override: String` = `""`
+- `skin: UISkin`: The skin being edited.
+- `skin_path: String` = `""`: Where it was last saved or loaded from; empty if never.
+
+### Signals
+
+- `skin_changed()`: A change was made (by a row, a style, Undo or a load): the skin and the UI are restyled already.
+
+### Constants
+
+- `PROJECT_FOLDER = "res://assets/ui/skins"`: Where skins are saved when run from the editor: part of the project.
+- `USER_FOLDER = "user://skins"`: Where skins are saved in a build (the project's files are read-only there).
+- `UNDO_LIMIT = 50`: How many changes Undo remembers.
+- `STYLES = {"Bevelled": {"border_width": 2, "button_border_width": 1, "button_skew": 0.0, "corner_radius": 10, "corner_style": 1, "shadow_size": 0}, "Rounded": {"border_width": 0, "button_border_width": 0, "button_skew": 0.0, "corner_radius": 8, "corner_style": 0, "shadow_size": 0}, "Sharp": {"border_width": 1, "button_border_width": 0, "button_skew": 0.0, "corner_radius": 2, "corner_style": 0, "shadow_size": 0}, "Slanted": {"border_width": 1, "button_border_width": 0, "button_skew": 0.2, "corner_radius": 0, "corner_style": 0, "shadow_size": 8}, "Thin line": {"border_width": 1, "button_border_width": 1, "button_skew": 0.0, "corner_radius": 0, "corner_style": 0, "shadow_size": 0}}`: Style presets: starting points that set the shape settings only (corners, borders, slant, shadow).
+
+### Functions
+
+- `edit(edited: UISkin, path: String = "") -> void`: Makes the skin `edited` the one being edited (and the UI's, through the current preset), and refills the rows.
+- `set_value(property: StringName, value: Variant) -> void`: Sets one of the skin's settings, remembering the old value for Undo, and restyles.
+- `undo() -> bool`: Takes back the last change. False if there's none.
+- `apply_style(style: String) -> void`: Applies a style preset (`STYLES`): its shape settings, in one Undo step each.
+- `save_path_for(skin_name: String) -> String`: Where a skin named `skin_name` is saved: the project when run from the editor, else the user folder.
+- `save(skin_name: String = "") -> int`: Saves the skin as `skin_name` (default: the name field's). OK or the error.
+- `use_as_default() -> int`: Saves a copy of the skin as the game's default: what every preset without a skin of its own starts from. From the editor only (it
+  writes into the project).
+- `saved_skins() -> PackedStringArray`: The skins saved so far, by path: the project's and the user folder's.
+- `load_skin(path: String) -> int`: Loads the skin saved at `path` to edit. OK or the error.
+- `rebuild_rows() -> void`: Builds the rows again from the skin's exported settings.

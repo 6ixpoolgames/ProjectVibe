@@ -2,59 +2,78 @@
 
 # UI
 
-The UI framework every game builds its menus from: layers, screens opened by name, Back and pause, the player's UI settings, and skins that restyle everything. Also the start menu's match options.
+The UI framework every game builds its interface from: layers and screens opened by name, windows, menus, popups and dialogs, a HUD, inventories, graphs, skins that restyle everything (art, sounds, transitions), the player's UI settings, and a skin editor to design it all while the game runs.
 
-**Status:** partly built, tier 0: steps 1 and 2 of [docs/ui/UI_V0_PROPOSAL.md](../../../docs/ui/UI_V0_PROPOSAL.md) (the foundation, windows), plus the options menu's pages, panel opacity, context fades and tooltips. Not yet: rich tooltips and the confirm dialog, skins with art and sounds, view models and the inventory, the skill tree, the HUD's regions. Gamepad navigation, split screen and localisation are tier 1.
+**Status:** built, tier 0: every step of [docs/ui/UI_V0_PROPOSAL.md](../../../docs/ui/UI_V0_PROPOSAL.md), plus the skin editor. The look is "60% there" (the owner): working first, fine-tuned later. Tier 1: gamepad navigation, split screen, localisation, and moving other areas' overlays onto it with their owners.
 
 | File | What it's for |
 |---|---|
 | [README.md](README.md) | This overview |
 | [REFERENCE.md](REFERENCE.md) | Every class and function, generated from the code's doc comments (`python tools/docs/make_reference.py ui`) |
 | [CHANGELOG.md](CHANGELOG.md) | What changed and why, newest first |
-| [docs/ui/UI_V0_PROPOSAL.md](../../../docs/ui/UI_V0_PROPOSAL.md) | The design and the build order |
+| [docs/ui/UI_V0_PROPOSAL.md](../../../docs/ui/UI_V0_PROPOSAL.md) | The design and its decisions |
+
+## Designing the UI: the skin editor
+
+Open `assets/scenes/samples/ui_sample.tscn` (F6). The **Skin editor** window has a row for every setting of the skin (fonts, sizes, colours, corners, borders, slant, shadow, rarity colours, painted frames, a window overlay, sounds, transitions), each with its description as a tooltip; every change shows at once on everything. **Save** writes the skin into the project (`res://assets/ui/skins/`, when run from the editor), **Load** opens a saved one, **Style** starts from a preset, **Undo** takes back changes, and **Use as game default** makes it what every game without its own skin starts from. The **Widgets** window shows the skin on every kind of control and opens the demos (Inventory, Stash, Quests, Skills); the HUD shows bars and a hotbar. `sample_framed` (Load) shows an art skin: painted frames, corner ornaments, Cinzel and Literata, sounds.
+
+A setting added to `UISkin` appears in the editor by itself.
 
 ## The pieces
 
 ```
 UIManager (autoload)  ── preset: UIPreset (the game's skin and screens by name)
-├── HUD        canvas layer 10
-├── Windows    20
-├── Menus      30   a stack: only the newest shows
-├── Popups     40
-├── Modal      50
-└── Debug      90   (the diagnostics panels sit above, at 100)
+├── HUD        canvas layer 10   HUDScreen: ScreenRegions (nine regions), StatBars, a hotbar...
+├── Windows    20                UIWindows: drag, resize, close, front, remembered; content scrolls
+├── Menus      30                a stack: only the newest shows (pause, then options)
+├── Popups     40                rich tooltips, context menus
+├── Modal      50                ConfirmDialog
+└── Debug      90                (the diagnostics panels sit above, at 100)
 ```
 
-- **`UIManager`** (the autoload; class `UIManagerSingleton`): opens screens by name (`open`, `close`, `toggle`), decides what Back (Escape) closes, pauses the game for screens that ask (never in a networked game), says when the game shouldn't take input (`blocks_game_input()`), and styles everything with the preset's skin and the player's settings.
-- **`UIPreset`**: a game's UI setup: its skin, its screens by name (added to the base pause and options menus, or replacing them), and the screen Escape opens. The GameMode hands it to the `UIManager` (`apply_preset`).
-- **`UIScreen`**: the base of every window and menu. Its layer, whether it takes the game's input, whether it pauses, whether Back closes it, what gets focus; `_on_opened` reads its `view_model` (the data it shows).
-- **`UISkin`**: the look as dials, built into the theme every screen uses: fonts (text, heading, numbers) and sizes; colours; corners (size, rounded or bevelled), borders (panels and buttons, their colour), a button slant and a shadow; margins. The base default is near-square with a thin border. Font roles are type variations: `Body` (default), `Small`, `Heading`, `Mono`. `theme_overrides` lays a hand-made theme (painted frames, anything else) over it.
-- **`UIWindow`**: a floating window: a title bar to drag it by, a close button, a resize grip, and content that scrolls when it's bigger than the window. Several open at once; a click brings one to the front; they stay on screen (on resizes and UI scale changes too) and open where the player last left them (`user://ui_layout.cfg`). A window's scene is a `UIWindow` root with its content as children: the frame is added around them, so nothing is inherited.
-- **`OptionsPage`**: one tab of the options menu, rows of settings each with a label and a tooltip (`add_slider`, `add_choice`, `add_toggle`). The base pages: Interface (`InterfaceOptionsPage`: UI scale, panel opacity, fade text too, font), Audio (`audio/AudioOptionsPage`: a volume per bus) and Dialogue (`dialogue/DialogueOptionsPage`: text speed, instant text, character voices). A preset lists its pages (`option_pages`).
-- **`UIPlayerSettings`**: the player's UI scale (0.75 to 2), panel opacity (0.2 to 1: how solid backgrounds are), whether the opacity fades text too (the HUD and windows fade whole; menus never do), and font (the skin's, or Atkinson Hyperlegible), saved in `user://ui_settings.cfg`.
-- **`UILayers`**: the layers and their canvas layer values: one place that orders everything drawn over the game.
-- **Base screens** (`assets/scenes/ui/`): `pause_menu` (Resume, Options, Quit) and `options_menu` (a tab per options page). The base preset also names `dialogue` ([dialogue/DialogueScreen](../dialogue/README.md)).
-- **`MatchOptionsPanel`**: rows built from the GameMode modules' settings, for a start menu.
+**Screens and the manager**
+- **`UIManager`** (autoload; class `UIManagerSingleton`): opens screens by name (`open`, `close`, `toggle`), Back and Escape in a fixed order, pausing for screens that ask (never in a networked game), `blocks_game_input()`, the skin and the player's settings, layer fades (`fade_layer`), rich tooltips, UI sounds, open transitions, `confirm`, `context_menu`, `hud()`, `debug_keys`.
+- **`UIPreset`**: a game's setup: its skin (or the game's default skin), its screens by name, its pause screen, its options pages.
+- **`UIScreen`**: the base of every window and menu: its layer, input mode, pausing, Back; `_on_opened` reads its `view_model`.
+- **`UIWindow`**: a floating window (title bar, close, resize grip, front on click, kept on screen, placement remembered, content scrolling both ways), its frame built around a scene's own content.
+- **`ConfirmDialog`**: a question on the Modal layer: `var choice: int = await UIManager.confirm("Sell it?", "...", ["Sell", "Keep"]).chosen`.
+- **`UITooltipData`** and **`RichTooltip`**: a rich tooltip (title in an accent, icon, body, stats, footer) on any control: `UITooltipData.set_for(control, data)`.
+- **`UILayers`**: the layers and their canvas layer values.
 
-- **`UIFonts`**: the fonts the base ships with, by id (Inter, Space Grotesk, Atkinson Hyperlegible, Literata, Cinzel, Silkscreen, JetBrains Mono), each with what it suits. In `assets/fonts/` with their licences (all SIL Open Font License 1.1): [assets/fonts/README.md](../../fonts/README.md).
+**Look**
+- **`UISkin`**: the look as settings, built into the theme every screen uses: fonts and sizes by role (`Body`, `Small`, `Heading`, `Mono`), colours, shapes (corners rounded or bevelled, borders, button slant, shadow), rarity colours, art (nine-slice panel, button and tab frames, each drawn at a set share of its image size so high-resolution art matches the trim around it, and a window overlay); buttons used as tabs take the `Tab` and `TabSelected` variations, sounds (hover, click, open, close, error), the open transition, and a hand-made theme laid over it all. Toggle graphics are drawn in its colours.
+- **`UIFonts`**: the fonts the base ships with (Inter, Space Grotesk, Atkinson Hyperlegible, Literata, Cinzel, Silkscreen, JetBrains Mono): [assets/fonts/README.md](../../fonts/README.md).
+- **`SkinEditor`** (`tools/`): the editor above, a window any scene can open on any skin.
+
+**Data**
+- **`UIViewModel`**: the base of a screen's data (a `changed` signal). The UI never owns game data: a game's adapter fills a view model and acts on its requests.
+- **`InventoryViewModel`**, **`ItemView`** (`inventory/`): slots of items; moving (swap, stacks merging, refusals) and actions, with defaults that work alone.
+- **`ItemSlot`**, **`ItemGrid`** (`inventory/`): a slot (icon, count, rarity edge, cooldown sweep, tooltip; drag and drop; right-click actions; double-click uses) and a grid that builds only the slots in view.
+- **`ListView`**: a list that builds only the rows in view, with custom rows and selection.
+- **`GraphViewModel`**, **`GraphNodeView`**, **`NodeGraphView`** (`graph/`): a graph (skill tree, tech tree, map) on a canvas that pans and zooms; nodes styled by state; clicking takes.
+
+**HUD and the rest**
+- **`HUDScreen`**, **`ScreenRegions`**, **`StatBar`**, **`WorldLabels`** (`hud/`): the HUD with nine regions where panels stack; bars with a trail and a low colour; labels over things in the world.
+- **`DebugKeys`**: debug keys as input actions, warning when two share a key (`UIManager.debug_keys.register(...)`).
+- **`UIPlayerSettings`**, **`OptionsPage`** (`options/`): the player's UI settings (scale, panel opacity, fade text too, font) and the options menu's pages (Interface; Audio and Dialogue live with their systems).
+- **Base screens** (`assets/scenes/ui/`): `pause_menu` (Quit asks first), `options_menu` (a tab per page), `confirm_dialog`; the preset also names `dialogue` ([dialogue/DialogueScreen](../dialogue/README.md)).
+- **`MatchOptionsPanel`**: rows built from the GameMode modules' settings, for a start menu.
 
 ## How to use it
 
-**Open a screen.** Make a scene whose root extends `UIScreen`, add it to the game's preset under a name, then:
-```gdscript
-UIManager.open(&"inventory", inventory_view_model)
-UIManager.toggle(&"map")
-```
+**Set up a game's UI.** Make a `UIPreset`, set its skin (or leave it for the game's default) and screens, and from the GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`.
 
-**Set up a game's UI.** Make a `UIPreset` (`.tres`), set its skin and screens, and from the GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`. With none, the base preset gives the pause and options menus.
+**Open a screen.** A scene whose root extends `UIScreen` (or `UIWindow`), listed in the preset by name: `UIManager.open(&"inventory", inventory_view_model)`.
 
-**Restyle.** Change the skin's dials in the inspector, or give it a `theme_overrides` theme. Screens never set colours or fonts: a label picks a role with `theme_type_variation = &"Small"` (or `Heading`, `Mono`); a menu's backdrop is a `Panel` with `&"Dim"`.
+**Show an inventory.** Make an `InventoryViewModel` from your items (or extend it so `move` and `actions` ask your game), then `var grid := ItemGrid.new(); grid.bind(inventory)`. Connect `action_requested` to do Use and Drop.
 
-**Make a window.** A scene whose root is a `UIWindow`, its content as children; set `title`, `default_size`, `placement`. Or in code: `var window := UIWindow.new()`, add children, `UIManager.open_screen(window, data, &"my_window")`.
+**Show a skill tree.** Fill a `GraphViewModel` (nodes, links, points; extend it for your rules), then `var view := NodeGraphView.new(); view.bind(graph)`.
 
-**Fade the HUD for the game's context** (idle, a cutscene): `UIManager.fade_layer(UILayers.Layer.HUD, 0.3, 0.5)`, and `fade_layer(..., 1.0)` to bring it back. It multiplies with the player's opacity setting.
+**Put something on the HUD.** `UIManager.hud().regions.add(panel, ScreenRegions.Region.TOP_LEFT)`.
 
-**Add an options page.** Extend `OptionsPage`, set `title` in `_init`, fill it in `_build` (each row with a tooltip), save in `save`; list it in the preset's `option_pages` with the base pages to keep.
+**Ask the player.** `var choice: int = await UIManager.confirm("Quit?", "Unsaved progress is lost.", ["Quit", "Cancel"]).chosen`.
+
+**Fade the HUD for the game's context** (idle, a cutscene): `UIManager.fade_layer(UILayers.Layer.HUD, 0.3, 0.5)`.
 
 **Keep the game from taking input under a menu.** In a player's input handling: `if UIManager.blocks_game_input(): return`.
 
@@ -63,17 +82,23 @@ UIManager.toggle(&"map")
 | Setting | Where | Default | What it does |
 |---|---|---|---|
 | `layer`, `input_mode`, `pauses_game`, `closes_on_back` | `UIScreen` | menus, UI only, off, on | How a screen behaves |
-| `pause_screen` | `UIPreset` | `pause_menu` | What Escape opens when nothing is open to close; empty for nothing |
-| `body_size`, `small_size`, `heading_size`, `mono_size` | `UISkin` | 18, 14, 26, 16 | Text sizes at 1280 × 720 and UI scale 1 |
-| `corner_radius`, `corner_style`, `border_width`, `button_border_width`, `button_skew`, `shadow_size` | `UISkin` | 2, rounded, 1, 0, 0, 0 | The shapes: corner size and cut, borders, slant, shadow |
-| `text_color`, `panel_color`, `button_color`, `accent_color`, `dim_color` | `UISkin` | dark panels, light text, blue accent | The base look |
-| `ui_scale`, `panel_opacity`, `fade_text_too`, `font` | `UIPlayerSettings` | 1, 1, off, the skin's | The player's own (Options > Interface) |
 | `default_size`, `placement`, `resizable`, `remember_placement` | `UIWindow` | 360 × 280, centre, on, on | How a window opens and behaves |
+| `pause_screen`, `option_pages` | `UIPreset` | `pause_menu`, the base pages | What Escape opens; the options menu's tabs |
+| Everything in the skin | `UISkin` | a plain dark look | Tune it in the skin editor |
+| `ui_scale`, `panel_opacity`, `fade_text_too`, `font` | `UIPlayerSettings` | 1, 1, off, the skin's | The player's own (Options > Interface) |
 
-The project's base size is 1280 × 720, stretch mode `canvas_items`, aspect `expand` (`project.godot`): the UI scales with the window.
+The project's base size is 1280 × 720, stretch mode `canvas_items`, aspect `expand`: the UI scales with the window.
 
 ## Tests
 
-`tests/ui_framework_selftest`: the layers and their order; opening, closing and toggling by name; Back's order (dialogs, popups, menus, windows; a dialog Back can't close holds it; with nothing open, the pause menu); only the top menu showing; pausing and blocking the game's input; the player's settings (scale, font, saving and loading, kept apart from the player's own file); skins (dials, a hand-made theme over them, a preset replacing a base screen); panel opacity, fading text too and context fades; the options pages (in order, every row with a tooltip, saving on close); windows (frame, placement, staying on screen, front, remembered placement, content scrolling both ways); the dialogue screen (HUD layer, pausing, Escape, closing itself, a very long line scrolling within its share of the screen); and the base menus fitting on screen at five window sizes and three UI scales. Every test file goes to its own `user://` path, never the player's.
+Every test writes settings, window layouts and saved skins to its own `user://` files, never the player's or the project's.
 
-`ui_sample` (`assets/scenes/samples/`) shows it: Escape for the pause menu, then Options; a **Skin** window changes the look live (style presets Sharp, Rounded, Thin line, Bevelled, Slanted; every shape dial; fonts from the catalog; sizes; colours; Save skin to the user folder), and a **Widgets** window shows the changes. `-- --open=pause_menu,options_menu` opens screens at start and `--style=Bevelled` picks a style (for screenshots).
+- `tests/ui_framework_selftest`: layers, screens by name, Back's order, pausing and input, player settings, skins, opacity and fades, options pages and their tooltips, windows, the dialogue screen, and the base menus fitting at five window sizes and three UI scales.
+- `tests/ui_popups_selftest`: rich tooltips, the confirm dialog, context menus.
+- `tests/ui_skin_editor_selftest`: a row per skin setting with its description, changes restyling at once, Undo, styles, saving and loading, the game default.
+- `tests/ui_skin_art_selftest`: painted frames as nine-slices with state tints, frame scale, tab frames, toggle graphics, sounds (which, when, on the UI bus), the window overlay, open transitions.
+- `tests/ui_inventory_selftest`: moves, stacks and refusals; slots' drag and drop, tooltips and actions; the grid and the list building only what's in view.
+- `tests/ui_graph_selftest`: the skill-tree rules; the graph view's nodes, tooltips, taking, zoom, pan and framing.
+- `tests/ui_hud_selftest`: the HUD and its regions at several window sizes, stat bars, debug keys, world labels.
+
+`tools/ui/make_sample_art.gd` makes the sample art and the `sample_framed` skin, drawn in code.

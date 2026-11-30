@@ -21,7 +21,8 @@ A bus is a mixer channel: sounds play into it, it has its own volume, mute and e
 Master   (hard limiter, ceiling -0.3 dB: nothing clips, however much plays at once)
 ├── Music   (compressor keyed from Voice, OFF by default: ducking)
 ├── SFX
-└── Voice   (high-pass at 80 Hz, then a compressor: threshold -18 dB, ratio 3)
+├── Voice   (high-pass at 80 Hz, then a compressor: threshold -18 dB, ratio 3)
+└── UI      (the interface's own sounds)
 ```
 
 | Bus | For | Effects |
@@ -29,6 +30,7 @@ Master   (hard limiter, ceiling -0.3 dB: nothing clips, however much plays at on
 | `Master` | Everything ends here | `AudioEffectHardLimiter` |
 | `Music` | Music | `AudioEffectCompressor` with `sidechain` set to `Voice`, threshold -30 dB, ratio 4: the music dips while someone talks. Off until a game turns it on |
 | `SFX` | Sound effects | None |
+| `UI` | The interface's sounds (the UI skin's hover, click, open, close, error) | None |
 | `Voice` | Spoken dialogue, the mumble voice included | `AudioEffectHighPassFilter` (80 Hz, cuts rumble), `AudioEffectCompressor` (evens out loud and quiet voices) |
 
 The layout is `res://default_bus_layout.tres`, the file Godot loads by default. Edit it in the editor's **Audio** panel, along the bottom. `tools/audio/make_bus_layout.gd` wrote it first, and rebuilds it from scratch if needed (it overwrites edits made in the panel): `godot --headless --path . --script res://tools/audio/make_bus_layout.gd`, with the editor closed.

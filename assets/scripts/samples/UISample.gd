@@ -1,137 +1,66 @@
-# Written by Claude (claude-opus-5-5), 2026-11-30: the UI framework sample (docs/ui/UI_V0_PROPOSAL.md), steps 1 and 2: a stand-in game
-# screen with the base pause and options menus (Escape), a Skin window that changes the look live (style presets, corners, borders,
-# slant, shadow, fonts from the catalog, sizes, colours; Save skin), and a Widgets window to see the changes on. Every control has a
-# tooltip. A test bed: what it does for convenience isn't a rule of the base.
+# Written by Claude (claude-opus-5-5), 2026-11-30: the UI tester (docs/ui/UI_V0_PROPOSAL.md): a stand-in game screen with the skin
+# editor (every UISkin setting live, saved skins, style presets, Undo, "Use as game default"); a Widgets window to see a skin on (text
+# roles, buttons, toggles, a slider, a dropdown, a text field, a rich tooltip, a confirm dialog, a right-click menu, the options menu);
+# a HUD (health and mana bars, a notice, a hotbar); and Inventory, Stash, Quests and Skills windows on made-up data (drag items between
+# them, right-click for actions, spend skill points). Escape opens the pause menu. The owner designs the UI here. A test bed: what it
+# does for convenience isn't a rule of the base.
 extends Control
 
-## The look being tried: the sample's preset uses it, so every screen and window shows changes at once.
-var skin := UISkin.new()
+## The skin editor.
+var editor: SkinEditor
+## The made-up game data the windows show.
+var backpack := InventoryViewModel.make(40, "Backpack")
+var stash := InventoryViewModel.make(300, "Stash")
+var hotbar := InventoryViewModel.make(8, "Hotbar")
+var skills := GraphViewModel.new()
+var health: StatBar
+var mana: StatBar
 var _preset := UIPreset.new()
-var _skin_rows: VBoxContainer
-var _status: Label
-
-# Style presets: starting points to tune from. Each changes only the shape dials.
-const STYLES := {
-	"Sharp": {"corner_radius": 2, "corner_style": UISkin.CornerStyle.ROUNDED, "border_width": 1, "button_border_width": 0, "button_skew": 0.0, "shadow_size": 0},
-	"Rounded (old default)": {"corner_radius": 8, "corner_style": UISkin.CornerStyle.ROUNDED, "border_width": 0, "button_border_width": 0, "button_skew": 0.0, "shadow_size": 0},
-	"Thin line": {"corner_radius": 0, "corner_style": UISkin.CornerStyle.ROUNDED, "border_width": 1, "button_border_width": 1, "button_skew": 0.0, "shadow_size": 0},
-	"Bevelled": {"corner_radius": 10, "corner_style": UISkin.CornerStyle.BEVELLED, "border_width": 2, "button_border_width": 1, "button_skew": 0.0, "shadow_size": 0},
-	"Slanted": {"corner_radius": 0, "corner_style": UISkin.CornerStyle.ROUNDED, "border_width": 1, "button_border_width": 0, "button_skew": 0.2, "shadow_size": 8},
-}
+var _notice: Label
+var _state: Label
+var _icons := {}
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
-	_preset.skin = skin
 	UIManager.apply_preset(_preset)
 	var game := ColorRect.new()
 	game.color = Color(0.2, 0.32, 0.26)
 	game.set_anchors_preset(Control.PRESET_FULL_RECT)
 	game.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(game)
-	var hint := Label.new()
-	hint.text = "A stand-in game. Escape: the pause menu (Options has the player's settings). The Skin window changes the look live."
-	hint.position = Vector2(24, 680)
-	add_child(hint)
-	var state := Label.new()
-	state.name = "State"
-	state.theme_type_variation = UISkin.MONO
-	state.position = Vector2(24, 650)
-	add_child(state)
-	# The sample's own labels sit outside the UIManager's layers, so they take its theme here.
-	var follow_theme := func() -> void:
-		hint.theme = UIManager.theme
-		state.theme = UIManager.theme
-	follow_theme.call()
-	UIManager.player_settings.changed.connect(follow_theme)
-	skin.changed.connect(follow_theme)
-	_open_skin_window()
+	_make_data()
+	_build_hud()
+	editor = SkinEditor.new(_preset.skin_in_use())
+	UIManager.open_screen(editor, null, &"skin_editor")
 	_open_widgets_window()
-	# For screenshots: -- --open=pause_menu,options_menu opens those screens in order; --style=Bevelled picks a style.
+	# For screenshots: -- --open=pause_menu,options_menu opens those screens in order; --style=Bevelled picks a style;
+	# --skin=res://assets/ui/skins/sample_framed.tres loads a skin.
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--open="):
 			for screen_name in arg.trim_prefix("--open=").split(","):
 				UIManager.open(StringName(screen_name))
 		elif arg.begins_with("--style="):
-			_apply_style(arg.trim_prefix("--style="))
+			editor.apply_style(arg.trim_prefix("--style="))
+		elif arg.begins_with("--skin="):
+			editor.load_skin(arg.trim_prefix("--skin="))
+		elif arg.begins_with("--demo="):
+			for demo in arg.trim_prefix("--demo=").split(","):
+				_open_demo(demo)
 
 
 func _process(_delta: float) -> void:
 	var names := PackedStringArray()
 	for screen in UIManager.open_screens():
 		names.append(String(screen.screen_name))
-	$State.text = "paused: %s   game input blocked: %s   open: %s" % [get_tree().paused, UIManager.blocks_game_input(),
+	_state.text = "paused: %s   game input blocked: %s   open: %s" % [get_tree().paused, UIManager.blocks_game_input(),
 		", ".join(names) if not names.is_empty() else "nothing"]
-
-
-# Restyles everything after a dial changes.
-func _restyle() -> void:
-	UIManager.restyle()
-	skin.emit_changed()
-
-
-func _apply_style(style: String) -> void:
-	if not STYLES.has(style):
-		return
-	for property in STYLES[style]:
-		skin.set(property, STYLES[style][property])
-	_restyle()
-	_fill_skin_window()
-
-
-func _open_skin_window() -> void:
-	var window := UIWindow.new()
-	window.title = "Skin"
-	window.default_size = Vector2(380, 600)
-	window.placement = UIWindow.Placement.TOP_LEFT
-	_skin_rows = VBoxContainer.new()
-	_skin_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	window.add_child(_skin_rows)
-	UIManager.open_screen(window, null, &"ui_sample_skin")
-	_fill_skin_window()
-
-
-func _fill_skin_window() -> void:
-	for child in _skin_rows.get_children():
-		child.queue_free()
-	_choice(_skin_rows, "Style", "A starting point: it sets the corners, borders, slant and shadow, which you can then tune below.",
-		PackedStringArray(STYLES.keys()), -1, func(index: int) -> void: _apply_style(STYLES.keys()[index]))
-	_choice(_skin_rows, "Corners", "Rounded arcs, or straight bevels (chamfers) for a harder, more technical look.",
-		PackedStringArray(["Rounded", "Bevelled"]), skin.corner_style, func(index: int) -> void:
-			skin.corner_style = index as UISkin.CornerStyle
-			_restyle())
-	_slider(_skin_rows, "Corner size", "How big corners are, in pixels. 0 is square.", 0, 24, 1, skin.corner_radius, &"corner_radius")
-	_slider(_skin_rows, "Panel border", "The line around panels and windows, in pixels. 0 for none.", 0, 6, 1, skin.border_width, &"border_width")
-	_slider(_skin_rows, "Button border", "The line around buttons, in pixels. 0 for none.", 0, 4, 1, skin.button_border_width, &"button_border_width")
-	_slider(_skin_rows, "Button slant", "Slants buttons sideways for an angular, action-game look. 0 is upright.", -0.4, 0.4, 0.01, skin.button_skew, &"button_skew")
-	_slider(_skin_rows, "Shadow", "A shadow under panels and windows, in pixels. 0 for none.", 0, 24, 1, skin.shadow_size, &"shadow_size")
-	_slider(_skin_rows, "Text size", "Body text's size at 1280 × 720 (the player's UI scale multiplies it).", 10, 32, 1, skin.body_size, &"body_size")
-	_slider(_skin_rows, "Heading size", "Titles and headings.", 14, 48, 1, skin.heading_size, &"heading_size")
-	_font_choice(_skin_rows, "Text font", "The font for all text.", &"body_font")
-	_font_choice(_skin_rows, "Heading font", "The font for titles and headings. Cinzel suits fantasy (it has capitals only).", &"heading_font")
-	_font_choice(_skin_rows, "Number font", "The font for numbers and tables (the Mono role).", &"mono_font")
-	_color(_skin_rows, "Accent", "Highlights: buttons under the pointer, focus, tooltips' edge.", &"accent_color")
-	_color(_skin_rows, "Panels", "Panels' and windows' background (its alpha too).", &"panel_color")
-	_color(_skin_rows, "Borders", "The colour of borders.", &"border_color")
-	var save := Button.new()
-	save.text = "Save skin"
-	save.tooltip_text = "Save this look as a UISkin (.tres) in the user folder, to set on a game's UIPreset."
-	save.focus_mode = Control.FOCUS_NONE
-	save.pressed.connect(func() -> void:
-		var path := "user://ui_sample_skin.tres"
-		var error := ResourceSaver.save(skin, path)
-		_status.text = ("Saved %s" % ProjectSettings.globalize_path(path)) if error == OK else "Couldn't save (error %d)" % error)
-	_skin_rows.add_child(save)
-	_status = Label.new()
-	_status.theme_type_variation = UISkin.SMALL
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_skin_rows.add_child(_status)
 
 
 func _open_widgets_window() -> void:
 	var window := UIWindow.new()
 	window.title = "Widgets"
-	window.default_size = Vector2(420, 420)
+	window.default_size = Vector2(440, 560)
 	window.placement = UIWindow.Placement.TOP_RIGHT
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override(&"separation", 10)
@@ -154,11 +83,23 @@ func _open_widgets_window() -> void:
 	rows.add_child(numbers)
 	var buttons := HBoxContainer.new()
 	rows.add_child(buttons)
-	for text in ["Equip", "Drop", "Sell"]:
-		var button := Button.new()
-		button.text = text
-		button.tooltip_text = "A sample button: it does nothing."
-		buttons.add_child(button)
+	var sword := Button.new()
+	sword.text = "Iron Sword"
+	var sword_tip := UITooltipData.make("Iron Sword", "A plain blade, [i]well balanced[/i].", {"Damage": "12-18", "Speed": "1.2", "Weight": "3.5"}, "Right-click for actions")
+	sword_tip.accent = Color(0.45, 0.75, 1.0)
+	UITooltipData.set_for(sword, sword_tip)
+	sword.gui_input.connect(func(event: InputEvent) -> void:
+		var click := event as InputEventMouseButton
+		if click and click.pressed and click.button_index == MOUSE_BUTTON_RIGHT:
+			UIManager.context_menu(PackedStringArray(["Equip", "Compare", "-", "Drop"])))
+	buttons.add_child(sword)
+	var sell := Button.new()
+	sell.text = "Sell"
+	sell.tooltip_text = "Asks first: a confirm dialog."
+	sell.pressed.connect(func() -> void:
+		var choice: int = await UIManager.confirm("Sell the Iron Sword?", "You'll get 40 gold. You can't buy it back.", PackedStringArray(["Sell", "Keep"])).chosen
+		sell.text = "Sold!" if choice == 0 else "Sell")
+	buttons.add_child(sell)
 	var disabled := Button.new()
 	disabled.text = "Locked"
 	disabled.disabled = true
@@ -168,6 +109,10 @@ func _open_widgets_window() -> void:
 	toggle.text = "A toggle"
 	toggle.tooltip_text = "A sample on/off switch."
 	rows.add_child(toggle)
+	var check := CheckBox.new()
+	check.text = "A checkbox"
+	check.tooltip_text = "A sample checkbox."
+	rows.add_child(check)
 	var slider := HSlider.new()
 	slider.value = 40
 	slider.tooltip_text = "A sample slider."
@@ -181,6 +126,31 @@ func _open_widgets_window() -> void:
 	field.placeholder_text = "A text field"
 	field.tooltip_text = "A sample text field."
 	rows.add_child(field)
+	var hints := Label.new()
+	hints.theme_type_variation = UISkin.SMALL
+	hints.text = "Hover the Iron Sword for a rich tooltip; right-click it for a menu. Sell asks first."
+	hints.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rows.add_child(hints)
+	var demos := HBoxContainer.new()
+	rows.add_child(demos)
+	for demo in ["Inventory", "Stash", "Quests", "Skills"]:
+		var opener := Button.new()
+		opener.text = demo
+		opener.tooltip_text = "Open (or close) the %s window, on made-up data." % demo
+		opener.pressed.connect(_open_demo.bind(demo.to_lower()))
+		demos.add_child(opener)
+	var bars := HBoxContainer.new()
+	rows.add_child(bars)
+	var hurt := Button.new()
+	hurt.text = "Take damage"
+	hurt.tooltip_text = "The health bar drops; its trail shows the loss, then catches up."
+	hurt.pressed.connect(func() -> void: health.value -= 23.0)
+	bars.add_child(hurt)
+	var heal := Button.new()
+	heal.text = "Heal"
+	heal.tooltip_text = "The health bar fills back up."
+	heal.pressed.connect(func() -> void: health.value += 40.0)
+	bars.add_child(heal)
 	var open_options := Button.new()
 	open_options.text = "Open Options"
 	open_options.tooltip_text = "The game's options menu, in this skin."
@@ -189,88 +159,156 @@ func _open_widgets_window() -> void:
 	UIManager.open_screen(window, null, &"ui_sample_widgets")
 
 
-func _label(parent: Control, text: String, tooltip: String) -> void:
-	var label := Label.new()
-	label.text = text
-	label.tooltip_text = tooltip
-	label.mouse_filter = Control.MOUSE_FILTER_PASS
-	parent.add_child(label)
+# Made-up game data: items with drawn icons, and a small skill tree.
+func _make_data() -> void:
+	var kinds := [["sword", "Iron Sword", Color(0.75, 0.78, 0.85), 1, 2], ["potion", "Health Potion", Color(0.85, 0.2, 0.25), 20, 1],
+		["mana", "Mana Potion", Color(0.25, 0.4, 0.95), 20, 1], ["gem", "Ruby", Color(0.95, 0.15, 0.35), 10, 3],
+		["shield", "Oak Shield", Color(0.6, 0.42, 0.22), 1, 1], ["scroll", "Scroll of Haste", Color(0.95, 0.85, 0.55), 5, 2],
+		["crown", "Old Crown", Color(1.0, 0.8, 0.2), 1, 4]]
+	for kind in kinds:
+		_icons[kind[0]] = _icon(kind[2], kind[0] in ["potion", "mana", "gem"])
+	var item := func(kind: Array, count: int) -> ItemView:
+		var made := ItemView.make(StringName(kind[0]), kind[1], _icons[kind[0]], count, kind[3], kind[4])
+		made.description = "A made-up item for the UI tester."
+		made.stats = {"Value": str(10 * (kind[4] + 1))}
+		return made
+	backpack.set_item(0, item.call(kinds[0], 1))
+	backpack.set_item(1, item.call(kinds[1], 12))
+	backpack.set_item(2, item.call(kinds[2], 7))
+	backpack.set_item(5, item.call(kinds[3], 3))
+	backpack.set_item(9, item.call(kinds[4], 1))
+	backpack.set_item(12, item.call(kinds[5], 2))
+	var cooling := item.call(kinds[1], 5) as ItemView
+	cooling.cooldown = 0.6
+	hotbar.set_item(0, cooling)
+	hotbar.set_item(1, item.call(kinds[5], 1))
+	for i in range(0, 300, 7):
+		stash.set_item(i, item.call(kinds[(i / 7) % kinds.size()], 1))
+	for inventory in [backpack, stash, hotbar]:
+		inventory.action_requested.connect(_on_item_action.bind(inventory))
+	skills.title = "Skills"
+	skills.points = 4
+	var tree := [["strike", "Strike", Vector2(1, 0), 1, 1], ["guard", "Guard", Vector2(3, 0), 1, 1], ["cleave", "Cleave", Vector2(0, 1), 1, 3],
+		["lunge", "Lunge", Vector2(2, 1), 1, 1], ["parry", "Parry", Vector2(3, 1), 1, 2], ["whirl", "Whirlwind", Vector2(1, 2), 2, 1],
+		["bulwark", "Bulwark", Vector2(3, 2), 2, 1], ["master", "Weapon Master", Vector2(2, 3), 3, 1]]
+	for entry in tree:
+		var node := skills.add(GraphNodeView.make(StringName(entry[0]), entry[1], entry[2], entry[3], entry[4]))
+		node.description = "A made-up skill. Costs %d point%s." % [entry[3], "" if entry[3] == 1 else "s"]
+	for link in [["strike", "cleave"], ["strike", "lunge"], ["guard", "parry"], ["cleave", "whirl"], ["lunge", "whirl"],
+			["parry", "bulwark"], ["whirl", "master"], ["bulwark", "master"]]:
+		skills.link(StringName(link[0]), StringName(link[1]))
 
 
-func _slider(parent: Control, text: String, tooltip: String, low: float, high: float, step: float, value: float, property: StringName) -> void:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	_label(row, text, tooltip)
-	row.get_child(0).custom_minimum_size = Vector2(120, 0)
-	var slider := HSlider.new()
-	slider.min_value = low
-	slider.max_value = high
-	slider.step = step
-	slider.value = value
-	slider.tooltip_text = tooltip
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	slider.focus_mode = Control.FOCUS_NONE
-	row.add_child(slider)
-	var readout := Label.new()
-	readout.theme_type_variation = UISkin.MONO
-	readout.custom_minimum_size = Vector2(48, 0)
-	readout.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	readout.text = _shown(value, step)
-	row.add_child(readout)
-	slider.value_changed.connect(func(v: float) -> void:
-		readout.text = _shown(v, step)
-		skin.set(property, roundi(v) if step >= 1.0 else v)
-		_restyle())
+# A drawn icon: a rounded square, or a round one for potions and gems, with a highlight.
+func _icon(color: Color, round_shape: bool) -> ImageTexture:
+	var size := 48
+	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	var centre := Vector2(size, size) / 2.0
+	for y in size:
+		for x in size:
+			var point := Vector2(x + 0.5, y + 0.5)
+			var inside := point.distance_to(centre) < size * 0.4 if round_shape else maxf(absf(point.x - centre.x), absf(point.y - centre.y)) < size * 0.36
+			if inside:
+				var light := clampf(1.2 - point.distance_to(centre + Vector2(-6, -6)) / size, 0.0, 1.0)
+				image.set_pixel(x, y, color.lerp(Color.WHITE, light * 0.45))
+	return ImageTexture.create_from_image(image)
 
 
-func _choice(parent: Control, text: String, tooltip: String, items: PackedStringArray, selected: int, on_pick: Callable) -> OptionButton:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	_label(row, text, tooltip)
-	row.get_child(0).custom_minimum_size = Vector2(120, 0)
-	var choice := OptionButton.new()
-	for item in items:
-		choice.add_item(item)
-	choice.selected = selected
-	choice.tooltip_text = tooltip
-	choice.focus_mode = Control.FOCUS_NONE
-	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	choice.fit_to_longest_item = false
-	choice.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	choice.item_selected.connect(func(index: int) -> void: on_pick.call(index))
-	row.add_child(choice)
-	return choice
+func _build_hud() -> void:
+	var regions := UIManager.hud().regions
+	var hint := Label.new()
+	hint.text = "The UI tester: design a skin in the Skin editor; the Widgets window opens the demos. Escape: the pause menu."
+	regions.add(hint, ScreenRegions.Region.TOP)
+	_state = Label.new()
+	_state.theme_type_variation = UISkin.MONO
+	regions.add(_state, ScreenRegions.Region.TOP)
+	health = StatBar.new()
+	health.max_value = 120.0
+	health.value = 96.0
+	regions.add(health, ScreenRegions.Region.BOTTOM_LEFT, 0)
+	mana = StatBar.new()
+	mana.max_value = 80.0
+	mana.value = 55.0
+	mana.fill_color = Color(0.25, 0.45, 0.95)
+	mana.low_color = Color(0.5, 0.35, 0.9)
+	regions.add(mana, ScreenRegions.Region.BOTTOM_LEFT, 1)
+	_notice = Label.new()
+	_notice.theme_type_variation = UISkin.SMALL
+	regions.add(_notice, ScreenRegions.Region.BOTTOM_RIGHT)
+	var bar := ItemGrid.new()
+	bar.columns = 8
+	bar.slot_size = 48.0
+	bar.custom_minimum_size = Vector2(8 * 52, 50)
+	bar.bind(hotbar)
+	regions.add(bar, ScreenRegions.Region.BOTTOM)
 
 
-func _font_choice(parent: Control, text: String, tooltip: String, property: StringName) -> void:
-	var ids := UIFonts.ids()
-	var names := PackedStringArray()
-	for id in ids:
-		names.append(UIFonts.display_name(id))
-	var current := ids.find(UIFonts.id_of(skin.get(property)))
-	var choice := _choice(parent, text, tooltip, names, current, func(index: int) -> void:
-		skin.set(property, UIFonts.font(ids[index]))
-		_restyle())
-	for i in ids.size():
-		choice.set_item_tooltip(i, UIFonts.description(ids[i]))
+# Opens (or closes) one of the demo windows.
+func _open_demo(demo: String) -> void:
+	var screen_name := StringName("ui_sample_" + demo)
+	if UIManager.close(screen_name):
+		return
+	var window := UIWindow.new()
+	match demo:
+		"inventory", "stash":
+			var inventory := backpack if demo == "inventory" else stash
+			window.title = inventory.title
+			window.default_size = Vector2(520, 340) if demo == "inventory" else Vector2(520, 420)
+			window.placement = UIWindow.Placement.CENTER if demo == "inventory" else UIWindow.Placement.BOTTOM_RIGHT
+			var grid := ItemGrid.new()
+			grid.columns = 8
+			grid.bind(inventory)
+			window.add_child(grid)
+		"quests":
+			window.title = "Quests"
+			window.default_size = Vector2(360, 360)
+			window.placement = UIWindow.Placement.LEFT
+			var list := ListView.new()
+			var quests: Array = []
+			for i in 500:
+				quests.append("%s %d: %s" % [["Find", "Deliver", "Defeat", "Escort", "Gather"][i % 5], i + 1, ["the lost ring", "the letter", "the wolf king", "the merchant", "ten herbs"][i % 5]])
+			list.set_items(quests)
+			list.item_selected.connect(func(index: int) -> void: _say("Quest picked: " + quests[index]))
+			window.add_child(list)
+		"skills":
+			window.title = "Skills"
+			window.default_size = Vector2(520, 440)
+			var column := VBoxContainer.new()
+			var points := Label.new()
+			points.text = "Points: %d" % skills.points
+			skills.changed.connect(func(_what: StringName) -> void: points.text = "Points: %d" % skills.points)
+			column.add_child(points)
+			var view := NodeGraphView.new()
+			view.bind(skills)
+			column.add_child(view)
+			window.add_child(column)
+		_:
+			window.queue_free()
+			return
+	UIManager.open_screen(window, null, screen_name)
 
 
-func _color(parent: Control, text: String, tooltip: String, property: StringName) -> void:
-	var row := HBoxContainer.new()
-	parent.add_child(row)
-	_label(row, text, tooltip)
-	row.get_child(0).custom_minimum_size = Vector2(120, 0)
-	var picker := ColorPickerButton.new()
-	picker.color = skin.get(property)
-	picker.tooltip_text = tooltip
-	picker.custom_minimum_size = Vector2(80, 28)
-	picker.focus_mode = Control.FOCUS_NONE
-	picker.color_changed.connect(func(color: Color) -> void:
-		skin.set(property, color)
-		_restyle())
-	row.add_child(picker)
+# What the made-up game does with item actions: a use spends one, a drop clears the slot.
+func _on_item_action(index: int, action: String, inventory: InventoryViewModel) -> void:
+	var held := inventory.item(index)
+	if held == null:
+		return
+	match action:
+		"Use":
+			held.count -= 1
+			if held.id == &"potion":
+				health.value += 25.0
+			elif held.id == &"mana":
+				mana.value += 25.0
+			if held.count <= 0:
+				inventory.set_item(index, null)
+			else:
+				inventory.refresh(index)
+			_say("Used %s." % held.name)
+		"Drop":
+			inventory.set_item(index, null)
+			_say("Dropped %s." % held.name)
 
 
-func _shown(value: float, step: float) -> String:
-	return str(roundi(value)) if step >= 1.0 else str(snappedf(value, step))
+func _say(text: String) -> void:
+	_notice.text = text

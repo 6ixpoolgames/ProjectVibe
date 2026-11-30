@@ -22,6 +22,9 @@ signal screen_closed(screen: UIScreen)
 ## The layers the player's opacity fades whole when [member UIPlayerSettings.fade_text_too] is on. Menus and dialogs stay solid.
 const FADING_LAYERS: Array[UILayers.Layer] = [UILayers.Layer.HUD, UILayers.Layer.WINDOWS]
 
+## The layers whose screens animate as they open and play the open and close sounds: not the HUD or debug overlays.
+const ANIMATED_LAYERS: Array[UILayers.Layer] = [UILayers.Layer.WINDOWS, UILayers.Layer.MENUS, UILayers.Layer.MODAL]
+
 ## Back's order: the top screen of the first of these layers that has one is what Back closes.
 const BACK_ORDER: Array[UILayers.Layer] = [UILayers.Layer.MODAL, UILayers.Layer.POPUPS, UILayers.Layer.MENUS, UILayers.Layer.WINDOWS]
 
@@ -46,6 +49,16 @@ var _window_layout: ConfigFile = null
 # Each layer's context fade (fade_layer), multiplied with the player's opacity, and the tween moving it.
 var _context_alpha := {}
 var _fade_tweens := {}
+# The rich tooltip: the panel, the control it's for, and how long the pointer has rested there.
+var _tooltip: RichTooltip = null
+var _tooltip_control: Control = null
+var _tooltip_rest := 0.0
+## Debug keys as input actions, in one registry that warns when two share a key.
+var debug_keys := DebugKeys.new()
+## The last UI sound played, by kind (hover, click, open, close, error); empty before any.
+var last_sound := &""
+var _sound_player: AudioStreamPlayer = null
+var _hovered_button: BaseButton = null
 
 
 func _ready() -> void:
@@ -86,6 +99,110 @@ func restyle() -> void:
 	for layer in _roots:
 		_apply_alpha(layer)
 	get_tree().root.content_scale_factor = player_settings.ui_scale
+
+
+func _process(delta: float) -> void:
+	var viewport := get_viewport()
+	var hovered: Control = viewport.call(&"gui_get_hovered_control") if viewport and viewport.has_method(&"gui_get_hovered_control") else null
+	update_tooltip(hovered, viewport.get_mouse_position() if viewport else Vector2.ZERO, delta)
+	var button := hovered as BaseButton
+	if button != _hovered_button:
+		_hovered_button = button
+		if button and not button.disabled:
+			play_sound(&"hover")
+
+
+# A click on an enabled button (or Enter on a focused one) plays the click sound. Watched, not taken: the button still gets it.
+func _input(event: InputEvent) -> void:
+	var press := event as InputEventMouseButton
+	if press and press.pressed and press.button_index == MOUSE_BUTTON_LEFT:
+		if _hovered_button and not _hovered_button.disabled:
+			play_sound(&"click")
+	elif event.is_action_pressed(&"ui_accept") and not event.is_echo():
+		var focused := get_viewport().gui_get_focus_owner() as BaseButton
+		if focused and not focused.disabled:
+			play_sound(&"click")
+
+
+## Plays one of the skin's UI sounds on the UI bus: [code]hover[/code], [code]click[/code], [code]open[/code], [code]close[/code] or
+## [code]error[/code]. False if the skin has none for it.
+func play_sound(kind: StringName) -> bool:
+	var skin := preset.skin_in_use()
+	var stream: AudioStream = skin.get(String(kind) + "_sound")
+	if stream == null:
+		return false
+	if _sound_player == null:
+		_sound_player = AudioStreamPlayer.new()
+		_sound_player.name = "Sounds"
+		_sound_player.max_polyphony = 4
+		add_child(_sound_player)
+	_sound_player.bus = AudioBuses.name_or_master(AudioBuses.UI)
+	_sound_player.volume_db = skin.sound_volume_db
+	_sound_player.stream = stream
+	_sound_player.play()
+	last_sound = kind
+	return true
+
+
+## Shows the rich tooltip ([UITooltipData]) of [param hovered] once the pointer has rested on it for Godot's tooltip delay, at
+## [param pointer]; hides it when the pointer leaves. What each frame does; a gamepad's focus can call it the same way.
+func update_tooltip(hovered: Control, pointer: Vector2, delta: float) -> void:
+	# A tooltip's own control, or the nearest parent that has one (an icon inside a slot).
+	var target := hovered
+	while target and UITooltipData.of(target) == null:
+		target = target.get_parent() as Control
+	if target != _tooltip_control:
+		_tooltip_control = target
+		_tooltip_rest = 0.0
+		if _tooltip:
+			_tooltip.visible = false
+	if target == null:
+		return
+	_tooltip_rest += delta
+	var delay: float = ProjectSettings.get_setting("gui/timers/tooltip_delay_sec", 0.5)
+	if _tooltip_rest < delay:
+		return
+	if _tooltip == null:
+		_ensure_layers()
+		_tooltip = RichTooltip.new()
+		_roots[UILayers.Layer.POPUPS].add_child(_tooltip)
+	if not _tooltip.visible:
+		_tooltip.show_for(UITooltipData.of(target), pointer)
+	else:
+		_tooltip.place(pointer)
+
+
+## The rich tooltip panel showing now, or null.
+func shown_tooltip() -> RichTooltip:
+	return _tooltip if _tooltip and _tooltip.visible else null
+
+
+## Asks a question on the Modal layer, above everything, and gives back the dialog: [code]var choice: int = await
+## UIManager.confirm("Quit?", "Unsaved progress is lost.").chosen[/code]. [param choices] are its buttons, left to right; Back (Escape)
+## picks [param cancel_choice] (-1: the last).
+func confirm(title: String, text: String, choices := PackedStringArray(["OK", "Cancel"]), cancel_choice := -1) -> ConfirmDialog:
+	var dialog: ConfirmDialog = load(ConfirmDialog.SCENE).instantiate()
+	dialog.setup(title, text, choices, cancel_choice if cancel_choice >= 0 else choices.size() - 1)
+	open_screen(dialog, null, &"confirm_dialog")
+	return dialog
+
+
+## A right-click menu at [param at] (the pointer, by default): [param items] are labels, or "-" for a separator. It reports the
+## chosen item's index through its [signal PopupMenu.index_pressed] and frees itself once closed.
+func context_menu(items: PackedStringArray, at := Vector2(-1, -1)) -> PopupMenu:
+	_ensure_layers()
+	var menu := PopupMenu.new()
+	for item in items:
+		if item == "-":
+			menu.add_separator()
+		else:
+			menu.add_item(item)
+	menu.theme = theme
+	menu.popup_hide.connect(menu.queue_free)
+	_roots[UILayers.Layer.POPUPS].add_child(menu)
+	var position := at if at.x >= 0.0 else get_viewport().get_mouse_position()
+	menu.popup(Rect2i(Vector2i(position), Vector2i.ZERO))
+	return menu
 
 
 ## Fades a whole layer (text and all) to [param alpha] over [param seconds], for the game's context: the HUD fading while the player
@@ -136,6 +253,9 @@ func open_screen(screen: UIScreen, view_model: Variant = null, screen_name := &"
 		screen.first_focus.grab_focus.call_deferred()
 	_update_pause()
 	_show_top_menu()
+	if screen.layer in ANIMATED_LAYERS:
+		_play_open_transition(screen)
+		play_sound(&"open")
 	screen_opened.emit(screen)
 	return screen
 
@@ -149,6 +269,8 @@ func close(target: Variant) -> bool:
 	screen._on_closed()
 	screen.get_parent().remove_child(screen)
 	screen.queue_free()
+	if screen.layer in ANIMATED_LAYERS:
+		play_sound(&"close")
 	_update_pause()
 	_show_top_menu()
 	var top := top_screen()
@@ -156,6 +278,12 @@ func close(target: Variant) -> bool:
 		top.first_focus.grab_focus.call_deferred()
 	screen_closed.emit(screen)
 	return true
+
+
+## The player's HUD, opened on first use: its [member HUDScreen.regions] take the HUD's panels.
+func hud() -> HUDScreen:
+	var existing := get_screen(&"hud") as HUDScreen
+	return existing if existing else open_screen(HUDScreen.new(), null, &"hud") as HUDScreen
 
 
 ## Opens the screen if it's closed, closes it if it's open. The screen if it's now open, else null.
@@ -265,6 +393,27 @@ func _apply_alpha(layer: UILayers.Layer) -> void:
 	if player_settings.fade_text_too and layer in FADING_LAYERS:
 		alpha *= player_settings.panel_opacity
 	(_roots[layer] as Control).modulate.a = alpha
+
+
+# The skin's open transition: a fade, a short slide up, or a slight scale up, all with a fade. Tweened on the screen itself, so it
+# stops if the screen closes first.
+func _play_open_transition(screen: UIScreen) -> void:
+	var skin := preset.skin_in_use()
+	if skin.open_transition == UISkin.Transition.NONE or skin.transition_seconds <= 0.0:
+		return
+	var seconds := skin.transition_seconds
+	screen.modulate.a = 0.0
+	var tween := screen.create_tween().set_parallel().set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tween.tween_property(screen, ^"modulate:a", 1.0, seconds)
+	match skin.open_transition:
+		UISkin.Transition.SLIDE_UP:
+			var resting := screen.position
+			screen.position.y += 24.0
+			tween.tween_property(screen, ^"position", resting, seconds)
+		UISkin.Transition.SCALE:
+			screen.pivot_offset = screen.size / 2.0
+			screen.scale = Vector2(0.94, 0.94)
+			tween.tween_property(screen, ^"scale", Vector2.ONE, seconds)
 
 
 func _layout() -> ConfigFile:

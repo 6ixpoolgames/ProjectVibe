@@ -11,7 +11,7 @@ const BASE_SCREENS := {
 	&"dialogue": "res://assets/scenes/dialogue/dialogue_screen.tscn",
 }
 
-## The look. Empty: the base skin.
+## The look. Empty: the game's default skin, or the base skin if there's none.
 @export var skin: UISkin
 ## The game's screens by name: what [method UIManagerSingleton.open] opens. Added to [constant BASE_SCREENS], replacing any with the
 ## same name (a game's own pause menu, say).
@@ -39,10 +39,10 @@ func scene_for(screen_name: StringName) -> PackedScene:
 	return null
 
 
-## The skin, or a base one if none is set.
+## The skin, or the game's default skin ([constant UISkin.DEFAULT_PATH]) if none is set, or the base skin if there's no default.
 func skin_in_use() -> UISkin:
 	if skin == null:
-		skin = UISkin.new()
+		skin = load(UISkin.DEFAULT_PATH) if ResourceLoader.exists(UISkin.DEFAULT_PATH) else UISkin.new()
 	return skin
 
 

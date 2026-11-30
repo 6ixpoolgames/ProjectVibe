@@ -16,10 +16,31 @@ const HEADING := &"Heading"
 const MONO := &"Mono"
 ## The backdrop behind a menu: a [Panel] with this variation darkens the game under it.
 const DIM := &"Dim"
+## A window's parts ([UIWindow]): its frame (a [PanelContainer]), title (a [Label]), close button (a [Button]) and resize grip (a
+## [Panel]). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
+const WINDOW_FRAME := &"WindowFrame"
+const WINDOW_TITLE := &"WindowTitle"
+const WINDOW_CLOSE_BUTTON := &"WindowCloseButton"
+const WINDOW_GRIP := &"WindowGrip"
+## An item slot's background ([ItemSlot], a [PanelContainer]).
+const ITEM_SLOT := &"ItemSlot"
+## A graph's nodes by state ([NodeGraphView], buttons): not yet, can be taken, taken.
+const GRAPH_NODE_LOCKED := &"GraphNodeLocked"
+const GRAPH_NODE_AVAILABLE := &"GraphNodeAvailable"
+const GRAPH_NODE_TAKEN := &"GraphNodeTaken"
+## Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [TabBar]): the other pages, and the chosen one. They
+## look like tab bars' tabs, painted frames included.
+const TAB := &"Tab"
+const TAB_SELECTED := &"TabSelected"
 ## The readable font players may choose instead of the skin's ([member UIPlayerSettings.font]).
 const READABLE_FONT_PATH := "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"
+## The skin every game without its own starts from, once one is saved there (the skin editor's "Use as game default").
+const DEFAULT_PATH := "res://assets/ui/skins/default_skin.tres"
 ## The monospaced font the base skin uses for numbers and tables.
 const MONO_FONT_PATH := "res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"
+
+## How a screen appears as it opens. Closing is always at once, so a closing screen never takes a click.
+enum Transition { NONE, FADE, SLIDE_UP, SCALE }
 
 ## How corners are cut: rounded arcs, or straight bevels (chamfers, a harder, more technical look). A [member corner_radius] of 0
 ## gives square corners either way.
@@ -77,6 +98,61 @@ enum CornerStyle { ROUNDED, BEVELLED }
 ## Space inside buttons, in pixels (left and right; half of it above and below).
 @export_range(0, 64, 1) var button_padding := 12
 
+@export_group("Items")
+## Items' edge colours by rarity, from common up: grey, green, blue, purple, orange by default.
+@export var rarity_colors := PackedColorArray([Color(0.62, 0.64, 0.68), Color(0.4, 0.8, 0.4), Color(0.35, 0.6, 1.0),
+	Color(0.7, 0.45, 0.95), Color(1.0, 0.6, 0.2)])
+## An item slot's background.
+@export var slot_color := Color(0.07, 0.08, 0.1, 0.9)
+
+@export_group("Art")
+## A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
+## flat panels above.
+@export var panel_frame: Texture2D
+## A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed).
+@export var button_frame: Texture2D
+## How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
+@export_range(0, 256, 1) var frame_margin := 12
+## Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
+## to the rest of the UI, or to use high-resolution art small.
+@export_range(0.05, 2.0, 0.01) var frame_scale := 1.0
+## How far in from a painted frame's edge content starts, in pixels. -1: the frame margin (right when the whole border is thick);
+## smaller suits a frame whose ornaments are only in its corners, with thin edges between.
+@export_range(-1, 128, 1) var frame_padding := -1
+## A painted frame for tabs (tab bars, tab containers, [constant TAB] buttons): the unchosen ones, lighter under the pointer.
+## Empty: flat tabs.
+@export var tab_frame: Texture2D
+## The chosen tab's frame. Empty: [member tab_frame] tinted in the accent.
+@export var tab_selected_frame: Texture2D
+## How far in a tab frame's end caps reach, in pixels of the image: what its nine-slice keeps at each end.
+@export_range(0, 256, 1) var tab_frame_margin_x := 12
+## How far in a tab frame's top and bottom edges reach, in pixels of the image.
+@export_range(0, 256, 1) var tab_frame_margin_y := 12
+## Draws tab frames at this share of their image's size. -1: [member frame_scale]. Tabs are often drawn larger than panel trim.
+@export_range(-1.0, 2.0, 0.01) var tab_frame_scale := -1.0
+## A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
+@export var window_overlay: PackedScene
+
+@export_group("Sounds")
+## Played when the pointer moves onto a button.
+@export var hover_sound: AudioStream
+## Played when a button is pressed.
+@export var click_sound: AudioStream
+## Played when a menu, window or dialog opens.
+@export var open_sound: AudioStream
+## Played when one closes.
+@export var close_sound: AudioStream
+## Played on a refusal: a drop that isn't allowed, a locked choice.
+@export var error_sound: AudioStream
+## The sounds' volume, before the player's Interface sounds volume.
+@export_range(-40.0, 12.0, 0.5, "suffix:dB") var sound_volume_db := -6.0
+
+@export_group("Transitions")
+## How menus, windows and dialogs appear as they open.
+@export var open_transition := Transition.FADE
+## How long it takes.
+@export_range(0.0, 1.0, 0.01, "suffix:s") var transition_seconds := 0.12
+
 @export_group("Overrides")
 ## A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
 ## the dials don't cover.
@@ -84,6 +160,9 @@ enum CornerStyle { ROUNDED, BEVELLED }
 
 # The opacity the theme being built uses for backgrounds.
 var _opacity := 1.0
+# Frames resized to frame_scale, by texture and scale, so a restyle doesn't resize them again. An instance's, not static (see
+# SkinEditor.folder_override).
+var _scaled_frames := {}
 
 
 ## The theme for this skin. [param use_readable_font] swaps the text font for Atkinson Hyperlegible, and [param panel_opacity]
@@ -185,13 +264,13 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
 	theme.set_stylebox(&"hover", &"PopupMenu", _box(accent_color, 6, 3))
 
 	# Windows (UIWindow): a framed panel, its title, a small close button, a resize grip.
-	theme.set_type_variation(UIWindow.FRAME, &"PanelContainer")
-	theme.set_stylebox(&"panel", UIWindow.FRAME, _panel_box(panel_color, panel_margin, panel_margin))
-	theme.set_type_variation(UIWindow.TITLE, &"Label")
-	theme.set_font_size(&"font_size", UIWindow.TITLE, roundi(lerpf(body_size, heading_size, 0.35)))
+	theme.set_type_variation(WINDOW_FRAME, &"PanelContainer")
+	theme.set_stylebox(&"panel", WINDOW_FRAME, _panel_box(panel_color, panel_margin, panel_margin))
+	theme.set_type_variation(WINDOW_TITLE, &"Label")
+	theme.set_font_size(&"font_size", WINDOW_TITLE, roundi(lerpf(body_size, heading_size, 0.35)))
 	if heading_font:
-		theme.set_font(&"font", UIWindow.TITLE, heading_font)
-	theme.set_type_variation(UIWindow.CLOSE_BUTTON, &"Button")
+		theme.set_font(&"font", WINDOW_TITLE, heading_font)
+	theme.set_type_variation(WINDOW_CLOSE_BUTTON, &"Button")
 	for state in [&"normal", &"hover", &"pressed"]:
 		var box := (theme.get_stylebox(state, &"Button") as StyleBoxFlat).duplicate() as StyleBoxFlat
 		box.content_margin_left = button_padding / 2
@@ -199,13 +278,13 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
 		box.content_margin_top = 0
 		box.content_margin_bottom = 0
 		box.skew = Vector2.ZERO
-		theme.set_stylebox(state, UIWindow.CLOSE_BUTTON, box)
-	theme.set_type_variation(UIWindow.GRIP, &"Panel")
+		theme.set_stylebox(state, WINDOW_CLOSE_BUTTON, box)
+	theme.set_type_variation(WINDOW_GRIP, &"Panel")
 	var grip := StyleBoxFlat.new()
 	grip.bg_color = muted_text_color
 	grip.bg_color.a = 0.5
 	grip.corner_radius_bottom_right = corner_radius
-	theme.set_stylebox(&"panel", UIWindow.GRIP, grip)
+	theme.set_stylebox(&"panel", WINDOW_GRIP, grip)
 
 	# Tooltips: Godot's own, styled as a small panel.
 	var tooltip := _panel_box(panel_color.lightened(0.08), 10, 6)
@@ -216,9 +295,208 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0) -> Theme:
 	theme.set_color(&"font_color", &"TooltipLabel", text_color)
 	theme.set_font_size(&"font_size", &"TooltipLabel", small_size)
 
+	theme.set_type_variation(ITEM_SLOT, &"PanelContainer")
+	var slot := _box(slot_color, 2, 2)
+	slot.border_color = border_color
+	slot.set_border_width_all(1)
+	theme.set_stylebox(&"panel", ITEM_SLOT, slot)
+	_add_graph_nodes(theme)
+	_add_toggle_icons(theme)
+	if panel_frame:
+		for type in [&"PanelContainer", WINDOW_FRAME, &"PopupMenu"]:
+			theme.set_stylebox(&"panel", type, _frame_box(panel_frame, Color(1, 1, 1, _opacity), panel_margin))
+	if button_frame:
+		var tints := {&"normal": Color.WHITE, &"hover": Color.WHITE.lerp(accent_color, 0.35), &"pressed": accent_color,
+			&"disabled": Color(0.55, 0.55, 0.55)}
+		for type in [&"Button", &"OptionButton", &"MenuButton"]:
+			for state in tints:
+				theme.set_stylebox(state, type, _frame_box(button_frame, tints[state], button_padding))
+	_add_tab_buttons(theme)
+	if tab_frame:
+		_add_tab_frames(theme)
 	if theme_overrides:
 		theme.merge_with(theme_overrides)
 	return theme
+
+
+# Buttons as tabs, in the tab bar's flat styles (painted frames go over them in _add_tab_frames).
+func _add_tab_buttons(theme: Theme) -> void:
+	for variation in [TAB, TAB_SELECTED]:
+		var chosen: bool = variation == TAB_SELECTED
+		theme.set_type_variation(variation, &"Button")
+		theme.set_stylebox(&"normal", variation, theme.get_stylebox(&"tab_selected" if chosen else &"tab_unselected", &"TabBar"))
+		theme.set_stylebox(&"hover", variation, theme.get_stylebox(&"tab_selected" if chosen else &"tab_hovered", &"TabBar"))
+		theme.set_stylebox(&"pressed", variation, theme.get_stylebox(&"tab_selected", &"TabBar"))
+		theme.set_stylebox(&"focus", variation, StyleBoxEmpty.new())
+		var colour := text_color if chosen else muted_text_color
+		theme.set_color(&"font_color", variation, colour)
+		theme.set_color(&"font_focus_color", variation, colour)
+		theme.set_color(&"font_hover_color", variation, text_color)
+		theme.set_color(&"font_pressed_color", variation, text_color)
+
+
+# Painted tab frames on tab bars, tab containers and tab buttons.
+func _add_tab_frames(theme: Theme) -> void:
+	var scale_by := tab_frame_scale if tab_frame_scale > 0.0 else frame_scale
+	var margins := Vector2(tab_frame_margin_x, tab_frame_margin_y) * scale_by
+	var padding := Vector2(maxf(button_padding, margins.x), maxf(button_padding / 3.0, margins.y * 0.5))
+	var chosen_texture := tab_selected_frame if tab_selected_frame else tab_frame
+	var chosen_tint := Color.WHITE if tab_selected_frame else Color.WHITE.lerp(accent_color, 0.6)
+	var other := _sliced(tab_frame, scale_by, margins, padding, Color.WHITE)
+	var hovered := _sliced(tab_frame, scale_by, margins, padding, Color(1.25, 1.25, 1.25))
+	var chosen := _sliced(chosen_texture, scale_by, margins, padding, chosen_tint)
+	for type in [&"TabContainer", &"TabBar"]:
+		theme.set_stylebox(&"tab_selected", type, chosen)
+		theme.set_stylebox(&"tab_unselected", type, other)
+		theme.set_stylebox(&"tab_hovered", type, hovered)
+	theme.set_stylebox(&"normal", TAB, other)
+	theme.set_stylebox(&"hover", TAB, hovered)
+	theme.set_stylebox(&"pressed", TAB, chosen)
+	for state in [&"normal", &"hover", &"pressed"]:
+		theme.set_stylebox(state, TAB_SELECTED, chosen)
+
+
+# A graph's node buttons by state: locked dim, available outlined in the accent, taken filled with it.
+func _add_graph_nodes(theme: Theme) -> void:
+	var locked := _button_box(button_color.darkened(0.45))
+	var available := _button_box(button_color)
+	available.border_color = accent_color
+	available.set_border_width_all(2)
+	var available_hover := _button_box(button_color.lerp(accent_color, 0.35))
+	available_hover.border_color = accent_color
+	available_hover.set_border_width_all(2)
+	var taken := _button_box(accent_color.darkened(0.15))
+	var looks := {GRAPH_NODE_LOCKED: [locked, locked, muted_text_color], GRAPH_NODE_AVAILABLE: [available, available_hover, text_color],
+		GRAPH_NODE_TAKEN: [taken, taken, text_color]}
+	for variation in looks:
+		theme.set_type_variation(variation, &"Button")
+		theme.set_stylebox(&"normal", variation, looks[variation][0])
+		theme.set_stylebox(&"hover", variation, looks[variation][1])
+		theme.set_stylebox(&"pressed", variation, looks[variation][1])
+		theme.set_font_size(&"font_size", variation, small_size)
+		for color_name in [&"font_color", &"font_hover_color", &"font_pressed_color", &"font_focus_color"]:
+			theme.set_color(color_name, variation, looks[variation][2])
+
+
+# A nine-slice of a painted frame at scale_by, keeping margins (on screen, across and down), its content inset by padding.
+func _sliced(texture: Texture2D, scale_by: float, margins: Vector2, padding: Vector2, tint: Color) -> StyleBoxTexture:
+	var box := StyleBoxTexture.new()
+	box.texture = _scaled_frame(texture, scale_by)
+	box.modulate_color = tint
+	box.texture_margin_left = margins.x
+	box.texture_margin_right = margins.x
+	box.texture_margin_top = margins.y
+	box.texture_margin_bottom = margins.y
+	box.content_margin_left = padding.x
+	box.content_margin_right = padding.x
+	box.content_margin_top = padding.y
+	box.content_margin_bottom = padding.y
+	return box
+
+
+# A nine-slice of a painted frame, tinted, at frame_scale.
+func _frame_box(texture: Texture2D, tint: Color, padding: int) -> StyleBoxTexture:
+	var box := StyleBoxTexture.new()
+	box.texture = _scaled_frame(texture, frame_scale)
+	box.modulate_color = tint
+	var margin := frame_margin * frame_scale
+	box.texture_margin_left = margin
+	box.texture_margin_right = margin
+	box.texture_margin_top = margin
+	box.texture_margin_bottom = margin
+	var inset := float(frame_padding) if frame_padding >= 0 else float(frame_margin)
+	box.content_margin_left = maxf(padding, inset)
+	box.content_margin_right = maxf(padding, inset)
+	box.content_margin_top = maxf(padding / 2.0, inset * 0.75)
+	box.content_margin_bottom = maxf(padding / 2.0, inset * 0.75)
+	return box
+
+
+# The frame resized to scale_by (smoothly), kept for the next restyle; the frame itself at a scale of 1.
+func _scaled_frame(texture: Texture2D, scale_by: float) -> Texture2D:
+	if is_equal_approx(scale_by, 1.0):
+		return texture
+	var key := [texture.get_instance_id(), snappedf(scale_by, 0.01)]
+	if not _scaled_frames.has(key):
+		var image := texture.get_image()
+		if image.is_compressed():
+			image.decompress()
+		image.resize(maxi(roundi(image.get_width() * scale_by), 1), maxi(roundi(image.get_height() * scale_by), 1), Image.INTERPOLATE_LANCZOS)
+		_scaled_frames[key] = ImageTexture.create_from_image(image)
+	return _scaled_frames[key]
+
+
+# Toggle graphics drawn in the skin's colours, sized to its text: a switch for CheckButton, a box and a dot for CheckBox. Godot's
+# defaults are faint on dark panels. A hand-made theme in theme_overrides can replace them.
+func _add_toggle_icons(theme: Theme) -> void:
+	var height := maxi(roundi(body_size * 1.0), 12)
+	var off_track := button_color.lightened(0.12)
+	var on_track := accent_color
+	var knob := text_color
+	var faded := func(color: Color) -> Color: return Color(color, color.a * 0.4)
+	var switches := {
+		&"unchecked": _switch_image(height, off_track, knob, false), &"checked": _switch_image(height, on_track, knob, true),
+		&"unchecked_disabled": _switch_image(height, faded.call(off_track), faded.call(knob), false),
+		&"checked_disabled": _switch_image(height, faded.call(on_track), faded.call(knob), true),
+	}
+	for icon in switches:
+		theme.set_icon(icon, &"CheckButton", switches[icon])
+		theme.set_icon(String(icon) + "_mirrored", &"CheckButton", switches[icon])
+	var boxes := {
+		&"unchecked": _box_image(height, off_track, Color.TRANSPARENT, false), &"checked": _box_image(height, on_track, knob, false),
+		&"unchecked_disabled": _box_image(height, faded.call(off_track), Color.TRANSPARENT, false),
+		&"checked_disabled": _box_image(height, faded.call(on_track), faded.call(knob), false),
+		&"radio_unchecked": _box_image(height, off_track, Color.TRANSPARENT, true), &"radio_checked": _box_image(height, on_track, knob, true),
+		&"radio_unchecked_disabled": _box_image(height, faded.call(off_track), Color.TRANSPARENT, true),
+		&"radio_checked_disabled": _box_image(height, faded.call(on_track), faded.call(knob), true),
+	}
+	for icon in boxes:
+		theme.set_icon(icon, &"CheckBox", boxes[icon])
+
+
+# A switch: a pill-shaped track with a round knob at one end.
+func _switch_image(height: int, track: Color, knob: Color, on: bool) -> ImageTexture:
+	var width := height * 2
+	var image := Image.create_empty(width, height, false, Image.FORMAT_RGBA8)
+	var radius := height / 2.0
+	var knob_centre := Vector2(width - radius if on else radius, radius)
+	for y in height:
+		for x in width:
+			var point := Vector2(x + 0.5, y + 0.5)
+			var nearest := Vector2(clampf(point.x, radius, width - radius), radius)
+			var color := Color.TRANSPARENT
+			color = _over(color, track, radius - point.distance_to(nearest))
+			color = _over(color, knob, radius * 0.72 - point.distance_to(knob_centre))
+			image.set_pixel(x, y, color)
+	return ImageTexture.create_from_image(image)
+
+
+# A checkbox (square, with a smaller filled square when checked) or a radio button (round, with a dot), in the skin's corners.
+func _box_image(size: int, frame: Color, mark: Color, is_round: bool) -> ImageTexture:
+	var image := Image.create_empty(size, size, false, Image.FORMAT_RGBA8)
+	var half := size / 2.0
+	var centre := Vector2(half, half)
+	var line := maxf(size * 0.1, 1.5)
+	for y in size:
+		for x in size:
+			var point := Vector2(x + 0.5, y + 0.5)
+			var edge := half - (point.distance_to(centre) if is_round else maxf(absf(point.x - half), absf(point.y - half)))
+			var color := Color.TRANSPARENT
+			color = _over(color, frame, minf(edge, line - edge + 1.0))
+			if mark.a > 0.0:
+				color = _over(color, mark, edge - line * 2.2)
+			image.set_pixel(x, y, color)
+	return ImageTexture.create_from_image(image)
+
+
+# [param color] laid over [param under], covering as much as [param inside] (a signed distance in pixels) says: smooth edges.
+static func _over(under: Color, color: Color, inside: float) -> Color:
+	var cover := clampf(inside + 0.5, 0.0, 1.0) * color.a
+	if cover <= 0.0:
+		return under
+	var alpha := cover + under.a * (1.0 - cover)
+	var mixed := (Color(color.r, color.g, color.b) * cover + Color(under.r, under.g, under.b) * under.a * (1.0 - cover)) / alpha
+	return Color(mixed.r, mixed.g, mixed.b, alpha)
 
 
 # A panel's background: the player's panel opacity, the border, the shadow.
@@ -256,3 +534,10 @@ func _box(color: Color, horizontal: int, vertical: int, see_through := false) ->
 	box.content_margin_top = vertical
 	box.content_margin_bottom = vertical
 	return box
+
+
+## The edge colour for an item of rarity [param rarity]: the last one for any rarity past the list.
+func rarity_color(rarity: int) -> Color:
+	if rarity_colors.is_empty():
+		return border_color
+	return rarity_colors[clampi(rarity, 0, rarity_colors.size() - 1)]

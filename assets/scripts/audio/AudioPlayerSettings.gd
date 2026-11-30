@@ -5,7 +5,7 @@ class_name AudioPlayerSettings
 extends Resource
 
 ## The buses a player sets the volume of, in the order the Audio page shows them.
-const BUSES: Array[StringName] = [AudioBuses.MASTER, AudioBuses.MUSIC, AudioBuses.SFX, AudioBuses.VOICE]
+const BUSES: Array[StringName] = [AudioBuses.MASTER, AudioBuses.MUSIC, AudioBuses.SFX, AudioBuses.VOICE, AudioBuses.UI]
 
 ## Where they're saved. Tests point it elsewhere, so they never change the player's own.
 static var path := "user://audio_settings.cfg"
