@@ -37,8 +37,9 @@ extends Resource
 const DEFAULT_BODY := "res://assets/scenes/pawn/pawn.tscn"
 
 ## On, each definition keeps one scene with the game's default parts already filled in (built at its first spawn, again when the
-## game's pawn defaults change), so later spawns skip that work. Off: every spawn starts from [member body]. For profiling the two.
-static var cache_scenes := true
+## game's pawn defaults change), so later spawns skip that work. Off, the default: every spawn starts from [member body], which
+## measured faster in a running battle (instancing the filled-in scene costs more than filling it in). For profiling the two.
+static var cache_scenes := false
 
 var _scene: PackedScene = null # the cached scene, or null
 var _scene_defaults: Resource = null # the pawn defaults it was built with

@@ -30,7 +30,7 @@ A `PawnSpawner` with a `spawn_list` (or just a `faction`, using the faction's li
 
 For each default part and component, by name: the pawn scene's own node wins, then the definition's `replacements`, then the game's (`PawnDefaultsRes.replacements`), then the default; `leave_out` names are skipped. Then, as the parts start: the ability sets' abilities and the behaviour sets' behaviours are added with the definition as their source (`unit:<uid>`), the tags are added as loose tags (so they roll back), and `starting_values` set each stat's base before its first value is taken. A perk that changes every future unit of a kind changes these values.
 
-Each definition keeps one packed scene with the parts already filled in (`spawn_scene()`), built at its first spawn and again when the game's pawn defaults change; `cache_scenes` off builds every pawn from the body, for comparing.
+Every pawn is built from its definition's body by default. With `cache_scenes` on, each definition keeps one packed scene with the parts already filled in (`spawn_scene()`), built at its first spawn and again when the game's pawn defaults change; it's off because it measured slower in a running battle (`samples/tests/unit_spawn_measure`: a swordsman 4.25 ms cached against 3.23 ms from its body).
 
 ## Factions and hostility
 

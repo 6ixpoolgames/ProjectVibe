@@ -82,7 +82,7 @@ func _ready() -> void:
 				if pawn:
 					NetworkSession.despawn(pawn.get_network_entity().entity_id)
 		await get_tree().physics_frame # the battle goes on between rounds
-	PawnDefinition.cache_scenes = true
+	PawnDefinition.cache_scenes = false # the default
 	if _breakdown:
 		# The sample's own spawn handler (ArenaSample._on_entity_spawned), step by step: it's off while the base spawns, then each
 		# step is timed on its own.

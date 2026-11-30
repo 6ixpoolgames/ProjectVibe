@@ -134,7 +134,7 @@ func _test_scene_cache() -> void:
 		for pawn in pawns:
 			pawn.queue_free()
 		await _ticks(1)
-	PawnDefinition.cache_scenes = true
+	PawnDefinition.cache_scenes = false # Claude 2026-11-30: back to the default, off
 	var built_ms: float = times[false] / 1000.0 / (CACHE_ROUNDS * 2)
 	var cached_ms: float = times[true] / 1000.0 / (CACHE_ROUNDS * 2)
 	print("spawn by definition: %.2f ms a pawn built from the body, %.2f ms from the cached scene" % [built_ms, cached_ms])
