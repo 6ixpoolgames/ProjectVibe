@@ -288,6 +288,8 @@ func _all_finished(results: Dictionary) -> bool:
 	# Claude 2026-11-07, from the audit of 6df1464: the machines' own logs, which Windows doesn't show here otherwise.
 	var errors := NetRun.total_script_errors(results)
 	_check(errors == 0, "no script errors on any machine (%d)" % errors)
+	# Claude 2026-11-30: and every machine within the bandwidth a player's connection carries (NetRun's trip wire).
+	_check(NetRun.bandwidth_trips.is_empty(), "every machine within the bandwidth targets (%s)" % ("; ".join(NetRun.bandwidth_trips) if not NetRun.bandwidth_trips.is_empty() else "%d KB/s down, %d up" % [NetRun.bandwidth_targets()[0] / 1024, NetRun.bandwidth_targets()[1] / 1024]))
 	return finished
 
 

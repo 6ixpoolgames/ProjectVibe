@@ -34,6 +34,8 @@ func _ready() -> void:
 	await _scenario("lag", {"latency": 80, "jitter": 15})
 	await _scenario("lossy", {"latency": 50, "loss": 0.05})
 	_check(NetRun.script_errors_seen == 0, "no script errors on any machine (%d)" % NetRun.script_errors_seen)
+	# Claude 2026-11-30: and every machine within the bandwidth a player's connection carries (NetRun's trip wire).
+	_check(NetRun.bandwidth_trips.is_empty(), "every machine within the bandwidth targets (%s)" % ("; ".join(NetRun.bandwidth_trips) if not NetRun.bandwidth_trips.is_empty() else "%d KB/s down, %d up" % [NetRun.bandwidth_targets()[0] / 1024, NetRun.bandwidth_targets()[1] / 1024]))
 	_finish()
 
 

@@ -131,31 +131,43 @@ func _coordinate() -> void:
 		if OS.is_process_running(pids[machine]):
 			OS.kill(pids[machine])
 			print("(%s didn't finish in time and was stopped)" % machine)
+	var trips := 0
 	for machine in names:
-		_print_machine(machine, folder.path_join(machine + ".log"))
+		trips += _print_machine(machine, folder.path_join(machine + ".log"))
+	# Claude 2026-11-30: the bandwidth trip wire (NetRun), checked on every row of every machine.
+	var targets := NetRun.bandwidth_targets()
+	print("")
+	if trips > 0:
+		print("=== BANDWIDTH TRIP WIRE: %d rows over target (%d KB/s down, %d up a player) ===" % [trips, targets[0] / 1024, targets[1] / 1024])
+	else:
+		print("=== bandwidth within targets on every row (%d KB/s down, %d up a player) ===" % [targets[0] / 1024, targets[1] / 1024])
 	print("--- logs: %s ---" % folder)
 	get_tree().quit(0)
 
 
-## A machine's rows from its log, and any script errors in it.
-func _print_machine(machine: String, log_path: String) -> void:
+## A machine's rows from its log, and any script errors in it. Returns how many rows tripped the bandwidth wire.
+func _print_machine(machine: String, log_path: String) -> int:
 	print("")
 	print("=== %s ===" % machine)
 	var file := FileAccess.open(log_path, FileAccess.READ)
 	if file == null:
 		print("(no log: it didn't start)")
-		return
+		return 0
 	var errors := 0
+	var trips := 0
 	while not file.eof_reached():
 		var line := file.get_line()
 		if line.begins_with(ROW_MARK):
 			print(line.trim_prefix(ROW_MARK))
+			if line.contains("! bandwidth over target"):
+				trips += 1
 		elif line.contains("SCRIPT ERROR"):
 			errors += 1
 			if errors <= 5:
 				print("  ! " + line)
 	if errors > 0:
 		print("  %d script errors" % errors)
+	return trips
 
 
 # --- A machine: the host or a client ----------------------------------------------------------------
@@ -227,8 +239,27 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 			built[0] / built[1], entered[0] / maxf(entered[1], 1e-9)])
 	if s.has("net"):
 		_row("      " + DiagnosticsManager.net_text(s).trim_prefix(" | "))
+		_check_bandwidth(s)
 	else:
 		_row("       net: not connected")
+
+
+# Claude 2026-11-30: the bandwidth trip wire on this row (5 s by default, so a peak shows): a client's download and upload against
+# NetRun's targets, the host's or server's upload per client.
+func _check_bandwidth(s: Dictionary) -> void:
+	var targets := NetRun.bandwidth_targets()
+	var net: Dictionary = s.net
+	var down := float(net.received_kb_s) * 1024.0
+	var up := float(net.sent_kb_s) * 1024.0
+	if _role == "client":
+		if down > targets[0]:
+			_row("       ! bandwidth over target: received %.0f KB/s, over %d" % [down / 1024.0, targets[0] / 1024])
+		if up > targets[1]:
+			_row("       ! bandwidth over target: sent %.0f KB/s, over %d" % [up / 1024.0, targets[1] / 1024])
+		return
+	var clients := maxi(multiplayer.get_peers().size(), 1)
+	if up / clients > targets[0]:
+		_row("       ! bandwidth over target: sent %.0f KB/s a client (%d), over %d" % [up / clients / 1024.0, clients, targets[0] / 1024])
 
 
 # Claude 2026-11-30: what ENet put on the wire since the last count (after compression; pop_statistic starts its count again). Returns

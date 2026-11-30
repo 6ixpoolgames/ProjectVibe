@@ -60,6 +60,8 @@ func _ready() -> void:
 	await _scenario("hitches", _test_hitches)
 	# Claude 2026-11-16 (wider audit): none of the 28 runs checked its machines' logs, so a script error on a server or client passed.
 	_check(NetRun.script_errors_seen == 0, "no script errors on any machine in any scenario (%d)" % NetRun.script_errors_seen)
+	# Claude 2026-11-30: and every machine within the bandwidth a player's connection carries (NetRun's trip wire).
+	_check(NetRun.bandwidth_trips.is_empty(), "every machine within the bandwidth targets (%s)" % ("; ".join(NetRun.bandwidth_trips) if not NetRun.bandwidth_trips.is_empty() else "%d KB/s down, %d up" % [NetRun.bandwidth_targets()[0] / 1024, NetRun.bandwidth_targets()[1] / 1024]))
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 

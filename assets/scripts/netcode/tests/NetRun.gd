@@ -15,6 +15,16 @@ const RUNS_KEPT := 20
 static var script_errors_seen := 0
 static var _pruned := false
 
+## Claude 2026-11-30 (the owner's request): a bandwidth trip wire. Every machine's bytes a second over its measuring window are
+## compared with what a player's connection is expected to carry; going over doesn't stop anything, it's noted in
+## [member bandwidth_trips], printed, and the tests check it is empty, as they do script errors. Targets, per player, in bytes a
+## second: a client's download (what the server sends it), and its upload (its inputs). The server's upload is counted per client.
+## From the command line, after "--": --bandwidth-down-kb=N and --bandwidth-up-kb=N.
+const BANDWIDTH_DOWN_TARGET := 128 * 1024 # 1 Mbit/s: what a crowded battle may send a player
+const BANDWIDTH_UP_TARGET := 16 * 1024 # 128 kbit/s: inputs only
+## Every trip so far, one line each ("client_1 received 140 KB/s, over its 128 KB/s"), over every run() in this test.
+static var bandwidth_trips: PackedStringArray = []
+
 
 ## A range of ports for this run of a test, so two runs at once can't connect to each other. Each test adds to this as it goes.
 static func first_port() -> int:
@@ -99,7 +109,51 @@ static func run(owner: Node, run_name: String, machines: Dictionary, port: int, 
 		if OS.get_name() == "Windows":
 			for line: String in errors.slice(0, 5):
 				print("  [%s] %s" % [machine_name, line])
+	_check_bandwidth(results, machines)
 	return results
+
+
+## The bandwidth targets in force: [down, up] in bytes a second, the constants unless the command line says otherwise.
+static func bandwidth_targets() -> Array:
+	var down := BANDWIDTH_DOWN_TARGET
+	var up := BANDWIDTH_UP_TARGET
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--bandwidth-down-kb="):
+			down = int(argument.trim_prefix("--bandwidth-down-kb=")) * 1024
+		elif argument.begins_with("--bandwidth-up-kb="):
+			up = int(argument.trim_prefix("--bandwidth-up-kb=")) * 1024
+	return [down, up]
+
+
+## Notes a trip (see [member bandwidth_trips]) and prints it. For a test that measures its own way (mass_battle_net_measure).
+static func trip_bandwidth(line: String) -> void:
+	bandwidth_trips.append(line)
+	print("  ! bandwidth over target: " + line)
+
+
+# Each machine's rates over its measuring window against the targets: a client's download and upload; the server's upload per client.
+static func _check_bandwidth(results: Dictionary, machines: Dictionary) -> void:
+	var targets := bandwidth_targets()
+	var clients := 0
+	for machine_name: String in machines:
+		if String((machines[machine_name] as Dictionary).get("role", "server")) != "server":
+			clients += 1
+	for machine_name: String in results:
+		var result: Dictionary = results[machine_name]
+		if not result.has("measure_start_usec"):
+			continue # it didn't get as far as measuring
+		var band := bandwidth(result)
+		var server := String((machines.get(machine_name, {}) as Dictionary).get("role", "server")) == "server"
+		if server:
+			var per_client: float = band.sent / maxi(clients, 1)
+			if per_client > targets[0]:
+				trip_bandwidth("%s sent %.0f KB/s a client, over the %.0f KB/s a player may download" % [machine_name, per_client / 1024.0,
+					targets[0] / 1024.0])
+		else:
+			if band.received > targets[0]:
+				trip_bandwidth("%s received %.0f KB/s, over its %.0f KB/s" % [machine_name, band.received / 1024.0, targets[0] / 1024.0])
+			if band.sent > targets[1]:
+				trip_bandwidth("%s sent %.0f KB/s, over its %.0f KB/s" % [machine_name, band.sent / 1024.0, targets[1] / 1024.0])
 
 
 ## Deletes all but the newest keep run folders in parent (folders named by a process id), never this process's own. A test that
