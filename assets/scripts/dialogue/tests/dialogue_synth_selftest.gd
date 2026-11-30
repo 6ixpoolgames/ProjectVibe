@@ -16,6 +16,7 @@ func _ready() -> void:
 	_test_one_note_at_a_time()
 	_test_fade_out()
 	_test_voice_in_box()
+	_test_reschedule()
 	_test_silent_speakers()
 	_report_cost()
 	await _let_audio_settle()
@@ -195,6 +196,32 @@ func _test_voice_in_box() -> void:
 	_no_overlaps(next_line.spans, min_gap, "across two lines")
 	for rig in [normal, skipped, forwarded, slow_frames, next_line]:
 		rig.box.queue_free()
+
+
+func _test_reschedule() -> void:
+	var profile := VoiceProfile.new()
+	var rig := _rig(profile)
+	rig.box.show_line(_line(rig, "Well hello there, my friend. It is a fine day for a long walk by the river."))
+	rig.run(0.5)
+	var clock := rig.box.revealer.clock
+	var before := rig.voice.events.duplicate()
+	profile.base_pitch_hz *= 2.0
+	rig.voice.reschedule()
+	var later: Array[VoiceEvent] = []
+	for event in rig.voice.events:
+		if event.start > clock:
+			later.append(event)
+	var old_pitch := 0.0
+	for event in before:
+		if event.start > clock:
+			old_pitch = event.pitch_hz
+			break
+	_check(not later.is_empty() and later[0].pitch_hz > old_pitch * 1.9, "a profile change mid-line re-plans the rest of the line (%d Hz to %d Hz)" % [old_pitch, later[0].pitch_hz if not later.is_empty() else 0])
+	var spans_before := rig.spans.size()
+	rig.run(3.0)
+	_check(rig.spans.size() > spans_before, "and the line goes on in the new voice")
+	_no_overlaps(rig.spans, roundi(RATE / profile.max_syllables_per_second), "re-planned mid-line")
+	rig.box.queue_free()
 
 
 func _test_silent_speakers() -> void:

@@ -79,6 +79,19 @@ func stop_voice() -> void:
 	_next = events.size()
 
 
+## Works out the rest of the line's voice again from the profile as it is now, so a change to it is heard mid-line (a voice
+## tuner calls this as its sliders move). The tone's own settings (waveform, vowels, consonants, vibrato, volume) are read as each
+## sound is made and need no call; pitch and the speech melody are planned when the line starts, so they need this.
+func reschedule() -> void:
+	if profile == null or revealer == null or revealer.parsed == null:
+		return
+	synth.set_profile(profile)
+	events = VoiceScheduler.schedule_events(SyllableSplitter.split(revealer.parsed), revealer.schedule, profile)
+	_next = 0
+	while _next < events.size() and events[_next].start <= revealer.clock:
+		_next += 1
+
+
 ## Queues the syllables the line's clock is about to reach. [param play_frame] is the synthesizer frame being heard now;
 ## [param delta] the frame's length, which sets how late a syllable may be and still sound. What [method _process] does each frame.
 func schedule_notes(delta: float, play_frame: int) -> void:

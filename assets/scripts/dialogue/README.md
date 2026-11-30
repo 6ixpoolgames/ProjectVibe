@@ -30,15 +30,16 @@ DialogueBox (queue, advancing, name, continue marker)
 - **`DialogueRevealSettings`**: how fast text appears and how long punctuation pauses.
 - **`RevealSchedule`**: when each visible character appears, in seconds from the line's start, worked out once. The text and the voice both read it. What's showing is `count_at(seconds since the start)`: nothing counts down.
 - **`DialogueTextRevealer`**: reveals a line into any `RichTextLabel` from its schedule, with a clock that fast-forwarding speeds up; signals what appeared and which events were reached. The piece to build a custom box around.
-- **`DialogueBox`** (`assets/scenes/dialogue/dialogue_box.tscn`): the default box: name, text, a continue marker, and a queue of lines the player advances.
-- **`DialoguePlayerSettings`**: the player's text speed, instant text, voice volume and voice on or off. Every box uses `DialoguePlayerSettings.shared()` unless given its own.
+- **`DialogueBox`** (`assets/scenes/dialogue/dialogue_box.tscn`): the default box: name, text, a continue marker, and a queue of lines the player advances. It grows to fit its line up to `max_height_share` of the screen (45%); a longer line scrolls, following the reveal. Its look is the UI skin's.
+- **`DialogueScreen`** (`dialogue_screen.tscn`; the UI preset's `dialogue`): the box as a UI framework screen: on the HUD layer at the bottom of the screen, pausing with the game, taking the game's input while someone talks (`blocks_game`), closing itself when its lines are done. `DialogueScreen.say(lines)`.
+- **`DialoguePlayerSettings`**: the player's text speed, instant text and character voices on or off, saved in `user://dialogue_settings.cfg` and set from Options > Dialogue (`DialogueOptionsPage`). Every box uses `DialoguePlayerSettings.shared()` unless given its own. The voices' volume is the Voice bus's, on Options > Audio.
 
 **The voice** (`voice/`):
 - **`VoiceProfile`**: one character's voice: base pitch, how pitch spreads and drifts, emphasis, moods, syllable timing. Set on the speaker (`DialogueSpeaker.voice`); none set means the default voice, and `has_voice` off means silence.
 - **`SyllableSplitter`**: splits a parsed line into `VoiceSyllable`s by the usual English spelling rules of thumb ("hel-lo", "ba-na-na", "ta-ble", silent e), one per digit, one per character in other scripts; skips `[voice=off]`; marks sentence ends.
 - **`VoiceSynth`**: makes the sound, one syllable at a time, from one tone: the profile's waveform at the syllable's pitch, shaped into its vowel by two formant filters, with consonants as gestures on the same tone (`VoiceGesture`, kept per kind in `VoiceConsonants`): a gap for p/t/k, deep frequency modulation that hisses for s/f/sh, a low-pass hum for m/n, a tremolo for r, a slide for w/y/l. Renders live or offline (`render_events`, `to_wav`).
 - **`VoiceRecording`** and **`VoiceRecordingImporter`**: a character's own recordings (three held vowels, three beeps), trimmed, levelled, pitch-measured and the vowels looped by `tools/audio/import_voices.gd`. A profile's `source` picks the synthesizer, **held tones** (the vowels looped at each syllable's pitch, crossfaded by vowel, the consonant gestures on top) or **beeps** (one played whole per syllable, picked by the word). How to record: [assets/audio/voices/README.md](../../audio/voices/README.md).
-- **`DialogueVoice`** (the `Voice` node in `dialogue_box.tscn`): speaks the revealer's line on the Voice bus, a little ahead of the audio. It follows the line's clock, not the reveal signals, so a skip fades it out and drops the rest, fast-forward never crams (the rate cap holds in real seconds), one syllable sounds at a time, and a new line fades the last one's tail. `syllable_started` is there for mouth movement.
+- **`DialogueVoice`** (the `Voice` node in `dialogue_box.tscn`; `reschedule()` re-plans the rest of a line after its profile changes, so a voice tuner is heard live): speaks the revealer's line on the Voice bus, a little ahead of the audio. It follows the line's clock, not the reveal signals, so a skip fades it out and drops the rest, fast-forward never crams (the rate cap holds in real seconds), one syllable sounds at a time, and a new line fades the last one's tail. `syllable_started` is there for mouth movement.
 - **`VoiceScheduler`**: turns syllables into `VoiceEvent`s: each starts when its first letter appears, with a pitch picked from its word's hash (the same word always sounds the same), drifting down over a sentence, rising at a question, louder for `!` and CAPITALS, changed by moods (`VoiceMood`), and capped at so many syllables a second.
 
 **How fast text appears**, all multiplied together: the box's `characters_per_second`, the speaker's `reveal_speed_scale`, the player's `text_speed`, and any `[speed]` tag.
@@ -62,11 +63,12 @@ var line := DialogueLine.make("Well...[pause] I [mood=angry]told[/mood] you. [ev
 
 A tag that's misspelled shows on screen as written, so it's seen. A dialogue tag with a bad value (`[speed=fast]`) is taken out and listed in the parsed line's `warnings`.
 
-**Show a conversation.** Put `dialogue_box.tscn` in your UI, then:
+**Show a conversation.**
 ```gdscript
-box.show_lines([DialogueLine.make("Hello.", mira), DialogueLine.make("Bye!", mira)] as Array[DialogueLine])
-await box.queue_finished
+var screen := DialogueScreen.say([DialogueLine.make("Hello.", mira), DialogueLine.make("Bye!", mira)] as Array[DialogueLine])
+await screen.box.queue_finished
 ```
+Or put `dialogue_box.tscn` in your own UI and call `box.show_lines(...)`.
 A tap (Space, Enter, a click) shows the rest of a line, the next tap moves on; holding fast-forwards. Hook tags with `box.event_reached`.
 
 **Build your own box.** Give a `DialogueTextRevealer` your `RichTextLabel`, call `revealer.start(line)`, and `reveal_all()` on a skip.
@@ -102,7 +104,7 @@ label.visible_characters = schedule.count_at(seconds_since_line_started)
 
 ## Tests
 
-`dialogue_sample` (`assets/scenes/samples/`) shows a conversation using every tag, with sliders for the speeds and pauses, each line's syllables and their pitches, and a voice tuner: every voice dial for the chosen speaker, a line to type and hear, and Save WAV and Save profile (both to the user folder).
+`dialogue_sample` (`assets/scenes/samples/`), built on the UI framework: a conversation using every tag, through the `DialogueScreen`; a Reveal window (the designer's speeds and pauses, the events log); a Voice tuner window (every voice dial for the chosen speaker, heard live as sliders move, Repeat to keep a line going, a line to type and hear, Save WAV and Save profile, the syllables and their pitches). Every control has a tooltip. The player's own settings are in Escape > Options.
 
 - `tests/dialogue_text_selftest`: the tags (pauses, nested speeds, moods, voice, events), bad tags and their warnings, the parsed text matching what a `RichTextLabel` shows and counts, and the schedule's rhythm, punctuation pauses, tags and speed scales.
 - `tests/dialogue_box_selftest`: the revealer (its clock, signals, events, skipping, instant text, speaker speed), the box (the queue, taps, holds, ignored early presses, auto-advance, names), and the sample playing through. Time is moved on by hand, so the checks are exact.

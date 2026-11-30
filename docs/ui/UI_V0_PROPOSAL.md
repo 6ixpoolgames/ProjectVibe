@@ -1,4 +1,4 @@
-# UI Framework Proposal v0.2 (UI v0: agreed 2026-11-30; being built)
+# UI Framework Proposal v0.2 (UI v0: agreed 2026-11-30; steps 1 and 2 built)
 
 *Written by Claude (claude-opus-5-5, ui-dialogue), 2026-11-30. v0.1 the same day covered ROADMAP item 8 (readable text and panels). The owner widened it: "a modular extensible UI system that can accommodate multiple windows and drop downs for various in-game menus like inventory or a skill tree, that will easily accept art overlay or other visual modification to fit whatever games needs. This is a base that will be reused by different games. A foundation we will be building many features off of." UI is now this instance's main focus, with lots of iteration expected since it's what players touch.*
 
@@ -16,6 +16,10 @@
 | Fonts | JetBrains Mono (numbers and tables) and Atkinson Hyperlegible (a readability choice), both OFL 1.1, in `assets/fonts/` with their licences, fetched from their official repositories | the owner |
 | Font setting | Players choose the UI font in the settings (the skin's font, or Atkinson Hyperlegible), beside the UI scale | the owner |
 | Game data | View models (a screen's data and actions; not its look), built by a thin adapter per game, so gameplay code stays UI-free | the owner |
+| Player settings (added 2026-11-30) | Options is tabs of pages each system provides (Interface, Audio, Dialogue), every row with a tooltip. Interface has a **panel opacity** slider (the owner: "a transparency slider") and **fade text too** (the owner: "a flag that fades them both, like with context dependent UI transitions"); the game fades layers by context with `fade_layer`, multiplied with the player's setting | the owner |
+| Scrolling (added 2026-11-30) | Anything bigger than its frame scrolls: window content both ways, options pages, the dialogue box past its share of the screen (the owner: "Scrolling for display objects that exceed the frame bounds needs to be in as well especially with resizing") | the owner |
+| Look (added 2026-11-30) | More fonts in the base (`UIFonts`); the skin's shapes as dials (corner size and bevel, borders, slant, shadow), tried live in `ui_sample`'s Skin window. The default is near-square with a thin border (the owner: rounded "feels a bit 2015 dated") | the owner |
+| The dialogue sample | Built on the framework: the dialogue is a screen, its panels are windows, tooltips everywhere, the voice tuner heard live | the owner |
 | Other areas' screens | Diagnostics, replay, AI debug and the net bench stay with their owners; moving them onto the framework is offered later, with each owner's agreement | Claude, following the owner's "stay UI mainly" |
 
 ## 2. Today

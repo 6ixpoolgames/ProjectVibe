@@ -5,6 +5,8 @@
 Every class in `assets/scripts/audio/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [AudioBuses](#audiobuses)
+- [AudioOptionsPage](#audiooptionspage)
+- [AudioPlayerSettings](#audioplayersettings)
 
 ## AudioBuses
 
@@ -28,3 +30,42 @@ The buses themselves are in `res://default_bus_layout.tres` (made by `tools/audi
 - `set_volume_linear(bus: StringName, volume: float) -> void` *(static)*: Sets a bus's volume from 0 (silent) to 1 (as mixed), the scale volume sliders use.
 - `volume_linear(bus: StringName) -> float` *(static)*: A bus's volume from 0 (silent) to 1 (as mixed).
 - `set_muted(bus: StringName, muted: bool) -> void` *(static)*: Mutes or unmutes a bus.
+
+## AudioOptionsPage
+
+`res://assets/scripts/audio/AudioOptionsPage.gd`, extends [`OptionsPage`](../ui/REFERENCE.md#optionspage)
+
+The options menu's Audio page: a volume per bus ([`AudioPlayerSettings`](#audioplayersettings)).
+
+### Constants
+
+- `TOOLTIPS = {&"Master": "Everything\'s volume.", &"Music": "Music\'s volume.", &"SFX": "Sound effects\' volume.", &"Voice": "Spoken dialogue\'s volume, the characters\' mumble voices included."}`
+- `NAMES = {&"Master": "Master volume", &"Music": "Music", &"SFX": "Sound effects", &"Voice": "Voices"}`
+
+### Functions
+
+- `save() -> void`
+
+## AudioPlayerSettings
+
+`res://assets/scripts/audio/AudioPlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+The player's volumes, one per bus (Master, Music, SFX, Voice), from 0 (silent) to 1 (as mixed). Saved in the user folder and set on the buses; the options menu's Audio page changes them.
+
+### Settings and properties
+
+- `path: String` = `"user://audio_settings.cfg"`: Where they're saved. Tests point it elsewhere, so they never change the player's own.
+- `volumes: Dictionary[StringName, float]` = `{}`: Each bus's volume, 0 to 1, by bus name. A bus not listed is at 1.
+
+### Constants
+
+- `BUSES = Array[StringName]([&"Master", &"Music", &"SFX", &"Voice"])`: The buses a player sets the volume of, in the order the Audio page shows them.
+
+### Functions
+
+- `shared() -> AudioPlayerSettings` *(static)*: The player's settings, loaded from `path` and applied to the buses the first time.
+- `volume(bus: StringName) -> float`: A bus's volume, 0 to 1.
+- `set_volume(bus: StringName, value: float) -> void`: Sets a bus's volume, 0 to 1, and applies it at once.
+- `apply() -> void`: Sets every listed bus's volume.
+- `save_settings() -> int`: Saves them to `path`.
+- `load_settings() -> AudioPlayerSettings` *(static)*: The settings saved at `path`, or every bus at 1 if there are none.

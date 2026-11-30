@@ -40,6 +40,8 @@ The layout is `res://default_bus_layout.tres`, the file Godot loads by default. 
 player.bus = AudioBuses.name_or_master(AudioBuses.VOICE)
 ```
 
+**The player's volumes** are `AudioPlayerSettings.shared()` (saved, applied at start), set from Options > Audio (`AudioOptionsPage`).
+
 **Set a volume from a slider** (0 silent, 1 as mixed): `AudioBuses.set_volume_linear(AudioBuses.MUSIC, slider.value)`. `AudioBuses.set_muted(bus, true)` mutes one.
 
 **Turn on ducking.** In the Audio panel, tick the compressor on `Music`; or in code, `AudioServer.set_bus_effect_enabled(AudioServer.get_bus_index(AudioBuses.MUSIC), 0, true)`.

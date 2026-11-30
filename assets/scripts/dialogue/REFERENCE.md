@@ -7,8 +7,10 @@ Every class in `assets/scripts/dialogue/`, from its doc comments. The overview i
 - [DialogueBox](#dialoguebox)
 - [DialogueLine](#dialogueline)
 - [DialogueMarkup](#dialoguemarkup)
+- [DialogueOptionsPage](#dialogueoptionspage)
 - [DialoguePlayerSettings](#dialogueplayersettings)
 - [DialogueRevealSettings](#dialoguerevealsettings)
+- [DialogueScreen](#dialoguescreen)
 - [DialogueSpeaker](#dialoguespeaker)
 - [DialogueTextRevealer](#dialoguetextrevealer)
 - [RevealSchedule](#revealschedule)
@@ -29,9 +31,13 @@ Every class in `assets/scripts/dialogue/`, from its doc comments. The overview i
 
 `res://assets/scripts/dialogue/DialogueBox.gd`, extends [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)
 
-The default dialogue box: the speaker's name, the line revealed letter by letter, and a marker once it's done. Plays a queue of lines, advanced by the player.
+The default dialogue box: the speaker's name, the line revealed letter by letter, and a marker once it's done. Plays a queue of
+lines, advanced by the player.
 
-Advancing works as most games do: a tap while a line reveals shows the rest of it at once, and a tap once it's done moves to the next. Holding the button fast-forwards instead (`hold_to_fast_forward`). The box drives its [`DialogueTextRevealer`](#dialoguetextrevealer)'s clock itself, so the two always move together. Its look is a plain panel, built to be restyled (dialogue_box.tscn); a game wanting a different layout can make its own box around a [`DialogueTextRevealer`](#dialoguetextrevealer).
+Advancing works as most games do: a tap while a line reveals shows the rest of it at once, and a tap once it's done moves to the
+next. Holding the button fast-forwards instead (`hold_to_fast_forward`). The box drives its [`DialogueTextRevealer`](#dialoguetextrevealer)'s clock
+itself, so the two always move together. Its look is a plain panel, built to be restyled (dialogue_box.tscn); a game wanting a
+different layout can make its own box around a [`DialogueTextRevealer`](#dialoguetextrevealer).
 
 ### Settings and properties
 
@@ -43,6 +49,7 @@ Advancing works as most games do: a tap while a line reveals shows the rest of i
 - `auto_advance_after: float` = `0.0`: Seconds after a line is done before moving on by itself. 0: wait for the player.
 - `ignore_input_for: float` = `0.15`: How long a new line ignores presses, so a press meant for the last line doesn't skip this one.
 - `hide_when_done: bool` = `true`: Hide the box when the queue is done.
+- `max_height_share: float` = `0.45`: The tallest the box grows, as a share of the screen's height. A line longer than that scrolls, following the reveal.
 - `revealer: DialogueTextRevealer` = `<unknown>`
 - `name_label: Label` = `<unknown>`
 - `text_label: RichTextLabel` = `<unknown>`
@@ -63,8 +70,11 @@ Advancing works as most games do: a tap while a line reveals shows the rest of i
 - `is_active() -> bool`: True while there's a line on show.
 - `current_line() -> DialogueLine`: The line on show, or null.
 - `advance_time(seconds: float) -> void`: Moves the box and its line on by `seconds`: what each frame does.
-- `press_advance() -> void`: What pressing the advance button does: while revealing, shows the rest (or, with `hold_to_fast_forward`, waits to see if it's a tap or a hold); once done, moves to the next line. For a game's own input, call this and `release_advance()`.
+- `press_advance() -> void`: What pressing the advance button does: while revealing, shows the rest (or, with `hold_to_fast_forward`, waits to see if
+  it's a tap or a hold); once done, moves to the next line. For a game's own input, call this and `release_advance()`.
 - `release_advance() -> void`: What letting go of the advance button does: a tap shows the rest of the line; a hold stops fast-forwarding.
+- `fit_height() -> void`: Grows the box to fit its line, up to `max_height_share` of the screen; past that the text scrolls. Runs as each line starts
+  and when the screen's size changes.
 
 ## DialogueLine
 
@@ -119,25 +129,36 @@ left in, and the label shows it as written, so a typo is seen, not lost. Positio
 
 - `parse(line_text: String, base_mood: StringName = &"") -> DialogueMarkup.ParsedLine` *(static)*: Reads `line_text`. `base_mood` is the line's own mood, for characters outside any `[mood]` tag.
 
+## DialogueOptionsPage
+
+`res://assets/scripts/dialogue/DialogueOptionsPage.gd`, extends [`OptionsPage`](../ui/REFERENCE.md#optionspage)
+
+The options menu's Dialogue page: text speed, instant text, and the mumble voice ([`DialoguePlayerSettings`](#dialogueplayersettings)).
+
+### Functions
+
+- `save() -> void`
+
 ## DialoguePlayerSettings
 
 `res://assets/scripts/dialogue/DialoguePlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The player's own dialogue settings: text speed, instant text, and the voice's volume. Accessibility settings, so they belong to the player, not to a line or a speaker.
+The player's own dialogue settings: text speed, instant text, and the mumble voice on or off. Accessibility settings, so they belong to the player, not to a line or a speaker. Saved in the user folder; the options menu's Dialogue page sets them.
 
-Every box uses `shared()` unless it's given its own. Saving them with the player's other settings waits for a settings menu.
+Every box uses `shared()` unless it's given its own. The voice's volume is the Voice bus's, on the Audio page ([`AudioPlayerSettings`](../audio/REFERENCE.md#audioplayersettings)).
 
 ### Settings and properties
 
+- `path: String` = `"user://dialogue_settings.cfg"`: Where they're saved. Tests point it elsewhere, so they never change the player's own.
 - `text_speed: float` = `1.0`: How fast text reveals, on top of everything else (2 is twice as fast).
 - `instant_text: bool` = `false`: Every line shows whole at once.
-- `voice_volume: float` = `1.0`: The voice's volume, from 0 (silent) to 1 (as mixed). Applied to the Voice bus by `apply_audio()`.
-- `voice_on: bool` = `true`: The voice on or off. Off mutes the Voice bus.
+- `voice_on: bool` = `true`: The mumble voice on or off.
 
 ### Functions
 
-- `shared() -> DialoguePlayerSettings` *(static)*: The settings every box uses unless it's given its own.
-- `apply_audio() -> void`: Sets the Voice bus's volume and mute from `voice_volume` and `voice_on`. Call after changing either.
+- `shared() -> DialoguePlayerSettings` *(static)*: The settings every box uses unless it's given its own: the player's, loaded from `path` the first time.
+- `save_settings() -> int`: Saves them to `path`.
+- `load_settings() -> DialoguePlayerSettings` *(static)*: The settings saved at `path`, or the defaults if there are none.
 
 ## DialogueRevealSettings
 
@@ -153,6 +174,28 @@ The defaults read like an unhurried speaker. The player's text speed setting sca
 - `comma_pause: float` = `0.15`: Seconds after a comma, semicolon, colon or dash followed by a space.
 - `sentence_pause: float` = `0.35`: Seconds after a full stop, question mark or exclamation mark that ends a sentence (one followed by a space or a closing quote). One inside a word, such as `3.5`, doesn't pause.
 - `ellipsis_dot_pause: float` = `0.15`: Seconds after each dot of an ellipsis (`...`, or three for `…`), so trailing off reads slowly.
+
+## DialogueScreen
+
+`res://assets/scripts/dialogue/DialogueScreen.gd`, extends [`UIScreen`](../ui/REFERENCE.md#uiscreen)
+
+The dialogue box as a screen of the UI framework: it opens on the HUD layer through [`UIManagerSingleton`](../ui/REFERENCE.md#uimanagersingleton), sits at the bottom of the screen, grows upward to fit its text, takes its look from the skin, and pauses with the game. It closes itself when its lines are done.
+
+```gdscript
+DialogueScreen.say([DialogueLine.make("Hello.", mira), DialogueLine.make("Bye!", mira)])
+```
+
+The preset's name for it is `dialogue`, so a game can give it its own scene.
+
+### Settings and properties
+
+- `box: DialogueBox` = `<unknown>`: The box inside it, with its revealer and voice.
+- `blocks_game: bool` = `true`: While someone is talking, the game takes no input (the player can't walk off mid-sentence). Off for dialogue beside play.
+- `close_when_done: bool` = `true`: Close once the last line is done.
+
+### Functions
+
+- `say(lines: DialogueLine[]) -> DialogueScreen` *(static)*: Opens the dialogue screen (or uses the open one) and plays `lines`. The screen, for its signals.
 
 ## DialogueSpeaker
 
@@ -249,9 +292,12 @@ A character appears, then the next waits one letter's time (`1 / characters_per_
 
 The dialogue voice: speaks the line a [`DialogueTextRevealer`](#dialoguetextrevealer) is revealing, in the speaker's [`VoiceProfile`](#voiceprofile), on the Voice bus.
 
-When a line starts it splits it into syllables ([`SyllableSplitter`](#syllablesplitter)) and works out their events ([`VoiceScheduler`](#voicescheduler)); each frame it hands the [`VoiceSynth`](#voicesynth) the events the line's clock is about to reach, and keeps the audio a little ahead (`lead_seconds`). It follows the clock, not the reveal signals, so the voice never piles up:
+When a line starts it splits it into syllables ([`SyllableSplitter`](#syllablesplitter)) and works out their events ([`VoiceScheduler`](#voicescheduler)); each frame it
+hands the [`VoiceSynth`](#voicesynth) the events the line's clock is about to reach, and keeps the audio a little ahead (`lead_seconds`).
+It follows the clock, not the reveal signals, so the voice never piles up:
 - a skip fades the voice out and drops the rest of the line;
-- of several syllables passed in one frame (fast-forward, a slow frame), only the latest sounds, and the rate cap holds in real seconds, so fast-forwarding never crams;
+- of several syllables passed in one frame (fast-forward, a slow frame), only the latest sounds, and the rate cap holds in real
+seconds, so fast-forwarding never crams;
 - one syllable sounds at a time, and a new line fades the last one's tail out first.
 
 A line with no speaker, a speaker with `DialogueSpeaker.has_voice` off, or the player's voice off, is silent.
@@ -259,7 +305,8 @@ A line with no speaker, a speaker with `DialogueSpeaker.has_voice` off, or the p
 ### Settings and properties
 
 - `revealer: DialogueTextRevealer`: The revealer whose lines it speaks.
-- `lead_seconds: float` = `0.06`: How far ahead the audio is rendered, in seconds: the voice's delay behind the text. Lower is tighter, but too low can stutter on a slow frame.
+- `lead_seconds: float` = `0.06`: How far ahead the audio is rendered, in seconds: the voice's delay behind the text. Lower is tighter, but too low can stutter
+  on a slow frame.
 - `mix_rate: float` = `22050.0`: The frames a second it renders at.
 - `synth: VoiceSynth`: The synthesizer making its sound.
 - `events: VoiceEvent[]` = `[]`: The line's voice events, in order.
@@ -273,7 +320,11 @@ A line with no speaker, a speaker with `DialogueSpeaker.has_voice` off, or the p
 ### Functions
 
 - `stop_voice() -> void`: Fades the voice out and drops the rest of the line. A skip, a stopped box, or a new line does this.
-- `schedule_notes(delta: float, play_frame: int) -> void`: Queues the syllables the line's clock is about to reach. `play_frame` is the synthesizer frame being heard now; `delta` the frame's length, which sets how late a syllable may be and still sound. What `_process()` does each frame.
+- `reschedule() -> void`: Works out the rest of the line's voice again from the profile as it is now, so a change to it is heard mid-line (a voice
+  tuner calls this as its sliders move). The tone's own settings (waveform, vowels, consonants, vibrato, volume) are read as each
+  sound is made and need no call; pitch and the speech melody are planned when the line starts, so they need this.
+- `schedule_notes(delta: float, play_frame: int) -> void`: Queues the syllables the line's clock is about to reach. `play_frame` is the synthesizer frame being heard now;
+  `delta` the frame's length, which sets how late a syllable may be and still sound. What `_process()` does each frame.
 
 ## SyllableSplitter
 

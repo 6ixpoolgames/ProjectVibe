@@ -19,6 +19,9 @@ signal screen_opened(screen: UIScreen)
 ## A screen closed.
 signal screen_closed(screen: UIScreen)
 
+## The layers the player's opacity fades whole when [member UIPlayerSettings.fade_text_too] is on. Menus and dialogs stay solid.
+const FADING_LAYERS: Array[UILayers.Layer] = [UILayers.Layer.HUD, UILayers.Layer.WINDOWS]
+
 ## Back's order: the top screen of the first of these layers that has one is what Back closes.
 const BACK_ORDER: Array[UILayers.Layer] = [UILayers.Layer.MODAL, UILayers.Layer.POPUPS, UILayers.Layer.MENUS, UILayers.Layer.WINDOWS]
 
@@ -28,6 +31,9 @@ var preset: UIPreset
 var player_settings: UIPlayerSettings
 ## Where the player's UI settings are saved. Tests point it elsewhere, so they never change the player's own.
 var player_settings_path := UIPlayerSettings.PATH
+## Where windows' remembered placements are saved. Tests point it elsewhere too.
+var window_layout_path := "user://ui_layout.cfg"
+
 ## The theme every screen is drawn with: the skin's, with the player's font.
 var theme: Theme
 
@@ -36,6 +42,10 @@ var _roots := {}
 # Open screens, oldest first.
 var _open: Array[UIScreen] = []
 var _paused_by_ui := false
+var _window_layout: ConfigFile = null
+# Each layer's context fade (fade_layer), multiplied with the player's opacity, and the tween moving it.
+var _context_alpha := {}
+var _fade_tweens := {}
 
 
 func _ready() -> void:
@@ -67,10 +77,36 @@ func save_player_settings() -> Error:
 
 ## Builds the theme again from the skin and the player's settings, and applies it and the UI scale.
 func restyle() -> void:
-	theme = preset.skin_in_use().build_theme(player_settings.font == UIPlayerSettings.UIFont.READABLE)
+	# With text fading too, the whole layer fades instead, so backgrounds stay solid within it rather than fading twice.
+	var whole := player_settings.fade_text_too
+	theme = preset.skin_in_use().build_theme(player_settings.font == UIPlayerSettings.UIFont.READABLE,
+		1.0 if whole else player_settings.panel_opacity)
 	for root: Control in _roots.values():
 		root.theme = theme
+	for layer in _roots:
+		_apply_alpha(layer)
 	get_tree().root.content_scale_factor = player_settings.ui_scale
+
+
+## Fades a whole layer (text and all) to [param alpha] over [param seconds], for the game's context: the HUD fading while the player
+## is idle or in a cutscene, windows fading in combat. It multiplies with the player's own opacity setting, never replacing it.
+## [code]fade_layer(UILayers.Layer.HUD, 1.0)[/code] brings it back.
+func fade_layer(layer: UILayers.Layer, alpha: float, seconds := 0.25) -> void:
+	_ensure_layers()
+	var target := clampf(alpha, 0.0, 1.0)
+	if _fade_tweens.has(layer) and is_instance_valid(_fade_tweens[layer]):
+		(_fade_tweens[layer] as Tween).kill()
+	if seconds <= 0.0:
+		_set_context_alpha(target, layer)
+		return
+	var tween := create_tween()
+	tween.tween_method(_set_context_alpha.bind(layer), float(_context_alpha.get(layer, 1.0)), target, seconds)
+	_fade_tweens[layer] = tween
+
+
+## A layer's context fade, from [method fade_layer] (1 when it hasn't been faded).
+func layer_fade(layer: UILayers.Layer) -> float:
+	return _context_alpha.get(layer, 1.0)
 
 
 ## Opens the screen named [param screen_name] in the preset, with [param view_model] as its data. If it's already open, brings it to
@@ -78,7 +114,7 @@ func restyle() -> void:
 func open(screen_name: StringName, view_model: Variant = null) -> UIScreen:
 	var already := get_screen(screen_name)
 	if already:
-		_bring_to_front(already)
+		bring_to_front(already)
 		return already
 	var scene := preset.scene_for(screen_name)
 	var screen := scene.instantiate() as UIScreen if scene else null
@@ -178,6 +214,31 @@ func blocks_game_input() -> bool:
 	return false
 
 
+## The window in front at [param point] (in the viewport's coordinates), or null.
+func window_at(point: Vector2) -> UIWindow:
+	for i in range(_open.size() - 1, -1, -1):
+		var window := _open[i] as UIWindow
+		if window and window.is_visible_in_tree() and window.get_global_rect().has_point(point):
+			return window
+	return null
+
+
+## Where the window named [param screen_name] was last left (position and size), or an empty rectangle if it never was.
+func window_placement(screen_name: StringName) -> Rect2:
+	return _layout().get_value("windows", String(screen_name), Rect2())
+
+
+## Remembers where the window named [param screen_name] is, for the next time it opens, and saves it.
+func remember_window_placement(screen_name: StringName, rect: Rect2) -> void:
+	_layout().set_value("windows", String(screen_name), rect)
+	_window_layout.save(window_layout_path)
+
+
+## Forgets every window's placement (and loads them again from [member window_layout_path] when next asked).
+func forget_window_placements() -> void:
+	_window_layout = null
+
+
 ## The canvas layer for [param layer], made on first use.
 func layer_node(layer: UILayers.Layer) -> CanvasLayer:
 	_ensure_layers()
@@ -189,6 +250,28 @@ func layer_node(layer: UILayers.Layer) -> CanvasLayer:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(&"ui_cancel") and not event.is_echo() and back():
 		get_viewport().set_input_as_handled()
+
+
+# Bound with the layer last, as tween_method passes the value first.
+func _set_context_alpha(alpha: float, layer: UILayers.Layer) -> void:
+	_context_alpha[layer] = alpha
+	_apply_alpha(layer)
+
+
+func _apply_alpha(layer: UILayers.Layer) -> void:
+	if not _roots.has(layer):
+		return
+	var alpha: float = _context_alpha.get(layer, 1.0)
+	if player_settings.fade_text_too and layer in FADING_LAYERS:
+		alpha *= player_settings.panel_opacity
+	(_roots[layer] as Control).modulate.a = alpha
+
+
+func _layout() -> ConfigFile:
+	if _window_layout == null:
+		_window_layout = ConfigFile.new()
+		_window_layout.load(window_layout_path)
+	return _window_layout
 
 
 func _ensure_layers() -> void:
@@ -207,9 +290,11 @@ func _ensure_layers() -> void:
 		canvas.add_child(root)
 		_layers[layer] = canvas
 		_roots[layer] = root
+		_apply_alpha(layer)
 
 
-func _bring_to_front(screen: UIScreen) -> void:
+## Moves an open screen in front of the others on its layer (and newest, for Back).
+func bring_to_front(screen: UIScreen) -> void:
 	_open.erase(screen)
 	_open.append(screen)
 	screen.get_parent().move_child(screen, -1)

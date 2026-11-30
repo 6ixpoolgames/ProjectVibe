@@ -1,5 +1,5 @@
 # Written by Claude (claude-opus-5-5), 2026-11-30. History: ui/CHANGELOG.md.
-## The player's own UI settings: how big the UI is and which font it uses. Accessibility settings, so they belong to the player, not
+## The player's own UI settings: how big the UI is, which font it uses, and how see-through its backgrounds are. Accessibility settings, so they belong to the player, not
 ## to a game's skin. Saved in the user folder.
 ##
 ## [UIManagerSingleton] applies them to every screen at once, and again whenever one changes (the resource's own
@@ -18,6 +18,8 @@ const PATH := "user://ui_settings.cfg"
 ## The UI scale's limits.
 const SCALE_MIN := 0.75
 const SCALE_MAX := 2.0
+## The panel opacity's lower limit: below it, panels would vanish entirely.
+const OPACITY_MIN := 0.2
 
 ## How big the UI is: 1 is its size at 1280 × 720 scaled to the window, 2 twice that.
 @export_range(0.75, 2.0, 0.05) var ui_scale := 1.0:
@@ -25,6 +27,19 @@ const SCALE_MAX := 2.0
 		var clamped := clampf(value, SCALE_MIN, SCALE_MAX)
 		if not is_equal_approx(clamped, ui_scale):
 			ui_scale = clamped
+			emit_changed()
+## How solid the UI's backgrounds are (panels, windows, the dialogue box), from see-through (0.2) to solid (1). Text stays solid.
+@export_range(0.2, 1.0, 0.05) var panel_opacity := 1.0:
+	set(value):
+		var clamped := clampf(value, OPACITY_MIN, 1.0)
+		if not is_equal_approx(clamped, panel_opacity):
+			panel_opacity = clamped
+			emit_changed()
+## The opacity fades text too: the HUD and windows fade whole, not just their backgrounds. Menus and dialogs stay solid.
+@export var fade_text_too := false:
+	set(value):
+		if value != fade_text_too:
+			fade_text_too = value
 			emit_changed()
 ## Which font the UI's text uses.
 @export var font := UIFont.SKIN:
@@ -39,6 +54,8 @@ func save_settings(path := PATH) -> Error:
 	var file := ConfigFile.new()
 	file.set_value("ui", "scale", ui_scale)
 	file.set_value("ui", "font", UIFont.keys()[font])
+	file.set_value("ui", "panel_opacity", panel_opacity)
+	file.set_value("ui", "fade_text_too", fade_text_too)
 	return file.save(path)
 
 
@@ -49,4 +66,6 @@ static func load_settings(path := PATH) -> UIPlayerSettings:
 	if file.load(path) == OK:
 		settings.ui_scale = file.get_value("ui", "scale", 1.0)
 		settings.font = maxi(UIFont.keys().find(file.get_value("ui", "font", "SKIN")), 0) as UIFont
+		settings.panel_opacity = file.get_value("ui", "panel_opacity", 1.0)
+		settings.fade_text_too = file.get_value("ui", "fade_text_too", false)
 	return settings

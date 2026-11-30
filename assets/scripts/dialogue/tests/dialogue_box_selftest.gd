@@ -175,13 +175,20 @@ func _test_box_hold_and_auto() -> void:
 
 
 func _test_sample() -> void:
+	# The sample's windows remember where they were left: keep that out of the player's own layout file.
+	UIManager.window_layout_path = "user://dialogue_box_selftest_layout.cfg"
+	UIManager.forget_window_placements()
+	var player := DialoguePlayerSettings.shared()
+	var was_instant := player.instant_text
+	player.instant_text = true
 	var sample: Control = load(SAMPLE_SCENE).instantiate()
 	add_child(sample)
 	await get_tree().process_frame
-	var box: DialogueBox = sample.get(&"box")
+	var screen: DialogueScreen = sample.get(&"screen")
+	_check(screen != null and UIManager.is_open(&"dialogue"), "the sample's dialogue is a screen opened through the UI manager")
+	_check(UIManager.is_open(&"dialogue_sample_reveal") and UIManager.is_open(&"dialogue_sample_tuner"), "its Reveal and Voice tuner windows are open")
+	var box := screen.box
 	box.set_process(false)
-	var player: DialoguePlayerSettings = sample.get(&"player")
-	player.instant_text = true
 	var done := [0]
 	var events: Array[StringName] = []
 	box.queue_finished.connect(func() -> void: done[0] += 1)
@@ -194,7 +201,14 @@ func _test_sample() -> void:
 		lines += 1
 	_check(done[0] == 1 and lines == 8, "the sample plays its eight lines through (%d presses)" % lines)
 	_check(events.has(&"crash"), "and reaches its event")
+	_check(not UIManager.is_open(&"dialogue"), "the dialogue screen closes itself when its lines are done")
+	UIManager.close(&"dialogue_sample_reveal")
+	UIManager.close(&"dialogue_sample_tuner")
 	sample.queue_free()
+	player.instant_text = was_instant
+	DirAccess.remove_absolute(UIManager.window_layout_path)
+	UIManager.window_layout_path = "user://ui_layout.cfg"
+	UIManager.forget_window_placements()
 
 
 # The audio server lets a stopped stream's playback go on its next mix, on its own thread in real time. With --fixed-fps, frames

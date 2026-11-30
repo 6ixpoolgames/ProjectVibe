@@ -5,12 +5,16 @@
 Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [MatchOptionsPanel](#matchoptionspanel)
+- [OptionsPage](#optionspage)
+- [UIFonts](#uifonts)
 - [UILayers](#uilayers)
 - [UIManagerSingleton](#uimanagersingleton)
 - [UIPlayerSettings](#uiplayersettings)
 - [UIPreset](#uipreset)
 - [UIScreen](#uiscreen)
 - [UISkin](#uiskin)
+- [UIWindow](#uiwindow)
+- [InterfaceOptionsPage](#interfaceoptionspage)
 - [OptionsMenu](#optionsmenu)
 - [PauseMenu](#pausemenu)
 
@@ -41,6 +45,51 @@ panel.add_from_autoloads()   # the tick driver's and network session's, which na
 - `add_from_autoloads() -> void`: Adds a section for every autoload that names match options (a get_match_options() function, as GameMode modules have), headed by its name, in the project's autoload order. The autoloads are the project setting's "autoload/" entries; one without the function (GameMode itself, the legacy ones) is skipped.
 - `refresh() -> void`: Reads every value again into its row.
 
+## OptionsPage
+
+`res://assets/scripts/ui/OptionsPage.gd`, extends [`ScrollContainer`](https://docs.godotengine.org/en/stable/classes/class_scrollcontainer.html)
+
+One tab of the options menu: a titled set of rows, one per setting, each with a label and a tooltip that says what it does.
+
+Each system that has player settings gives a page (Interface, Audio, Dialogue...), listed in the preset's
+`UIPreset.option_pages`; a game adds its own the same way. A page fills itself in `_build()` with `add_slider()`,
+`add_choice()` and `add_toggle()`, each given the setting's current value and what to do when it changes, so changes
+show at once. `save()` runs when the menu closes.
+
+### Settings and properties
+
+- `title: String` = `"Options"`: The tab's title.
+
+### Functions
+
+- `_build() -> void`: Fills the page with its rows. Each page's own.
+- `save() -> void`: Saves the page's settings. Called as the options menu closes.
+- `add_slider(label: String, tooltip: String, low: float, high: float, step: float, value: float, on_change: Callable, shown: Callable = Callable()) -> HSlider`: A slider row. `on_change` gets the new value as it moves; `shown` turns a value into the text beside it (by default,
+  the value to the slider's step).
+- `add_choice(label: String, tooltip: String, items: PackedStringArray, selected: int, on_change: Callable) -> OptionButton`: A drop-down row. `on_change` gets the chosen item's index.
+- `add_toggle(label: String, tooltip: String, on: bool, on_change: Callable) -> CheckButton`: An on/off row. `on_change` gets true or false.
+
+## UIFonts
+
+`res://assets/scripts/ui/UIFonts.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The fonts that ship with the base, by id: what skins and the player's font setting choose from. Each is in `assets/fonts/<folder>/` with its licence (all SIL Open Font License 1.1).
+
+A game adds its own fonts by setting them on its skin directly (`UISkin.body_font` and the others); this list is the base's choice, for designers trying looks and for players choosing a readable font.
+
+### Constants
+
+- `DEFAULT = &"default"`: Godot's built-in font: the default when a skin sets none.
+- `CATALOG = [[&"default", "Godot default (Open Sans)", "", "A neutral sans-serif, Godot\'s built-in font."], [&"inter", "Inter", "res://assets/fonts/inter/Inter-Variable.ttf", "A modern sans-serif made for screens: clean UI text."], [&"space_grotesk", "Space Grotesk", "res://assets/fonts/spacegrotesk/SpaceGrotesk-Variable.ttf", "A geometric sans-serif with a slightly technical, sci-fi feel."], [&"atkinson", "Atkinson Hyperlegible", "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf", "Designed so letters are hard to mix up: the readable choice."], [&"literata", "Literata", "res://assets/fonts/literata/Literata-Variable.ttf", "A book serif: story text, journals, letters."], [&"cinzel", "Cinzel", "res://assets/fonts/cinzel/Cinzel-Variable.ttf", "Classical Roman capitals: fantasy titles and headings (capitals only)."], [&"silkscreen", "Silkscreen", "res://assets/fonts/silkscreen/Silkscreen-Regular.ttf", "A pixel font: retro and pixel-art games. Best at sizes that are multiples of 8."], [&"jetbrains_mono", "JetBrains Mono", "res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf", "Monospaced: numbers, tables, timers."]]`: The catalog: id, name shown, file (empty for Godot's default), and what it suits.
+
+### Functions
+
+- `ids() -> StringName[]` *(static)*: Every font's id, in the catalog's order.
+- `display_name(id: StringName) -> String` *(static)*: The name shown for a font.
+- `description(id: StringName) -> String` *(static)*: What a font suits, for a tooltip.
+- `font(id: StringName) -> Font` *(static)*: The font itself, or null for Godot's default (or an unknown id, with a warning).
+- `id_of(loaded: Font) -> StringName` *(static)*: The id of a font loaded from the catalog, or `DEFAULT` if it's null or not one of them.
+
 ## UILayers
 
 `res://assets/scripts/ui/UILayers.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
@@ -69,13 +118,9 @@ The UI's layers, bottom to top, and the [`CanvasLayer`](https://docs.godotengine
 
 `res://assets/scripts/ui/UIManager.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
-The UI: every window and menu opens through it (the `UIManager` autoload). It keeps one canvas layer per
-`UILayers.Layer`, opens screens by name from the game's [`UIPreset`](#uipreset), decides what Back (Escape) closes, pauses the game for
-screens that ask, says when the game shouldn't take input, and styles everything with the preset's skin and the player's settings.
-Menus are a stack: only the newest shows. Windows, popups and dialogs all show at once, newest in front.
+The UI: every window and menu opens through it (the `UIManager` autoload). It keeps one canvas layer per `UILayers.Layer`, opens screens by name from the game's [`UIPreset`](#uipreset), decides what Back (Escape) closes, pauses the game for screens that ask, says when the game shouldn't take input, and styles everything with the preset's skin and the player's settings. Menus are a stack: only the newest shows. Windows, popups and dialogs all show at once, newest in front.
 
-A game sets it up once, usually from its GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`.
-With no preset, the base one gives a pause menu and an options menu.
+A game sets it up once, usually from its GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`. With no preset, the base one gives a pause menu and an options menu.
 
 ```gdscript
 UIManager.open(&"inventory", inventory_view_model)
@@ -88,6 +133,7 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 - `preset: UIPreset`: The game's UI setup.
 - `player_settings: UIPlayerSettings`: The player's UI settings (scale and font), loaded from the user folder.
 - `player_settings_path: String` = `"user://ui_settings.cfg"`: Where the player's UI settings are saved. Tests point it elsewhere, so they never change the player's own.
+- `window_layout_path: String` = `"user://ui_layout.cfg"`: Where windows' remembered placements are saved. Tests point it elsewhere too.
 - `theme: Theme`: The theme every screen is drawn with: the skin's, with the player's font.
 
 ### Signals
@@ -97,6 +143,7 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 
 ### Constants
 
+- `UILayers.Layer[].FADING_LAYERS = Array[int]([0, 1])`: The layers the player's opacity fades whole when `UIPlayerSettings.fade_text_too` is on. Menus and dialogs stay solid.
 - `UILayers.Layer[].BACK_ORDER = Array[int]([4, 3, 2, 1])`: Back's order: the top screen of the first of these layers that has one is what Back closes.
 
 ### Functions
@@ -105,8 +152,9 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 - `set_player_settings(settings: UIPlayerSettings) -> void`: Uses `settings` as the player's settings, restyling now and whenever they change.
 - `save_player_settings() -> int`: Saves the player's UI settings to `player_settings_path`.
 - `restyle() -> void`: Builds the theme again from the skin and the player's settings, and applies it and the UI scale.
-- `open(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen named `screen_name` in the preset, with `view_model` as its data. If it's already open, brings it to
-  the front of its layer instead. Null, with a warning, if the preset has no screen by that name.
+- `fade_layer(layer: int, alpha: float, seconds: float = 0.25) -> void`: Fades a whole layer (text and all) to `alpha` over `seconds`, for the game's context: the HUD fading while the player is idle or in a cutscene, windows fading in combat. It multiplies with the player's own opacity setting, never replacing it. `fade_layer(UILayers.Layer.HUD, 1.0)` brings it back.
+- `layer_fade(layer: int) -> float`: A layer's context fade, from `fade_layer()` (1 when it hasn't been faded).
+- `open(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen named `screen_name` in the preset, with `view_model` as its data. If it's already open, brings it to the front of its layer instead. Null, with a warning, if the preset has no screen by that name.
 - `open_screen(screen: UIScreen, view_model: Variant = null, screen_name: StringName = &"") -> UIScreen`: Opens a screen made in code. `screen_name` defaults to the node's name.
 - `close(target: Variant) -> bool`: Closes a screen, given itself or its name. False if it isn't open.
 - `toggle(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen if it's closed, closes it if it's open. The screen if it's now open, else null.
@@ -114,16 +162,20 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 - `get_screen(screen_name: StringName) -> UIScreen`: The open screen of that name, or null.
 - `open_screens() -> UIScreen[]`: The screens open, oldest first.
 - `top_screen() -> UIScreen`: The screen Back would close: the newest on the highest of `BACK_ORDER`'s layers that has one. Null if none.
-- `back() -> bool`: What Back (Escape) does: closes the top screen (or, if it can't be closed by Back, does nothing, as a dialog waits for its
-  answer); with nothing open, opens the preset's pause screen. True if Back was used.
+- `back() -> bool`: What Back (Escape) does: closes the top screen (or, if it can't be closed by Back, does nothing, as a dialog waits for its answer); with nothing open, opens the preset's pause screen. True if Back was used.
 - `blocks_game_input() -> bool`: True while an open screen takes all input (`UIScreen.InputMode.UI_ONLY`): a player's input handling skips the game then.
+- `window_at(point: Vector2) -> UIWindow`: The window in front at `point` (in the viewport's coordinates), or null.
+- `window_placement(screen_name: StringName) -> Rect2`: Where the window named `screen_name` was last left (position and size), or an empty rectangle if it never was.
+- `remember_window_placement(screen_name: StringName, rect: Rect2) -> void`: Remembers where the window named `screen_name` is, for the next time it opens, and saves it.
+- `forget_window_placements() -> void`: Forgets every window's placement (and loads them again from `window_layout_path` when next asked).
 - `layer_node(layer: int) -> CanvasLayer`: The canvas layer for `layer`, made on first use.
+- `bring_to_front(screen: UIScreen) -> void`: Moves an open screen in front of the others on its layer (and newest, for Back).
 
 ## UIPlayerSettings
 
 `res://assets/scripts/ui/UIPlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The player's own UI settings: how big the UI is and which font it uses. Accessibility settings, so they belong to the player, not
+The player's own UI settings: how big the UI is, which font it uses, and how see-through its backgrounds are. Accessibility settings, so they belong to the player, not
 to a game's skin. Saved in the user folder.
 
 [`UIManagerSingleton`](#uimanagersingleton) applies them to every screen at once, and again whenever one changes (the resource's own
@@ -132,6 +184,8 @@ to a game's skin. Saved in the user folder.
 ### Settings and properties
 
 - `ui_scale: float` = `1.0`: How big the UI is: 1 is its size at 1280 × 720 scaled to the window, 2 twice that.
+- `panel_opacity: float` = `1.0`: How solid the UI's backgrounds are (panels, windows, the dialogue box), from see-through (0.2) to solid (1). Text stays solid.
+- `fade_text_too: bool` = `false`: The opacity fades text too: the HUD and windows fade whole, not just their backgrounds. Menus and dialogs stay solid.
 - `font: int` = `0`: Which font the UI's text uses.
 
 ### Constants
@@ -141,6 +195,7 @@ to a game's skin. Saved in the user folder.
 - `PATH = "user://ui_settings.cfg"`: Where they're saved.
 - `SCALE_MIN = 0.75`: The UI scale's limits.
 - `SCALE_MAX = 2.0`
+- `OPACITY_MIN = 0.2`: The panel opacity's lower limit: below it, panels would vanish entirely.
 
 ### Functions
 
@@ -151,22 +206,28 @@ to a game's skin. Saved in the user folder.
 
 `res://assets/scripts/ui/UIPreset.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) (`UIManagerSingleton.apply_preset()`); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
+A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) ([method
+UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
 
 ### Settings and properties
 
 - `skin: UISkin`: The look. Empty: the base skin.
-- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the same name (a game's own pause menu, say).
+- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the
+  same name (a game's own pause menu, say).
 - `pause_screen: StringName` = `&"pause_menu"`: The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
+- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base
+  pages it keeps and adds its own.
 
 ### Constants
 
-- `BASE_SCREENS = {&"options_menu": "res://assets/scenes/ui/options_menu.tscn", &"pause_menu": "res://assets/scenes/ui/pause_menu.tscn"}`: The base screens every preset starts with, by name. A preset's `screens` adds to them or replaces them.
+- `BASE_SCREENS = {&"dialogue": "res://assets/scenes/dialogue/dialogue_screen.tscn", &"options_menu": "res://assets/scenes/ui/options_menu.tscn", &"pause_menu": "res://assets/scenes/ui/pause_menu.tscn"}`: The base screens every preset starts with, by name. A preset's `screens` adds to them or replaces them.
+- `BASE_OPTION_PAGES = ["res://assets/scripts/ui/options/InterfaceOptionsPage.gd", "res://assets/scripts/audio/AudioOptionsPage.gd", "res://assets/scripts/dialogue/DialogueOptionsPage.gd"]`: The base options pages: the UI's, audio's and dialogue's.
 
 ### Functions
 
 - `scene_for(screen_name: StringName) -> PackedScene`: The scene for the screen `screen_name`, or null if there's none by that name.
 - `skin_in_use() -> UISkin`: The skin, or a base one if none is set.
+- `option_pages_in_use() -> Script[]`: The options menu's pages in use: `option_pages`, or the base ones.
 
 ## UIScreen
 
@@ -212,7 +273,8 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 
 ### Settings and properties
 
-- `body_font: Font`: The font for text. Empty: Godot's default.
+- `body_font: Font`: The font for text. Empty: Godot's default. [`UIFonts`](#uifonts) lists the ones the base ships with.
+- `heading_font: Font`: The font for headings and window titles. Empty: the text font.
 - `mono_font: Font`: The font for numbers and tables. Empty: JetBrains Mono.
 - `body_size: int` = `18`: Body text's size, at 1280 × 720 and a UI scale of 1.
 - `small_size: int` = `14`: Small text: notes, hints, secondary numbers.
@@ -224,7 +286,14 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `dim_color: Color` = `Color(0, 0, 0, 0.5)`: The backdrop that darkens the game behind a menu.
 - `button_color: Color` = `Color(0.18, 0.2, 0.24, 1)`: Buttons at rest.
 - `accent_color: Color` = `Color(0.36, 0.55, 0.85, 1)`: Buttons under the pointer or focused, and other highlights.
-- `corner_radius: int` = `6`: How round panels' and buttons' corners are, in pixels.
+- `corner_radius: int` = `2`: How big panels' and buttons' corners are, in pixels: rounded or bevelled by `corner_style`. 0 is square.
+- `corner_style: int` = `0`: Rounded arcs or straight bevels.
+- `border_width: int` = `1`: The line around panels and windows, in pixels. 0: none.
+- `button_border_width: int` = `0`: The line around buttons, in pixels. 0: none.
+- `border_color: Color` = `Color(0.3, 0.33, 0.38, 1)`: The border's colour.
+- `button_skew: float` = `0.0`: Slants buttons sideways, for an angular, action-game look (0.2 is a clear slant). 0: upright.
+- `shadow_size: int` = `0`: A shadow under panels and windows, in pixels. 0: none.
+- `shadow_color: Color` = `Color(0, 0, 0, 0.45)`: The shadow's colour.
 - `panel_margin: int` = `14`: Space inside panels, in pixels.
 - `button_padding: int` = `12`: Space inside buttons, in pixels (left and right; half of it above and below).
 - `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
@@ -238,21 +307,89 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `DIM = &"Dim"`: The backdrop behind a menu: a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html) with this variation darkens the game under it.
 - `READABLE_FONT_PATH = "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"`: The readable font players may choose instead of the skin's (`UIPlayerSettings.font`).
 - `MONO_FONT_PATH = "res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"`: The monospaced font the base skin uses for numbers and tables.
+- `CornerStyle.ROUNDED = 0`
+- `CornerStyle.BEVELLED = 1`
 
 ### Functions
 
-- `build_theme(use_readable_font: bool = false) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible (a player setting).
+- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity`
+  scales how solid panels, windows and tooltips are (both player settings). Text and buttons stay solid.
+
+## UIWindow
+
+`res://assets/scripts/ui/UIWindow.gd`, extends [`UIScreen`](#uiscreen)
+
+A floating window inside the game's screen: a title bar to drag it by, a close button, an optional resize grip, and content that
+scrolls when it's bigger than the window. Several are open at
+once (inventory, character, skill tree); clicking one brings it to the front, and they always stay on screen.
+
+A window's scene is a [`UIWindow`](#uiwindow) root with its content as children: the frame, title bar and grip are added around them when it
+opens, so no base scene has to be inherited. The skin styles them through type variations: `FRAME` (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)),
+`TITLE` (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), `CLOSE_BUTTON` (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and `GRIP` (a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)).
+
+It opens at `placement`, or where the player last left it (`remember_placement`).
+
+### Settings and properties
+
+- `title: String` = `"Window"`: The title on its bar.
+- `default_size: Vector2` = `Vector2(360, 280)`: Its size when it first opens (and the smallest it starts at; its content may make it bigger).
+- `min_size: Vector2` = `Vector2(200, 120)`: The smallest the player can resize it to.
+- `placement: int` = `0`: Where it first opens.
+- `edge_margin: float` = `24.0`: The gap kept between the window and the screen's edge when placed, in pixels.
+- `draggable: bool` = `true`: The player can drag it by its title bar.
+- `resizable: bool` = `true`: The player can resize it from its corner.
+- `closable: bool` = `true`: It has a close button.
+- `remember_placement: bool` = `true`: It opens where the player last left it, and at that size, even between sessions.
+- `content: Control`: The container its content was moved into: add content here in code.
+- `scroll: ScrollContainer`: The scroll area around `content`: scrollbars appear when the content is bigger than the window.
+
+### Constants
+
+- `FRAME = &"WindowFrame"`: The skin's type variations for a window's parts.
+- `TITLE = &"WindowTitle"`
+- `CLOSE_BUTTON = &"WindowCloseButton"`
+- `GRIP = &"WindowGrip"`
+- `GRIP_SIZE = 14.0`: The resize grip's size, in pixels.
+- `Placement.CENTER = 0`
+- `Placement.LEFT = 1`
+- `Placement.RIGHT = 2`
+- `Placement.TOP_LEFT = 3`
+- `Placement.TOP_RIGHT = 4`
+- `Placement.BOTTOM_LEFT = 5`
+- `Placement.BOTTOM_RIGHT = 6`
+
+### Functions
+
+- `_on_opened() -> void`: Called by [`UIManagerSingleton`](#uimanagersingleton) as it opens: placed, then kept on screen.
+- `keep_on_screen() -> void`: Moves and shrinks it as needed so it's wholly on screen, never below `min_size`.
+
+## InterfaceOptionsPage
+
+`res://assets/scripts/ui/options/InterfaceOptionsPage.gd`, extends [`OptionsPage`](#optionspage)
+
+The options menu's Interface page: the UI's size and font ([`UIPlayerSettings`](#uiplayersettings)).
+
+### Constants
+
+- `FONT_NAMES = ["Standard", "Easy to read (Atkinson Hyperlegible)"]`
+
+### Functions
+
+- `save() -> void`
 
 ## OptionsMenu
 
 `res://assets/scripts/ui/screens/OptionsMenu.gd`, extends [`UIScreen`](#uiscreen)
 
-The base options menu: the player's UI settings (UI scale and font). Changes show at once and are saved when it closes.
-A game adds its own options by replacing it in its preset, or by adding rows to its `Rows` container.
+The base options menu: one tab per [`OptionsPage`](#optionspage) in the preset (`UIPreset.option_pages_in_use()`): Interface, Audio and Dialogue by default. Changes show at once; every page saves when the menu closes. Each setting has a tooltip saying what it does.
 
-### Constants
+### Settings and properties
 
-- `FONT_NAMES = {0: "Standard", 1: "Easy to read (Atkinson Hyperlegible)"}`
+- `pages: OptionsPage[]` = `[]`: The pages, in tab order.
+
+### Functions
+
+- `page(page_title: String) -> OptionsPage`: The page with this title, or null.
 
 ## PauseMenu
 

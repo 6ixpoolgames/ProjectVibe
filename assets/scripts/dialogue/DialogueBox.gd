@@ -32,6 +32,8 @@ signal event_reached(event_name: StringName)
 @export_range(0.0, 1.0, 0.01, "suffix:s") var ignore_input_for := 0.15
 ## Hide the box when the queue is done.
 @export var hide_when_done := true
+## The tallest the box grows, as a share of the screen's height. A line longer than that scrolls, following the reveal.
+@export_range(0.15, 1.0, 0.05) var max_height_share := 0.45
 
 @onready var revealer: DialogueTextRevealer = $Revealer
 @onready var name_label: Label = %NameLabel
@@ -51,6 +53,9 @@ var _pressed_at := -1.0
 
 
 func _ready() -> void:
+	revealer.line_started.connect(func(_line: DialogueLine) -> void: fit_height.call_deferred())
+	revealer.characters_revealed.connect(_follow_reveal)
+	get_viewport().size_changed.connect(fit_height)
 	revealer.drive_itself = false
 	if revealer.label == null:
 		revealer.label = text_label
@@ -189,3 +194,27 @@ func _next() -> void:
 func _on_reveal_finished() -> void:
 	continue_marker.visible = true
 	_auto_advance_at = _clock + auto_advance_after if auto_advance_after > 0.0 else INF
+
+
+## Grows the box to fit its line, up to [member max_height_share] of the screen; past that the text scrolls. Runs as each line starts
+## and when the screen's size changes.
+func fit_height() -> void:
+	if not is_inside_tree():
+		return
+	var limit := get_viewport_rect().size.y * max_height_share
+	# The room the text may have: the limit, less what the name, the marker and the margins take.
+	var others := size.y - text_label.size.y
+	var room := maxf(limit - others, text_label.get_theme_font_size(&"normal_font_size") * 2.0)
+	var needed := float(text_label.get_content_height())
+	var too_tall := needed > room
+	text_label.fit_content = not too_tall
+	text_label.scroll_active = too_tall
+	text_label.custom_minimum_size.y = room if too_tall else 0.0
+	if too_tall:
+		_follow_reveal(0, revealer.shown_count())
+
+
+# Keeps the newest revealed line in view when the text scrolls.
+func _follow_reveal(_from: int, to: int) -> void:
+	if text_label.scroll_active and to > 0:
+		text_label.scroll_to_line(maxi(text_label.get_character_line(to - 1), 0))
