@@ -235,8 +235,16 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 	var entered: Array = s.scopes.get(&"netcode.spawn.unit.enter_tree", [0.0, 0.0])
 	if built[1] > 0.0:
 		var frames := float(s.get("frames", 0))
-		_row("       units spawned: %.0f, each %.2f ms to build + %.2f ms to enter the tree" % [built[1] * frames if frames > 0.0 else built[1],
-			built[0] / built[1], entered[0] / maxf(entered[1], 1e-9)])
+		_row("       units spawned: %.0f, each %.2f ms to build + %.2f ms to enter the tree; worst frame %.1f ms" % [built[1] * frames if frames > 0.0 else built[1],
+			built[0] / built[1], entered[0] / maxf(entered[1], 1e-9), float(s.get("frame_worst_ms", 0.0))])
+	# Claude 2026-11-30 (spawns spread out): on the server, how many entities each client is still to be told of.
+	if _role != "client" and NetworkSession.is_server():
+		var waiting := PackedStringArray()
+		for id in multiplayer.get_peers():
+			if NetworkSession.peer_waiting_count(id) > 0:
+				waiting.append("%d" % NetworkSession.peer_waiting_count(id))
+		if not waiting.is_empty():
+			_row("       still to tell clients of: %s entities" % ", ".join(waiting))
 	if s.has("net"):
 		_row("      " + DiagnosticsManager.net_text(s).trim_prefix(" | "))
 		_check_bandwidth(s)

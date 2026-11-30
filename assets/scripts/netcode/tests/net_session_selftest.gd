@@ -38,6 +38,7 @@ func _ready() -> void:
 	_test_redundancy_follows_loss() # Claude 2026-11-30 (netcode GDScript pass)
 	_test_flood_disconnects()
 	await _test_velocity_worked_out_for_followers()
+	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -519,3 +520,72 @@ func _test_velocity_worked_out_for_followers() -> void:
 	var expected := 1.0 / (2.0 * TickDriver.get_tick_dt())
 	_check(absf(body.velocity.x - expected) < 0.01 and absf(body.position.x - 0.5) < 0.01, "a follower's velocity comes from the two positions (%.2f m/s, %.2f expected)" % [body.velocity.x, expected])
 	body.free()
+
+
+# Claude 2026-11-30 (the owner's call: spawns spread out, with a cap a frame): a client is told of at most max_introductions_per_tick
+# entities a tick, its own first, then the nearest to its own; it hears nothing about the rest (despawns, owner changes) until it's
+# told of them; one spawned later waits its turn the same way. Packets to the fake client are caught by a packet filter.
+class Catcher extends RefCounted:
+	var caught: Array = [] # [type, entity id]
+	func hold_outgoing(_peer: int, bytes: PackedByteArray, _reliable: bool) -> bool:
+		caught.append([int(bytes[0]), bytes.decode_u32(1) if bytes.size() >= 5 else -1])
+		return true
+
+
+func _test_introductions() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	_check(session.host(_next_port()) == OK, "(hosting, for introductions)")
+	var probe := Node3D.new()
+	var state := TickStateComponent.new()
+	state.name = "TickState"
+	probe.add_child(state)
+	state.owner = probe
+	var net := NetworkEntity.new()
+	net.name = "NetworkEntity"
+	probe.add_child(net)
+	net.owner = probe
+	var scene := PackedScene.new()
+	scene.pack(probe)
+	probe.free()
+	session.register_type("intro_probe", scene)
+	var catcher := Catcher.new()
+	var filter_before: Object = session.packet_filter
+	session.packet_filter = catcher
+	var cap_before := session.max_introductions_per_tick
+	session.max_introductions_per_tick = 4
+	var peer := 500
+	var ids: Array[int] = []
+	for i in 10: # along x, 10 m apart; the last is the client's own
+		var root: Node = session.spawn("intro_probe", peer if i == 9 else 0, Vector3(i * 10.0, 0.0, 0.0))
+		ids.append((root.get_node("NetworkEntity") as NetworkEntity).entity_id)
+	var info := session._new_peer(true)
+	session._peers[peer] = info
+	for id in ids:
+		info.waiting[id] = true # as the welcome does
+	var spawned := func() -> Array:
+		var out: Array = []
+		for c: Array in catcher.caught:
+			if c[0] == NetPackets.Type.SPAWN:
+				out.append(c[1])
+		return out
+	session._introduce_entities()
+	_check(spawned.call() == [ids[9], ids[8], ids[7], ids[6]], "introductions: four a tick, its own first, then the nearest to it (%s)" % [spawned.call()])
+	_check(session.peer_knows(peer, ids[8]) and not session.peer_knows(peer, ids[0]) and session.peer_waiting_count(peer) == 6, "and it knows those, the rest waiting")
+	catcher.caught.clear()
+	session.despawn(ids[0])
+	session.set_entity_owner(ids[1], peer)
+	_check(catcher.caught.is_empty(), "a despawn or a change of owner of one it isn't told of yet isn't sent to it")
+	session.despawn(ids[8])
+	_check(catcher.caught.size() == 1 and catcher.caught[0] == [NetPackets.Type.DESPAWN, ids[8]], "a despawn of one it knows is")
+	catcher.caught.clear()
+	var late: Node = session.spawn("intro_probe", 0, Vector3(85.0, 0.0, 0.0))
+	var late_id := (late.get_node("NetworkEntity") as NetworkEntity).entity_id
+	_check(catcher.caught.is_empty() and info.waiting.has(late_id), "one spawned later waits its turn too")
+	session._introduce_entities()
+	_check(spawned.call().size() == 4 and spawned.call()[0] == ids[1], "the next tick: four more, the one it now owns first (%s)" % [spawned.call()])
+	session._introduce_entities()
+	_check(session.peer_waiting_count(peer) == 0 and session.peer_knows(peer, late_id), "until it knows them all")
+	session._peers.erase(peer)
+	session.packet_filter = filter_before
+	session.max_introductions_per_tick = cap_before
+	session.leave()

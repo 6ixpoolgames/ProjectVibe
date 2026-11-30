@@ -130,6 +130,11 @@ const MARGIN_LONG_WINDOW := 300
 ## snapshots instead of flooding the link: a flood makes ENet's packet throttle drop most snapshot packets before sending, and those
 ## that never arrive go in full again (measured: 3.9 MB/s handed to ENet, 0.2 MB/s on the wire, for about 6 s). 0: no budget.
 @export var snapshot_bytes_per_second: int = 512 * 1024
+## The most entities one client is told about a tick: each it learns of is spawned on its machine (about 3 ms for a pawn), so a
+## client joining a crowded game builds them over several frames instead of freezing in one; its own entities first, then the
+## nearest to them. An entity a client doesn't know of yet is in none of its snapshots, despawns or owner changes. 0: no limit.
+## Every new entity goes this way, mid-game too. Each client's list of what it knows is what relevancy decides later.
+@export_range(0, 64, 1, "or_greater") var max_introductions_per_tick: int = 4
 ## On, ENet's own packet throttle runs: when a connection's round trip rises, it drops a share of unreliable packets (snapshots,
 ## inputs) before sending them. Off (the default), it never does, and the snapshot budget ([member snapshot_bytes_per_second]) is what
 ## holds sending to what a link carries. The throttle reacts to round-trip spikes, not to loss: a client busy spawning 300 pawns
@@ -253,6 +258,8 @@ class PeerRecord:
 	var simulates: Dictionary = {}    # entity id -> whether its baseline was made for a client that simulates it (owner_only entries)
 	var view_since: Dictionary = {}   # entity id -> the snapshot tick that view began: an older baseline lacks what it now gets
 	var left_out: Dictionary = {}     # entity id -> true, for those the last snapshot had no room for: sent first in the next
+	var known: Dictionary = {}        # entity id -> true: it was told of these (sent their spawn); only these reach it
+	var waiting: Dictionary = {}      # entity id -> true: replicated entities it isn't told of yet (max_introductions_per_tick)
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -657,10 +664,10 @@ func spawn(type_name: String, owner_peer: int, at: Variant, definition: PawnDefi
 	_next_entity_id += 1
 	var entity := _create_entity(entity_id, type_name, owner_peer, at, definition, faction)
 	if entity and entity.is_replicated and _mode == Mode.SERVER:
-		var bytes := _spawn_packet(entity)
+		# Each client is told of it in its turn (_introduce_entities, after this tick), not all at once.
 		for peer: int in _peers:
 			if _peers[peer].welcomed:
-				_send(peer, bytes, true)
+				(_peers[peer] as PeerRecord).waiting[entity_id] = true
 	return entity.get_parent() if entity else null
 
 
@@ -690,14 +697,14 @@ func end_linger(entity_id: int) -> void:
 
 func _remove_and_tell(entity_id: int) -> void:
 	var replicated: bool = _entities[entity_id].is_replicated
+	var knowing: Array[int] = _peers_knowing(entity_id) # before it's forgotten
 	_remove_entity(entity_id)
 	if replicated and _mode == Mode.SERVER:
 		var buffer := NetPackets.new_buffer()
 		buffer.put_u8(NetPackets.Type.DESPAWN)
 		buffer.put_u32(entity_id)
-		for peer: int in _peers:
-			if _peers[peer].welcomed:
-				_send(peer, buffer.data_array, true)
+		for peer in knowing: # one it was never told of hears nothing
+			_send(peer, buffer.data_array, true)
 
 
 ## Server or offline: gives an entity to another player, or to nobody with 0. Every client hears about it. From
@@ -712,9 +719,8 @@ func set_entity_owner(entity_id: int, new_owner: int) -> void:
 		buffer.put_u8(NetPackets.Type.OWNER_CHANGED)
 		buffer.put_u32(entity_id)
 		buffer.put_u32(new_owner)
-		for peer: int in _peers:
-			if _peers[peer].welcomed:
-				_send(peer, buffer.data_array, true)
+		for peer in _peers_knowing(entity_id): # the others are sent the new owner with its spawn
+			_send(peer, buffer.data_array, true)
 
 
 func _apply_owner(entity: NetworkEntity, new_owner: int) -> void:
@@ -834,6 +840,8 @@ func _forget_entity(entity_id: int) -> void:
 		info.baselines.erase(entity_id)
 		info.simulates.erase(entity_id)
 		info.view_since.erase(entity_id)
+		info.known.erase(entity_id)
+		info.waiting.erase(entity_id)
 	_entity_list_dirty = true
 
 
@@ -1073,9 +1081,11 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 	welcome.put_u8(NetPackets.Type.WELCOME)
 	welcome.put_u16(_driver.get_tick_rate())
 	_send(peer, welcome.data_array, true)
+	# Every entity there is waits its turn (_introduce_entities): a crowded game arrives over several frames, its own entities first.
+	var record: PeerRecord = _peers[peer]
 	for entity: NetworkEntity in get_entities():
 		if entity.is_replicated:
-			_send(peer, _spawn_packet(entity), true)
+			record.waiting[entity.entity_id] = true
 	_send_world_catch_up(peer)
 	player_connected.emit(peer)
 
@@ -1423,10 +1433,12 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		_send_part_acks()
 		if profiling:
 			_profile_part(&"send_inputs", mark)
-	elif _mode == Mode.SERVER and tick % _snapshot_interval() == 0:
-		_send_snapshots(tick)
-		if profiling:
-			_profile_part(&"send_snapshots", mark)
+	elif _mode == Mode.SERVER:
+		_introduce_entities()
+		if tick % _snapshot_interval() == 0:
+			_send_snapshots(tick)
+			if profiling:
+				_profile_part(&"send_snapshots", mark)
 
 
 ## Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.
@@ -1668,6 +1680,78 @@ func _is_in_snapshot(entity: NetworkEntity, tick: int) -> bool:
 	return entity.is_replicated and entity.state != null and entity.state.has_state(tick)
 
 
+# Server, after each tick: each client is told of up to max_introductions_per_tick of the entities it's waiting for, its own first, then
+# the nearest to its own (or in id order when it has none), and from then on they're in its snapshots. A spawn packet is made once for
+# every client told of that entity this tick.
+func _introduce_entities() -> void:
+	var packets: Dictionary = {} # entity id -> its spawn packet, made once
+	for peer: int in _peers:
+		var info: PeerRecord = _peers[peer]
+		if not info.welcomed or info.dropping or info.waiting.is_empty():
+			continue
+		for entity_id: int in _introduction_order(peer, info):
+			var entity: NetworkEntity = _entities.get(entity_id)
+			info.waiting.erase(entity_id)
+			if entity == null or not entity.is_replicated:
+				continue
+			if not packets.has(entity_id):
+				packets[entity_id] = _spawn_packet(entity)
+			_send(peer, packets[entity_id], true)
+			info.known[entity_id] = true
+			stats["introductions"] = int(stats.get("introductions", 0)) + 1
+
+
+# The entities this client is told of this tick, in order: all it waits for when they fit the limit (in id order); else its own, then
+# the nearest to its own entities, up to the limit.
+func _introduction_order(peer: int, info: PeerRecord) -> Array:
+	var ids: Array = info.waiting.keys()
+	ids.sort()
+	if max_introductions_per_tick <= 0 or ids.size() <= max_introductions_per_tick:
+		return ids
+	var focus: Variant = null # where its own entities are (told of yet or not): the first, in id order, that has a position
+	for own: NetworkEntity in get_entities():
+		if own.owner_peer == peer:
+			focus = own.get_position_or_null()
+			if focus != null:
+				break
+	var ranked: Array = [] # [own first (0) or not (1), distance squared, id]
+	for entity_id: int in ids:
+		var entity: NetworkEntity = _entities.get(entity_id)
+		if entity == null:
+			ranked.append([1, 0.0, entity_id]) # gone: dropped from the list as it comes up
+			continue
+		var own := 0 if entity.owner_peer == peer else 1
+		var at: Variant = entity.get_position_or_null()
+		var distance: float = (at as Vector3).distance_squared_to(focus) if focus is Vector3 and at is Vector3 else INF
+		ranked.append([own, distance, entity_id])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool:
+		return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
+	var order: Array = []
+	for i in max_introductions_per_tick:
+		order.append(ranked[i][2])
+	return order
+
+
+# The welcomed clients that were told of this entity.
+func _peers_knowing(entity_id: int) -> Array[int]:
+	var out: Array[int] = []
+	for peer: int in _peers:
+		var info: PeerRecord = _peers[peer]
+		if info.welcomed and info.known.has(entity_id):
+			out.append(peer)
+	return out
+
+
+## Server: true once this client has been told of this entity (sent its spawn); only then is it in that client's snapshots.
+func peer_knows(peer: int, entity_id: int) -> bool:
+	return _peers.has(peer) and (_peers[peer] as PeerRecord).known.has(entity_id)
+
+
+## Server: how many entities this client is still to be told of.
+func peer_waiting_count(peer: int) -> int:
+	return (_peers[peer] as PeerRecord).waiting.size() if _peers.has(peer) else 0
+
+
 # True if at least one client has passed the handshake.
 func _has_welcomed_peer() -> bool:
 	for peer: int in _peers:
@@ -1718,6 +1802,8 @@ func _send_snapshots(tick: int) -> void:
 		var chunks: Array[PackedByteArray] = []
 		var ids := PackedInt32Array()
 		for entity: NetworkEntity in in_snapshot:
+			if not info.known.has(entity.entity_id):
+				continue # not told of it yet (_introduce_entities)
 			# A client that simulates it (its owner, or anyone when it's predicted) gets every entry; one that only draws it, not the
 			# owner_only ones. Others predicting it need its input too, so it's never left out for them.
 			var predicted := entity.is_predicted or default_predicted

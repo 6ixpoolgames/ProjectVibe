@@ -19,6 +19,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-30
 
+- **Spawners spawn at most 4 pawns a tick** (`SpawnManager.max_spawns_per_tick`, was 8): a pawn costs about 3 ms, so 8 in a tick was about 26 ms, over a 60 Hz tick; clients build them at the same pace (`NetworkSession.max_introductions_per_tick`).
 - **Units** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `SpawnManager.spawn_unit(definition, faction, group, place)` and `spawn_unit_near`. `PawnInitializer`: for each part and component, the pawn scene's own node, else its definition's replacement, else the defaults' (`PawnDefaultsRes.replacements`, which replaces `ai_brain`), else the default; the definition's `leave_out` skipped. `TeamRegistry.bring_into_play(faction)` puts a faction's dispositions in the table the first time one of its pawns spawns.
 
 ## 2026-11-29
