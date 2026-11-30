@@ -15,11 +15,11 @@ says how to work with it; tools/README.md has the detail.
   python tools/test_lock.py release [--lock integrate] --result "..." [--pid N]
 Who you are comes from --who or TEST_LOCK_WHO.
 
-The run lock (the default lock; run_tests.sh and godot_run.sh take it). Exclusive runs alone: anything timing-sensitive (measures,
-profiles, stress runs, real-time suites, the network suites, whose timing checks are flaky under load), imports (they write Godot's
-.godot caches), and anything run with tools/godot_run.sh unless it says --shared. Shared runs (fixed-frame-rate, single-process
-suites, "full" and "commit" included) may overlap each other, but never two naming the same suite ("full" and "commit" overlap each
-other): some suites keep a fixed scratch folder in user://. A headless Godot running with no holder (someone not using the lock)
+The run lock (the default lock; run_tests.sh and godot_run.sh take it). Exclusive runs alone: what measures (measures, profiles,
+stress runs), imports (they write Godot's .godot caches), and anything run with tools/godot_run.sh unless it says --shared (or with
+TEST_EXCLUSIVE=1). Shared runs, every other test run (network and real-time suites included, the owner's call), may overlap each
+other, but never two naming the same suite ("full" and "commit" overlap each other): some suites keep a fixed scratch folder in
+user://. A headless Godot running with no holder (someone not using the lock)
 counts as busy; a Godot editor only gets a warning. Rebuilding the C++ library needs no Godot running at all (a running Godot holds
 the DLL): take the run lock exclusive for it. Waiting runs queue first come, first served; a shared run may start past waiting
 shared runs, never past a waiting exclusive one, so an exclusive run isn't starved. A run whose process ended is dropped as stale.

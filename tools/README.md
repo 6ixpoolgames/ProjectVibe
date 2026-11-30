@@ -9,6 +9,8 @@ Scripts run from the project folder. Each subfolder has its own notes: [docs/](d
 | `run_tests.sh` | The test runner: suites, the commit set, the full suite (see its header) |
 | `test_lock.py` | Working in parallel: the run lock and its queue, the logbook, messages, who's active and what each worktree changes, claims on shared files, the integration lock ([docs/agents/WORKING_IN_PARALLEL.md](../docs/agents/WORKING_IN_PARALLEL.md)) |
 | `godot_run.sh` | Runs Godot under the run lock: measures, profiles, imports, samples |
+| `godot_watch.py` | Runs one Godot command and stops it early when it's broken: a script error, no output for too long, past its limit, or its runner gone |
+| `check_import.py` | Says whether this checkout's Godot class cache is out of date (a `class_name` the cache doesn't know, or one that moved) |
 
 ## Coordinating runs (`test_lock.py`)
 
@@ -22,10 +24,9 @@ Several Claude instances may work in one checkout, or in worktrees of it, at onc
 
 | Kind | Mode | Why |
 |---|---|---|
-| Single-process suites at a fixed frame rate (most of them, `commit` and `full` included) | shared | They don't measure time; two may run at once |
+| Test suites, `commit`, `full` and `full net`, network and real-time suites included | shared | The owner's call: only measuring needs the machine to itself. A network timing check that fails under another run's load: run it again, or `TEST_EXCLUSIVE=1` |
 | The same suite twice | blocked | Some keep a fixed scratch folder in `user://` |
-| Network suites (`net_*`, `full net`), real-time suites, stress runs | exclusive | Their timing checks fail under load |
-| Measures and profiles (`godot_run.sh`, the default) | exclusive | Their numbers are the point |
+| Measures, profiles and stress runs (`godot_run.sh`, the default; suites named measure, profile, stress) | exclusive | Their numbers are the point |
 | Imports (`--import`), the first launch after a `class_name` change | exclusive | They write the `.godot` caches |
 | Rebuilding the C++ library (`native/`) | no Godot at all | A running Godot holds the DLL: wait until `status` shows none |
 
@@ -45,7 +46,15 @@ A headless Godot running with nobody holding the lock (someone not using it) cou
 
 **Network test runs no longer mind edits mid-run:** `NetRun` and `mass_battle_net_measure` give every machine of one run the same build id, so the handshake compares that instead of the project's files.
 
+## Runs that fail fast
+
+Two safeguards in `run_tests.sh` and `godot_run.sh`, after a stale class cache made test scenes sit for 10 minutes each:
+
+- **The class cache is checked first** (`check_import.py`). A worktree rebased onto someone else's new classes, with no import since, can't load scripts that use them. Out of date, the run takes the lock exclusive, imports, checks again, and stops if it's still out of date. So after a rebase there's nothing to remember.
+- **Every Godot run is watched** (`godot_watch.py`): stopped a few seconds after a script error (one that fails to load or parse, or stops a `_ready` before the test quits; the runner fails a suite on one anyway, so nothing is lost), after `TEST_IDLE_SECONDS` (180) with no output, past its time limit, or when the runner that started it has gone, so a stopped run leaves no Godot behind. It stops the whole process tree (Godot's console binary starts a second Godot). A suite's line says why: "a script error", "printed nothing", "ran out of time".
+
 ## History
 
+- **2026-11-30 (later still):** `godot_watch.py` and `check_import.py`, wired into both scripts, after a run of the dialogue suites in a worktree not re-imported since a rebase sat for 10 minutes per suite (the scenes failed to parse and never quit), and a runtime error in a `_ready` did the same to another run. The owner asked for a more robust system.
 - **2026-11-30 (later):** the queue, `hello` and `who` (worktree changes and overlaps), addressed notes and `inbox`, claims and `check-commit`, named locks (`integrate`), and the instructions for parallel work (`docs/agents/WORKING_IN_PARALLEL.md`). The owner's call: worktrees, one per instance, with the main checkout for merging.
 - **2026-11-30:** the run lock, logbook and notes (`test_lock.py`, `godot_run.sh`, the lock in `run_tests.sh`), after two instances' runs overlapped in one checkout and a network test's late joiner was refused for a content mismatch caused by the other instance's file edits. The owner's rule on what may overlap: only timing-sensitive runs need to be alone (plus imports, the same suite twice, and the C++ build).

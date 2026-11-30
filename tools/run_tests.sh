@@ -22,9 +22,16 @@
 # Extra arguments for every Godot it starts: TEST_GODOT_ARGS="...".
 # Legacy tests (assets/legacy/) are never run.
 # Claude 2026-11-30: every run takes the run lock first (tools/test_lock.py; see tools/README.md), so two people or Claude instances
-# in one checkout never clash: any network, real-time, measuring or stress suite runs alone; other runs ("full" and "commit"
-# included, but not "full net") share with each other, as long as no two name the same suite. It waits up to TEST_LOCK_WAIT seconds (1800) for the lock, and logs the run in
+# in one checkout never clash. Only what measures (measure, profile, stress) runs alone, and an import; every other run, network and
+# real-time suites included (the owner's call), shares with others, as long as no two name the same suite. A network timing check
+# that fails while another run loads the machine: run it again, or with TEST_EXCLUSIVE=1 to run alone. It waits up to TEST_LOCK_WAIT seconds (1800) for the lock, and logs the run in
 # .git/test_runs/logbook.md under TEST_LOCK_WHO (set it to say who you are). TEST_LOCK_HELD=1: the caller holds it already.
+# Claude 2026-11-30: two safeguards, after a stale class cache made test scenes fail to parse and sit for 10 minutes each:
+#   - before running, tools/check_import.py compares the scripts' class_names with Godot's class cache; out of date (a rebase onto
+#     someone's new classes, say), the run takes the lock exclusive and imports first, and stops if the cache is still out of date;
+#   - every suite runs under tools/godot_watch.py, which stops it seconds after any script error (one that fails to load or parse,
+#     or stops a _ready before the test quits: it fails the suite anyway), after 3 minutes
+#     with no output (TEST_IDLE_SECONDS), past its time limit, or when this runner has gone, and stops everything it started.
 
 cd "$(dirname "$0")/.." || exit 2
 GODOT="${GODOT:-../Godot_v4.7.2-stable_win64_console.exe}"
@@ -50,16 +57,33 @@ FULL_EVERY=5
 NET_SUITES="assets/scripts/pawn/tests/net_pawn_selftest.tscn assets/scripts/streaming/tests/net_streaming_selftest.tscn assets/scripts/abilities/tests/net_projectile_selftest.tscn"
 
 # The run lock: which mode this run needs, then wait for it. Released, with the result, however the run ends.
+runner_pid=$(cat /proc/$$/winpid 2>/dev/null || echo $$) # the Windows id under Git Bash: godot_watch stops a suite if this runner goes
+stale_classes=$(python -I tools/check_import.py)
 lock_mode=shared
+[ -n "$stale_classes" ] && lock_mode=exclusive # an import first, which writes the class cache
+[ "$TEST_EXCLUSIVE" = "1" ] && lock_mode=exclusive
 for wanted in "$@"; do
-  if echo "$wanted" | grep -qE "net|measure|profile|stress|$REAL_TIME"; then lock_mode=exclusive; fi
+  if echo "$wanted" | grep -qE "measure|profile|stress"; then lock_mode=exclusive; fi
 done
 lock_result="stopped before the end"
 if [ "$TEST_LOCK_HELD" != "1" ]; then
-  lock_pid=$(cat /proc/$$/winpid 2>/dev/null || echo $$) # the Windows id under Git Bash, so the lock can tell when this run ends
+  lock_pid=$runner_pid # so the lock can tell when this run ends
   python -I tools/test_lock.py acquire --mode "$lock_mode" --what "run_tests $*" --suites "$*" --pid "$lock_pid" || exit 3
   trap 'python -I tools/test_lock.py release --pid "$lock_pid" --result "$lock_result"' EXIT
   export TEST_LOCK_HELD=1
+fi
+
+# The class cache out of date: import, then check again.
+if [ -n "$stale_classes" ]; then
+  echo "The class cache is out of date ($(echo "$stale_classes" | wc -l) script(s), such as: $(echo "$stale_classes" | head -1)): importing first."
+  python -I tools/godot_watch.py --limit 900 --idle 300 --starter "$runner_pid" -- "$GODOT" --headless --import --path . > /dev/null 2>&1
+  stale_classes=$(python -I tools/check_import.py)
+  if [ -n "$stale_classes" ]; then
+    lock_result="stopped: the class cache is still out of date after an import"
+    echo "Still out of date after an import:"
+    echo "$stale_classes" | head -5
+    exit 2
+  fi
 fi
 
 failed_suites=()
@@ -74,7 +98,7 @@ run_suite() {
   shift 2
   local started=$(date +%s) out code pace="--fixed-fps 60"
   if [ "$REAL_TIME_ALL" = "1" ] || echo "$name" | grep -qE "^($REAL_TIME)$"; then pace=""; fi
-  out=$(timeout "$limit" "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" 2>&1)
+  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" 2>&1)
   code=$?
   local passed=$(echo "$out" | grep -cE "^ *(ok|PASS) ")
   local failed=$(echo "$out" | grep -cE "^ *FAIL")
@@ -93,7 +117,9 @@ run_suite() {
   ran=$((ran + 1))
   local why=""
   [ "$code" -eq 124 ] && why=" (ran out of time: ${limit}s)"
-  [ "$all_passed" -eq 0 ] && [ "$code" -ne 124 ] && why=" (never printed ALL PASSED)"
+  [ "$code" -eq 125 ] && why=" (a script error: stopped at once; a parse error may be a stale class cache, which a run imports first)"
+  [ "$code" -eq 126 ] && why=" (printed nothing for ${TEST_IDLE_SECONDS:-180}s: stopped)"
+  [ "$all_passed" -eq 0 ] && [ "$code" -lt 124 ] && why=" (never printed ALL PASSED)"
   echo "$verdict  $name  checks=$passed fail=$failed script_errors=$errors exit=$code $(( $(date +%s) - started ))s$leaks$why"
   if [ "$verdict" = "FAILED" ]; then
     echo "$out" | grep -E "^ *FAIL|SCRIPT ERROR" | head -5

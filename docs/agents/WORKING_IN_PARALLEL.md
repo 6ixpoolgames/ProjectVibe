@@ -53,10 +53,9 @@ Godot runs clash on one machine: timings are skewed, and two processes writing t
 
 | Kind | Runs | Why |
 |---|---|---|
-| Single-process suites at a fixed frame rate (`commit` and `full` included) | alongside each other | They don't measure time |
+| Test suites (`commit`, `full`, `full net`; network and real-time suites included) | alongside each other | Only measuring needs the machine to itself (the owner's call). A network timing check that fails under load: run it again, or `TEST_EXCLUSIVE=1` |
 | The same suite twice | one after the other | Some keep a fixed scratch folder in `user://` |
-| Network suites (`net_*`, `full net`), real-time suites, stress runs | alone | Their timing checks fail under load |
-| Measures and profiles | alone | Their numbers are the point |
+| Measures, profiles, stress runs | alone | Their numbers are the point |
 | Imports, the first launch after a `class_name` change | alone | They write the `.godot` caches |
 | Rebuilding the C++ library | with no Godot running at all | A running Godot holds the DLL; only its owner rebuilds it |
 
@@ -92,7 +91,8 @@ python tools/test_lock.py note "merged work/<name> into master: <one line on wha
 ```
 
 - If `--ff-only` refuses, master moved on: rebase again and repeat.
-- After someone else's merge, rebase your worktree on master when convenient (before your own merge at the latest). If it touches what you're testing, run your suites again.
+- After someone else's merge, rebase your worktree on master when convenient (before your own merge at the latest). If it touches what you're testing, run your suites again. New classes from the rebase need an import; `run_tests.sh` and `godot_run.sh` see that and import first.
+- A broken run stops itself: a script error, three minutes without output, or its runner gone ends it within seconds (`tools/godot_watch.py`). A suite never holds the lock for its whole time limit any more.
 - **Pushing** only when the owner asks, and only to `vibe` (CLAUDE.md, rule 12): the instance the owner asked does it, after `full` passes on master.
 - The C++ DLL is committed. After merging a change to `native/`, its owner checks the DLL on master matches the sources.
 
