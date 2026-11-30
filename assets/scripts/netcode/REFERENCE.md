@@ -9,6 +9,8 @@ Every class in `assets/scripts/netcode/`, from its doc comments. The overview is
 - [NetDeltas](#netdeltas)
 - [NetPackets](#netpackets)
 - [NetRelevancy](#netrelevancy)
+- [NetSnapshotReceiver](#netsnapshotreceiver)
+- [NetSnapshotSender](#netsnapshotsender)
 - [NetSpawnQueue](#netspawnqueue)
 - [NetworkEntity](#networkentity)
 - [StateEncoding](#stateencoding)
@@ -164,12 +166,56 @@ Which entities each client is told of, and when (netcode spec 19): its list of k
 ### Functions
 
 - `introduce() -> void`
-- `get_distance() -> float`: The distance entities are relevant within, in metres (`session.relevancy_distance`); 0 when everything is.
+- `get_distance() -> float`: The distance entities are relevant within, in metres (`NetworkSessionSingleton.relevancy_distance`); 0 when everything is.
 - `relevant_to(peer: int, info: NetworkSessionSingleton.PeerRecord, entity: NetworkEntity, keeping: bool) -> bool`
 - `update() -> void`
 - `send_view() -> void`
 - `on_view(peer: int, bytes: PackedByteArray) -> void`
 - `peers_knowing(entity_id: int) -> int[]`
+
+## NetSnapshotReceiver
+
+`res://assets/scripts/netcode/NetSnapshotReceiver.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+A client's side of snapshots: each part read (deltas rebuilt from kept baselines, lists checked), what it read acknowledged, its own entities reconciled with the server's state, and remote entities placed between snapshots (interpolation) (netcode spec 19). Its settings and state are [`NetworkSessionSingleton`](../singletons/REFERENCE.md#networksessionsingleton)'s, which owns one of these. Split out of the session.
+
+### Settings and properties
+
+- `session: NetworkSessionSingleton` = `null`: The session it works for.
+
+### Functions
+
+- `on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
+- `rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
+- `keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
+- `baseline_at(entity_id: int, tick: int) -> Variant`
+- `lists_fit(entity: NetworkEntity, item: Array) -> bool`
+- `reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
+- `send_acks() -> void`: Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first), then per tick its tick u32, part count u8 and a bit per part (1: read, every entity in it). Unreliable: a lost ACK only keeps older baselines in use.
+- `note_part_read(tick: int, part: int, part_count: int) -> void`: Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
+- `apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
+- `move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
+- `interpolation_ticks() -> float`: How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two to blend between.
+- `note_timing(tick: int) -> void`: How unevenly snapshots are arriving, as a slow average of how far each is from when it was expected.
+
+## NetSnapshotSender
+
+`res://assets/scripts/netcode/NetSnapshotSender.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The server's side of snapshots: each client's snapshot built from its baselines (deltas, record patches, entries it isn't sent left out), cut into parts within the byte budget, sent, and its acknowledgements read back into baselines (netcode spec 19). Its settings and the clients' records are [`NetworkSessionSingleton`](../singletons/REFERENCE.md#networksessionsingleton)'s, which owns one of these. Split out of the session.
+
+### Settings and properties
+
+- `session: NetworkSessionSingleton` = `null`: The session it works for.
+
+### Functions
+
+- `send(tick: int) -> void`: Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
+- `_snapshot_entry(entity: NetworkEntity, tick: int, id: int, state_values: Array, state_encodings: Array) -> Array`: One entity's lists for the codec, as write_world takes them, with the given id and state list.
+- `entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array`: An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is true for a delta with no changed state entry.
+- `cut_into_parts(chunks: PackedByteArray[], ids: PackedInt32Array, left_out: Dictionary = {}, max_bytes: int = 0) -> NetworkSessionSingleton.SnapshotPart[]`: Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at least one part, so an empty snapshot still arrives; at most `NetworkSessionSingleton.MAX_SNAPSHOT_PARTS`, and at most max_bytes of entities in all (0: no limit; the first always goes). Entities that don't fit are left out, and their ids put in left_out: the next snapshot sends them first.
+- `on_ack(peer: int, bytes: PackedByteArray) -> void`: Server: a client says which parts of which snapshots it read. Each entity in a read part gets that tick as its baseline for this client if newer. Unknown parts and future ticks are ignored. It also counts for lag compensation (only moves forward).
+- `margins_to_report(info: NetworkSessionSingleton.PeerRecord, tick: int) -> PackedInt32Array`: Server: the two timing reports for a client's next snapshot: its worst margin over the last half second and over the last 5; NO_MARGIN if unknown. A client silent for the short window (spectating, dead pawn) gets NO_MARGIN for both and its margins are dropped.
 
 ## NetSpawnQueue
 
@@ -190,7 +236,7 @@ A client's spawns waiting to be built: the server's spawn packets queue here and
 - `is_empty() -> bool`: True with nothing queued.
 - `build() -> void`
 - `index_of(entity_id: int) -> int`
-- `size() -> int`: Client: how many spawns are waiting to be built (`session.max_builds_per_frame`).
+- `size() -> int`: Client: how many spawns are waiting to be built (`NetworkSessionSingleton.max_builds_per_frame`).
 
 ## NetworkEntity
 

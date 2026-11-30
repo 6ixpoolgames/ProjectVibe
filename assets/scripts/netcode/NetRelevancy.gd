@@ -15,7 +15,7 @@ func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
 
 
-# Server, after each tick: each client is told of up to session.max_introductions_per_tick of the entities it's waiting for, its own first, then
+# Server, after each tick: each client is told of up to max_introductions_per_tick of the entities it's waiting for, its own first, then
 # the nearest to its own (or in id order when it has none), and from then on they're in its snapshots. A spawn packet is made once for
 # every client told of that entity this tick.
 func introduce() -> void:
@@ -71,7 +71,7 @@ func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord) ->
 	return order
 
 
-## The distance entities are relevant within, in metres ([member session.relevancy_distance]); 0 when everything is.
+## The distance entities are relevant within, in metres ([member NetworkSessionSingleton.relevancy_distance]); 0 when everything is.
 func get_distance() -> float:
 	if session.relevancy_distance >= 0.0:
 		return session.relevancy_distance

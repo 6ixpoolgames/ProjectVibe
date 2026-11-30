@@ -49,7 +49,7 @@ func is_empty() -> bool:
 	return _queue.is_empty()
 
 
-# Client, once a frame: builds up to session.max_builds_per_frame of the queued spawns, this machine's own first, then those in its camera's
+# Client, once a frame: builds up to max_builds_per_frame of the queued spawns, this machine's own first, then those in its camera's
 # view, then the rest in the order they came (the server sends the nearest first).
 func build() -> void:
 	var limit := session.max_builds_per_frame if session.max_builds_per_frame > 0 else _queue.size()
@@ -85,6 +85,6 @@ func index_of(entity_id: int) -> int:
 	return -1
 
 
-## Client: how many spawns are waiting to be built ([member session.max_builds_per_frame]).
+## Client: how many spawns are waiting to be built ([member NetworkSessionSingleton.max_builds_per_frame]).
 func size() -> int:
 	return _queue.size()

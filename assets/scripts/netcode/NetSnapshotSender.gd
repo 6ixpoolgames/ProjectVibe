@@ -1,0 +1,264 @@
+# Written by Claude (claude-opus-5-5), 2026-12-01. History: netcode/CHANGELOG.md.
+## The server's side of snapshots: each client's snapshot built from its baselines (deltas, record patches, entries it isn't sent left out),
+## cut into parts within the byte budget, sent, and its acknowledgements read back into baselines (netcode spec 19). Its settings and
+## the clients' records are [NetworkSessionSingleton]'s, which owns one of these. Split out of the session.
+class_name NetSnapshotSender
+extends RefCounted
+
+## The session it works for.
+var session: NetworkSessionSingleton = null
+
+
+func _init(owner: NetworkSessionSingleton) -> void:
+	session = owner
+
+
+## Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
+func send(tick: int) -> void:
+	# With no welcomed client nothing is gathered or encoded. Recording for rollback and lag compensation is TickStateComponent's and carries on;
+	# a client that joins later gets a full snapshot at the next snapshot tick.
+	if not session._has_welcomed_peer():
+		return
+	# Each client gets each entity's changes since its baseline: the newest snapshot whose part holding that entity it acknowledged (_on_ack).
+	# An encoding is made once per entity and baseline and shared. Entities are encoded one by one and cut into parts (SNAPSHOT_PART_BYTES), each
+	# its own packet with the same tick; which entities went in which part is kept per client, so an ACK can say which arrived.
+	var in_snapshot: Array[NetworkEntity] = []
+	for entity: NetworkEntity in session.get_entities():
+		if session._is_in_snapshot(entity, tick):
+			in_snapshot.append(entity)
+	var server_features := 0
+	for i in session.SERVER_FEATURES.size():
+		if session.get(session.SERVER_FEATURES[i]):
+			server_features |= 1 << i
+	var missed_by_peer: Dictionary = {}
+	for entity: NetworkEntity in session.get_entities():
+		missed_by_peer[entity.owner_peer] = int(missed_by_peer.get(entity.owner_peer, 0)) + entity.missed_inputs
+	# Each entity's server-only values (sync and custom) as sent now, and the tick they last changed: an entity is left out of a
+	# client's snapshot only if these didn't change since its baseline either.
+	for entity: NetworkEntity in in_snapshot:
+		var extras := [entity.state.get_sync_values(), entity.state.get_custom_values(tick)]
+		var sent: Variant = session._extras_sent.get(entity.entity_id)
+		if sent == null or sent != extras:
+			session._extras_sent[entity.entity_id] = extras
+			session._extras_changed_at[entity.entity_id] = tick
+	# Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is "in full". Holds [bytes, unchanged].
+	var encoded: Dictionary = {}
+	session.stats["snapshots_encoded"] += 1
+	# The server's load, the same for every client and part, worked out once.
+	var load_byte := clampi(roundi(session._driver.load_average * 100.0), 0, 255)
+	for peer: int in session._peers:
+		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		if not info.welcomed:
+			continue
+		var baselines: Dictionary = info.baselines
+		var sent_parts: Dictionary = info.sent_parts
+		var chunks: Array[PackedByteArray] = []
+		var ids := PackedInt32Array()
+		for entity: NetworkEntity in in_snapshot:
+			if not info.known.has(entity.entity_id):
+				continue # not told of it yet (NetRelevancy.introduce)
+			# A client that simulates it (its owner, or anyone when it's predicted) gets every entry; one that only draws it, not the
+			# owner_only ones. Others predicting it need its input too, so it's never left out for them.
+			var predicted := entity.is_predicted or session.default_predicted
+			var simulates := predicted or entity.owner_peer == peer
+			var baseline: int = baselines.get(entity.entity_id, -1) if session.delta_snapshots_enabled else -1
+			if baseline >= tick or tick - baseline > session.DELTA_MAX_BASELINE_AGE:
+				baseline = -1
+			# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full, and
+			# no baseline from before the change is used afterwards, even one acknowledged later (the client's copy of it lacks them).
+			if info.simulates.get(entity.entity_id, simulates) != simulates:
+				info.view_since[entity.entity_id] = tick
+			info.simulates[entity.entity_id] = simulates
+			if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
+				baseline = -1
+			var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
+			if not encoded.has(key):
+				encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates))
+			var made: Array = encoded[key]
+			# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
+			if made[1] and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
+					and int(session._extras_changed_at.get(entity.entity_id, tick)) <= baseline:
+				session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + 1
+				continue
+			chunks.append(made[0])
+			ids.append(entity.entity_id)
+		# In order: the client's own entities, then those the last snapshot had no room for, then the rest, so a snapshot over its
+		# budget or its parts never leaves the same ones out twice.
+		var own: Array[PackedByteArray] = []
+		var own_ids := PackedInt32Array()
+		var waited: Array[PackedByteArray] = []
+		var waited_ids := PackedInt32Array()
+		var rest: Array[PackedByteArray] = []
+		var rest_ids := PackedInt32Array()
+		for k in ids.size():
+			var owned: bool = session._entities.has(ids[k]) and (session._entities[ids[k]] as NetworkEntity).owner_peer == peer
+			if owned:
+				own.append(chunks[k])
+				own_ids.append(ids[k])
+			elif info.left_out.has(ids[k]):
+				waited.append(chunks[k])
+				waited_ids.append(ids[k])
+			else:
+				rest.append(chunks[k])
+				rest_ids.append(ids[k])
+		own.append_array(waited)
+		own.append_array(rest)
+		own_ids.append_array(waited_ids)
+		own_ids.append_array(rest_ids)
+		chunks = own
+		ids = own_ids
+		info.left_out = {}
+		@warning_ignore("integer_division") # whole bytes
+		var budget: int = session.snapshot_bytes_per_second / maxi(session.snapshot_rate, 1) if session.snapshot_bytes_per_second > 0 else 0
+		var parts := cut_into_parts(chunks, ids, info.left_out, budget)
+		session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + info.left_out.size()
+		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
+		var part_ids: Array[PackedInt32Array] = []
+		for part in parts:
+			part_ids.append(part.ids)
+		sent_parts[tick] = part_ids
+		for old_tick: int in sent_parts.keys():
+			if old_tick < tick - session.DELTA_MAX_BASELINE_AGE:
+				sent_parts.erase(old_tick)
+		# The header, the same for every part of this client's snapshot, made once; each part adds its number.
+		var margins := margins_to_report(info, tick)
+		var header := NetPackets.new_buffer()
+		header.put_u8(NetPackets.Type.SNAPSHOT)
+		header.put_u32(tick)
+		header.put_16(margins[0])
+		header.put_16(margins[1])
+		header.put_u32(missed_by_peer.get(peer, 0))
+		header.put_u8(server_features)
+		header.put_u8(load_byte) # the server's tick load (percent of the budget) and load step, for clients' diagnostics
+		header.put_u8(session._driver.load_step)
+		var header_bytes := header.data_array
+		session.stats["snapshots_sent"] += 1 # one per client, with the bytes it carries below
+		for i in parts.size():
+			var packet := NetPackets.new_buffer()
+			packet.put_data(header_bytes)
+			packet.put_u8(i) # which part this is, and how many there are
+			packet.put_u8(parts.size())
+			packet.put_u16(parts[i].ids.size())
+			packet.put_data(parts[i].bytes)
+			session.stats["snapshot_bytes"] += parts[i].bytes.size()
+			session._send(peer, packet.data_array, false)
+
+
+## One entity's lists for the codec, as write_world takes them, with the given id and state list.
+func _snapshot_entry(entity: NetworkEntity, tick: int, id: int, state_values: Array, state_encodings: Array) -> Array:
+	return [id, state_values, state_encodings, entity.state.get_sync_values(), entity.state.get_sync_encodings(),
+		# Other clients predicting this entity need to know what it wants. An empty list keeps it small otherwise.
+		entity.state.get_input_values(tick) if (entity.is_predicted or session.default_predicted) else [], entity.state.get_input_encodings(),
+		# What save_state returned, so clients can correct it. One byte if there's none.
+		entity.state.get_custom_values(tick)]
+
+
+func _encode_entities(entries: Array) -> PackedByteArray:
+	return session._codec.write_world(entries) if session._codec != null else NetPackets.write_world(entries)
+
+
+## An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too
+## long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is
+## true for a delta with no changed state entry.
+func entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array:
+	var now := entity.state.get_state_values(tick)
+	if baseline >= 0 and not now.is_empty() and entity.state.has_state(baseline):
+		var then := entity.state.get_state_values(baseline)
+		if then.size() == now.size():
+			var encodings := entity.state.get_state_encodings()
+			# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest
+			# compares them). Hidden entries are skipped inside, with no copy of the lists.
+			var lists: Array = session._codec.delta_state(now, then, encodings, tick - baseline, session.DELTA_MASK_BITS, hidden) if session._codec != null \
+				else NetDeltas.delta_state_lists(now, then, encodings, tick - baseline, hidden)
+			if not lists.is_empty():
+				var unchanged: bool = (lists[0] as Array).size() == 1 + ceili(now.size() / float(session.DELTA_MASK_BITS))
+				return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id | session.DELTA_ID_BIT, lists[0], lists[1])), unchanged]
+	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, NetDeltas.without_hidden(now, hidden), entity.state.get_state_encodings())), false]
+
+
+## Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at
+## least one part, so an empty snapshot still arrives; at most [constant NetworkSessionSingleton.MAX_SNAPSHOT_PARTS], and at most max_bytes of entities in all
+## (0: no limit; the first always goes). Entities that don't fit are left out, and their ids put in left_out: the next snapshot sends
+## them first.
+func cut_into_parts(chunks: Array[PackedByteArray], ids: PackedInt32Array, left_out: Dictionary = {}, max_bytes := 0) -> Array[NetworkSessionSingleton.SnapshotPart]:
+	var parts: Array[NetworkSessionSingleton.SnapshotPart] = []
+	var part := NetworkSessionSingleton.SnapshotPart.new()
+	var total := 0
+	for i in chunks.size():
+		var chunk := chunks[i]
+		if max_bytes > 0 and total > 0 and total + chunk.size() > max_bytes:
+			for k in range(i, chunks.size()):
+				left_out[ids[k]] = true
+			break
+		total += chunk.size()
+		if not part.ids.is_empty() and part.bytes.size() + chunk.size() > session.SNAPSHOT_PART_BYTES:
+			if parts.size() + 1 >= session.MAX_SNAPSHOT_PARTS:
+				# No part left. Putting the rest in the last one made a packet of hundreds of KB, cut into ENet fragments: one lost
+				# fragment lost it all, its entities were never acknowledged, so they went in full again every snapshot and were lost
+				# again (a joining client of the 300-pawn mass battle never got about 150 pawns).
+				for k in range(i, chunks.size()):
+					left_out[ids[k]] = true
+				break
+			parts.append(part)
+			part = NetworkSessionSingleton.SnapshotPart.new()
+		part.bytes.append_array(chunk)
+		part.ids.append(ids[i])
+	parts.append(part)
+	return parts
+
+
+## Server: a client says which parts of which snapshots it read. Each entity in a read part gets that tick as its baseline for this client
+## if newer. Unknown parts and future ticks are ignored. It also counts for lag compensation (only moves forward).
+func on_ack(peer: int, bytes: PackedByteArray) -> void:
+	if session._mode != NetworkSessionSingleton.Mode.SERVER or not session._peers.has(peer) or not session._peers[peer].welcomed or bytes.size() < 2:
+		session.stats["bad_packets"] += 1
+		return
+	var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+	var sent_parts: Dictionary = info.sent_parts
+	var baselines: Dictionary = info.baselines
+	var buffer := NetPackets.reader(bytes)
+	buffer.get_u8()
+	var entries := buffer.get_u8()
+	# No more entries than a real client sends, and each tick once. Without these, one packet
+	# could name the same snapshot over and over and have the server go through all its entities each time.
+	if entries > session.MAX_ACK_ENTRIES:
+		session.stats["bad_packets"] += 1
+		return
+	var ticks_done := PackedInt64Array()
+	for e in entries:
+		if not NetPackets.has_bytes(buffer, 5):
+			session.stats["bad_packets"] += 1
+			return
+		var tick := buffer.get_u32()
+		var part_count := buffer.get_u8()
+		var mask_size := ceili(part_count / 8.0)
+		if not NetPackets.has_bytes(buffer, mask_size):
+			session.stats["bad_packets"] += 1
+			return
+		var mask: PackedByteArray = buffer.get_data(mask_size)[1]
+		if tick > session._driver.tick or ticks_done.has(tick):
+			continue
+		ticks_done.append(tick)
+		info.acknowledged_snapshot = maxi(int(info.acknowledged_snapshot), tick)
+		var parts: Variant = sent_parts.get(tick)
+		if parts == null or (parts as Array).size() != part_count:
+			continue
+		for part in part_count:
+			@warning_ignore("integer_division") # whole numbers on purpose: which byte
+			if mask[part / 8] & (1 << (part % 8)) == 0:
+				continue
+			for entity_id in (parts[part] as PackedInt32Array):
+				if int(baselines.get(entity_id, -1)) < tick:
+					baselines[entity_id] = tick
+
+
+## Server: the two timing reports for a client's next snapshot: its worst margin over the last half second and over the last 5; NO_MARGIN if
+## unknown. A client silent for the short window (spectating, dead pawn) gets NO_MARGIN for both and its margins are dropped.
+func margins_to_report(info: NetworkSessionSingleton.PeerRecord, tick: int) -> PackedInt32Array:
+	var margins: Array = info.margins
+	if not margins.is_empty() and tick - int(info.newest_input) > session._driver.ticks_at_rate(session.MARGIN_SHORT_WINDOW):
+		margins.clear()
+	if margins.is_empty():
+		return PackedInt32Array([session.NO_MARGIN, session.NO_MARGIN])
+	# The long check only counts once it covers the whole 5 seconds. A few calm packets prove nothing.
+	return PackedInt32Array([margins.slice(-session.MARGIN_SHORT_WINDOW).min(), margins.min() if margins.size() >= session.MARGIN_LONG_WINDOW else session.NO_MARGIN])

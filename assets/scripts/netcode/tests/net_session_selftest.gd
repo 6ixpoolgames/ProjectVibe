@@ -145,17 +145,17 @@ func _test_acknowledgements() -> void:
 		buffer.put_u8(part_count)
 		buffer.put_u8(read_bits)
 		return buffer.data_array
-	session._on_ack(998, ack.call(now - 4, 2, 0b01))
+	session.snapshot_sender.on_ack(998, ack.call(now - 4, 2, 0b01))
 	var baselines: Dictionary = session._peers[998].baselines
 	_check(baselines.get(7) == now - 4 and baselines.get(8) == now - 4 and not baselines.has(9), "an ACK of part 0 gives that part's entities that tick as their baseline, and not the others'")
 	_check(session._peers[998].acknowledged_snapshot == now - 4, "and counts for lag compensation")
-	session._on_ack(998, ack.call(now - 10, 1, 0b1))
+	session.snapshot_sender.on_ack(998, ack.call(now - 10, 1, 0b1))
 	_check(baselines.get(7) == now - 4 and baselines.get(9) == now - 10 and session._peers[998].acknowledged_snapshot == now - 4,
 		"an older tick fills in what had none, never moves one back, and doesn't move lag compensation back")
-	session._on_ack(998, ack.call(now + 500, 1, 0b1))
+	session.snapshot_sender.on_ack(998, ack.call(now + 500, 1, 0b1))
 	_check(session._peers[998].acknowledged_snapshot == now - 4, "a tick from the future is ignored")
 	var bad_before: int = session.stats["bad_packets"]
-	session._on_ack(998, PackedByteArray([NetPackets.Type.ACK, 1, 0, 0]))
+	session.snapshot_sender.on_ack(998, PackedByteArray([NetPackets.Type.ACK, 1, 0, 0]))
 	_check(session.stats["bad_packets"] == bad_before + 1, "a broken one counts as a bad packet")
 	# Claude 2026-11-16 (audit double-check): the limits on one ACK packet.
 	session._peers[998].sent_parts[now - 2] = [PackedInt32Array([20]), PackedInt32Array([21])]
@@ -166,7 +166,7 @@ func _test_acknowledgements() -> void:
 		twice.put_u32(now - 2)
 		twice.put_u8(2)
 		twice.put_u8(read_bits)
-	session._on_ack(998, twice.data_array)
+	session.snapshot_sender.on_ack(998, twice.data_array)
 	_check(baselines.get(20) == now - 2 and not baselines.has(21), "a tick named twice in one ACK is read once")
 	var too_many := NetPackets.new_buffer()
 	too_many.put_u8(NetPackets.Type.ACK)
@@ -176,19 +176,19 @@ func _test_acknowledgements() -> void:
 		too_many.put_u8(2)
 		too_many.put_u8(0b10)
 	bad_before = session.stats["bad_packets"]
-	session._on_ack(998, too_many.data_array)
+	session.snapshot_sender.on_ack(998, too_many.data_array)
 	_check(session.stats["bad_packets"] == bad_before + 1 and not baselines.has(21), "an ACK naming more ticks than a client ever sends is refused whole")
 	# Claude 2026-11-16 (wider audit): the timing a client is told. One that stopped sending inputs is told nothing, not its last margins.
 	var sender := session._new_peer(true)
 	sender.margins = [4, 2, 3]
 	sender.newest_input = now + 2
-	_check(session._margins_to_report(sender, now)[0] == 2, "timing report: a client sending inputs is told its worst recent margin")
-	_check(session._margins_to_report(sender, now + 200) == PackedInt32Array([NetworkSessionSingleton.NO_MARGIN, NetworkSessionSingleton.NO_MARGIN]) and sender.margins.is_empty(),
+	_check(session.snapshot_sender.margins_to_report(sender, now)[0] == 2, "timing report: a client sending inputs is told its worst recent margin")
+	_check(session.snapshot_sender.margins_to_report(sender, now + 200) == PackedInt32Array([NetworkSessionSingleton.NO_MARGIN, NetworkSessionSingleton.NO_MARGIN]) and sender.margins.is_empty(),
 		"timing report: one whose inputs stopped is told nothing, and its old margins are dropped")
 	# The client side: parts read are gathered into one ACK a tick.
 	session._acks_to_send.clear()
-	session._note_part_read(300, 0, 10)
-	session._note_part_read(300, 9, 10)
+	session.snapshot_receiver.note_part_read(300, 0, 10)
+	session.snapshot_receiver.note_part_read(300, 9, 10)
 	var entry: NetworkSessionSingleton.PartsRead = session._acks_to_send.get(300)
 	_check(entry != null and entry.part_count == 10 and entry.bits == PackedByteArray([1, 2]), "a client notes each part it read as a bit (%s)" % (str(entry.bits) if entry else "none"))
 	session._acks_to_send.clear()
@@ -271,39 +271,39 @@ func _test_delta_round_trip() -> void:
 		var parsed: Variant = session._codec.read_world(bytes, 0, 1) if session._codec != null else NetPackets.read_world(NetPackets.reader(bytes), 1)
 		return parsed[0] if parsed is Array and parsed.size() == 1 else []
 	var none := PackedInt32Array()
-	var item: Array = decode.call(session._entity_bytes(entity, second, first, none)[0]) # Claude 2026-11-30: _entity_bytes, was _delta_entity_bytes
+	var item: Array = decode.call(session.snapshot_sender.entity_bytes(entity, second, first, none)[0]) # Claude 2026-11-30: _entity_bytes, was _delta_entity_bytes
 	_check(item.size() > 1 and item[0] & NetworkSessionSingleton.DELTA_ID_BIT and item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT == 9003, "delta: the entity's id carries the delta bit")
 	var delta: Array = item[1] if item.size() > 1 else []
 	_check(delta.size() == 3 + 4 and delta[0] == second - first, "delta: ticks back, two masks, then the four changed values (%s)" % str(delta))
 	_check(delta.size() > 2 and delta[1] == (1 << 2) | (1 << 29) and delta[2] == (1 << 0) | (1 << 2), "delta: entries 2 and 29 in the first mask, 30 and 32 in the second")
 
 	# The client's side: with the baseline it kept, the full list comes back; without it, nothing.
-	_check(session._rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it")
-	session._keep_baseline(9003, first, state.get_state_values(first))
-	var rebuilt: Variant = session._rebuild_from_delta(entity, second, delta)
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it")
+	session.snapshot_receiver.keep_baseline(9003, first, state.get_state_values(first))
+	var rebuilt: Variant = session.snapshot_receiver.rebuild_from_delta(entity, second, delta)
 	_check(rebuilt != null and rebuilt == state.get_state_values(second), "delta: with the baseline, the client rebuilds exactly what the server had")
-	var unchanged_made: Array = session._entity_bytes(entity, third, second, none)
+	var unchanged_made: Array = session.snapshot_sender.entity_bytes(entity, third, second, none)
 	var unchanged: Array = decode.call(unchanged_made[0])
-	session._keep_baseline(9003, second, state.get_state_values(second))
-	_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session._rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
+	session.snapshot_receiver.keep_baseline(9003, second, state.get_state_values(second))
+	_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session.snapshot_receiver.rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
 		"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline")
-	_check(unchanged_made[1] and not session._entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
+	_check(unchanged_made[1] and not session.snapshot_sender.entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
 
 	# Claude 2026-11-30 (replication conditions): entries a client isn't sent are never a change, and missing in full.
 	var hidden := PackedInt32Array([2, 30])
-	var hidden_delta: Array = decode.call(session._entity_bytes(entity, second, first, hidden)[0])[1]
+	var hidden_delta: Array = decode.call(session.snapshot_sender.entity_bytes(entity, second, first, hidden)[0])[1]
 	_check(hidden_delta.size() == 3 + 2 and hidden_delta[1] == (1 << 29) and hidden_delta[2] == (1 << 2), "hidden entries: left out of a delta, only 29 and 32 sent (%s)" % str(hidden_delta))
-	var hidden_full: Array = decode.call(session._entity_bytes(entity, second, -1, hidden)[0])
+	var hidden_full: Array = decode.call(session.snapshot_sender.entity_bytes(entity, second, -1, hidden)[0])
 	_check(hidden_full.size() > 1 and not (hidden_full[0] & NetworkSessionSingleton.DELTA_ID_BIT) and is_same(hidden_full[1][2], TickStateComponent.MISSING)
 		and is_same(hidden_full[1][30], TickStateComponent.MISSING) and hidden_full[1][32] == -4, "hidden entries: missing in a full entry, the rest as they are")
 
 	# A delta that doesn't fit is refused, not half applied.
-	_check(session._rebuild_from_delta(entity, second, delta.slice(0, delta.size() - 1)) == null, "delta: a value missing: refused")
-	_check(session._rebuild_from_delta(entity, second, delta + [1]) == null, "delta: a value too many: refused")
-	_check(session._rebuild_from_delta(entity, second, [second - first, 0]) == null, "delta: a mask missing: refused")
-	_check(session._rebuild_from_delta(entity, second, [second - first, "x", 0]) == null, "delta: a mask that isn't a number: refused")
-	_check(session._rebuild_from_delta(entity, second, [second - first, 0, 1 << 3, 9]) == null, "delta: a change to an entry past the end of the list: refused")
-	var gone: Array = decode.call(session._entity_bytes(entity, second, first - 5000, none)[0])
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta.slice(0, delta.size() - 1)) == null, "delta: a value missing: refused")
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta + [1]) == null, "delta: a value too many: refused")
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, [second - first, 0]) == null, "delta: a mask missing: refused")
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, [second - first, "x", 0]) == null, "delta: a mask that isn't a number: refused")
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, [second - first, 0, 1 << 3, 9]) == null, "delta: a change to an entry past the end of the list: refused")
+	var gone: Array = decode.call(session.snapshot_sender.entity_bytes(entity, second, first - 5000, none)[0])
 	_check(gone.size() > 1 and not (gone[0] & NetworkSessionSingleton.DELTA_ID_BIT), "delta: a baseline tick the server no longer has: sent in full instead")
 	session._baselines.erase(9003)
 	root.free()
@@ -317,14 +317,14 @@ func _test_cut_into_parts() -> void:
 	var big := PackedByteArray()
 	big.resize(NetworkSessionSingleton.SNAPSHOT_PART_BYTES + 900)
 	var chunks: Array[PackedByteArray] = [small, small, small, big, small]
-	var parts := session._cut_into_parts(chunks, PackedInt32Array([1, 2, 3, 4, 5]))
+	var parts := session.snapshot_sender.cut_into_parts(chunks, PackedInt32Array([1, 2, 3, 4, 5]))
 	var ids: Array = []
 	for part in parts:
 		ids.append(Array(part.ids))
 	_check(ids == [[1, 2], [3], [4], [5]], "parts: two of 500 bytes fit a part, and an entity bigger than a part goes alone (%s)" % str(ids))
 	_check(parts[0].bytes.size() == 1000 and parts[2].bytes.size() == big.size(), "parts: each part holds its entities' bytes")
 	var none: Array[PackedByteArray] = []
-	_check(session._cut_into_parts(none, PackedInt32Array()).size() == 1, "parts: no entities is still one part, so the snapshot arrives")
+	_check(session.snapshot_sender.cut_into_parts(none, PackedInt32Array()).size() == 1, "parts: no entities is still one part, so the snapshot arrives")
 	# Claude 2026-11-30: more than 255 parts' worth (a client joining 300 pawns, each in full): no part grows past its size; the rest
 	# are left out and named, for the next snapshot to send first.
 	var many: Array[PackedByteArray] = []
@@ -335,7 +335,7 @@ func _test_cut_into_parts() -> void:
 		many.append(kilobyte)
 		many_ids.append(i + 1)
 	var left_out := {}
-	var capped := session._cut_into_parts(many, many_ids, left_out)
+	var capped := session.snapshot_sender.cut_into_parts(many, many_ids, left_out)
 	var biggest := 0
 	for part in capped:
 		biggest = maxi(biggest, part.bytes.size())
@@ -344,7 +344,7 @@ func _test_cut_into_parts() -> void:
 	_check(left_out.size() == 300 - NetworkSessionSingleton.MAX_SNAPSHOT_PARTS and left_out.has(300) and not left_out.has(1), "parts: the rest are left out, named for the next snapshot (%d)" % left_out.size())
 	# And a byte budget (snapshot_bytes_per_second): 20 KB takes 20 of them.
 	var budgeted := {}
-	var within := session._cut_into_parts(many, many_ids, budgeted, 20 * 1000)
+	var within := session.snapshot_sender.cut_into_parts(many, many_ids, budgeted, 20 * 1000)
 	var sent := 0
 	for part in within:
 		sent += part.ids.size()
@@ -420,11 +420,11 @@ func _test_snapshot_lists_must_fit() -> void:
 	entity.configure(9002, "schema_test", 1, NetworkEntity.Role.REMOTE_FOLLOWING, false, session)
 	_check(entity.state.get_list_sizes() == PackedInt32Array([1, 0, 0, 0]), "get_list_sizes gives state, sync, input and custom (%s)" % str(entity.state.get_list_sizes()))
 	var mismatches: int = session.stats["schema_mismatches"]
-	_check(session._snapshot_lists_fit(entity, [9002, [3], [], [], []]), "lists of the declared sizes fit")
-	_check(session._snapshot_lists_fit(entity, [9002, [], [], [], []]), "and so do empty ones (nothing that tick)")
+	_check(session.snapshot_receiver.lists_fit(entity, [9002, [3], [], [], []]), "lists of the declared sizes fit")
+	_check(session.snapshot_receiver.lists_fit(entity, [9002, [], [], [], []]), "and so do empty ones (nothing that tick)")
 	_check(session.stats["schema_mismatches"] == mismatches, "neither counts as a mismatch")
-	_check(not session._snapshot_lists_fit(entity, [9002, [3, 4], [], [], []]), "two state values where one is declared: refused")
-	_check(not session._snapshot_lists_fit(entity, [9002, [3], [], [7], []]), "an input value where none is declared: refused")
+	_check(not session.snapshot_receiver.lists_fit(entity, [9002, [3, 4], [], [], []]), "two state values where one is declared: refused")
+	_check(not session.snapshot_receiver.lists_fit(entity, [9002, [3], [], [7], []]), "an input value where none is declared: refused")
 	_check(session.stats["schema_mismatches"] == mismatches + 2, "each counted in stats.schema_mismatches")
 	_check(session._schema_warned.has("schema_test"), "and warned about, once for the entity type")
 	session.leave()

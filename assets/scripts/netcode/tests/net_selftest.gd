@@ -401,13 +401,13 @@ func _test_offline() -> void:
 	var base_ticks: float = session.interpolation_seconds * driver.get_tick_rate()
 	var top_ticks: float = session.max_interpolation_seconds * driver.get_tick_rate()
 	session._snapshot_jitter_usec = 0.0
-	_check(is_equal_approx(session._interpolation_ticks(), base_ticks), "adaptive interpolation: with no jitter, it draws the normal distance back")
+	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), base_ticks), "adaptive interpolation: with no jitter, it draws the normal distance back")
 	session._snapshot_jitter_usec = 1000000.0 / driver.get_tick_rate()
-	_check(is_equal_approx(session._interpolation_ticks(), base_ticks + 2.0), "adaptive interpolation: with jitter, further back")
+	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), base_ticks + 2.0), "adaptive interpolation: with jitter, further back")
 	session._snapshot_jitter_usec = 10000000.0
-	_check(is_equal_approx(session._interpolation_ticks(), top_ticks), "adaptive interpolation: never past its limit")
+	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), top_ticks), "adaptive interpolation: never past its limit")
 	session.adaptive_interpolation_enabled = false
-	_check(is_equal_approx(session._interpolation_ticks(), base_ticks), "adaptive interpolation: off, it stays at the normal distance")
+	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), base_ticks), "adaptive interpolation: off, it stays at the normal distance")
 	session.adaptive_interpolation_enabled = true
 	session._snapshot_jitter_usec = 0.0
 

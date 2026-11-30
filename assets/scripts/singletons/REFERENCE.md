@@ -227,6 +227,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `server_load_step: int` = `-1`: Client: the server's load ladder step (TickDriver.load_step), from the newest snapshot. -1 before the first.
 - `relevancy: NetRelevancy` = `null`: Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
 - `spawn_queue: NetSpawnQueue` = `null`: Client: the spawns waiting to be built, a few a frame.
+- `snapshot_sender: NetSnapshotSender` = `null`: Server: builds and sends each client's snapshots, and reads their acknowledgements.
+- `snapshot_receiver: NetSnapshotReceiver` = `null`: Client: reads snapshots, acknowledges them, reconciles its own entities and places remote ones.
 
 ### Signals
 
@@ -332,11 +334,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `get_snapshot_interval() -> int`: Ticks between snapshots: a server sends one when the tick is a multiple of this. 1 without a tick driver.
 - `_send_inputs(tick: int) -> void`: Client: sends this tick's input for each entity it controls, plus a few past ones in case some were lost.
 - `get_input_redundancy() -> int`: Client: how many inputs each packet carries now: `input_redundancy_on_loss` while the server reported a missed input in the last `loss_redundancy_seconds`, else `input_redundancy`.
-- `_send_part_acks() -> void`: Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first), then per tick its tick u32, part count u8 and a bit per part (1: read, every entity in it). Unreliable: a lost ACK only keeps older baselines in use.
-- `_note_part_read(tick: int, part: int, part_count: int) -> void`: Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
-- `_on_ack(peer: int, bytes: PackedByteArray) -> void`: Server: a client says which parts of which snapshots it read. Each entity in a read part gets that tick as its baseline for this client if newer. Unknown parts and future ticks are ignored. It also counts for lag compensation (only moves forward).
 - `_on_input(peer: int, bytes: PackedByteArray, tick: int) -> void`: Server: stores a client's inputs for the ticks they belong to. Only the owner may send them, and they're cleaned first.
-- `_margins_to_report(info: NetworkSessionSingleton.PeerRecord, tick: int) -> PackedInt32Array`: Server: the two timing reports for a client's next snapshot: its worst margin over the last half second and over the last 5; NO_MARGIN if unknown. A client silent for the short window (spectating, dead pawn) gets NO_MARGIN for both and its margins are dropped.
 - `_note_input_timing(peer: int, newest: int, acknowledged: int, tick: int) -> void`: Server: how early this input packet arrived, for time dilation. Only packets with something new count (a duplicate isn't late input). What a client acknowledges only moves forward, and a client can't have seen the future.
 - `_make_codec(expected_protocol: int) -> Object`: NetCodec if it's usable. Falls back to NetPackets if the library is missing, or was built for another packet format and would need rebuilding. Asking for it by name means this script still runs on a platform without the library.
 - `is_using_native_encoding() -> bool`: True if snapshots are going through C++ right now.
@@ -345,18 +343,6 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `get_queued_spawn_count() -> int`: Client: how many spawns are waiting to be built (`max_builds_per_frame`).
 - `peer_knows(peer: int, entity_id: int) -> bool`: Server: true once this client has been told of this entity (sent its spawn); only then is it in that client's snapshots.
 - `peer_waiting_count(peer: int) -> int`: Server: how many entities this client is still to be told of.
-- `_send_snapshots(tick: int) -> void`: Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
-- `_snapshot_entry(entity: NetworkEntity, tick: int, id: int, state_values: Array, state_encodings: Array) -> Array`: One entity's lists for the codec, as write_world takes them, with the given id and state list.
-- `_entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array`: An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is true for a delta with no changed state entry.
-- `_cut_into_parts(chunks: PackedByteArray[], ids: PackedInt32Array, left_out: Dictionary = {}, max_bytes: int = 0) -> NetworkSessionSingleton.SnapshotPart[]`: Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at least one part, so an empty snapshot still arrives; at most `MAX_SNAPSHOT_PARTS`, and at most max_bytes of entities in all (0: no limit; the first always goes). Entities that don't fit are left out, and their ids put in left_out: the next snapshot sends them first.
-- `_apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
-- `_on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
-- `_rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
-- `_keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
-- `_reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
-- `_move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
-- `_interpolation_ticks() -> float`: How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two to blend between.
-- `_note_snapshot_timing(tick: int) -> void`: How unevenly snapshots are arriving, as a slow average of how far each is from when it was expected.
 - `_update_dilation(margin: int, margin_long: int) -> void`: Client: the server said how early our inputs arrived, at worst, over the last half second and the last 5. Too close over the short one: speed up, more the further out. Plenty to spare over the long one: slow down. Else normal speed; late costs inputs, early only a little.
 - `set_tick_factor(factor: float) -> void`: Client: sets how fast its ticks run compared to normal (time dilation), and notes the extremes in stats. NetDebugModule calls it too, to go back to normal speed. The server's own pace (`NetClock.get_pace()`) multiplies it, so a client keeps step with a server that can't keep real time instead of running ahead of it.
 
