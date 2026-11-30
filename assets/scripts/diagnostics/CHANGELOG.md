@@ -20,6 +20,9 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | The diagnostics keys are fixed | `DiagnosticsPanels._unhandled_input` | F1 to F12 are physical keycodes, so they can't be rebound and aren't in Godot's InputMap with the game's bindings. Input actions (`debug_*`, in `project.godot`) make them rebindable and listed with the rest; game input already goes through InputMap | S |
 | "Late" and "very late" as settings | `DiagnosticsManager._summary`; the F4 panel's text; `replay/ReplayViewer`'s strip colours | Fixed at 20 and 34 ms (60 and 30 fps) in three places, while spikes follow the tick rate and `spike_over_budget`. A game aiming at another frame rate can't set them | S |
 
+## 2026-11-30
+
+- **Ticks a frame are ticks run** (`TickDriver.ticks_run`), not how far the tick number moved: a client's resync jumps that, which showed as negative ticks a second and a 4 s tick in a row.
 ## 2026-11-29
 
 - **Removing the diagnostics module no longer reports an engine error.** `remove_module` calls `_on_module_removed` and then `_exit_tree`, and both removed the logger, so the second removal printed "Could not remove logger". It's removed once now. Found when the stress tests started removing the module (their numbers read 0 while it emptied TickDriver's profile each frame).

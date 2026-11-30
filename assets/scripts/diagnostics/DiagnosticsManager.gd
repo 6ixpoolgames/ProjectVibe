@@ -113,7 +113,7 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 	if _driver:
 		_driver.profile_enabled = true
 		_driver.reset_profile()
-		_last_tick = _driver.tick
+		_last_tick = _driver.ticks_run
 		_last_dropped = _driver.dropped_ticks
 		if check_moves:
 			_move_check = MoveSanityCheck.new()
@@ -222,8 +222,9 @@ func _process(delta: float) -> void:
 			var calls: int = maxi(1, int(profile["rollbacks"])) if String(part) == "rollback" else 1
 			scopes[StringName("tick." + String(part))] = [int(profile[part]), calls]
 		_driver.reset_profile()
-		record["ticks"] = _driver.tick - _last_tick
-		_last_tick = _driver.tick
+		# Ticks run, not how far the tick number moved: a client's resync jumps that back or on.
+		record["ticks"] = _driver.ticks_run - _last_tick
+		_last_tick = _driver.ticks_run
 		record["dropped"] = _driver.dropped_ticks - _last_dropped
 		_last_dropped = _driver.dropped_ticks
 		record["load_step"] = _driver.load_step # the load ladder (pawn spec 8.21)

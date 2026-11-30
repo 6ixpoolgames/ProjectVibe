@@ -311,6 +311,8 @@ var _newest_read_tick := -1
 # against. Separate from the TickStateComponent's history, which a respawn clears.
 var _baselines: Dictionary = {}
 var _reconcile_values: Dictionary = {} # entity id -> {"state": Dictionary, "input": Dictionary} for the newest snapshot
+var _server_pace := 1.0 # client: how fast the server's ticks really go (NetClock.get_pace); part of the driver's tick_factor
+var _dilation_factor := 1.0 # client: time dilation's part of the driver's tick_factor (set_tick_factor)
 var _reconcile_tick := -1
 var _input_margin := NO_MARGIN         # client: the worst margin the server last reported
 var _missed_inputs := 0                # client: how many of its inputs the server has lacked
@@ -464,6 +466,7 @@ func leave() -> void:
 	_schema_warned.clear() # a new session warns afresh
 	_reconcile_tick = -1
 	_clock.reset()
+	_server_pace = 1.0 # a new connection starts at the server's tick rate
 	_clock_ready = false
 	_newest_snapshot_tick = -1
 	server_load_percent = -1
@@ -1085,6 +1088,7 @@ func _on_welcome(peer: int, bytes: PackedByteArray) -> void:
 	buffer.get_u8()
 	_driver.tick_rate = buffer.get_u16()
 	_clock.reset()
+	_server_pace = 1.0 # a new connection starts at the server's tick rate
 	_next_ping_usec = 0
 
 
@@ -1198,12 +1202,23 @@ func _on_pong(peer: int, bytes: PackedByteArray) -> void:
 	var server_tick := buffer.get_u32()
 	var now := Time.get_ticks_usec()
 	_clock.add_sample(sent, now, server_tick, _tick_usec())
+	_follow_server_pace()
 	if not _clock_ready:
 		if _clock.get_sample_count() >= SAMPLES_BEFORE_TICKING:
 			_clock_ready = true
 			_driver.set_tick(_target_tick(now))
 			_driver.active = true
 			joined.emit()
+
+
+# Client: the server's measured pace becomes part of this machine's tick speed, beside dilation.
+func _follow_server_pace() -> void:
+	var pace := _clock.get_pace(_tick_usec())
+	if is_equal_approx(pace, _server_pace):
+		return
+	_server_pace = pace
+	stats["server_pace_lowest"] = minf(float(stats.get("server_pace_lowest", 1.0)), pace)
+	_driver.tick_factor = _dilation_factor * _server_pace
 
 
 ## Client: jumps the tick back to its target if it has drifted too far. Checked every frame, so a client that froze is back on time at
@@ -2339,8 +2354,10 @@ func _update_dilation(margin: int, margin_long: int) -> void:
 
 
 ## Client: sets how fast its ticks run compared to normal (time dilation), and notes the extremes in stats. NetDebugModule calls it
-## too, to go back to normal speed.
+## too, to go back to normal speed. The server's own pace ([method NetClock.get_pace]) multiplies it, so a client keeps step with a
+## server that can't keep real time instead of running ahead of it.
 func set_tick_factor(factor: float) -> void:
-	_driver.tick_factor = factor
+	_dilation_factor = factor
+	_driver.tick_factor = factor * _server_pace
 	stats["speed_lowest"] = minf(stats["speed_lowest"], factor)
 	stats["speed_highest"] = maxf(stats["speed_highest"], factor)

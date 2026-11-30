@@ -160,6 +160,18 @@ func _test_packets() -> void:
 	_check(absf(clock.estimate_server_tick(100000, 10000.0) - 1005.0) < 0.01, "clock: server tick comes from the fastest ping")
 	_check(clock.get_lead_ticks(10000.0, 3) == 11, "clock: lead is half the round trip plus the margin")
 	_check(clock.get_lead_ticks(10000.0, 3, true) == 8, "clock: or the fastest recent one, which a spike can't inflate")
+	# Claude 2026-11-30: a server that can't keep real time (an overloaded host running 30 of its 100 ticks a second) is followed at
+	# its own pace, so a client doesn't run ahead of it and jump back.
+	var slow := NetClock.new()
+	for i in 5:
+		slow.add_sample(i * 500000, i * 500000 + 20000, 1000 + i * 15, 10000.0) # 15 ticks every half second
+	_check(absf(slow.get_pace(10000.0) - 0.3) < 0.01, "clock: a slow server's pace is measured (%.3f)" % slow.get_pace(10000.0))
+	var moved := slow.estimate_server_tick(3020000, 10000.0) - slow.estimate_server_tick(2020000, 10000.0)
+	_check(absf(moved - 30.0) < 0.5, "clock: and its tick estimated at that pace (%.1f ticks in a second)" % moved)
+	var steady := NetClock.new()
+	for i in 5:
+		steady.add_sample(i * 500000, i * 500000 + 20000, 1000 + i * 50, 10000.0)
+	_check(steady.get_pace(10000.0) == 1.0, "clock: one keeping real time is on time")
 
 	var fake := NetFakeConditions.new()
 	var sent: Array = []

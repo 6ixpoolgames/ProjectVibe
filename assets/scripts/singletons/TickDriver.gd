@@ -84,6 +84,9 @@ var tick: int = 0
 var tick_factor: float = 1.0
 ## Ticks dropped by the [member max_ticks_per_frame] limit, plus time Godot dropped beyond its own limit; for diagnostics.
 var dropped_ticks: int = 0
+## Ticks run since the driver started, rollback replays left out; for diagnostics. Unlike [member tick], a jump ([method set_tick])
+## doesn't move it.
+var ticks_run: int = 0
 
 ## Sent when [member load_step] changes (see the load ladder in the README).
 signal load_step_changed(step: int)
@@ -557,6 +560,7 @@ func _run_tick(dt: float) -> void:
 	if scheduler.run_due(TickScheduler.Point.BEFORE_TICK, tick + 1) > 0 and _dirty:
 		_rebuild_phases()
 	tick += 1
+	ticks_run += 1
 	_in_tick = true
 	var mark := Time.get_ticks_usec() if profile_enabled else 0
 	before_tick.emit(dt, tick)
