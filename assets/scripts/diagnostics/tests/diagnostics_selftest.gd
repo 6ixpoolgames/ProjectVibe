@@ -147,7 +147,7 @@ func _test_replay(manager: DiagnosticsManager) -> void:
 	push_warning("diagnostics self-test warning while recording")
 	await _frames(70)
 	var path := recorder.get_recording_path()
-	recorder.stop_recording()
+	recorder.stop_recording(true) # Claude 2026-12-01: it reads the file next
 	var reader := ReplayReader.new()
 	reader.open(path)
 	var frames := reader.get_diagnostics(reader.get_first_tick(), reader.get_last_tick())

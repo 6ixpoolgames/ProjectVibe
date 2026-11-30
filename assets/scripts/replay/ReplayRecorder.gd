@@ -50,6 +50,8 @@ const LOCAL_IDS_START := 1 << 30
 ## How many finished blocks may wait for the writer before the recording stops: with 1 s blocks, the seconds the disk may fall behind.
 @export_range(1, 3600, 1, "or_greater") var max_queued_blocks := 60
 
+var _finishing: Array[ReplayWriter] = [] # stopped recordings whose writers are still writing (stop_recording without waiting)
+var _finishing_paths: Array[String] = [] # each one's file, for a warning if it failed
 var _channels: Array[ReplayChannel] = []
 var _recording := false
 var _path := ""
@@ -90,12 +92,44 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 
 
 func _on_module_removed(game_mode: GameModeSingleton) -> void:
-	stop_recording()
+	stop_recording(true)
 	game_mode.replay_recorder = null
 
 
 func _exit_tree() -> void:
-	stop_recording() # the game is closing: finish the file and stop the writer's thread
+	stop_recording(true) # the game is closing: finish the file and stop the writer's thread
+	wait_for_writes()
+
+
+func _process(_delta: float) -> void:
+	# Writers finishing on their own threads (stop_recording without waiting): each is freed once it's done.
+	for i in range(_finishing.size() - 1, -1, -1):
+		var writer: ReplayWriter = _finishing[i]
+		if writer.is_finished():
+			_finishing.remove_at(i)
+			_free_writer(writer, _finishing_paths[i])
+			_finishing_paths.remove_at(i)
+	if _finishing.is_empty():
+		set_process(false)
+
+
+## Waits until every stopped recording's file is completely written. For a tool or test that reads a file right after stopping.
+func wait_for_writes() -> void:
+	for i in _finishing.size():
+		_free_writer(_finishing[i], _finishing_paths[i])
+	_finishing.clear()
+	_finishing_paths.clear()
+
+
+## True while a stopped recording's last blocks are still being written.
+func is_writing() -> bool:
+	return not _finishing.is_empty()
+
+
+func _free_writer(writer: ReplayWriter, path: String) -> void:
+	writer.finish()
+	if writer.get_error() != OK:
+		push_warning("ReplayRecorder: writing %s failed (error %d); the file may stop early." % [path, writer.get_error()])
 
 
 ## Adds a channel before recording starts. Its id must be unused: 1 to 99 are the base's (6 is diagnostics), a game's own use 100+.
@@ -168,8 +202,10 @@ func start_recording(role: String) -> Error:
 	return OK
 
 
-## Stops recording: writes the block so far, closes the file and stops the writer's thread.
-func stop_recording() -> void:
+## Stops recording: hands the block so far to the writer, which writes what's queued and closes the file on its own thread. The
+## game doesn't wait for it (on a slow disk that was up to [member max_queued_blocks] blocks, a stall), unless [param wait]: then it
+## returns once the file is complete. [method wait_for_writes] waits later.
+func stop_recording(wait := false) -> void:
 	if not _recording:
 		return
 	_recording = false
@@ -183,9 +219,13 @@ func stop_recording() -> void:
 	_finish_block()
 	for channel in _channels:
 		channel.end()
-	_writer.close()
-	if _writer.get_error() != OK:
-		push_warning("ReplayRecorder: writing %s failed (error %d); the file may stop early." % [_path, _writer.get_error()])
+	_writer.close_later()
+	if wait:
+		_free_writer(_writer, _path)
+	else:
+		_finishing.append(_writer)
+		_finishing_paths.append(_path)
+		set_process(true)
 	_writer = null
 	_ids.clear()
 	_arrived.clear()

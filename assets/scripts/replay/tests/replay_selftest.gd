@@ -191,7 +191,7 @@ func _scene_and_run() -> void:
 	_recorder._record_tick(TickDriver.tick - 3)
 	_check(_recorder.get_ticks_recorded() == before_repeat, "a tick that isn't after the last one recorded is left out, so the file's ticks only go up")
 	var ticks := _recorder.get_ticks_recorded()
-	_recorder.stop_recording()
+	_recorder.stop_recording(true) # Claude 2026-12-01: it reads the file next
 	_check(not _recorder.is_recording(), "it stops")
 	_check(standing_id >= ReplayRecorder.LOCAL_IDS_START and falling_id != standing_id, "pawns that aren't networked get ids of their own")
 
@@ -387,8 +387,14 @@ func _test_safeguards() -> void:
 	for i in 6:
 		if writer.push_block(PackedByteArray([i, i, i, i, i, i, i, i])):
 			accepted += 1
+	# Claude 2026-12-01 (the stop stall): closing hands the rest to the writer's thread and returns at once, however much is queued.
+	var asked := Time.get_ticks_usec()
+	writer.close_later()
+	var took := Time.get_ticks_usec() - asked
+	_check(not writer.is_finished() and took < 20000, "closing returns at once while blocks still wait (%d us), the writer finishing on its own" % took)
 	writer._mutex.unlock()
-	writer.close()
+	writer.finish()
+	_check(writer.is_finished() and FileAccess.get_file_as_bytes(FOLDER.path_join("queue.bin")).size() > 4, "and finishes the file once it can")
 	_check(accepted == 3, "the writer refuses blocks once max_queued_blocks are waiting (%d of 6 taken)" % accepted)
 
 

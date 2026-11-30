@@ -17,6 +17,9 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | A public way to read a block's ticks | `ReplayViewer._fill_strip` | The viewer reads `ReplayReader._blocks`, the reader's private data. A `get_block_ticks(index)` keeps the reader free to change how it stores blocks | S |
 | An index of blocks | `ReplayReader.open` | Opening reads the whole file into memory and decompresses every block once just to learn its ticks. At mass-battle sizes (about 160 MB an hour) a long recording is slow to open and heavy to hold; an index (at the end of the file, or a block header outside the compression) would fix both | M |
 
+## 2026-12-01
+
+- **Stopping a recording no longer stalls the game** (the external code review's M7; the owner: "that sounds bad"). `stop_recording` waited on the main thread for the writer to write everything queued, up to `max_queued_blocks` (60) blocks on a slow disk, which is exactly when the safeguard stops a recording. Now the writer writes what's left and closes the file on its own thread (`ReplayWriter.close_later`, `is_finished`, `finish`); the recorder frees each finished writer from `_process`. `stop_recording(true)` and `wait_for_writes()` wait for code that reads the file next (two tests and `mass_battle_measure`); quitting and removing the module wait too, so a file is always complete. `replay_selftest` checks closing returns at once with blocks still queued.
 ## 2026-11-30
 
 - **Code review fixes** (code review, 2026-11-30): `ReplayWriter`'s error and counters are read and written under its lock (they change on the writer's thread, H15). `ReplayReader` caps a block's claimed size (`MAX_BLOCK_BYTES`, 64 MB), returns an empty frame for a block with no ticks it knows, and stops reading tick sizes past the end of the data (H16). `ReplayColumnChannel` writes an empty tick without a buffer when nothing changed.

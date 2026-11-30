@@ -244,7 +244,7 @@ func _ready() -> void:
 	var recorder: ReplayRecorder = GameMode.replay_recorder
 	if recorder and recorder.is_recording():
 		var ticks := recorder.get_ticks_recorded()
-		recorder.stop_recording()
+		recorder.stop_recording(true) # Claude 2026-12-01: it reads the file next
 		var size := FileAccess.get_file_as_bytes(recorder.get_recording_path()).size()
 		print("replay: %.2f MB for %d ticks, %.1f MB a minute, %s" % [size / 1048576.0, ticks, size / 1048576.0 / (ticks / 60.0 / 60.0) if ticks > 0 else 0.0, recorder.get_recording_path()])
 	# Claude 2026-11-17, 2026-11-18: how the AI decided

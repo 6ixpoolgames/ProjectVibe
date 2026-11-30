@@ -9,6 +9,7 @@
 ## writer.open(path, header_bytes)  # writes the header at once, then starts the thread
 ## writer.push_block(raw_bytes)     # from the main thread; false if refused
 ## writer.close()                   # writes what's left, then waits for the thread
+## writer.close_later()             # or: the thread writes what's left and closes the file; nothing waits (is_finished, finish)
 ## [/codeblock]
 ## Design: replay spec 1 and 2.
 class_name ReplayWriter
@@ -64,24 +65,45 @@ func push_block(raw: PackedByteArray) -> bool:
 	return true
 
 
-## Writes every queued block, closes the file and stops the thread. Safe to call twice.
+## Writes every queued block, closes the file and stops the thread, waiting for all of it. Safe to call twice.
 func close() -> void:
-	if _file == null:
+	close_later()
+	finish()
+
+
+## Asks the thread to write what's queued, close the file and stop, and returns at once: on a slow disk, up to
+## [member max_queued_blocks] blocks are still to write, which waiting for would stall the game. [method is_finished] says when it's
+## done; [method finish] waits for it (instant once it's done) and must be called before the writer is dropped. Without a thread, it
+## closes now.
+func close_later() -> void:
+	if _file == null or _closing:
 		return
+	if _thread == null:
+		_file.close()
+		_file = null
+		return
+	_mutex.lock()
+	_closing = true
+	_mutex.unlock()
+	_semaphore.post() # wakes the thread, so it sees it's closing once the queue is empty
+
+
+## True once nothing more will be written: the file is closed (or was never open).
+func is_finished() -> bool:
+	return _thread == null or not _thread.is_alive()
+
+
+## Waits for the thread to finish writing and closing (instant if it has), and frees it. Safe to call twice.
+func finish() -> void:
 	if _thread:
-		_mutex.lock()
-		_closing = true
-		_mutex.unlock()
-		_semaphore.post() # wakes the thread, so it sees it's closing once the queue is empty
 		_thread.wait_to_finish()
 		_thread = null
-	_file.close()
 	_file = null
 
 
-## True between [method open] and [method close].
+## True between [method open] and [method close] (or [method close_later]).
 func is_open() -> bool:
-	return _file != null
+	return _file != null and not _closing
 
 
 ## The first error writing hit, or OK.
@@ -121,6 +143,7 @@ func _run() -> void:
 		if raw != null:
 			_write_block(raw)
 		elif closing:
+			_file.close() # here, so the main thread never waits for the last blocks (close_later)
 			return
 
 
