@@ -308,6 +308,9 @@ func _set_world_distances() -> void:
 	initializer.defaults = initializer.defaults.duplicate()
 	initializer.defaults.world_load_distance = float(settings.get("load-distance", 96))
 	initializer.defaults.world_nav_distance = float(settings.get("nav-distance", 64))
+	# Claude 2026-11-30 (relevancy): a scenario about something else across long distances can switch it off ("relevancy": 0).
+	if settings.has("relevancy"):
+		NetworkSession.relevancy_distance = float(settings["relevancy"])
 
 
 ## Claude 2026-11-07: the real pawn makes its own source. This only sets its distances and gives it something to walk it.
@@ -618,6 +621,9 @@ func _capture_possession() -> void:
 		var pawn: Pawn = possession._by_peer[peer]
 		if is_instance_valid(pawn) and pawn.has_meta(&"network_entity"):
 			map[str(peer)] = pawn.get_meta(&"network_entity").entity_id
+	# Claude 2026-11-30 (relevancy): and the pawns it was told someone has that aren't here (out of range): it still knows who has what.
+	for entity_id: int in possession._waiting:
+		map[str(possession._waiting[entity_id])] = entity_id
 	var controller := possession.controller
 	var has_pawn := controller != null and is_instance_valid(controller.pawn)
 	result["possession"] = {

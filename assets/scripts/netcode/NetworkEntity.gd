@@ -42,6 +42,9 @@ var entity_id: int = -1
 ## such as a pawn whose projectiles are still in flight (their hits need it). Off, the default: a despawn frees it at once.
 ## Server or offline.
 @export var lingers := false
+## On: every client is told of it wherever it is, as if always in range (relevancy, [member NetworkSession.relevancy_distance]): a
+## scoreboard, a game-wide objective. An entity with no position is always relevant anyway.
+@export var always_relevant := false
 ## True while it lingers: despawned, waiting for [method stop_lingering].
 var is_lingering := false
 ## The name it was registered under with NetworkSession.register_type.

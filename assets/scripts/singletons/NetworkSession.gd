@@ -102,6 +102,18 @@ const MARGIN_LONG_WINDOW := 300
 ## Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client
 ## acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
 @export var delta_snapshots_enabled: bool = true
+@export_group("Relevancy")
+## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
+## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
+## Below 0, the default: the game's world load distance ([member PawnDefaultsRes.world_load_distance]), so a client is told of what
+## stands on ground it has loaded. 0: everything is relevant. Its own entities and [member NetworkEntity.always_relevant] ones always are.
+@export var relevancy_distance := -1.0
+## An entity stops being relevant this share further out than it starts (0.1: 10%), so one at the edge doesn't come and go.
+@export_range(0.0, 1.0, 0.01) var relevancy_leave_margin := 0.1
+## How often each client's relevant entities are worked out, in ticks at 60 a second.
+@export_range(1, 60, 1) var relevancy_interval_ticks := 6
+## Client: how often it sends the server its view (its camera's position and facing), in ticks at 60 a second.
+@export_range(1, 60, 1) var view_interval_ticks := 6
 @export_group("")
 ## How far back lag compensation may go. At 200 ms ping a shooter sees others about 350 ms behind its own tick (round trip,
 ## margin and interpolation), so this covers that and not much more. Past it, players have to lead their shots.
@@ -264,6 +276,9 @@ class PeerRecord:
 	var left_out: Dictionary = {}     # entity id -> true, for those the last snapshot had no room for: sent first in the next
 	var known: Dictionary = {}        # entity id -> true: it was told of these (sent their spawn); only these reach it
 	var waiting: Dictionary = {}      # entity id -> true: replicated entities it isn't told of yet (max_introductions_per_tick)
+	var has_view := false             # it has sent its view (VIEW packets)
+	var view_position := Vector3.ZERO # its camera, for relevancy and priority
+	var view_yaw := 0.0               # its camera's facing, in radians
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -674,8 +689,9 @@ func spawn(type_name: String, owner_peer: int, at: Variant, definition: PawnDefi
 	if entity and entity.is_replicated and _mode == Mode.SERVER:
 		# Each client is told of it in its turn (_introduce_entities, after this tick), not all at once.
 		for peer: int in _peers:
-			if _peers[peer].welcomed:
-				(_peers[peer] as PeerRecord).waiting[entity_id] = true
+			var info: PeerRecord = _peers[peer]
+			if info.welcomed and _relevant_to(peer, info, entity, false):
+				info.waiting[entity_id] = true
 	return entity.get_parent() if entity else null
 
 
@@ -992,6 +1008,8 @@ func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
 			_on_client_message(peer, bytes)
 		NetPackets.Type.ACK:
 			_on_ack(peer, bytes)
+		NetPackets.Type.VIEW:
+			_on_view(peer, bytes)
 		NetPackets.Type.INPUT, NetPackets.Type.SNAPSHOT:
 			var from_peer: int = _inbox_counts.get(peer, 0)
 			if not _driver.active:
@@ -1096,7 +1114,7 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 	# Every entity there is waits its turn (_introduce_entities): a crowded game arrives over several frames, its own entities first.
 	var record: PeerRecord = _peers[peer]
 	for entity: NetworkEntity in get_entities():
-		if entity.is_replicated:
+		if entity.is_replicated and _relevant_to(peer, record, entity, false):
 			record.waiting[entity.entity_id] = true
 	_send_world_catch_up(peer)
 	player_connected.emit(peer)
@@ -1448,12 +1466,16 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	var mark := Time.get_ticks_usec() if profiling else 0
 	if _mode == Mode.CLIENT:
 		_send_inputs(tick)
+		if tick % maxi(TickDriver.ticks_at_rate(view_interval_ticks), 1) == 0:
+			_send_view()
 		# Which snapshot parts it read, in an ACK of their own, whether or not it controls anything: a spectating client sends no
 		# inputs, but still acknowledges what it read.
 		_send_part_acks()
 		if profiling:
 			_profile_part(&"send_inputs", mark)
 	elif _mode == Mode.SERVER:
+		if tick % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 0:
+			_update_relevancy()
 		_introduce_entities()
 		if tick % _snapshot_interval() == 0:
 			_send_snapshots(tick)
@@ -1700,16 +1722,24 @@ func _is_in_snapshot(entity: NetworkEntity, tick: int) -> bool:
 	return entity.is_replicated and entity.state != null and entity.state.has_state(tick)
 
 
-# Client, once a frame: builds up to max_builds_per_frame of the queued spawns, this machine's own first, then in the order they came
-# (the server sends the nearest first).
+# Client, once a frame: builds up to max_builds_per_frame of the queued spawns, this machine's own first, then those in its camera's
+# view, then the rest in the order they came (the server sends the nearest first).
 func _build_queued_spawns() -> void:
 	var limit := max_builds_per_frame if max_builds_per_frame > 0 else _spawn_queue.size()
 	var local := get_local_peer()
-	for pass_own: bool in [true, false]:
+	var camera := get_viewport().get_camera_3d() if get_viewport() else null
+	# 0: its own; 1: in the camera's view; 2: the rest. The client knows its camera exactly, so what's on screen is built first.
+	var rank := func(queued: Array) -> int:
+		if int(queued[2]) == local:
+			return 0
+		if camera and camera.is_inside_tree() and queued[3] is Vector3 and camera.is_position_in_frustum(queued[3]):
+			return 1
+		return 2
+	for wanted in 3:
 		var i := 0
 		while i < _spawn_queue.size() and limit > 0:
 			var queued: Array = _spawn_queue[i]
-			if (int(queued[2]) == local) != pass_own:
+			if rank.call(queued) != wanted:
 				i += 1
 				continue
 			_spawn_queue.remove_at(i)
@@ -1761,13 +1791,9 @@ func _introduction_order(peer: int, info: PeerRecord) -> Array:
 	ids.sort()
 	if max_introductions_per_tick <= 0 or ids.size() <= max_introductions_per_tick:
 		return ids
-	var focus: Variant = null # where its own entities are (told of yet or not): the first, in id order, that has a position
-	for own: NetworkEntity in get_entities():
-		if own.owner_peer == peer:
-			focus = own.get_position_or_null()
-			if focus != null:
-				break
-	var ranked: Array = [] # [own first (0) or not (1), distance squared, id]
+	var focus: Variant = _viewer_of(peer, info)
+	var facing := Vector2(-sin(info.view_yaw), -cos(info.view_yaw)) # the camera looks along its -z
+	var ranked: Array = [] # [own first (0) or not (1), distance weighted by facing, id]
 	for entity_id: int in ids:
 		var entity: NetworkEntity = _entities.get(entity_id)
 		if entity == null:
@@ -1775,14 +1801,144 @@ func _introduction_order(peer: int, info: PeerRecord) -> Array:
 			continue
 		var own := 0 if entity.owner_peer == peer else 1
 		var at: Variant = entity.get_position_or_null()
-		var distance: float = (at as Vector3).distance_squared_to(focus) if focus is Vector3 and at is Vector3 else INF
-		ranked.append([own, distance, entity_id])
+		var weight := INF
+		if focus is Vector3 and at is Vector3:
+			var offset: Vector3 = at - focus
+			weight = offset.length()
+			if info.has_view:
+				# In front of the camera counts as it is, to the side twice as far, behind three times (Unreal's net priority does the same).
+				var flat := Vector2(offset.x, offset.z)
+				var dot := flat.normalized().dot(facing) if flat.length_squared() > 0.0001 else 1.0
+				weight *= 2.0 - dot
+		ranked.append([own, weight, entity_id])
 	ranked.sort_custom(func(a: Array, b: Array) -> bool:
 		return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
 	var order: Array = []
 	for i in max_introductions_per_tick:
 		order.append(ranked[i][2])
 	return order
+
+
+# --- Relevancy ---------------------------------------------------------------------------------
+
+
+## The distance entities are relevant within, in metres ([member relevancy_distance]); 0 when everything is.
+func get_relevancy_distance() -> float:
+	if relevancy_distance >= 0.0:
+		return relevancy_distance
+	var initializer: Variant = GameMode.pawn_initializer if GameMode else null
+	var defaults: PawnDefaultsRes = initializer.defaults if initializer else null
+	return defaults.world_load_distance if defaults else 320.0
+
+
+# Where this client sees from: its camera (its VIEW packets), else its first own entity with a position, else null (not known yet).
+func _viewer_of(peer: int, info: PeerRecord) -> Variant:
+	if info.has_view:
+		return info.view_position
+	for own: NetworkEntity in get_entities():
+		if own.owner_peer == peer:
+			var at: Variant = own.get_position_or_null()
+			if at != null:
+				return at
+	return null
+
+
+# True if this entity is relevant to this client. keeping: it's known or waiting already, so it stays until the leaving distance.
+func _relevant_to(peer: int, info: PeerRecord, entity: NetworkEntity, keeping: bool) -> bool:
+	if entity.owner_peer == peer or entity.always_relevant:
+		return true
+	var distance := get_relevancy_distance()
+	var viewer: Variant = _viewer_of(peer, info)
+	var at: Variant = entity.get_position_or_null()
+	if distance <= 0.0 or viewer == null or at == null:
+		return true # nothing to measure from or to: relevant
+	var reach := distance * (1.0 + relevancy_leave_margin) if keeping else distance
+	return (at as Vector3).distance_squared_to(viewer) <= reach * reach
+
+
+# Server, every relevancy_interval_ticks: works out each client's relevant entities. One newly relevant waits to be told of
+# (_introduce_entities); one no longer relevant is dropped from its waiting list, or, if it was told of it, removed on its machine (a
+# DESPAWN) and forgotten for it, so it's told of it again, in full, if it comes back.
+# REFACTOR: a scan of every entity for every client; for many players, a range query on the pawn grid (C++) per client. See CHANGELOG.md.
+func _update_relevancy() -> void:
+	for peer: int in _peers:
+		var info: PeerRecord = _peers[peer]
+		if not info.welcomed or info.dropping:
+			continue
+		for entity: NetworkEntity in get_entities():
+			if not entity.is_replicated:
+				continue
+			var entity_id := entity.entity_id
+			var known := info.known.has(entity_id)
+			var waiting := info.waiting.has(entity_id)
+			var relevant := _relevant_to(peer, info, entity, known or waiting)
+			if relevant and not known and not waiting:
+				info.waiting[entity_id] = true
+			elif not relevant and waiting:
+				info.waiting.erase(entity_id)
+			elif not relevant and known:
+				_cull_for(peer, info, entity_id)
+
+
+# Removes an entity from one client's machine, as a despawn does there, and forgets what was sent it about that entity.
+func _cull_for(peer: int, info: PeerRecord, entity_id: int) -> void:
+	info.known.erase(entity_id)
+	info.baselines.erase(entity_id)
+	info.simulates.erase(entity_id)
+	info.view_since.erase(entity_id)
+	info.left_out.erase(entity_id)
+	var buffer := NetPackets.new_buffer()
+	buffer.put_u8(NetPackets.Type.DESPAWN)
+	buffer.put_u32(entity_id)
+	_send(peer, buffer.data_array, true)
+	stats["culls"] = int(stats.get("culls", 0)) + 1
+
+
+# Client, every view_interval_ticks: its camera's position and facing, for the server's relevancy and priority (VIEW: x, y, z, yaw,
+# as floats). With no camera, its own first pawn's; with neither, nothing (the server goes by its pawn).
+func _send_view() -> void:
+	var at: Variant = null
+	var yaw := 0.0
+	var camera := get_viewport().get_camera_3d() if get_viewport() else null
+	if camera and camera.is_inside_tree():
+		at = camera.global_position
+		var forward := -camera.global_basis.z
+		yaw = atan2(-forward.x, -forward.z)
+	else:
+		var local := get_local_peer()
+		for own: NetworkEntity in get_entities():
+			var root := own.get_parent() as Node3D
+			if own.owner_peer == local and root:
+				at = root.global_position
+				yaw = root.global_rotation.y
+				break
+	if at == null:
+		return
+	var buffer := NetPackets.new_buffer()
+	buffer.put_u8(NetPackets.Type.VIEW)
+	buffer.put_float((at as Vector3).x)
+	buffer.put_float((at as Vector3).y)
+	buffer.put_float((at as Vector3).z)
+	buffer.put_float(yaw)
+	_send(1, buffer.data_array, false)
+
+
+# Server: a client's view. Checked before it's trusted, as everything from a client is.
+func _on_view(peer: int, bytes: PackedByteArray) -> void:
+	if _mode != Mode.SERVER or bytes.size() != 17 or not _peers.has(peer) or not (_peers[peer] as PeerRecord).welcomed:
+		stats["bad_packets"] += 1
+		return
+	var buffer := NetPackets.reader(bytes)
+	buffer.get_u8()
+	var at := Vector3(buffer.get_float(), buffer.get_float(), buffer.get_float())
+	var yaw := buffer.get_float()
+	if not at.is_finite() or not is_finite(yaw):
+		stats["bad_packets"] += 1
+		return
+	var info: PeerRecord = _peers[peer]
+	info.has_view = true
+	info.view_position = at
+	info.view_yaw = yaw
 
 
 # The welcomed clients that were told of this entity.

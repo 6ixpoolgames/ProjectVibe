@@ -11,12 +11,12 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 6
+const PROTOCOL_VERSION := 7
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
-enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK }
+enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK, VIEW }
 ## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
-const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK]
+const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW]
 
 
 ## True if packets of this type go unreliably ([constant UNRELIABLE_TYPES]).

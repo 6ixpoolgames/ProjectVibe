@@ -12,6 +12,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
+| A range query for relevancy | `_update_relevancy()` in `NetworkSession` | It checks every entity against every client each pass (every 6 ticks): 400 pawns and one client is cheap, 1000 pawns and 100 players is 100,000 checks. A range query on the pawn grid (C++, `AIPawnGrid`) per client would only visit what's near | M |
 | A test-only swap | `TickDriver.replace_store` | Only `tick_state_selftest` calls it, to compare the C++ store with its twin; a test helper keeps it out of the shipping autoload | S |
 | One timing tool | `profile_enabled`, `profile`, `_profile_phase()` in `TickDriver.gd` | A second way of timing work beside diagnostics' `PerfScopes`, with its own names and its own switch | S |
 | The match seed reaches clients | `GameMode.match_seed` | Nothing sends it to clients yet, so a networked game that changes it must set the same value on every machine itself (pawn spec 16.10 step 1 left it for later) | S |

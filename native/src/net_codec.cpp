@@ -53,7 +53,7 @@ bool fits_record(const Variant &record);
 // shared with StateStore.
 using namespace state_encoding;
 
-const int64_t PROTOCOL_VERSION = 6; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
+const int64_t PROTOCOL_VERSION = 7; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
 const int64_t WORLD_ENTRY_SIZE = 8; // the same as NetPackets.WORLD_ENTRY_SIZE
 const int64_t MAX_LIST_SIZE = 255;
 const int64_t INT24_LIMIT = 8388607;

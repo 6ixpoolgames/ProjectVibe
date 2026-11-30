@@ -101,6 +101,12 @@ func _test_late_join() -> void:
 	_check(map.size() == 2, "a late joiner knows who has what (%d players)" % map.size())
 	var early_peer := str(int(results["early"]["peer"]))
 	_check(map.has(early_peer), "including the player who was already there")
+	# Claude 2026-11-30 (relevancy): that player is 200 m away, past this test's 96 m load distance, so its pawn isn't on the late
+	# joiner's machine at all; who has it still is.
+	var here := false
+	for entity: Dictionary in late.get("summaries", []):
+		here = here or int(entity.get("id", -1)) == int(map.get(early_peer, -2))
+	_check(not here, "though that player's pawn, 200 m away, isn't on its machine (out of range)")
 	_check(int(late["possession"]["my_pawn"]) > 0, "and it has a pawn of its own")
 	_check(late["possession"]["camera_has_view"], "and its camera has a view")
 	_check(_nobody_fell(results["server"]), "nobody fell through the world")
@@ -127,10 +133,11 @@ func _test_pawn_removed() -> void:
 ## The returner joins afterwards and takes the pawn that was left, which is how a game could hand one back.
 func _test_player_leaves() -> void:
 	var results := await NetRun.run(self, "pawn_player_leaves", {
-		"server": _server({"walkers": 2, "spread": 1000, "no-server-brain": 1, "seconds": 28}),
-		"leaver": _client({"bench-ping": 50, "leave-after": 9, "seconds": 11}),
-		"stayer": _client({"bench-ping": 50, "delay": 1, "seconds": 24}),
-		"returner": _client({"bench-ping": 50, "delay": 12, "swap-at": 18, "ai-mode": "walk", "seconds": 26}),
+		# Claude 2026-11-30: relevancy off: the players are 1000 m apart, and this is about possession, not range.
+		"server": _server({"walkers": 2, "spread": 1000, "no-server-brain": 1, "seconds": 28, "relevancy": 0}),
+		"leaver": _client({"bench-ping": 50, "leave-after": 9, "seconds": 11, "relevancy": 0}),
+		"stayer": _client({"bench-ping": 50, "delay": 1, "seconds": 24, "relevancy": 0}),
+		"returner": _client({"bench-ping": 50, "delay": 12, "swap-at": 18, "ai-mode": "walk", "seconds": 26, "relevancy": 0}),
 	}, _port)
 	if not _all_finished(results):
 		return

@@ -40,6 +40,7 @@ func _ready() -> void:
 	await _test_velocity_worked_out_for_followers()
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
+	_test_relevancy() # Claude 2026-11-30 (relevancy)
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -637,3 +638,65 @@ func _test_client_builds_capped() -> void:
 			session._remove_entity(id)
 	session.max_builds_per_frame = cap_before
 	session._mode = mode_before
+
+
+# Claude 2026-11-30 (relevancy, the owner's call): a client is told only of entities within relevancy_distance of its viewer (its
+# own always), nearest in front of its camera first; one that leaves the range (past its 10% margin) is removed on its machine; and
+# a broken VIEW packet is refused.
+func _test_relevancy() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	_check(session.host(_next_port()) == OK, "(hosting, for relevancy)")
+	var catcher := Catcher.new()
+	var filter_before: Object = session.packet_filter
+	session.packet_filter = catcher
+	var distance_before := session.relevancy_distance
+	var cap_before := session.max_introductions_per_tick
+	session.relevancy_distance = 100.0
+	session.max_introductions_per_tick = 2
+	var peer := 600
+	var info := session._new_peer(true)
+	session._peers[peer] = info
+	info.has_view = true
+	info.view_position = Vector3.ZERO
+	info.view_yaw = 0.0 # looking along -z
+	var made := func(at: Vector3, owner: int) -> int:
+		return (session.spawn("intro_probe", owner, at).get_node("NetworkEntity") as NetworkEntity).entity_id
+	var front: int = made.call(Vector3(0, 0, -50), 0)
+	var behind: int = made.call(Vector3(0, 0, 40), 0)
+	var far: int = made.call(Vector3(0, 0, -200), 0)
+	var own: int = made.call(Vector3(0, 0, -500), peer)
+	_check(info.waiting.has(front) and info.waiting.has(behind) and info.waiting.has(own) and not info.waiting.has(far),
+		"relevancy: only entities in range wait to be told of, and its own wherever it is")
+	var spawned := func() -> Array:
+		var out: Array = []
+		for c: Array in catcher.caught:
+			if c[0] == NetPackets.Type.SPAWN:
+				out.append(c[1])
+		return out
+	session._introduce_entities()
+	_check(spawned.call() == [own, front], "its own first, then one 50 m in front before one 40 m behind (%s)" % [spawned.call()])
+	session._introduce_entities()
+	catcher.caught.clear()
+	info.view_position = Vector3(0, 0, -105) # front 55 m away, behind 145 m, far 95 m
+	session._update_relevancy()
+	_check(info.waiting.has(far) and session.peer_knows(peer, front) and not session.peer_knows(peer, behind),
+		"the view moved: one now in range waits, one past the margin is no longer known")
+	_check(catcher.caught.has([NetPackets.Type.DESPAWN, behind]) and catcher.caught.size() == 1, "and is removed on its machine")
+	info.view_position = Vector3(0, 0, -155) # front 105 m away: past 100, within the 10% margin
+	session._update_relevancy()
+	_check(session.peer_knows(peer, front), "one just past the range, within the margin, stays")
+	var edge: int = made.call(Vector3(0, 0, -50), 0) # 105 m away too, but new
+	_check(not info.waiting.has(edge), "while a new one as far isn't told of")
+	var bad: int = session.stats["bad_packets"]
+	session._on_view(peer, PackedByteArray([NetPackets.Type.VIEW, 1, 2]))
+	var nan_view := NetPackets.new_buffer()
+	nan_view.put_u8(NetPackets.Type.VIEW)
+	for v in [NAN, 0.0, 0.0, 0.0]:
+		nan_view.put_float(v)
+	session._on_view(peer, nan_view.data_array)
+	_check(session.stats["bad_packets"] == bad + 2 and info.view_position == Vector3(0, 0, -155), "a broken or NaN view is refused")
+	session._peers.erase(peer)
+	session.packet_filter = filter_before
+	session.relevancy_distance = distance_before
+	session.max_introductions_per_tick = cap_before
+	session.leave()
