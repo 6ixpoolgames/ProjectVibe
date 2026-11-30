@@ -85,6 +85,8 @@ func _ready() -> void:
 			_no_ranged = true
 		elif argument == "--melee-off":
 			_melee_off = true
+		elif argument == "--no-scene-cache": # Claude 2026-11-30 (step 11): units built from their body every spawn, for comparing
+			PawnDefinition.cache_scenes = false
 		elif argument.begins_with("--json="): # Claude 2026-11-27: also switches the scopes on, detailed ones included
 			_json_path = argument.trim_prefix("--json=")
 			PerfScopes.detailed = true

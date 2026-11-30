@@ -19,6 +19,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-30
 
+- **Spawns timed** (step 11 profiling): `_create_entity` times building an entity and entering the tree, as `netcode.spawn.unit.build` and `.enter_tree` for units and `netcode.spawn.build` and `.enter_tree` for other types (projectiles are many and cheap, so they're kept apart).
 - **NetworkSession review fixes** (code review, 2026-11-30): a flood-disconnected client keeps its record, marked `dropping`, until ENet reports it gone, so `_on_peer_disconnected` cleans up as for anyone; its packets are ignored meanwhile (H14). An oversized packet counts against the flood limits (M6). Reconciliation goes in entity order (M5). `send_now` checks the server's own peer records, not the peer list built per packet, and leaving peers' entities are looked up safely while some despawn with others. `TickScheduler.Point.BEFORE_TICK` says that `TickDriver.tick` is still the tick before while it runs (H6: by design, now documented).
 - **NetworkSession spawns units** (step 10 of docs/pawn/UNITS_PROPOSAL.md): `spawn(..., definition, faction)` builds a pawn from a `PawnDefinition` (its cached scene), on its faction's team, and brings the faction into play; type name `UNIT_TYPE`. The spawn packet carries the definition's and faction's resource UIDs (0: none), and clients build from them. Both must be saved files to spawn on clients. Delta snapshots patch record sections (`delta_state_lists`, `_rebuild_from_delta`).
 

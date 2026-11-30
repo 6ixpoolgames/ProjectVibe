@@ -1,0 +1,7 @@
+[gd_resource type="Resource" script_class="JumpDefinition" format=3 uid="uid://d3ggdb2bg12d7"]
+
+[ext_resource type="Script" path="res://assets/scripts/abilities/definitions/JumpDefinition.gd" id="1_def"]
+
+[resource]
+script = ExtResource("1_def")
+cooldown_ticks = 60

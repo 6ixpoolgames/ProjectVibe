@@ -218,6 +218,13 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 		part.call("input") + part.call("capture"), part.call("simulate"), part.call("record"), part.call("flush"), part.call("reconcile"), part.call("remote"),
 		part.call("send_snapshots"), part.call("send_inputs")])
 	_row("       " + DiagnosticsManager.server_text(s.get("server", {}))) # Claude 2026-11-16: the server's tick rate and load, as this machine sees it
+	# Claude 2026-11-30 (step 11): spawns in this row (a joining client builds every pawn already there), and what each cost.
+	var built: Array = s.scopes.get(&"netcode.spawn.unit.build", [0.0, 0.0])
+	var entered: Array = s.scopes.get(&"netcode.spawn.unit.enter_tree", [0.0, 0.0])
+	if built[1] > 0.0:
+		var frames := float(s.get("frames", 0))
+		_row("       units spawned: %.0f, each %.2f ms to build + %.2f ms to enter the tree" % [built[1] * frames if frames > 0.0 else built[1],
+			built[0] / built[1], entered[0] / maxf(entered[1], 1e-9)])
 	if s.has("net"):
 		_row("      " + DiagnosticsManager.net_text(s).trim_prefix(" | "))
 	else:

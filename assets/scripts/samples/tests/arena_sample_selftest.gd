@@ -32,12 +32,12 @@ func _ready() -> void:
 	_check(goblins.size() == wanted and wanted == 6, "the spawners fill up: %d goblins on team 1" % goblins.size())
 	_check(goblins.all(func(g: Pawn) -> bool: return g.grounded or g.global_position.y > -5.0), "standing on the terrain")
 	# Claude 2026-11-09: this level's longer cooldowns, with the swing's timer registered for rollback (it had no cooldown before).
+	# Claude 2026-11-30: its timer rolls back in the ability section now (its record holds ready_at), not as a tick state entry.
 	var swing: AbilityBase = null
 	for ability in player.ability_manager.get_abilities():
 		if ability is MeleeAttackAbility:
 			swing = ability
-	var tick_state: TickStateComponent = player.get_node("TickState")
-	_check(swing.cooldown_ticks == arena.DEBUG_COOLDOWNS["MeleeAttack"] and tick_state.state_properties.has("AbilityManager/MeleeAttack:ready_at"), "longer cooldowns, and the swing's rolls back (%d ticks)" % swing.cooldown_ticks)
+	_check(swing.cooldown_ticks == arena.DEBUG_COOLDOWNS["MeleeAttack"] and swing.get_pushed_properties().has("ready_at"), "longer cooldowns, and the swing's rolls back (%d ticks)" % swing.cooldown_ticks)
 	# Claude 2026-11-09: a dash leaves a trail of capsules that fades within dash_seconds. Done first, while the goblins are far away.
 	var draw: AbilityDebugDraw = arena._debug_draw
 	var dash: AbilityBase = null

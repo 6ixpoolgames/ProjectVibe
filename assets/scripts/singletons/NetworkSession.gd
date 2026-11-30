@@ -755,6 +755,7 @@ func get_entities() -> Array[NetworkEntity]:
 
 func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Variant, definition: PawnDefinition = null,
 		faction: Faction = null) -> NetworkEntity:
+	var started := PerfScopes.begin() # timed for diagnostics: netcode.spawn[.unit].build, then .enter_tree
 	var root: Node = null
 	if definition:
 		type_name = UNIT_TYPE
@@ -792,8 +793,12 @@ func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 	_entity_list_dirty = true
 	# However it goes, even if the game frees it directly, it stops being listed.
 	root.tree_exited.connect(_forget_entity.bind(entity_id), CONNECT_ONE_SHOT)
+	# Units apart from other types (projectiles are many and cheap), so a unit's cost reads on its own.
+	PerfScopes.end(&"netcode.spawn.unit.build" if definition else &"netcode.spawn.build", started)
+	started = PerfScopes.begin()
 	parent.add_child(root)
 	entity_spawned.emit(entity)
+	PerfScopes.end(&"netcode.spawn.unit.enter_tree" if definition else &"netcode.spawn.enter_tree", started)
 	return entity
 
 

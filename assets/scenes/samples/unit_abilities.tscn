@@ -9,8 +9,20 @@
 [ext_resource type="Resource" uid="uid://c01fre6xqoh38" path="res://assets/scripts/resources/abilities/finisher_swing.tres" id="d_finisher_swing"]
 [ext_resource type="Resource" uid="uid://4jhc8ah8jq1k" path="res://assets/scripts/resources/abilities/heavy_attack.tres" id="d_heavy_attack"]
 [ext_resource type="Resource" uid="uid://dbete4eghdf1r" path="res://assets/scripts/resources/abilities/heavy_smash.tres" id="d_heavy_smash"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/sample_sprint.tres" id="m_sprint"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/sample_jump.tres" id="m_jump"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/sample_dash.tres" id="m_dash"]
 
 [node name="AbilityManager" instance=ExtResource("1_abilities")]
+
+[node name="Sprint" parent="." index="1"]
+definition = ExtResource("m_sprint")
+
+[node name="Jump" parent="." index="2"]
+definition = ExtResource("m_jump")
+
+[node name="Dash" parent="." index="3"]
+definition = ExtResource("m_dash")
 
 [node name="MeleeAttack" parent="." index="4"]
 definition = ExtResource("d_faction_swing")
