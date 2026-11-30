@@ -5,6 +5,14 @@
 Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [MatchOptionsPanel](#matchoptionspanel)
+- [UILayers](#uilayers)
+- [UIManagerSingleton](#uimanagersingleton)
+- [UIPlayerSettings](#uiplayersettings)
+- [UIPreset](#uipreset)
+- [UIScreen](#uiscreen)
+- [UISkin](#uiskin)
+- [OptionsMenu](#optionsmenu)
+- [PauseMenu](#pausemenu)
 
 ## MatchOptionsPanel
 
@@ -32,3 +40,222 @@ panel.add_from_autoloads()   # the tick driver's and network session's, which na
 - `add_from_game_mode() -> void`: Adds a section for every GameMode module that names match options, headed by the module's node name.
 - `add_from_autoloads() -> void`: Adds a section for every autoload that names match options (a get_match_options() function, as GameMode modules have), headed by its name, in the project's autoload order. The autoloads are the project setting's "autoload/" entries; one without the function (GameMode itself, the legacy ones) is skipped.
 - `refresh() -> void`: Reads every value again into its row.
+
+## UILayers
+
+`res://assets/scripts/ui/UILayers.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The UI's layers, bottom to top, and the [`CanvasLayer`](https://docs.godotengine.org/en/stable/classes/class_canvaslayer.html) value each one sits at: one place that orders everything drawn over the game.
+
+[`UIManagerSingleton`](#uimanagersingleton) makes one canvas layer per layer. Something drawn outside it (the diagnostics panels) picks a value from here too, so nothing has to guess what's above what.
+
+### Constants
+
+- `Layer.HUD = 0`: The player's HUD: always on, never takes the game's input.
+- `Layer.WINDOWS = 1`: Floating windows, several open at once (inventory, character, skill tree).
+- `Layer.MENUS = 2`: Full-screen menus, one on top of another (pause, then options).
+- `Layer.POPUPS = 3`: Dropdowns, context menus and tooltips: above whatever opened them.
+- `Layer.MODAL = 4`: Dialogs that must be answered before anything below.
+- `Layer.DEBUG = 5`: Debug overlays.
+- `VALUES = {0: 10, 1: 20, 2: 30, 3: 40, 4: 50, 5: 90}`: Each layer's `CanvasLayer.layer` value, by `Layer`.
+- `DIAGNOSTICS = 100`: The diagnostics panels' value, above every UI layer.
+- `TOP = 120`: Fades, loading screens and fatal errors: above everything.
+
+### Functions
+
+- `name_of(layer: int) -> String` *(static)*: A layer's name, for messages ("MENUS").
+
+## UIManagerSingleton
+
+`res://assets/scripts/ui/UIManager.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+The UI: every window and menu opens through it (the `UIManager` autoload). It keeps one canvas layer per
+`UILayers.Layer`, opens screens by name from the game's [`UIPreset`](#uipreset), decides what Back (Escape) closes, pauses the game for
+screens that ask, says when the game shouldn't take input, and styles everything with the preset's skin and the player's settings.
+Menus are a stack: only the newest shows. Windows, popups and dialogs all show at once, newest in front.
+
+A game sets it up once, usually from its GameMode: `UIManager.apply_preset(preload("res://my_game/ui_preset.tres"))`.
+With no preset, the base one gives a pause menu and an options menu.
+
+```gdscript
+UIManager.open(&"inventory", inventory_view_model)
+UIManager.close(&"inventory")
+if UIManager.blocks_game_input(): return   # in a player's input handling
+```
+
+### Settings and properties
+
+- `preset: UIPreset`: The game's UI setup.
+- `player_settings: UIPlayerSettings`: The player's UI settings (scale and font), loaded from the user folder.
+- `player_settings_path: String` = `"user://ui_settings.cfg"`: Where the player's UI settings are saved. Tests point it elsewhere, so they never change the player's own.
+- `theme: Theme`: The theme every screen is drawn with: the skin's, with the player's font.
+
+### Signals
+
+- `screen_opened(screen: UIScreen)`: A screen opened.
+- `screen_closed(screen: UIScreen)`: A screen closed.
+
+### Constants
+
+- `UILayers.Layer[].BACK_ORDER = Array[int]([4, 3, 2, 1])`: Back's order: the top screen of the first of these layers that has one is what Back closes.
+
+### Functions
+
+- `apply_preset(new_preset: UIPreset) -> void`: Uses `new_preset` from now on (null: the base preset), restyling what's open.
+- `set_player_settings(settings: UIPlayerSettings) -> void`: Uses `settings` as the player's settings, restyling now and whenever they change.
+- `save_player_settings() -> int`: Saves the player's UI settings to `player_settings_path`.
+- `restyle() -> void`: Builds the theme again from the skin and the player's settings, and applies it and the UI scale.
+- `open(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen named `screen_name` in the preset, with `view_model` as its data. If it's already open, brings it to
+  the front of its layer instead. Null, with a warning, if the preset has no screen by that name.
+- `open_screen(screen: UIScreen, view_model: Variant = null, screen_name: StringName = &"") -> UIScreen`: Opens a screen made in code. `screen_name` defaults to the node's name.
+- `close(target: Variant) -> bool`: Closes a screen, given itself or its name. False if it isn't open.
+- `toggle(screen_name: StringName, view_model: Variant = null) -> UIScreen`: Opens the screen if it's closed, closes it if it's open. The screen if it's now open, else null.
+- `is_open(screen_name: StringName) -> bool`: True if a screen of that name is open.
+- `get_screen(screen_name: StringName) -> UIScreen`: The open screen of that name, or null.
+- `open_screens() -> UIScreen[]`: The screens open, oldest first.
+- `top_screen() -> UIScreen`: The screen Back would close: the newest on the highest of `BACK_ORDER`'s layers that has one. Null if none.
+- `back() -> bool`: What Back (Escape) does: closes the top screen (or, if it can't be closed by Back, does nothing, as a dialog waits for its
+  answer); with nothing open, opens the preset's pause screen. True if Back was used.
+- `blocks_game_input() -> bool`: True while an open screen takes all input (`UIScreen.InputMode.UI_ONLY`): a player's input handling skips the game then.
+- `layer_node(layer: int) -> CanvasLayer`: The canvas layer for `layer`, made on first use.
+
+## UIPlayerSettings
+
+`res://assets/scripts/ui/UIPlayerSettings.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+The player's own UI settings: how big the UI is and which font it uses. Accessibility settings, so they belong to the player, not
+to a game's skin. Saved in the user folder.
+
+[`UIManagerSingleton`](#uimanagersingleton) applies them to every screen at once, and again whenever one changes (the resource's own
+`Resource.changed`).
+
+### Settings and properties
+
+- `ui_scale: float` = `1.0`: How big the UI is: 1 is its size at 1280 × 720 scaled to the window, 2 twice that.
+- `font: int` = `0`: Which font the UI's text uses.
+
+### Constants
+
+- `UIFont.SKIN = 0`: The skin's own.
+- `UIFont.READABLE = 1`: Atkinson Hyperlegible, a font made to be easy to read.
+- `PATH = "user://ui_settings.cfg"`: Where they're saved.
+- `SCALE_MIN = 0.75`: The UI scale's limits.
+- `SCALE_MAX = 2.0`
+
+### Functions
+
+- `save_settings(path: String = "user://ui_settings.cfg") -> int`: Saves them to `PATH` (or `path`).
+- `load_settings(path: String = "user://ui_settings.cfg") -> UIPlayerSettings` *(static)*: The settings saved at `PATH` (or `path`), or the defaults if there are none.
+
+## UIPreset
+
+`res://assets/scripts/ui/UIPreset.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) (`UIManagerSingleton.apply_preset()`); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
+
+### Settings and properties
+
+- `skin: UISkin`: The look. Empty: the base skin.
+- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the same name (a game's own pause menu, say).
+- `pause_screen: StringName` = `&"pause_menu"`: The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
+
+### Constants
+
+- `BASE_SCREENS = {&"options_menu": "res://assets/scenes/ui/options_menu.tscn", &"pause_menu": "res://assets/scenes/ui/pause_menu.tscn"}`: The base screens every preset starts with, by name. A preset's `screens` adds to them or replaces them.
+
+### Functions
+
+- `scene_for(screen_name: StringName) -> PackedScene`: The scene for the screen `screen_name`, or null if there's none by that name.
+- `skin_in_use() -> UISkin`: The skin, or a base one if none is set.
+
+## UIScreen
+
+`res://assets/scripts/ui/UIScreen.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
+
+The base of every window and menu: a scene that [`UIManagerSingleton`](#uimanagersingleton) opens by name, on its layer, with the data it shows.
+
+A screen's script reads its `view_model` (the data it shows and the actions it can ask for) in `_on_opened()` and never sets colours or fonts: the skin styles it. Its settings say how it behaves: its layer, whether it takes the game's input, whether it pauses the game, and whether Back closes it. Unreal's name for this is an activatable widget.
+
+### Settings and properties
+
+- `layer: int` = `2`: The layer it opens on.
+- `input_mode: int` = `1`: Whose input it takes while open.
+- `pauses_game: bool` = `false`: The game pauses while it's open (single player only: a networked game never pauses for the UI).
+- `closes_on_back: bool` = `true`: Back (Escape) closes it. Off for a dialog that must be answered.
+- `first_focus: Control`: The control that gets keyboard focus when it opens. Empty: none.
+- `screen_name: StringName` = `&""`: The name it was opened by.
+- `view_model: Variant` = `null`: The data it shows and the actions it can ask for: whatever its opener passed. A screen knows what type it expects.
+
+### Constants
+
+- `InputMode.GAME_AND_UI = 0`: The game still gets input the screen doesn't use (a HUD, a window beside play).
+- `InputMode.UI_ONLY = 1`: The game gets none: a menu or dialog has it all.
+
+### Functions
+
+- `close() -> void`: Closes it, through [`UIManagerSingleton`](#uimanagersingleton).
+- `_on_opened() -> void`: Called once it's in the tree and `view_model` is set: fill the screen from it here.
+- `_on_closed() -> void`: Called as it closes, before it's freed: let go of the view model's signals here.
+
+## UISkin
+
+`res://assets/scripts/ui/UISkin.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+The UI's look: fonts, sizes, colours and panel styles, as dials, turned into the [`Theme`](https://docs.godotengine.org/en/stable/classes/class_theme.html) every screen is drawn with. Swapping the
+skin restyles every screen; no screen sets its own colours or fonts.
+
+A game's skin is a copy of the base skin with the dials it wants changed, or it sets `theme_overrides`: a hand-made theme
+(painted nine-slice frames, its own button styles) laid over the theme built from the dials, so it only needs what it changes.
+
+Font roles are theme type variations: a label picks one with `theme_type_variation = &"Small"` (or
+`HEADING`, `MONO`); a plain label is `Body`, the default.
+
+### Settings and properties
+
+- `body_font: Font`: The font for text. Empty: Godot's default.
+- `mono_font: Font`: The font for numbers and tables. Empty: JetBrains Mono.
+- `body_size: int` = `18`: Body text's size, at 1280 × 720 and a UI scale of 1.
+- `small_size: int` = `14`: Small text: notes, hints, secondary numbers.
+- `heading_size: int` = `26`: Headings: window and menu titles.
+- `mono_size: int` = `16`: Numbers and tables.
+- `text_color: Color` = `Color(0.92, 0.93, 0.95, 1)`: Text.
+- `muted_text_color: Color` = `Color(0.62, 0.65, 0.7, 1)`: Text that matters less: hints, disabled items.
+- `panel_color: Color` = `Color(0.09, 0.1, 0.12, 0.94)`: Panels and windows.
+- `dim_color: Color` = `Color(0, 0, 0, 0.5)`: The backdrop that darkens the game behind a menu.
+- `button_color: Color` = `Color(0.18, 0.2, 0.24, 1)`: Buttons at rest.
+- `accent_color: Color` = `Color(0.36, 0.55, 0.85, 1)`: Buttons under the pointer or focused, and other highlights.
+- `corner_radius: int` = `6`: How round panels' and buttons' corners are, in pixels.
+- `panel_margin: int` = `14`: Space inside panels, in pixels.
+- `button_padding: int` = `12`: Space inside buttons, in pixels (left and right; half of it above and below).
+- `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
+  the dials don't cover.
+
+### Constants
+
+- `SMALL = &"Small"`: The type variations, by role.
+- `HEADING = &"Heading"`
+- `MONO = &"Mono"`
+- `DIM = &"Dim"`: The backdrop behind a menu: a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html) with this variation darkens the game under it.
+- `READABLE_FONT_PATH = "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"`: The readable font players may choose instead of the skin's (`UIPlayerSettings.font`).
+- `MONO_FONT_PATH = "res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"`: The monospaced font the base skin uses for numbers and tables.
+
+### Functions
+
+- `build_theme(use_readable_font: bool = false) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible (a player setting).
+
+## OptionsMenu
+
+`res://assets/scripts/ui/screens/OptionsMenu.gd`, extends [`UIScreen`](#uiscreen)
+
+The base options menu: the player's UI settings (UI scale and font). Changes show at once and are saved when it closes.
+A game adds its own options by replacing it in its preset, or by adding rows to its `Rows` container.
+
+### Constants
+
+- `FONT_NAMES = {0: "Standard", 1: "Easy to read (Atkinson Hyperlegible)"}`
+
+## PauseMenu
+
+`res://assets/scripts/ui/screens/PauseMenu.gd`, extends [`UIScreen`](#uiscreen)
+
+The base pause menu: Resume, Options and Quit. Escape opens it when nothing else is open (the preset's `UIPreset.pause_screen`); a game replaces it by giving its own scene the same name in its preset.

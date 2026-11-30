@@ -28,6 +28,14 @@ TickDriver="*res://assets/scripts/singletons/TickDriver.gd"
 NetworkSession="*res://assets/scripts/singletons/NetworkSession.gd"
 NavMarkerManager="*res://assets/scripts/singletons/NavMarkerManager.gd"
 GameMode="*res://assets/scripts/singletons/GameMode.gd"
+UIManager="*res://assets/scripts/ui/UIManager.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
 
 [editor_plugins]
 

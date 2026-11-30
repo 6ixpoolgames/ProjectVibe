@@ -1,0 +1,35 @@
+# Written by Claude (claude-opus-5-5), 2026-11-30. History: ui/CHANGELOG.md.
+## A game's UI setup: its skin and its screens by name. The GameMode hands one to [UIManagerSingleton] ([method
+## UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
+class_name UIPreset
+extends Resource
+
+## The base screens every preset starts with, by name. A preset's [member screens] adds to them or replaces them.
+const BASE_SCREENS := {
+	&"pause_menu": "res://assets/scenes/ui/pause_menu.tscn",
+	&"options_menu": "res://assets/scenes/ui/options_menu.tscn",
+}
+
+## The look. Empty: the base skin.
+@export var skin: UISkin
+## The game's screens by name: what [method UIManagerSingleton.open] opens. Added to [constant BASE_SCREENS], replacing any with the
+## same name (a game's own pause menu, say).
+@export var screens: Dictionary[StringName, PackedScene] = {}
+## The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
+@export var pause_screen := &"pause_menu"
+
+
+## The scene for the screen [param screen_name], or null if there's none by that name.
+func scene_for(screen_name: StringName) -> PackedScene:
+	if screens.has(screen_name):
+		return screens[screen_name]
+	if BASE_SCREENS.has(screen_name):
+		return load(BASE_SCREENS[screen_name])
+	return null
+
+
+## The skin, or a base one if none is set.
+func skin_in_use() -> UISkin:
+	if skin == null:
+		skin = UISkin.new()
+	return skin
