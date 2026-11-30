@@ -42,6 +42,8 @@ A headless Godot running with nobody holding the lock (someone not using it) cou
 
 **The queue:** waiting runs are served first come, first served. A shared run may start past waiting shared runs but never past a waiting exclusive one, so an exclusive run isn't starved; `status` shows the queue.
 
+**Stopping runs:** `cancel` stops your runs (`--who` someone else's, `--all` everyone's): a running one stops before its next suite and its Godot within a second (the watcher reads the list of cancelled runs), a queued one leaves the queue. A run also stops when the shell that started it goes, rather than carrying on alone. The logbook says why ("cancelled", "stopped: the shell that started it has gone").
+
 **The integration lock:** `acquire --lock integrate --what "merge work/<name>"` before merging into `master`, `release --lock integrate` after: one merge at a time. Other named locks work the same way.
 
 **Network test runs no longer mind edits mid-run:** `NetRun` and `mass_battle_net_measure` give every machine of one run the same build id, so the handshake compares that instead of the project's files.
@@ -55,6 +57,7 @@ Two safeguards in `run_tests.sh` and `godot_run.sh`, after a stale class cache m
 
 ## History
 
+- **2026-11-30 (evening):** `cancel`, and a run that stops when its starting shell goes (a stopped tool call left a runner starting suite after suite on its own); `who` and `check-commit` skip submodules, untracked `.uid` files and Godot's `~` library copies, which nobody made; `who` forgets instances quiet for a day; direct messages ask for a reply on anything blocking. Raised in use, per the owner: coordination problems are brought up and planned for.
 - **2026-11-30 (later still):** `godot_watch.py` and `check_import.py`, wired into both scripts, after a run of the dialogue suites in a worktree not re-imported since a rebase sat for 10 minutes per suite (the scenes failed to parse and never quit), and a runtime error in a `_ready` did the same to another run. The owner asked for a more robust system.
 - **2026-11-30 (later):** the queue, `hello` and `who` (worktree changes and overlaps), addressed notes and `inbox`, claims and `check-commit`, named locks (`integrate`), and the instructions for parallel work (`docs/agents/WORKING_IN_PARALLEL.md`). The owner's call: worktrees, one per instance, with the main checkout for merging.
 - **2026-11-30:** the run lock, logbook and notes (`test_lock.py`, `godot_run.sh`, the lock in `run_tests.sh`), after two instances' runs overlapped in one checkout and a network test's late joiner was refused for a content mismatch caused by the other instance's file edits. The owner's rule on what may overlap: only timing-sensitive runs need to be alone (plus imports, the same suite twice, and the C++ build).

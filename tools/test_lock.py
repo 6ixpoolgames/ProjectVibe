@@ -11,6 +11,10 @@ says how to work with it; tools/README.md has the detail.
   python tools/test_lock.py claim PATH... --why "reason"      before editing a shared file; unclaim PATH... when committed
   python tools/test_lock.py check-commit [--strict]           what you've staged that someone claimed, or another worktree changes
   python tools/test_lock.py recent [SUITE]                    recent results, marked when they ran on the tree as it is now
+  python tools/test_lock.py cancel [--all] [--reason "..."]    stops your runs (or, with --who, another's): running and queued
+  python tools/test_lock.py cancelled --pid N                 exit 0 if the run with this process id was cancelled (the runner asks)
+  python tools/test_lock.py stop-file                         where the list of cancelled runs is (for tools/godot_watch.py)
+  python tools/test_lock.py alive --pid N                     exit 0 if that process is still running (the runner asks about its starter)
   python tools/test_lock.py acquire [--lock integrate] --mode exclusive|shared --what "..." [--suites "..."] [--wait S] [--pid N]
   python tools/test_lock.py release [--lock integrate] --result "..." [--pid N]
 Who you are comes from --who or TEST_LOCK_WHO.
@@ -61,6 +65,8 @@ NOTES = os.path.join(STATE, 'notes.md')
 READS = os.path.join(STATE, 'reads.json')
 INSTANCES = os.path.join(STATE, 'instances.json')
 CLAIMS = os.path.join(STATE, 'claims.json')
+STOPS = os.path.join(STATE, 'stops.json')  # runner process id -> why it was cancelled; cleared as the run releases
+FORGET_HOURS = 24  # "who" drops an instance not heard from for longer
 RUN_LOCK = 'run'
 POLL_SECONDS = 10
 ACTIVE_MINUTES = 30  # an instance not heard from for longer shows as quiet in "who"
@@ -309,7 +315,47 @@ def release(args):
         label = held['mode'] if name == RUN_LOCK else name
         log('%s  %-12s  end      %-9s  %s: %s (%d s)  [tree %s]' % (now_text(), args.who, label, held['what'], args.result,
                                                                     int(seconds_since(held['since'])), held['tree']))
+        stops = read_json(STOPS, {})
+        if str(pid) in stops:
+            stops.pop(str(pid))
+            write_json(STOPS, stops)
         seen(args.who)
+    return 0
+
+
+def cancel(args):
+    """Asks runs to stop: the holder's runner stops before its next suite and its watcher within a second; queued ones leave the queue."""
+    with Guard():
+        holders = live_holders(RUN_LOCK)
+        queue = live_queue()
+        targets = [h for h in holders if args.all or h['who'] == args.who]
+        queued = [q for q in queue if args.all or q['who'] == args.who]
+        if not targets and not queued:
+            print('Nothing to cancel%s.' % ('' if args.all else ' for %s' % args.who))
+            return 0
+        stops = read_json(STOPS, {})
+        for h in targets:
+            stops[str(h['pid'])] = args.reason
+            log('%s  %-12s  cancel   %s: %s' % (now_text(), h['who'], h['what'], args.reason))
+            print('cancelling %s: %s' % (h['who'], h['what']))
+        write_json(STOPS, stops)
+        if queued:
+            write_json(QUEUE, [q for q in queue if q not in queued])
+            for q in queued:
+                print('dropped from the queue: %s: %s' % (q['who'], q['what']))
+    return 0
+
+
+def cancelled_check(args):
+    return 0 if str(args.pid) in read_json(STOPS, {}) else 1
+
+
+def alive_check(args):
+    return 0 if pid_alive(args.pid) else 1
+
+
+def stop_file(_args):
+    print(STOPS)
     return 0
 
 
@@ -392,15 +438,31 @@ def worktrees():
     return found
 
 
+def submodule_paths():
+    found = set()
+    for line in git('config', '--file', '.gitmodules', '--get-regexp', 'path').splitlines():
+        parts = line.split(' ', 1)
+        if len(parts) == 2:
+            found.add(parts[1].strip())
+    return found
+
+
 def changed_files(path, branch):
-    """What a worktree changes: committed on its branch since master, and uncommitted."""
+    """What a worktree changes: committed on its branch since master, and uncommitted. Leaves out submodules (their own local state)
+    and untracked files nobody made (.uid files an import writes, Godot's ~ copies of a library): they aren't anyone's edit."""
     files = set()
     if branch not in ('master', '(detached)'):
         files.update(f for f in git('diff', '--name-only', 'master...HEAD', cwd=path).splitlines() if f)
-    for line in git('status', '--porcelain', cwd=path).splitlines():
-        if len(line) > 3:
-            files.add(line[3:].strip().strip('"').split(' -> ')[-1])
-    return files
+    for line in git('-c', 'diff.ignoreSubmodules=all', 'status', '--porcelain', '--ignore-submodules=all', cwd=path).splitlines():
+        if len(line) <= 3:
+            continue
+        name = line[3:].strip().strip('"').split(' -> ')[-1]
+        # Untracked files nobody made: .uid files an import writes for new scripts, and Godot's ~ copies of a loaded library.
+        if line.startswith('??') and (name.endswith('.uid') or os.path.basename(name).startswith('~')):
+            continue
+        files.add(name)
+    skip = submodule_paths()
+    return {f for f in files if f.rstrip('/') not in skip}
 
 
 def owner_of_worktree(path, instances):
@@ -429,8 +491,17 @@ def hello(args):
     return 0
 
 
+def forget_quiet(instances):
+    """Drops instances not heard from for FORGET_HOURS (old names, finished sessions)."""
+    kept = {name: e for name, e in instances.items() if seconds_since(e.get('last_seen')) <= FORGET_HOURS * 3600}
+    if len(kept) != len(instances):
+        with Guard():
+            write_json(INSTANCES, kept)
+    return kept
+
+
 def who(_args):
-    instances = read_json(INSTANCES, {})
+    instances = forget_quiet(read_json(INSTANCES, {}))
     print('Instances:' if instances else 'No instance has said hello yet.')
     for name, e in sorted(instances.items()):
         quiet = seconds_since(e.get('last_seen')) > ACTIVE_MINUTES * 60
@@ -590,11 +661,20 @@ def main():
     u.add_argument('paths', nargs='*')
     k = command('check-commit')
     k.add_argument('--strict', action='store_true')
+    x = command('cancel')
+    x.add_argument('--all', action='store_true')
+    x.add_argument('--reason', default='cancelled')
+    y = command('cancelled')
+    y.add_argument('--pid', type=int, required=True)
+    command('stop-file')
+    v = command('alive')
+    v.add_argument('--pid', type=int, required=True)
     e = command('recent')
     e.add_argument('suite', nargs='?', default='')
     args = parser.parse_args()
     return {'acquire': acquire, 'release': release, 'status': status, 'who': who, 'hello': hello, 'note': note, 'inbox': inbox,
-            'claim': claim, 'unclaim': unclaim, 'check-commit': check_commit, 'recent': recent}[args.command](args)
+            'claim': claim, 'unclaim': unclaim, 'check-commit': check_commit, 'recent': recent, 'cancel': cancel,
+            'cancelled': cancelled_check, 'stop-file': stop_file, 'alive': alive_check}[args.command](args)
 
 
 if __name__ == '__main__':

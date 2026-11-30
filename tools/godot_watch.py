@@ -8,8 +8,12 @@ stops it (with every process it started: Godot's console binary starts a second 
     so the errors around it print;
   - it prints nothing for --idle seconds;
   - it runs past --limit seconds;
-  - the process that started this one (the runner) has gone, so a stopped run leaves nothing behind.
-Exit codes: Godot's own; 124 past the limit; 125 a script error (load, parse or run); 126 idle too long; 127 its starter went.
+  - any process it watches (--starter, one or more: the runner, and the shell that started the runner) has gone, so a stopped run
+    leaves nothing behind;
+  - its run was cancelled (python tools/test_lock.py cancel): --stop-file names the shared list of cancelled runs, --stop-key this
+    run's entry in it.
+Exit codes: Godot's own; 124 past the limit; 125 a script error (load, parse or run); 126 idle too long; 127 its starter went;
+128 cancelled.
 
   python tools/godot_watch.py --limit 600 --idle 180 -- <godot> <arguments...>
 """
@@ -45,6 +49,16 @@ def alive(pid):
         return False
 
 
+def cancelled(stop_file, key):
+    """True if the shared list of cancelled runs names this run."""
+    try:
+        import json
+        with open(stop_file, encoding='utf-8') as f:
+            return str(key) in json.load(f)
+    except (OSError, ValueError):
+        return False
+
+
 def stop_tree(process):
     """Stops the process and everything it started."""
     if process.poll() is not None:
@@ -66,13 +80,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--limit', type=float, default=600.0, help='seconds it may run in all')
     parser.add_argument('--idle', type=float, default=180.0, help='seconds it may print nothing (0: no limit)')
-    parser.add_argument('--starter', type=int, default=0, help='the process whose end stops this run (default: the one that started this)')
+    parser.add_argument('--starter', type=int, action='append', default=[], help='a process whose end stops this run (repeatable; default: the one that started this)')
+    parser.add_argument('--stop-file', default='', help='the shared list of cancelled runs (test_lock.py stop-file)')
+    parser.add_argument('--stop-key', default='', help="this run's key in it (its runner's process id)")
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command[1:] if args.command and args.command[0] == '--' else args.command
     if not command:
         parser.error('no command to run')
-    starter = args.starter or os.getppid()
+    starters = [pid for pid in args.starter if pid > 0] or [os.getppid()]
+    checked_stop = 0.0
     kwargs = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
     process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
     lines = queue.Queue()
@@ -115,10 +132,16 @@ def main():
             verdict = 126
             print('godot_watch: printed nothing for %d s; stopped' % args.idle, flush=True)
             break
-        if not alive(starter):
+        if not all(alive(pid) for pid in starters):
             verdict = 127
             print('godot_watch: the run that started it has gone; stopped', flush=True)
             break
+        if args.stop_file and args.stop_key and now - checked_stop > 0.5:
+            checked_stop = now
+            if cancelled(args.stop_file, args.stop_key):
+                verdict = 128
+                print('godot_watch: its run was cancelled; stopped', flush=True)
+                break
     if finished:
         code = process.wait()
         # A load failure that still let it exit: report it the same way, so the runner can tell.

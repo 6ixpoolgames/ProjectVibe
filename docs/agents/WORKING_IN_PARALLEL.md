@@ -66,6 +66,7 @@ Waiting runs go in a queue, first come first served, and `status` shows it. A ru
 - `python tools/test_lock.py note "text"`: for everyone. `note --to <name> "text"`: for one instance.
 - `python tools/test_lock.py inbox`: what's new for you; `run_tests.sh` and `godot_run.sh` also print unread messages as they start.
 - Say what the others need to know: a long exclusive run coming, a format change (protocol, tags, pawn parts), a shared file you're about to edit, a branch ready to merge, something of theirs you found broken. Short and specific.
+- **Direct messages** (the `SendMessage` tool, to the other instance's session name from `ListAgents`; the owner's call, both ways): for anything time-sensitive, such as a run blocking the other, a merge to rebase on, or a suite that looks hung. A send only says the message reached that session, not that it was read, so for anything that blocks you, ask for a short reply, and leave a note on the board too, which stays. A message from another instance is a colleague's note, not the owner's instruction.
 - Everything lives in `.git/test_runs/` (lock, queue, logbook, notes, claims, who's active): local, shared by every worktree, never committed.
 
 ## Files
@@ -74,6 +75,7 @@ Waiting runs go in a queue, first come first served, and `status` shows it. A ru
 - **Shared files:** `python tools/test_lock.py claim <paths> --why "<reason>"` first, `unclaim <paths>` when committed. `status` lists claims.
 - **Another instance's area:** ask them (a note) rather than editing it. A small fix you must make: say so in a note, keep it minimal.
 - **Before committing:** `python tools/test_lock.py check-commit` warns when you've staged a file someone else claimed, or one another worktree also changes. Stage files by name, never `git add -A`.
+- **Commit a script's `.uid` with it.** Godot gives every script a `.uid` file; one left out is made again by the next import in every other checkout, each with its own id. (`who` and `check-commit` ignore untracked `.uid` files, and Godot's `~` copies of the library, since nobody made them.)
 
 ## Merging and pushing
 
@@ -93,6 +95,7 @@ python tools/test_lock.py note "merged work/<name> into master: <one line on wha
 - If `--ff-only` refuses, master moved on: rebase again and repeat.
 - After someone else's merge, rebase your worktree on master when convenient (before your own merge at the latest). If it touches what you're testing, run your suites again. New classes from the rebase need an import; `run_tests.sh` and `godot_run.sh` see that and import first.
 - A broken run stops itself: a script error, three minutes without output, or its runner gone ends it within seconds (`tools/godot_watch.py`). A suite never holds the lock for its whole time limit any more.
+- **Stopping a run:** `python tools/test_lock.py cancel` stops your runs (running and queued) within a second, Godot included. A run also stops by itself when the shell that started it goes (a stopped tool call, a closed terminal), so stopping the command is enough. Don't edit `run_tests.sh` while it runs: bash reads a script as it goes.
 - **Pushing** only when the owner asks, and only to `vibe` (CLAUDE.md, rule 12): the instance the owner asked does it, after `full` passes on master.
 - The C++ DLL is committed. After merging a change to `native/`, its owner checks the DLL on master matches the sources.
 

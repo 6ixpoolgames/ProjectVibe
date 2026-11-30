@@ -58,6 +58,21 @@ NET_SUITES="assets/scripts/pawn/tests/net_pawn_selftest.tscn assets/scripts/stre
 
 # The run lock: which mode this run needs, then wait for it. Released, with the result, however the run ends.
 runner_pid=$(cat /proc/$$/winpid 2>/dev/null || echo $$) # the Windows id under Git Bash: godot_watch stops a suite if this runner goes
+# The shell that started this runner: if it goes (a stopped tool call, a closed terminal), the run stops too, rather than carrying on
+# alone. godot_watch watches both; the runner checks before each suite. Cancelling (test_lock.py cancel) stops it the same way.
+starter_pid=$(cat /proc/$PPID/winpid 2>/dev/null || echo 0)
+stop_file=$(python -I tools/test_lock.py stop-file)
+should_stop() {
+  if [ "$starter_pid" != "0" ] && ! python -I tools/test_lock.py alive --pid "$starter_pid"; then
+    lock_result="stopped: the shell that started it has gone"
+    return 0
+  fi
+  if python -I tools/test_lock.py cancelled --pid "$runner_pid"; then
+    lock_result="cancelled"
+    return 0
+  fi
+  return 1
+}
 stale_classes=$(python -I tools/check_import.py)
 lock_mode=shared
 [ -n "$stale_classes" ] && lock_mode=exclusive # an import first, which writes the class cache
@@ -76,7 +91,7 @@ fi
 # The class cache out of date: import, then check again.
 if [ -n "$stale_classes" ]; then
   echo "The class cache is out of date ($(echo "$stale_classes" | wc -l) script(s), such as: $(echo "$stale_classes" | head -1)): importing first."
-  python -I tools/godot_watch.py --limit 900 --idle 300 --starter "$runner_pid" -- "$GODOT" --headless --import --path . > /dev/null 2>&1
+  python -I tools/godot_watch.py --limit 900 --idle 300 --starter "$runner_pid" --starter "$starter_pid" --stop-file "$stop_file" --stop-key "$runner_pid" -- "$GODOT" --headless --import --path . > /dev/null 2>&1
   stale_classes=$(python -I tools/check_import.py)
   if [ -n "$stale_classes" ]; then
     lock_result="stopped: the class cache is still out of date after an import"
@@ -88,6 +103,7 @@ fi
 
 failed_suites=()
 ran=0
+stopping=0
 # A failed suite's whole output is kept here (build/ isn't committed), so a failure that doesn't come back can still be read.
 LOG_DIR="build/test_logs"
 
@@ -96,9 +112,13 @@ LOG_DIR="build/test_logs"
 run_suite() {
   local name="$1" limit="$2"
   shift 2
+  if [ "$stopping" = "1" ] || should_stop; then
+    stopping=1
+    return
+  fi
   local started=$(date +%s) out code pace="--fixed-fps 60"
   if [ "$REAL_TIME_ALL" = "1" ] || echo "$name" | grep -qE "^($REAL_TIME)$"; then pace=""; fi
-  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" 2>&1)
+  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --starter "$starter_pid" --stop-file "$stop_file" --stop-key "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" 2>&1)
   code=$?
   local passed=$(echo "$out" | grep -cE "^ *(ok|PASS) ")
   local failed=$(echo "$out" | grep -cE "^ *FAIL")
@@ -119,6 +139,8 @@ run_suite() {
   [ "$code" -eq 124 ] && why=" (ran out of time: ${limit}s)"
   [ "$code" -eq 125 ] && why=" (a script error: stopped at once; a parse error may be a stale class cache, which a run imports first)"
   [ "$code" -eq 126 ] && why=" (printed nothing for ${TEST_IDLE_SECONDS:-180}s: stopped)"
+  [ "$code" -eq 127 ] && why=" (its runner or the shell that started it has gone: stopped)" && stopping=1 && lock_result="stopped: the shell that started it has gone"
+  [ "$code" -eq 128 ] && why=" (cancelled)" && stopping=1 && lock_result="cancelled"
   [ "$all_passed" -eq 0 ] && [ "$code" -lt 124 ] && why=" (never printed ALL PASSED)"
   echo "$verdict  $name  checks=$passed fail=$failed script_errors=$errors exit=$code $(( $(date +%s) - started ))s$leaks$why"
   if [ "$verdict" = "FAILED" ]; then
@@ -182,6 +204,10 @@ else
 fi
 
 echo
+if [ "$stopping" = "1" ]; then
+  echo "=== stopped after $ran suite(s): $lock_result ==="
+  exit 3
+fi
 if [ "${#failed_suites[@]}" -eq 0 ]; then
   lock_result="all $ran passed"
   echo "=== all $ran suites passed ==="
