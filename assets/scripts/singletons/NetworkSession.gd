@@ -135,6 +135,10 @@ const MARGIN_LONG_WINDOW := 300
 ## nearest to them. An entity a client doesn't know of yet is in none of its snapshots, despawns or owner changes. 0: no limit.
 ## Every new entity goes this way, mid-game too. Each client's list of what it knows is what relevancy decides later.
 @export_range(0, 64, 1, "or_greater") var max_introductions_per_tick: int = 4
+## Client: the most spawns it builds a frame. The server's pace ([member max_introductions_per_tick]) is a tick's; packets arrive in
+## bursts (a slow server, a late frame), so a frame could still get dozens. The rest wait for the next frames, its own entities first;
+## until one is built, the parts of snapshots that hold it aren't acknowledged, so the server sends its state again. 0: no limit.
+@export_range(0, 64, 1, "or_greater") var max_builds_per_frame: int = 4
 ## On, ENet's own packet throttle runs: when a connection's round trip rises, it drops a share of unreliable packets (snapshots,
 ## inputs) before sending them. Off (the default), it never does, and the snapshot budget ([member snapshot_bytes_per_second]) is what
 ## holds sending to what a link carries. The throttle reacts to round-trip spikes, not to loss: a client busy spawning 300 pawns
@@ -318,6 +322,7 @@ var _newest_read_tick := -1
 # against. Separate from the TickStateComponent's history, which a respawn clears.
 var _baselines: Dictionary = {}
 var _reconcile_values: Dictionary = {} # entity id -> {"state": Dictionary, "input": Dictionary} for the newest snapshot
+var _spawn_queue: Array = [] # client: spawns waiting to be built, oldest first: [entity id, type, owner, position, definition, faction]
 var _server_pace := 1.0 # client: how fast the server's ticks really go (NetClock.get_pace); part of the driver's tick_factor
 var _dilation_factor := 1.0 # client: time dilation's part of the driver's tick_factor (set_tick_factor)
 var _reconcile_tick := -1
@@ -365,6 +370,8 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_pump()
+	if not _spawn_queue.is_empty():
+		_build_queued_spawns()
 
 
 func _physics_process(_delta: float) -> void:
@@ -470,6 +477,7 @@ func leave() -> void:
 	_inbox_counts.clear()
 	_world_inbox.clear() # world messages from the last session mustn't reach the next one
 	_reconcile_values.clear()
+	_spawn_queue.clear()
 	_schema_warned.clear() # a new session warns afresh
 	_reconcile_tick = -1
 	_clock.reset()
@@ -740,6 +748,10 @@ func _on_owner_changed(peer: int, bytes: PackedByteArray) -> void:
 	var entity: NetworkEntity = _entities.get(entity_id, null)
 	if entity:
 		_apply_owner(entity, new_owner)
+	else:
+		var queued := _queued_index(entity_id)
+		if queued >= 0:
+			_spawn_queue[queued][2] = new_owner # built with it
 
 
 ## The entity with this id, or null.
@@ -1282,7 +1294,10 @@ func _on_spawn(peer: int, bytes: PackedByteArray) -> void:
 	elif not _types.has(type_name):
 		stats["bad_packets"] += 1
 		return
-	_create_entity(entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at, definition, faction)
+	if _queued_index(entity_id) >= 0:
+		stats["bad_packets"] += 1 # told of twice
+		return
+	_spawn_queue.append([entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at, definition, faction])
 
 
 func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
@@ -1291,7 +1306,12 @@ func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
 		return
 	var buffer := NetPackets.reader(bytes)
 	buffer.get_u8()
-	_remove_entity(buffer.get_u32())
+	var entity_id := buffer.get_u32()
+	var queued := _queued_index(entity_id)
+	if queued >= 0:
+		_spawn_queue.remove_at(queued) # never built: nothing to remove
+		return
+	_remove_entity(entity_id)
 
 
 # --- World messages ----------------------------------------------------------------------------
@@ -1678,6 +1698,39 @@ func is_using_native_encoding() -> bool:
 ## sync properties). A paused entity records nothing, so it's left out.
 func _is_in_snapshot(entity: NetworkEntity, tick: int) -> bool:
 	return entity.is_replicated and entity.state != null and entity.state.has_state(tick)
+
+
+# Client, once a frame: builds up to max_builds_per_frame of the queued spawns, this machine's own first, then in the order they came
+# (the server sends the nearest first).
+func _build_queued_spawns() -> void:
+	var limit := max_builds_per_frame if max_builds_per_frame > 0 else _spawn_queue.size()
+	var local := get_local_peer()
+	for pass_own: bool in [true, false]:
+		var i := 0
+		while i < _spawn_queue.size() and limit > 0:
+			var queued: Array = _spawn_queue[i]
+			if (int(queued[2]) == local) != pass_own:
+				i += 1
+				continue
+			_spawn_queue.remove_at(i)
+			limit -= 1
+			if not _entities.has(int(queued[0])):
+				_create_entity(queued[0], queued[1], queued[2], queued[3], queued[4], queued[5])
+		if limit <= 0:
+			return
+
+
+# Where a queued spawn is in the queue, or -1.
+func _queued_index(entity_id: int) -> int:
+	for i in _spawn_queue.size():
+		if int(_spawn_queue[i][0]) == entity_id:
+			return i
+	return -1
+
+
+## Client: how many spawns are waiting to be built ([member max_builds_per_frame]).
+func get_queued_spawn_count() -> int:
+	return _spawn_queue.size()
 
 
 # Server, after each tick: each client is told of up to max_introductions_per_tick of the entities it's waiting for, its own first, then

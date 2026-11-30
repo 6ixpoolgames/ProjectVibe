@@ -39,6 +39,7 @@ func _ready() -> void:
 	_test_flood_disconnects()
 	await _test_velocity_worked_out_for_followers()
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
+	_test_client_builds_capped() # Claude 2026-11-30
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -589,3 +590,50 @@ func _test_introductions() -> void:
 	session.packet_filter = filter_before
 	session.max_introductions_per_tick = cap_before
 	session.leave()
+
+
+# Claude 2026-11-30: a client builds at most max_builds_per_frame queued spawns a frame, its own first; a despawn of one still queued
+# drops it, and a change of owner while queued is built with it. Fed spawn packets as from the server, in client mode.
+func _test_client_builds_capped() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var mode_before := session._mode
+	var cap_before := session.max_builds_per_frame
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	session.max_builds_per_frame = 4
+	var local := session.get_local_peer()
+	var packet := func(id: int, owner: int) -> PackedByteArray:
+		var buffer := NetPackets.new_buffer()
+		buffer.put_u8(NetPackets.Type.SPAWN)
+		buffer.put_u32(id)
+		buffer.put_u32(owner)
+		NetPackets.write_value(buffer, "intro_probe", StateEncoding.RAW)
+		NetPackets.write_value(buffer, Vector3(id, 0.0, 0.0), StateEncoding.AUTO)
+		NetPackets.write_value(buffer, 0, StateEncoding.RAW)
+		NetPackets.write_value(buffer, 0, StateEncoding.RAW)
+		return buffer.data_array
+	for id in range(9001, 9011):
+		session._on_spawn(1, packet.call(id, local if id == 9008 else 0))
+	_check(session.get_queued_spawn_count() == 10 and session.get_entity(9001) == null, "client: spawns are queued, not built as they arrive")
+	var despawn := NetPackets.new_buffer()
+	despawn.put_u8(NetPackets.Type.DESPAWN)
+	despawn.put_u32(9002)
+	session._on_despawn(1, despawn.data_array)
+	var owner := NetPackets.new_buffer()
+	owner.put_u8(NetPackets.Type.OWNER_CHANGED)
+	owner.put_u32(9003)
+	owner.put_u32(77)
+	session._on_owner_changed(1, owner.data_array)
+	_check(session.get_queued_spawn_count() == 9, "a despawn of one still queued drops it")
+	session._build_queued_spawns()
+	_check(session.get_queued_spawn_count() == 5 and session.get_entity(9008) != null and session.get_entity(9001) != null
+			and session.get_entity(9003) != null and session.get_entity(9004) != null and session.get_entity(9005) == null,
+		"four built a frame, its own first, then in the order they came")
+	_check(session.get_entity(9003).owner_peer == 77, "and one whose owner changed while queued is built with the new owner")
+	session._build_queued_spawns()
+	session._build_queued_spawns()
+	_check(session.get_queued_spawn_count() == 0 and session.get_entity(9010) != null and session.get_entity(9002) == null, "until all are built, the despawned one never")
+	for id in range(9001, 9011):
+		if session.get_entity(id):
+			session._remove_entity(id)
+	session.max_builds_per_frame = cap_before
+	session._mode = mode_before
