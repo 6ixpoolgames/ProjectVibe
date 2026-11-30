@@ -570,7 +570,7 @@ func _test_introductions() -> void:
 			if c[0] == NetPackets.Type.SPAWN:
 				out.append(c[1])
 		return out
-	session._introduce_entities()
+	session.relevancy.introduce()
 	_check(spawned.call() == [ids[9], ids[8], ids[7], ids[6]], "introductions: four a tick, its own first, then the nearest to it (%s)" % [spawned.call()])
 	_check(session.peer_knows(peer, ids[8]) and not session.peer_knows(peer, ids[0]) and session.peer_waiting_count(peer) == 6, "and it knows those, the rest waiting")
 	catcher.caught.clear()
@@ -583,9 +583,9 @@ func _test_introductions() -> void:
 	var late: Node = session.spawn("intro_probe", 0, Vector3(85.0, 0.0, 0.0))
 	var late_id := (late.get_node("NetworkEntity") as NetworkEntity).entity_id
 	_check(catcher.caught.is_empty() and info.waiting.has(late_id), "one spawned later waits its turn too")
-	session._introduce_entities()
+	session.relevancy.introduce()
 	_check(spawned.call().size() == 4 and spawned.call()[0] == ids[1], "the next tick: four more, the one it now owns first (%s)" % [spawned.call()])
-	session._introduce_entities()
+	session.relevancy.introduce()
 	_check(session.peer_waiting_count(peer) == 0 and session.peer_knows(peer, late_id), "until it knows them all")
 	session._peers.erase(peer)
 	session.packet_filter = filter_before
@@ -625,13 +625,13 @@ func _test_client_builds_capped() -> void:
 	owner.put_u32(77)
 	session._on_owner_changed(1, owner.data_array)
 	_check(session.get_queued_spawn_count() == 9, "a despawn of one still queued drops it")
-	session._build_queued_spawns()
+	session.spawn_queue.build()
 	_check(session.get_queued_spawn_count() == 5 and session.get_entity(9008) != null and session.get_entity(9001) != null
 			and session.get_entity(9003) != null and session.get_entity(9004) != null and session.get_entity(9005) == null,
 		"four built a frame, its own first, then in the order they came")
 	_check(session.get_entity(9003).owner_peer == 77, "and one whose owner changed while queued is built with the new owner")
-	session._build_queued_spawns()
-	session._build_queued_spawns()
+	session.spawn_queue.build()
+	session.spawn_queue.build()
 	_check(session.get_queued_spawn_count() == 0 and session.get_entity(9010) != null and session.get_entity(9002) == null, "until all are built, the despawned one never")
 	for id in range(9001, 9011):
 		if session.get_entity(id):
@@ -673,27 +673,27 @@ func _test_relevancy() -> void:
 			if c[0] == NetPackets.Type.SPAWN:
 				out.append(c[1])
 		return out
-	session._introduce_entities()
+	session.relevancy.introduce()
 	_check(spawned.call() == [own, front], "its own first, then one 50 m in front before one 40 m behind (%s)" % [spawned.call()])
-	session._introduce_entities()
+	session.relevancy.introduce()
 	catcher.caught.clear()
 	info.view_position = Vector3(0, 0, -105) # front 55 m away, behind 145 m, far 95 m
-	session._update_relevancy()
+	session.relevancy.update()
 	_check(info.waiting.has(far) and session.peer_knows(peer, front) and not session.peer_knows(peer, behind),
 		"the view moved: one now in range waits, one past the margin is no longer known")
 	_check(catcher.caught.has([NetPackets.Type.DESPAWN, behind]) and catcher.caught.size() == 1, "and is removed on its machine")
 	info.view_position = Vector3(0, 0, -155) # front 105 m away: past 100, within the 10% margin
-	session._update_relevancy()
+	session.relevancy.update()
 	_check(session.peer_knows(peer, front), "one just past the range, within the margin, stays")
 	var edge: int = made.call(Vector3(0, 0, -50), 0) # 105 m away too, but new
 	_check(not info.waiting.has(edge), "while a new one as far isn't told of")
 	var bad: int = session.stats["bad_packets"]
-	session._on_view(peer, PackedByteArray([NetPackets.Type.VIEW, 1, 2]))
+	session.relevancy.on_view(peer, PackedByteArray([NetPackets.Type.VIEW, 1, 2]))
 	var nan_view := NetPackets.new_buffer()
 	nan_view.put_u8(NetPackets.Type.VIEW)
 	for v in [NAN, 0.0, 0.0, 0.0]:
 		nan_view.put_float(v)
-	session._on_view(peer, nan_view.data_array)
+	session.relevancy.on_view(peer, nan_view.data_array)
 	_check(session.stats["bad_packets"] == bad + 2 and info.view_position == Vector3(0, 0, -155), "a broken or NaN view is refused")
 	session._peers.erase(peer)
 	session.packet_filter = filter_before

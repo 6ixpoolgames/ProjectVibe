@@ -12,7 +12,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| Split `NetworkSession` into helpers with one job each | `singletons/NetworkSession.gd` | About 2000 lines doing many jobs: connecting and the handshake, the entity list and spawning, the clock and time dilation, inputs, encoding and acknowledging snapshots (deltas, parts), reconciliation, interpolation, world and client channels, connection statistics. Helpers (a snapshot sender and receiver, a clock, the channels) would be easier to read, test and extend, with the autoload keeping the public API | L |
+| A range query for relevancy | `update()` in `NetRelevancy` | It checks every entity against every client each pass (every 6 ticks): 400 pawns and one client is cheap, 1000 pawns and 100 players is 100,000 checks. A range query on the pawn grid (C++, `AIPawnGrid`) per client would only visit what's near | M |
+| Split `NetworkSession` into helpers with one job each | `singletons/NetworkSession.gd` | Started 2026-12-01: `NetDeltas` (the delta and record-patch math), `NetRelevancy` (known lists, relevancy, introductions, views) and `NetSpawnQueue` (a client's build queue) are out, 2704 lines down to about 2265. Still in it: connecting and the handshake, packet limits and link statistics, the clock and time dilation, inputs, sending and reading snapshots (parts, ACKs, baselines), reconciliation, interpolation, world and client channels. Next out: a snapshot sender and receiver, then the limits and links, then the channels | L |
 | Stop the session naming `NetMonitors` | `NET_MONITORS_SCRIPT` in `NetworkSession` | A base autoload names a file in `netcode/debug/`; `docs/TEST_AND_DEBUG_CODE.md` says a base class should never name a debug class. NetMonitors could attach itself, from an editor-only plugin or a module like `DiagnosticsManager` | S |
 | Let systems add their own part to the content hash | `content_hash()` in `NetworkSession` | The netcode names other systems' tables (`TagRegistry`, `InputActions`). A list systems register into would let a game's own table join the handshake check without editing the session | S |
 | Export the packet limits and `bind_address` | `max_packets_per_second`, `max_bytes_per_second`, `max_packet_bytes`, `bind_address` in `NetworkSession` | Plain vars, unlike the session's other settings, so a designer can't set them without code | S |
@@ -25,6 +26,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-01
 
+- **`NetworkSession` split, first stage** (the owner's call: improvements to what's built, the session first). Out of it, unchanged in behaviour: `NetDeltas` (static: `delta_state_lists`, `apply_changes`, record patches; its callers in `NetPackets`, tests and `net_cost_measure` use it directly, with `without_hidden`, `is_record_section`, `record_patch` and `apply_record_patch` public), `NetRelevancy` (`session.relevancy`: `introduce`, `update`, `relevant_to`, `peers_knowing`, `send_view`, `on_view`, `get_distance`) and `NetSpawnQueue` (`session.spawn_queue`). The settings stay on the session, and `get_relevancy_distance`, `get_queued_spawn_count`, `peer_knows` and `peer_waiting_count` still answer there.
 - **Saving** (save/load step 1): a state entry can say `unsaved` to stay out of save files (every other one is saved); `TickStateComponent.save_values(tick)` gives an entity's saved values by entry name, and `load_saved_values` puts them back as a rollback load does.
 ## 2026-11-30
 

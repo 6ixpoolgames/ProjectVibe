@@ -290,7 +290,7 @@ static func _write_plain(buffer: StreamPeerBuffer, value: Variant) -> void:
 
 # --- Record sections (the ability section) ---
 # A section: a count, then each record: its value count, its name and source as short strings, its origin as an int, then each field as
-# write_value with AUTO (already rounded by its encoding when it was recorded). A patch (NetworkSession._record_patch): changed records
+# write_value with AUTO (already rounded by its encoding when it was recorded). A patch (NetDeltas.record_patch): changed records
 # by their index in the baseline, with the field mask and the changed values; added records whole; removed records by index. Counts and
 # indices are one byte, so a section of more than 255 records, a record of more than 255 values or a name over 255 bytes goes as OTHER.
 # Twin of NetCodec's write_records and read_records.

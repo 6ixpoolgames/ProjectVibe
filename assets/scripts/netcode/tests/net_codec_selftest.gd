@@ -197,7 +197,7 @@ func _check_random_lists(count: int) -> void:
 
 
 ## Claude 2026-11-17 (C++ bundle stage 3): the delta snapshots' change check. NetCodec.delta_state must give exactly the lists
-## NetworkSessionSingleton.delta_state_lists gives: a list of random values, a copy with some of them changed (some only in type,
+## NetDeltas.delta_state_lists gives: a list of random values, a copy with some of them changed (some only in type,
 ## 1 against 1.0), and lists too long for one packet list, which both refuse.
 func _check_delta_state(count: int) -> void:
 	var bad := 0
@@ -218,7 +218,7 @@ func _check_delta_state(count: int) -> void:
 		if n % 50 == 0 and length > 0:
 			then.append(1) # different lengths: both refuse
 		var ticks_back := _rng.randi_range(1, 60)
-		var expected: Array = NetworkSessionSingleton.delta_state_lists(now, then, encodings, ticks_back)
+		var expected: Array = NetDeltas.delta_state_lists(now, then, encodings, ticks_back)
 		var native: Array = _codec.delta_state(now, then, encodings, ticks_back, NetworkSessionSingleton.DELTA_MASK_BITS)
 		if expected.is_empty():
 			refused += 1
@@ -257,7 +257,7 @@ func _check_vector_deltas(count: int) -> void:
 			then.append(StateEncoding.quantize(at, quantize_as))
 			now.append(StateEncoding.quantize(at + move, quantize_as))
 		var hidden := PackedInt32Array([3]) if _rng.randf() < 0.5 else PackedInt32Array()
-		var expected: Array = NetworkSessionSingleton.delta_state_lists(now, then, encodings, 2, hidden)
+		var expected: Array = NetDeltas.delta_state_lists(now, then, encodings, 2, hidden)
 		var native: Array = _codec.delta_state(now, then, encodings, 2, NetworkSessionSingleton.DELTA_MASK_BITS, hidden)
 		if expected.is_empty() or native.is_empty() or not _same_lists(expected[0], native[0]):
 			bad += 1
@@ -271,7 +271,7 @@ func _check_vector_deltas(count: int) -> void:
 		if _codec.get_written() != buffer.data_array:
 			bad_bytes += 1
 		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
-		var rebuilt: Variant = NetworkSessionSingleton.apply_changes(then, read, encodings)
+		var rebuilt: Variant = NetDeltas.apply_changes(then, read, encodings)
 		var wanted := now.duplicate()
 		if not hidden.is_empty():
 			wanted[3] = then[3] # never sent, so the client keeps what it had
@@ -294,10 +294,10 @@ func _check_vector_deltas(count: int) -> void:
 		var older: Array = newer.duplicate()
 		if _rng.randf() < 0.3:
 			older[_rng.randi_range(0, 3)] = newer[0] + 1
-		var changes: Array = NetworkSessionSingleton.delta_state_lists(older, newer, input_encodings, 0)
+		var changes: Array = NetDeltas.delta_state_lists(older, newer, input_encodings, 0)
 		var buffer := NetPackets.new_buffer()
 		NetPackets.write_list(buffer, changes[0], changes[1])
-		var back: Variant = NetworkSessionSingleton.apply_changes(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
+		var back: Variant = NetDeltas.apply_changes(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
 		if back == null or not _same_lists(back, older):
 			input_wrong += 1
 	_check(input_wrong == 0, "redundant inputs: each rebuilt exactly from the newer one and its changes (%d wrong)" % input_wrong)
@@ -324,10 +324,10 @@ func _check_hostile_records() -> void:
 	_check(NetPackets.read_value(NetPackets.reader(fine.data_array)) == deep, "and a section with plain fields still reads (and the flag resets after a refusal)")
 	var patch: Array = [&"~p", [[0, 1, 9]], [], []]
 	var base: Array = [["A", 0, &"", 1]]
-	var delta := NetworkSessionSingleton.delta_state_lists([patch], [base], [StateEncoding.RAW], 0)
-	_check(NetworkSessionSingleton.apply_changes([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
-	_check(NetworkSessionSingleton._apply_record_patch(base, [&"~p", "x", [], []]) == null and NetworkSessionSingleton._apply_record_patch(base, [&"~p", [["no"]], [], []]) == null
-		and NetworkSessionSingleton._apply_record_patch(base, [&"~p", [], [[7]], []]) == null, "a malformed patch is refused, not trusted")
+	var delta := NetDeltas.delta_state_lists([patch], [base], [StateEncoding.RAW], 0)
+	_check(NetDeltas.apply_changes([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
+	_check(NetDeltas.apply_record_patch(base, [&"~p", "x", [], []]) == null and NetDeltas.apply_record_patch(base, [&"~p", [["no"]], [], []]) == null
+		and NetDeltas.apply_record_patch(base, [&"~p", [], [[7]], []]) == null, "a malformed patch is refused, not trusted")
 
 
 func _check_record_patches(count: int) -> void:
@@ -352,7 +352,7 @@ func _check_record_patches(count: int) -> void:
 		now.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
 		var list_now: Array = [1, now]
 		var list_then: Array = [1, then]
-		var expected: Array = NetworkSessionSingleton.delta_state_lists(list_now, list_then, [], 3)
+		var expected: Array = NetDeltas.delta_state_lists(list_now, list_then, [], 3)
 		var native: Array = _codec.delta_state(list_now, list_then, [], 3, NetworkSessionSingleton.DELTA_MASK_BITS)
 		if expected.is_empty() != native.is_empty() or (not expected.is_empty() and not _same_lists(expected[0], native[0])):
 			bad += 1
@@ -360,7 +360,7 @@ func _check_record_patches(count: int) -> void:
 		if now == then:
 			continue
 		var patch: Variant = expected[0][expected[0].size() - 1]
-		var rebuilt: Variant = NetworkSessionSingleton._apply_record_patch(then, patch)
+		var rebuilt: Variant = NetDeltas.apply_record_patch(then, patch)
 		if rebuilt != now:
 			wrong += 1
 		# Claude 2026-11-30: on the wire, the section and the patch in their compact layout, the same bytes from both writers, and
@@ -380,7 +380,7 @@ func _check_record_patches(count: int) -> void:
 		_codec.begin_read(native_bytes)
 		var native_read: Variant = _codec.read_list()
 		if not (native_read is Array) or not _same_lists(native_read, [read_section, read_patch]) or read_section != now \
-				or NetworkSessionSingleton._apply_record_patch(then, read_patch) != now:
+				or NetDeltas.apply_record_patch(then, read_patch) != now:
 			bad_read += 1
 		var whole := NetPackets.new_buffer()
 		NetPackets.write_value(whole, now, StateEncoding.RAW)

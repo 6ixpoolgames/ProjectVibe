@@ -194,6 +194,10 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `time_dilation_enabled: bool` = `true`: A client's lead follows its connection. Off: it's set once, and jumps back when it drifts.
 - `adaptive_interpolation_enabled: bool` = `true`: More jitter draws remote entities further in the past. Off: always interpolation_seconds.
 - `delta_snapshots_enabled: bool` = `true`: Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
+- `relevancy_distance: float` = `-1.0`: How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres: only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there. Below 0, the default: the game's world load distance (`PawnDefaultsRes.world_load_distance`), so a client is told of what stands on ground it has loaded. 0: everything is relevant. Its own entities and `NetworkEntity.always_relevant` ones always are.
+- `relevancy_leave_margin: float` = `0.1`: An entity stops being relevant this share further out than it starts (0.1: 10%), so one at the edge doesn't come and go.
+- `relevancy_interval_ticks: int` = `6`: How often each client's relevant entities are worked out, in ticks at 60 a second.
+- `view_interval_ticks: int` = `6`: Client: how often it sends the server its view (its camera's position and facing), in ticks at 60 a second.
 - `rewind_cap_seconds: float` = `0.35`: How far back lag compensation may go. At 200 ms ping a shooter sees others about 350 ms behind its own tick (round trip, margin and interpolation), so this covers that and not much more. Past it, players have to lead their shots.
 - `lag_compensation_enabled: bool` = `true`: Turns lag compensation off, to compare.
 - `default_predicted: bool` = `false`: Project default for is_predicted on every entity. Entities can also turn it on for themselves.
@@ -203,6 +207,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `skip_unchanged_entities: bool` = `true`: Leaves an entity out of a client's snapshot while nothing about it changed since what that client has (its state, as that client gets it, and its server-only values), as Quake 3 does. It's sent again at least every `unchanged_refresh_ticks`, so its baseline stays fresh. Never for the client's own entities or ones others predict (they carry input).
 - `unchanged_refresh_ticks: int` = `24`: The longest an unchanged entity is left out of a client's snapshots, in ticks. Below `DELTA_MAX_BASELINE_AGE`, or it would come back in full.
 - `snapshot_bytes_per_second: int` = `524288`: The most snapshot bytes one client is sent a second (before compression), spread evenly over the snapshots. What doesn't fit waits for the next snapshot and goes first in it, so a big change (a client joining 300 pawns, each sent in full) arrives over several snapshots instead of flooding the link: a flood makes ENet's packet throttle drop most snapshot packets before sending, and those that never arrive go in full again (measured: 3.9 MB/s handed to ENet, 0.2 MB/s on the wire, for about 6 s). 0: no budget.
+- `max_introductions_per_tick: int` = `4`: The most entities one client is told about a tick: each it learns of is spawned on its machine (about 3 ms for a pawn), so a client joining a crowded game builds them over several frames instead of freezing in one; its own entities first, then the nearest to them. An entity a client doesn't know of yet is in none of its snapshots, despawns or owner changes. 0: no limit. Every new entity goes this way, mid-game too. Each client's list of what it knows is what relevancy decides later.
+- `max_builds_per_frame: int` = `4`: Client: the most spawns it builds a frame. The server's pace (`max_introductions_per_tick`) is a tick's; packets arrive in bursts (a slow server, a late frame), so a frame could still get dozens. The rest wait for the next frames, its own entities first; until one is built, the parts of snapshots that hold it aren't acknowledged, so the server sends its state again. 0: no limit.
 - `enet_throttle: bool` = `false`: On, ENet's own packet throttle runs: when a connection's round trip rises, it drops a share of unreliable packets (snapshots, inputs) before sending them. Off (the default), it never does, and the snapshot budget (`snapshot_bytes_per_second`) is what holds sending to what a link carries. The throttle reacts to round-trip spikes, not to loss: a client busy spawning 300 pawns answered late, and ENet dropped nearly every snapshot packet to it for about 2 s, which arrived only as more full resends.
 - `packet_compression: int` = `1`: How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). By default the range coder, ENet's own: in the mass battle it took 44% off the bytes on the wire, as zstd did, for less CPU.
 - `flood_disconnect_seconds: int` = `5`: Server: a client over `max_packets_per_second` or `max_bytes_per_second` for this many seconds in a row is disconnected (0: only its packets are dropped).
@@ -219,6 +225,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `render_tick: float` = `-1.0`: Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
 - `server_load_percent: int` = `-1`: Client: how loaded the server's ticks are, as a percentage of their budget (TickDriver.load_average), from the newest snapshot. -1 before the first. The samples' status line shows it, for profiling different hardware.
 - `server_load_step: int` = `-1`: Client: the server's load ladder step (TickDriver.load_step), from the newest snapshot. -1 before the first.
+- `relevancy: NetRelevancy` = `null`: Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
+- `spawn_queue: NetSpawnQueue` = `null`: Client: the spawns waiting to be built, a few a frame.
 
 ### Signals
 
@@ -281,6 +289,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `get_match_options() -> PackedStringArray`: The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): the snapshots. The host's decide for everyone.
 - `get_newest_snapshot_tick() -> int`: Client: the tick of the newest snapshot that has arrived, -1 before any. How fast it climbs is how fast the server is really ticking, which the samples' status line shows.
 - `is_client() -> bool`: True on a client, from join until it leaves.
+- `has_clients() -> bool`: Server: true while at least one client has passed the handshake.
 - `get_local_peer() -> int`: This machine's peer id. Offline, and on the server, it's 1.
 - `is_connected_to_session() -> bool`: True while a real connection is up (not offline, and connected).
 - `get_rtt_ms() -> float`: Client: the measured round trip in milliseconds.
@@ -293,6 +302,10 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `content_hash() -> int`: A number that's the same on two machines only if they run the same content; the handshake refuses a client whose differs. It covers the packet format, tag sets, input actions, engine build, physics settings, entity schemas, and the game's files (or `BUILD_ID_SETTING` if set).
 - `_add_file_hashes(folder: String, parts: PackedStringArray) -> void`: The name and contents of every script, scene and resource in this folder and below. Folders starting with a dot are skipped: that's Godot's cache, and git's. An exported game has the same kinds of files, in their packed forms.
 - `spawn(type_name: String, owner_peer: int, at: Variant, definition: PawnDefinition = null, faction: Faction = null) -> Node`: Server or offline: makes an entity on this machine and on every client. owner_peer sends its input; 0 is the server itself. With a definition ([`PawnDefinition`](../units/REFERENCE.md#pawndefinition)) it's a unit: built from the definition, not a registered type (type_name is ignored), on its faction's team; every machine finds both by their resource UIDs, so they must be saved files.
+- `restore_entity(entity_id: int, type_name: String, owner_peer: int, at: Variant, definition: PawnDefinition = null, faction: Faction = null) -> NetworkEntity`: Server or offline: makes an entity under a given id, as a load puts a saved one back ([`SaveGame`](../save_load/REFERENCE.md#savegame)); otherwise as `spawn()`. Null if that id is taken or the type isn't known. Later spawns get ids after the highest restored.
+- `remove_all_entities() -> void`: Server or offline: removes every entity at once, everywhere, as a load begins. Lingering ones go too.
+- `get_next_entity_id() -> int`: The id the next spawned entity gets. A save keeps it, so ids never repeat after a load.
+- `set_next_entity_id(value: int) -> void`: Sets the id the next spawned entity gets; never below one already used. For loading a save.
 - `despawn(entity_id: int) -> void`: Server or offline: removes an entity everywhere. One with `NetworkEntity.lingers` on lingers instead, switched off, until it calls `NetworkEntity.stop_lingering()` (a pawn with projectiles in flight, when they've ended).
 - `end_linger(entity_id: int) -> void`: Ends a lingering entity's wait: it's removed now, everywhere. `NetworkEntity.stop_lingering()` calls it.
 - `set_entity_owner(entity_id: int, new_owner: int) -> void`: Server or offline: gives an entity to another player, or to nobody with 0. Every client hears about it. From then on, its input comes from the new owner, and the new owner's machine predicts it.
@@ -328,28 +341,24 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `_make_codec(expected_protocol: int) -> Object`: NetCodec if it's usable. Falls back to NetPackets if the library is missing, or was built for another packet format and would need rebuilding. Asking for it by name means this script still runs on a platform without the library.
 - `is_using_native_encoding() -> bool`: True if snapshots are going through C++ right now.
 - `_is_in_snapshot(entity: NetworkEntity, tick: int) -> bool`: Whether an entity goes in this tick's snapshot: it does if it recorded this tick, even with no state list (only save_state() data or sync properties). A paused entity records nothing, so it's left out.
+- `get_relevancy_distance() -> float`: The distance entities are relevant within, in metres (`relevancy_distance`); 0 when everything is.
+- `get_queued_spawn_count() -> int`: Client: how many spawns are waiting to be built (`max_builds_per_frame`).
+- `peer_knows(peer: int, entity_id: int) -> bool`: Server: true once this client has been told of this entity (sent its spawn); only then is it in that client's snapshots.
+- `peer_waiting_count(peer: int) -> int`: Server: how many entities this client is still to be told of.
 - `_send_snapshots(tick: int) -> void`: Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
 - `_snapshot_entry(entity: NetworkEntity, tick: int, id: int, state_values: Array, state_encodings: Array) -> Array`: One entity's lists for the codec, as write_world takes them, with the given id and state list.
 - `_entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array`: An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is true for a delta with no changed state entry.
-- `delta_state_lists(now: Array, then: Array, encodings: Array, ticks_back: int, hidden: PackedInt32Array = PackedInt32Array()) -> Array` *(static)*: The change check for a delta: returns the values and encodings to send, laid out as ticks_back, masks, then each changed value. Empty if the lists differ in length or the result is too long. A value is unchanged if type and value match. Twin of NetCodec.delta_state (C++). Static, so it can be called without a session.
-- `_vector_step(encoding: Variant) -> float` *(static)*: The step a vector with this encoding is kept in (millimetres for mm and auto, centimetres for cm), or 0 for one that isn't.
-- `_in_step_range(v: Vector3, step: float) -> bool` *(static)*: Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the twins would differ). Twin of NetCodec's in_step_range.
-- `_steps_of(value: float, step: float) -> int` *(static)*: A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
-- `_is_record_section(value: Variant) -> bool` *(static)*: True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a patch against the baseline instead of whole (pawn spec 16.3; Unreal's FastArraySerializer). Twin of NetCodec's is_record_section.
-- `_record_patch(now: Array, then: Array) -> Array` *(static)*: The patch for a record section: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in the baseline (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records (and ones whose shape changed); removed: baseline indices. NetPackets writes it compactly. Twin of NetCodec's record_patch.
-- `_apply_record_patch(base: Variant, patch: Array) -> Variant` *(static)*: A record section rebuilt from the baseline's and a patch (`_record_patch()`), sorted by name as AbilityManager keeps it. Null if the patch doesn't fit the baseline.
 - `_cut_into_parts(chunks: PackedByteArray[], ids: PackedInt32Array, left_out: Dictionary = {}, max_bytes: int = 0) -> NetworkSessionSingleton.SnapshotPart[]`: Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at least one part, so an empty snapshot still arrives; at most `MAX_SNAPSHOT_PARTS`, and at most max_bytes of entities in all (0: no limit; the first always goes). Entities that don't fit are left out, and their ids put in left_out: the next snapshot sends them first.
 - `_apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
 - `_on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
 - `_rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
-- `apply_changes(base: Array, delta: Array, encodings: Array) -> Variant` *(static)*: A list rebuilt from base and changes laid out as delta_state_lists gives them ([ticks back, masks..., changed values]), with a vector's change from base applied in steps of its encoding. Null if they don't fit. Static: the server rebuilds a client's redundant inputs with it too.
 - `_keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
 - `_reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
 - `_move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
 - `_interpolation_ticks() -> float`: How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two to blend between.
 - `_note_snapshot_timing(tick: int) -> void`: How unevenly snapshots are arriving, as a slow average of how far each is from when it was expected.
 - `_update_dilation(margin: int, margin_long: int) -> void`: Client: the server said how early our inputs arrived, at worst, over the last half second and the last 5. Too close over the short one: speed up, more the further out. Plenty to spare over the long one: slow down. Else normal speed; late costs inputs, early only a little.
-- `set_tick_factor(factor: float) -> void`: Client: sets how fast its ticks run compared to normal (time dilation), and notes the extremes in stats. NetDebugModule calls it too, to go back to normal speed.
+- `set_tick_factor(factor: float) -> void`: Client: sets how fast its ticks run compared to normal (time dilation), and notes the extremes in stats. NetDebugModule calls it too, to go back to normal speed. The server's own pace (`NetClock.get_pace()`) multiplies it, so a client keeps step with a server that can't keep real time instead of running ahead of it.
 
 ## TickDriverSingleton
 
@@ -381,6 +390,7 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `tick: int` = `0`: Current tick number: the last tick that ran, 0 before any. Change it only with `set_tick()`.
 - `tick_factor: float` = `1.0`: Time dilation multiplier: how fast ticks happen. 1.0 offline and on the server; on a client the netcode nudges it to keep its clock right.
 - `dropped_ticks: int` = `0`: Ticks dropped by the `max_ticks_per_frame` limit, plus time Godot dropped beyond its own limit; for diagnostics.
+- `ticks_run: int` = `0`: Ticks run since the driver started, rollback replays left out; for diagnostics. Unlike `tick`, a jump (`set_tick()`) doesn't move it.
 - `load_ladder: Object` = `null`: The load ladder's rule (a [`LoadLadder`](../game_mode/REFERENCE.md#loadladder)), which the [`SignificanceManager`](../game_mode/REFERENCE.md#significancemanager) sets while it runs; null: the step stays at 1 (unless `load_step_override` says otherwise). The driver measures the load and applies the step; the rule decides it.
 - `load_step_override: int` = `0`: 0: automatic. 1, 2 or 4: forced, for testing a level or a game that wants one.
 - `frame_overrun_margin: float` = `0.1`: A rendered frame longer than a tick by more than this share counts as overloaded, at its length, whatever the ticks in it cost (drawing, Godot's own physics and per-frame scripts aren't in a tick's cost). Below it, a frame is taken to be waiting for vsync.
@@ -435,6 +445,7 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `is_in_simulate() -> bool`: True while a tick's simulate phase runs (not a replay's). An effect aimed at another entity then is queued and delivered from `after_simulate` (pawn spec 15.1).
 - `rollback(from_tick: int) -> bool`: Rolls predicted participants back to how they ended from_tick, then replays every tick up to the last finished one (netcode spec 3.5). Only between ticks or from before_tick; else warns and returns false, as it does if nothing could load or from_tick is in the future. Rules in the README.
 - `_load_for_rollback(from_tick: int) -> Array`: Loads resimulated participants, then following ones near them (far-away followers are skipped, which keeps a swarm affordable). Empty if no resimulated participant could load.
+- `commit_now(tick: int) -> void`: Records every entity's row for `tick` now, outside a tick, as a tick's end does: for a load ([`SaveGame`](../save_load/REFERENCE.md#savegame)), so the history holds the loaded state at the loaded tick. Not during a tick or a replay.
 - `_commit(t: int) -> void`: The commit: every active entity's row for this tick into the store, in one pass. Entities the store can't read by itself (still being matched, or a node gone) are handed to their owner's `_store_gather(handle, tick)`.
 - `_sync_collision_world() -> void`: Brings every body's collision up to date between two ticks of one frame. One body alone never collides with itself, so this only matters for two or more.
 - `reset_profile() -> void`: Empties the timing record. See `profile_enabled`.
@@ -459,7 +470,7 @@ Tier 0 (v0) carries hit delivery and delays. Spawns and despawns, possession han
 
 ### Constants
 
-- `Point.BEFORE_TICK = 0`: Before the tick's phases, between ticks.
+- `Point.BEFORE_TICK = 0`: Before the tick's phases, between ticks. `TickDriver.tick` is still the tick before: the one starting is `TickDriver.tick + 1`, the tick the action was booked for.
 - `Point.AFTER_SIMULATE = 1`: After every participant has simulated, before record.
 - `NOT_DUE = 9223372036854775807`
 

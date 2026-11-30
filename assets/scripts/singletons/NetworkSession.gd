@@ -240,7 +240,7 @@ const MAX_SNAPSHOT_PARTS := 255
 const DELTA_ID_BIT := 1 << 31
 ## How many state entries each change mask covers. 30 keeps a mask an int of at most 5 bytes, and 1 or 2 when only the first few
 ## entries changed.
-const DELTA_MASK_BITS := 30
+const DELTA_MASK_BITS := NetDeltas.MASK_BITS
 ## The oldest baseline a delta may use, in ticks. Both sides keep 64 ticks, so this leaves room. A client that hasn't acknowledged
 ## anything this recent gets everything in full.
 const DELTA_MAX_BASELINE_AGE := 48
@@ -337,7 +337,10 @@ var _newest_read_tick := -1
 # against. Separate from the TickStateComponent's history, which a respawn clears.
 var _baselines: Dictionary = {}
 var _reconcile_values: Dictionary = {} # entity id -> {"state": Dictionary, "input": Dictionary} for the newest snapshot
-var _spawn_queue: Array = [] # client: spawns waiting to be built, oldest first: [entity id, type, owner, position, definition, faction]
+## Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
+var relevancy: NetRelevancy = null
+## Client: the spawns waiting to be built, a few a frame.
+var spawn_queue: NetSpawnQueue = null
 var _server_pace := 1.0 # client: how fast the server's ticks really go (NetClock.get_pace); part of the driver's tick_factor
 var _dilation_factor := 1.0 # client: time dilation's part of the driver's tick_factor (set_tick_factor)
 var _reconcile_tick := -1
@@ -358,6 +361,11 @@ var _next_link_check_usec := 0
 var _ending_reason := ""
 ## How often each connection's round trip and packet loss are read from ENet, in microseconds.
 const LINK_CHECK_INTERVAL_USEC := 500000
+
+
+func _init() -> void:
+	relevancy = NetRelevancy.new(self)
+	spawn_queue = NetSpawnQueue.new(self)
 
 
 func _ready() -> void:
@@ -385,8 +393,8 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_pump()
-	if not _spawn_queue.is_empty():
-		_build_queued_spawns()
+	if not spawn_queue.is_empty():
+		spawn_queue.build()
 
 
 func _physics_process(_delta: float) -> void:
@@ -492,7 +500,7 @@ func leave() -> void:
 	_inbox_counts.clear()
 	_world_inbox.clear() # world messages from the last session mustn't reach the next one
 	_reconcile_values.clear()
-	_spawn_queue.clear()
+	spawn_queue.clear()
 	_schema_warned.clear() # a new session warns afresh
 	_reconcile_tick = -1
 	_clock.reset()
@@ -692,10 +700,10 @@ func spawn(type_name: String, owner_peer: int, at: Variant, definition: PawnDefi
 	_next_entity_id += 1
 	var entity := _create_entity(entity_id, type_name, owner_peer, at, definition, faction)
 	if entity and entity.is_replicated and _mode == Mode.SERVER:
-		# Each client is told of it in its turn (_introduce_entities, after this tick), not all at once.
+		# Each client is told of it in its turn (NetRelevancy.introduce, after this tick), not all at once.
 		for peer: int in _peers:
 			var info: PeerRecord = _peers[peer]
-			if info.welcomed and _relevant_to(peer, info, entity, false):
+			if info.welcomed and relevancy.relevant_to(peer, info, entity, false):
 				info.waiting[entity_id] = true
 	return entity.get_parent() if entity else null
 
@@ -714,7 +722,7 @@ func restore_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 	if entity and entity.is_replicated and _mode == Mode.SERVER:
 		for peer: int in _peers:
 			var info: PeerRecord = _peers[peer]
-			if info.welcomed and _relevant_to(peer, info, entity, false):
+			if info.welcomed and relevancy.relevant_to(peer, info, entity, false):
 				info.waiting[entity_id] = true
 	return entity
 
@@ -767,7 +775,7 @@ func end_linger(entity_id: int) -> void:
 
 func _remove_and_tell(entity_id: int) -> void:
 	var replicated: bool = _entities[entity_id].is_replicated
-	var knowing: Array[int] = _peers_knowing(entity_id) # before it's forgotten
+	var knowing: Array[int] = relevancy.peers_knowing(entity_id) # before it's forgotten
 	_remove_entity(entity_id)
 	if replicated and _mode == Mode.SERVER:
 		var buffer := NetPackets.new_buffer()
@@ -789,7 +797,7 @@ func set_entity_owner(entity_id: int, new_owner: int) -> void:
 		buffer.put_u8(NetPackets.Type.OWNER_CHANGED)
 		buffer.put_u32(entity_id)
 		buffer.put_u32(new_owner)
-		for peer in _peers_knowing(entity_id): # the others are sent the new owner with its spawn
+		for peer in relevancy.peers_knowing(entity_id): # the others are sent the new owner with its spawn
 			_send(peer, buffer.data_array, true)
 
 
@@ -811,9 +819,7 @@ func _on_owner_changed(peer: int, bytes: PackedByteArray) -> void:
 	if entity:
 		_apply_owner(entity, new_owner)
 	else:
-		var queued := _queued_index(entity_id)
-		if queued >= 0:
-			_spawn_queue[queued][2] = new_owner # built with it
+		spawn_queue.set_owner(entity_id, new_owner) # built with it, if it's still waiting
 
 
 ## The entity with this id, or null.
@@ -1055,7 +1061,7 @@ func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
 		NetPackets.Type.ACK:
 			_on_ack(peer, bytes)
 		NetPackets.Type.VIEW:
-			_on_view(peer, bytes)
+			relevancy.on_view(peer, bytes)
 		NetPackets.Type.INPUT, NetPackets.Type.SNAPSHOT:
 			var from_peer: int = _inbox_counts.get(peer, 0)
 			if not _driver.active:
@@ -1157,10 +1163,10 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 	welcome.put_u8(NetPackets.Type.WELCOME)
 	welcome.put_u16(_driver.get_tick_rate())
 	_send(peer, welcome.data_array, true)
-	# Every entity there is waits its turn (_introduce_entities): a crowded game arrives over several frames, its own entities first.
+	# Every entity there is waits its turn (NetRelevancy.introduce): a crowded game arrives over several frames, its own entities first.
 	var record: PeerRecord = _peers[peer]
 	for entity: NetworkEntity in get_entities():
-		if entity.is_replicated and _relevant_to(peer, record, entity, false):
+		if entity.is_replicated and relevancy.relevant_to(peer, record, entity, false):
 			record.waiting[entity.entity_id] = true
 	_send_world_catch_up(peer)
 	player_connected.emit(peer)
@@ -1358,10 +1364,8 @@ func _on_spawn(peer: int, bytes: PackedByteArray) -> void:
 	elif not _types.has(type_name):
 		stats["bad_packets"] += 1
 		return
-	if _queued_index(entity_id) >= 0:
+	if not spawn_queue.add([entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at, definition, faction]):
 		stats["bad_packets"] += 1 # told of twice
-		return
-	_spawn_queue.append([entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at, definition, faction])
 
 
 func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
@@ -1371,10 +1375,8 @@ func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
 	var buffer := NetPackets.reader(bytes)
 	buffer.get_u8()
 	var entity_id := buffer.get_u32()
-	var queued := _queued_index(entity_id)
-	if queued >= 0:
-		_spawn_queue.remove_at(queued) # never built: nothing to remove
-		return
+	if spawn_queue.remove(entity_id):
+		return # never built: nothing to remove
 	_remove_entity(entity_id)
 
 
@@ -1513,7 +1515,7 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	if _mode == Mode.CLIENT:
 		_send_inputs(tick)
 		if tick % maxi(TickDriver.ticks_at_rate(view_interval_ticks), 1) == 0:
-			_send_view()
+			relevancy.send_view()
 		# Which snapshot parts it read, in an ACK of their own, whether or not it controls anything: a spectating client sends no
 		# inputs, but still acknowledges what it read.
 		_send_part_acks()
@@ -1521,8 +1523,8 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 			_profile_part(&"send_inputs", mark)
 	elif _mode == Mode.SERVER:
 		if tick % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 0:
-			_update_relevancy()
-		_introduce_entities()
+			relevancy.update()
+		relevancy.introduce()
 		if tick % _snapshot_interval() == 0:
 			_send_snapshots(tick)
 			if profiling:
@@ -1571,7 +1573,7 @@ func _send_inputs(tick: int) -> void:
 		NetPackets.write_list(buffer, newer, encodings)
 		for i in range(1, count):
 			var older: Array = entity.state.get_input_values(tick - i)
-			var changes: Array = delta_state_lists(older, newer, encodings, 0)
+			var changes: Array = NetDeltas.delta_state_lists(older, newer, encodings, 0)
 			if changes.is_empty():
 				changes = [[], []] # can't be put as changes: an empty list, which the server refuses, ends the packet's inputs there
 			NetPackets.write_list(buffer, changes[0], changes[1])
@@ -1699,7 +1701,7 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 		var values: Variant = NetPackets.read_list(buffer)
 		# After the first, each is the changes from the one before it in the packet (a newer tick).
 		if i > 0 and values is Array and not (values as Array).is_empty():
-			values = apply_changes(lists[i - 1], values, encodings, false)
+			values = NetDeltas.apply_changes(lists[i - 1], values, encodings, false)
 		if values == null or (values as Array).size() != field_count:
 			if i > 0:
 				count = i # an older input that can't be read: the newer ones still count
@@ -1768,233 +1770,17 @@ func _is_in_snapshot(entity: NetworkEntity, tick: int) -> bool:
 	return entity.is_replicated and entity.state != null and entity.state.has_state(tick)
 
 
-# Client, once a frame: builds up to max_builds_per_frame of the queued spawns, this machine's own first, then those in its camera's
-# view, then the rest in the order they came (the server sends the nearest first).
-func _build_queued_spawns() -> void:
-	var limit := max_builds_per_frame if max_builds_per_frame > 0 else _spawn_queue.size()
-	var local := get_local_peer()
-	var camera := get_viewport().get_camera_3d() if get_viewport() else null
-	# 0: its own; 1: in the camera's view; 2: the rest. The client knows its camera exactly, so what's on screen is built first.
-	var rank := func(queued: Array) -> int:
-		if int(queued[2]) == local:
-			return 0
-		if camera and camera.is_inside_tree() and queued[3] is Vector3 and camera.is_position_in_frustum(queued[3]):
-			return 1
-		return 2
-	for wanted in 3:
-		var i := 0
-		while i < _spawn_queue.size() and limit > 0:
-			var queued: Array = _spawn_queue[i]
-			if rank.call(queued) != wanted:
-				i += 1
-				continue
-			_spawn_queue.remove_at(i)
-			limit -= 1
-			if not _entities.has(int(queued[0])):
-				_create_entity(queued[0], queued[1], queued[2], queued[3], queued[4], queued[5])
-		if limit <= 0:
-			return
-
-
-# Where a queued spawn is in the queue, or -1.
-func _queued_index(entity_id: int) -> int:
-	for i in _spawn_queue.size():
-		if int(_spawn_queue[i][0]) == entity_id:
-			return i
-	return -1
-
-
-## Client: how many spawns are waiting to be built ([member max_builds_per_frame]).
-func get_queued_spawn_count() -> int:
-	return _spawn_queue.size()
-
-
-# Server, after each tick: each client is told of up to max_introductions_per_tick of the entities it's waiting for, its own first, then
-# the nearest to its own (or in id order when it has none), and from then on they're in its snapshots. A spawn packet is made once for
-# every client told of that entity this tick.
-func _introduce_entities() -> void:
-	var packets: Dictionary = {} # entity id -> its spawn packet, made once
-	for peer: int in _peers:
-		var info: PeerRecord = _peers[peer]
-		if not info.welcomed or info.dropping or info.waiting.is_empty():
-			continue
-		for entity_id: int in _introduction_order(peer, info):
-			var entity: NetworkEntity = _entities.get(entity_id)
-			info.waiting.erase(entity_id)
-			if entity == null or not entity.is_replicated:
-				continue
-			if not packets.has(entity_id):
-				packets[entity_id] = _spawn_packet(entity)
-			_send(peer, packets[entity_id], true)
-			info.known[entity_id] = true
-			stats["introductions"] = int(stats.get("introductions", 0)) + 1
-
-
-# The entities this client is told of this tick, in order: all it waits for when they fit the limit (in id order); else its own, then
-# the nearest to its own entities, up to the limit.
-func _introduction_order(peer: int, info: PeerRecord) -> Array:
-	var ids: Array = info.waiting.keys()
-	ids.sort()
-	if max_introductions_per_tick <= 0 or ids.size() <= max_introductions_per_tick:
-		return ids
-	var focus: Variant = _viewer_of(peer, info)
-	var facing := Vector2(-sin(info.view_yaw), -cos(info.view_yaw)) # the camera looks along its -z
-	var ranked: Array = [] # [own first (0) or not (1), distance weighted by facing, id]
-	for entity_id: int in ids:
-		var entity: NetworkEntity = _entities.get(entity_id)
-		if entity == null:
-			ranked.append([1, 0.0, entity_id]) # gone: dropped from the list as it comes up
-			continue
-		var own := 0 if entity.owner_peer == peer else 1
-		var at: Variant = entity.get_position_or_null()
-		var weight := INF
-		if focus is Vector3 and at is Vector3:
-			var offset: Vector3 = at - focus
-			weight = offset.length()
-			if info.has_view:
-				# In front of the camera counts as it is, to the side twice as far, behind three times (Unreal's net priority does the same).
-				var flat := Vector2(offset.x, offset.z)
-				var dot := flat.normalized().dot(facing) if flat.length_squared() > 0.0001 else 1.0
-				weight *= 2.0 - dot
-		ranked.append([own, weight, entity_id])
-	ranked.sort_custom(func(a: Array, b: Array) -> bool:
-		return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
-	var order: Array = []
-	for i in max_introductions_per_tick:
-		order.append(ranked[i][2])
-	return order
-
-
 # --- Relevancy ---------------------------------------------------------------------------------
 
 
 ## The distance entities are relevant within, in metres ([member relevancy_distance]); 0 when everything is.
 func get_relevancy_distance() -> float:
-	if relevancy_distance >= 0.0:
-		return relevancy_distance
-	var initializer: Variant = GameMode.pawn_initializer if GameMode else null
-	var defaults: PawnDefaultsRes = initializer.defaults if initializer else null
-	return defaults.world_load_distance if defaults else 320.0
+	return relevancy.get_distance()
 
 
-# Where this client sees from: its camera (its VIEW packets), else its first own entity with a position, else null (not known yet).
-func _viewer_of(peer: int, info: PeerRecord) -> Variant:
-	if info.has_view:
-		return info.view_position
-	for own: NetworkEntity in get_entities():
-		if own.owner_peer == peer:
-			var at: Variant = own.get_position_or_null()
-			if at != null:
-				return at
-	return null
-
-
-# True if this entity is relevant to this client. keeping: it's known or waiting already, so it stays until the leaving distance.
-func _relevant_to(peer: int, info: PeerRecord, entity: NetworkEntity, keeping: bool) -> bool:
-	if entity.owner_peer == peer or entity.always_relevant:
-		return true
-	var distance := get_relevancy_distance()
-	var viewer: Variant = _viewer_of(peer, info)
-	var at: Variant = entity.get_position_or_null()
-	if distance <= 0.0 or viewer == null or at == null:
-		return true # nothing to measure from or to: relevant
-	var reach := distance * (1.0 + relevancy_leave_margin) if keeping else distance
-	return (at as Vector3).distance_squared_to(viewer) <= reach * reach
-
-
-# Server, every relevancy_interval_ticks: works out each client's relevant entities. One newly relevant waits to be told of
-# (_introduce_entities); one no longer relevant is dropped from its waiting list, or, if it was told of it, removed on its machine (a
-# DESPAWN) and forgotten for it, so it's told of it again, in full, if it comes back.
-# REFACTOR: a scan of every entity for every client; for many players, a range query on the pawn grid (C++) per client. See CHANGELOG.md.
-func _update_relevancy() -> void:
-	for peer: int in _peers:
-		var info: PeerRecord = _peers[peer]
-		if not info.welcomed or info.dropping:
-			continue
-		for entity: NetworkEntity in get_entities():
-			if not entity.is_replicated:
-				continue
-			var entity_id := entity.entity_id
-			var known := info.known.has(entity_id)
-			var waiting := info.waiting.has(entity_id)
-			var relevant := _relevant_to(peer, info, entity, known or waiting)
-			if relevant and not known and not waiting:
-				info.waiting[entity_id] = true
-			elif not relevant and waiting:
-				info.waiting.erase(entity_id)
-			elif not relevant and known:
-				_cull_for(peer, info, entity_id)
-
-
-# Removes an entity from one client's machine, as a despawn does there, and forgets what was sent it about that entity.
-func _cull_for(peer: int, info: PeerRecord, entity_id: int) -> void:
-	info.known.erase(entity_id)
-	info.baselines.erase(entity_id)
-	info.simulates.erase(entity_id)
-	info.view_since.erase(entity_id)
-	info.left_out.erase(entity_id)
-	var buffer := NetPackets.new_buffer()
-	buffer.put_u8(NetPackets.Type.DESPAWN)
-	buffer.put_u32(entity_id)
-	_send(peer, buffer.data_array, true)
-	stats["culls"] = int(stats.get("culls", 0)) + 1
-
-
-# Client, every view_interval_ticks: its camera's position and facing, for the server's relevancy and priority (VIEW: x, y, z, yaw,
-# as floats). With no camera, its own first pawn's; with neither, nothing (the server goes by its pawn).
-func _send_view() -> void:
-	var at: Variant = null
-	var yaw := 0.0
-	var camera := get_viewport().get_camera_3d() if get_viewport() else null
-	if camera and camera.is_inside_tree():
-		at = camera.global_position
-		var forward := -camera.global_basis.z
-		yaw = atan2(-forward.x, -forward.z)
-	else:
-		var local := get_local_peer()
-		for own: NetworkEntity in get_entities():
-			var root := own.get_parent() as Node3D
-			if own.owner_peer == local and root:
-				at = root.global_position
-				yaw = root.global_rotation.y
-				break
-	if at == null:
-		return
-	var buffer := NetPackets.new_buffer()
-	buffer.put_u8(NetPackets.Type.VIEW)
-	buffer.put_float((at as Vector3).x)
-	buffer.put_float((at as Vector3).y)
-	buffer.put_float((at as Vector3).z)
-	buffer.put_float(yaw)
-	_send(1, buffer.data_array, false)
-
-
-# Server: a client's view. Checked before it's trusted, as everything from a client is.
-func _on_view(peer: int, bytes: PackedByteArray) -> void:
-	if _mode != Mode.SERVER or bytes.size() != 17 or not _peers.has(peer) or not (_peers[peer] as PeerRecord).welcomed:
-		stats["bad_packets"] += 1
-		return
-	var buffer := NetPackets.reader(bytes)
-	buffer.get_u8()
-	var at := Vector3(buffer.get_float(), buffer.get_float(), buffer.get_float())
-	var yaw := buffer.get_float()
-	if not at.is_finite() or not is_finite(yaw):
-		stats["bad_packets"] += 1
-		return
-	var info: PeerRecord = _peers[peer]
-	info.has_view = true
-	info.view_position = at
-	info.view_yaw = yaw
-
-
-# The welcomed clients that were told of this entity.
-func _peers_knowing(entity_id: int) -> Array[int]:
-	var out: Array[int] = []
-	for peer: int in _peers:
-		var info: PeerRecord = _peers[peer]
-		if info.welcomed and info.known.has(entity_id):
-			out.append(peer)
-	return out
+## Client: how many spawns are waiting to be built ([member max_builds_per_frame]).
+func get_queued_spawn_count() -> int:
+	return spawn_queue.size()
 
 
 ## Server: true once this client has been told of this entity (sent its spawn); only then is it in that client's snapshots.
@@ -2058,7 +1844,7 @@ func _send_snapshots(tick: int) -> void:
 		var ids := PackedInt32Array()
 		for entity: NetworkEntity in in_snapshot:
 			if not info.known.has(entity.entity_id):
-				continue # not told of it yet (_introduce_entities)
+				continue # not told of it yet (NetRelevancy.introduce)
 			# A client that simulates it (its owner, or anyone when it's predicted) gets every entry; one that only draws it, not the
 			# owner_only ones. Others predicting it need its input too, so it's never left out for them.
 			var predicted := entity.is_predicted or default_predicted
@@ -2171,187 +1957,11 @@ func _entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: Pack
 			# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest
 			# compares them). Hidden entries are skipped inside, with no copy of the lists.
 			var lists: Array = _codec.delta_state(now, then, encodings, tick - baseline, DELTA_MASK_BITS, hidden) if _codec != null \
-				else delta_state_lists(now, then, encodings, tick - baseline, hidden)
+				else NetDeltas.delta_state_lists(now, then, encodings, tick - baseline, hidden)
 			if not lists.is_empty():
 				var unchanged: bool = (lists[0] as Array).size() == 1 + ceili(now.size() / float(DELTA_MASK_BITS))
 				return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id | DELTA_ID_BIT, lists[0], lists[1])), unchanged]
-	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, _without(now, hidden), entity.state.get_state_encodings())), false]
-
-
-# A state list with the entries at hidden as null (written as missing; null against null is no change).
-static func _without(values: Array, hidden: PackedInt32Array) -> Array:
-	if hidden.is_empty() or values.is_empty():
-		return values
-	var out := values.duplicate()
-	for i in hidden:
-		if i < out.size():
-			out[i] = null
-	return out
-
-
-## The change check for a delta: returns the values and encodings to send, laid out as ticks_back, masks, then each changed value. Empty if
-## the lists differ in length or the result is too long. A value is unchanged if type and value match. Twin of NetCodec.delta_state (C++).
-## Static, so it can be called without a session.
-static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_back: int, hidden := PackedInt32Array()) -> Array:
-	if now.size() != then.size():
-		return []
-	var skip := {}
-	for i in hidden:
-		skip[i] = true
-	var masks_needed := ceili(now.size() / float(DELTA_MASK_BITS))
-	var values: Array = [ticks_back]
-	var codes: Array = [StateEncoding.RAW]
-	var masks: Array = []
-	masks.resize(masks_needed)
-	masks.fill(0)
-	values.append_array(masks)
-	for i in masks_needed:
-		codes.append(StateEncoding.RAW)
-	# Arrays compare element by element in C++, so an unchanged entity costs one comparison.
-	if now != then:
-		for i in now.size():
-			var a: Variant = now[i]
-			var b: Variant = then[i]
-			if skip.has(i) or (typeof(a) == typeof(b) and a == b):
-				continue
-			@warning_ignore("integer_division") # whole numbers on purpose: which mask
-			values[1 + i / DELTA_MASK_BITS] |= 1 << (i % DELTA_MASK_BITS)
-			if _is_record_section(a) and _is_record_section(b):
-				values.append(_record_patch(a, b)) # only what changed, by record and by field
-				codes.append(StateEncoding.RAW)
-				continue
-			# A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis.
-			var step := _vector_step(encodings[i] if i < encodings.size() else StateEncoding.RAW) if a is Vector3 and b is Vector3 else 0.0
-			if step > 0.0 and _in_step_range(a, step) and _in_step_range(b, step):
-				var d := Vector3i(_steps_of(a.x, step) - _steps_of(b.x, step), _steps_of(a.y, step) - _steps_of(b.y, step), _steps_of(a.z, step) - _steps_of(b.z, step))
-				if absi(d.x) <= 32767 and absi(d.y) <= 32767 and absi(d.z) <= 32767:
-					values.append(d)
-					codes.append(StateEncoding.RAW)
-					continue
-			values.append(a)
-			codes.append(encodings[i] if i < encodings.size() else StateEncoding.RAW)
-	if values.size() > NetPackets.MAX_LIST_SIZE:
-		return []
-	return [values, codes]
-
-
-## The step a vector with this encoding is kept in (millimetres for mm and auto, centimetres for cm), or 0 for one that isn't.
-static func _vector_step(encoding: Variant) -> float:
-	match StringName(encoding):
-		StateEncoding.VECTOR3_MM, StateEncoding.AUTO:
-			return StateEncoding.MM
-		StateEncoding.VECTOR3_CM:
-			return StateEncoding.CM
-	return 0.0
-
-
-## Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the
-## twins would differ). Twin of NetCodec's in_step_range.
-static func _in_step_range(v: Vector3, step: float) -> bool:
-	var limit := 8388607.0 * step
-	return v.is_finite() and absf(v.x) <= limit and absf(v.y) <= limit and absf(v.z) <= limit
-
-
-## A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
-static func _steps_of(value: float, step: float) -> int:
-	return floori(value / step + 0.5)
-
-
-## True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a
-## patch against the baseline instead of whole (pawn spec 16.3; Unreal's FastArraySerializer). Twin of NetCodec's is_record_section.
-static func _is_record_section(value: Variant) -> bool:
-	if typeof(value) != TYPE_ARRAY:
-		return false
-	for record: Variant in value:
-		if typeof(record) != TYPE_ARRAY or (record as Array).is_empty() or typeof(record[0]) != TYPE_STRING:
-			return false
-	return true
-
-
-## The patch for a record section: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in
-## the baseline (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records
-## (and ones whose shape changed); removed: baseline indices. NetPackets writes it compactly. Twin of NetCodec's record_patch.
-static func _record_patch(now: Array, then: Array) -> Array:
-	var before := {}
-	var index_of := {}
-	for i in then.size():
-		before[then[i][0]] = then[i]
-		index_of[then[i][0]] = i
-	var changed: Array = []
-	var added: Array = []
-	var present := {}
-	for record: Array in now:
-		present[record[0]] = true
-		if not before.has(record[0]):
-			added.append(record)
-			continue
-		var old: Array = before[record[0]]
-		if old.size() != record.size() or record.size() > 63:
-			added.append(record)
-			continue
-		var mask := 0
-		var values: Array = []
-		for k in range(1, record.size()):
-			if not (typeof(record[k]) == typeof(old[k]) and record[k] == old[k]):
-				mask |= 1 << (k - 1)
-				values.append(record[k])
-		if mask != 0:
-			changed.append([index_of[record[0]], mask] + values)
-	var removed: Array = []
-	for i in then.size():
-		if not present.has(then[i][0]):
-			removed.append(i)
-	return [&"~p", changed, added, removed]
-
-
-## A record section rebuilt from the baseline's and a patch ([method _record_patch]), sorted by name as AbilityManager keeps it. Null if
-## the patch doesn't fit the baseline.
-static func _apply_record_patch(base: Variant, patch: Array) -> Variant:
-	# Everything checked before it's trusted: a patch comes off the wire.
-	if typeof(base) != TYPE_ARRAY or patch.size() != 4:
-		return null
-	for k in range(1, 4):
-		if typeof(patch[k]) != TYPE_ARRAY:
-			return null
-	for entry: Variant in patch[1]:
-		if typeof(entry) != TYPE_ARRAY or (entry as Array).size() < 2 or typeof(entry[0]) != TYPE_INT or typeof(entry[1]) != TYPE_INT \
-				or entry[1] < 0:
-			return null
-	for record: Variant in patch[2]:
-		if typeof(record) != TYPE_ARRAY or (record as Array).is_empty() or typeof(record[0]) != TYPE_STRING:
-			return null
-	var by_name := {}
-	var listed: Array = base
-	for record: Variant in listed:
-		if typeof(record) == TYPE_ARRAY and not (record as Array).is_empty():
-			by_name[record[0]] = (record as Array).duplicate()
-	for entry: Array in patch[1]:
-		var at: int = entry[0]
-		if at < 0 or at >= listed.size() or typeof(listed[at]) != TYPE_ARRAY or (listed[at] as Array).is_empty():
-			return null
-		var record: Variant = by_name.get(listed[at][0])
-		if record == null:
-			return null
-		var mask: int = entry[1]
-		var next := 2
-		var k := 1
-		while mask != 0:
-			if mask & 1:
-				if k >= (record as Array).size() or next >= entry.size():
-					return null
-				record[k] = entry[next]
-				next += 1
-			mask >>= 1
-			k += 1
-	for record: Array in patch[2]:
-		by_name[record[0]] = record.duplicate()
-	for at: Variant in patch[3]:
-		if typeof(at) != TYPE_INT or at < 0 or at >= listed.size():
-			return null
-		by_name.erase(listed[at][0])
-	var names: Array = by_name.keys()
-	names.sort()
-	return names.map(func(record_name: Variant) -> Array: return by_name[record_name])
+	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, NetDeltas.without_hidden(now, hidden), entity.state.get_state_encodings())), false]
 
 
 ## Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at
@@ -2487,56 +2097,7 @@ func _rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Vari
 	var base: Variant = _baseline_at(entity.entity_id, tick - int(delta[0]))
 	if base == null or (base as Array).size() != size:
 		return null
-	return apply_changes(base, delta, entity.state.get_state_encodings())
-
-
-## A list rebuilt from base and changes laid out as delta_state_lists gives them ([ticks back, masks..., changed values]), with a
-## vector's change from base applied in steps of its encoding. Null if they don't fit. Static: the server rebuilds a client's
-## redundant inputs with it too.
-static func apply_changes(base: Array, delta: Array, encodings: Array, allow_patches := true) -> Variant:
-	var size := base.size()
-	var masks_needed := ceili(size / float(DELTA_MASK_BITS))
-	if size == 0 or delta.size() < 1 + masks_needed:
-		return null
-	var rebuilt: Array = (base as Array).duplicate() # shallow: an array inside is shared, but nothing changes them
-	var next := 1 + masks_needed
-	for m in masks_needed:
-		var mask: Variant = delta[1 + m]
-		if typeof(mask) != TYPE_INT:
-			return null
-		var bit := 0
-		while mask != 0 and bit < DELTA_MASK_BITS:
-			if mask & 1:
-				var i := m * DELTA_MASK_BITS + bit
-				if i >= size or next >= delta.size():
-					return null
-				var value: Variant = delta[next]
-				# A vector's change from the baseline, in steps of its encoding: a Vector3i where the baseline holds a vector. Where it
-				# holds nothing (an entry this client wasn't sent), there's nothing to change, so the delta is refused and the entity comes
-				# in full; where it holds something else, the Vector3i is the value itself.
-				if value is Vector3i and is_same(rebuilt[i], TickStateComponent.MISSING):
-					return null
-				if value is Vector3i and rebuilt[i] is Vector3:
-					var encoding: StringName = encodings[i] if i < encodings.size() else StateEncoding.RAW
-					var step := _vector_step(encoding)
-					if step <= 0.0:
-						return null
-					value = StateEncoding.quantize(rebuilt[i] + Vector3(value) * step, StateEncoding.VECTOR3_CM if encoding == StateEncoding.VECTOR3_CM else StateEncoding.VECTOR3_MM)
-				# A record section's patch: applied to the baseline's section.
-				if typeof(value) == TYPE_ARRAY and (value as Array).size() == 4 and typeof(value[0]) == TYPE_STRING_NAME and value[0] == &"~p":
-					if not allow_patches:
-						return null # a client's input never holds a record section, so a patch in one is refused
-					value = _apply_record_patch(rebuilt[i], value)
-					if value == null:
-						return null
-				rebuilt[i] = value
-				next += 1
-			mask >>= 1
-			bit += 1
-	# An if, not a ternary: an Array and null aren't one type.
-	if next != delta.size():
-		return null
-	return rebuilt
+	return NetDeltas.apply_changes(base, delta, entity.state.get_state_encodings())
 
 
 ## Client: keeps what the server sent for an entity on a tick, to decode later deltas against.

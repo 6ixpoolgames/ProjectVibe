@@ -3,7 +3,7 @@
 ## mass_battle_net_measure for real bandwidth and the server's sending time.
 ##
 ## Each counted tick, from the real game state:
-##   - Snapshots (today): every pawn's entry as the server would encode it (NetworkSession.delta_state_lists, NetPackets.write_world),
+##   - Snapshots (today): every pawn's entry as the server would encode it (NetDeltas.delta_state_lists, NetPackets.write_world),
 ##     against the previous snapshot, as a client that acknowledges quickly would have it; how many entities had no change and what they
 ##     still cost; which state entries cost the most; and how well a whole snapshot compresses (zstd).
 ##   - Commands: each AI pawn's applied input, sent when it changes (its changed values, plus 3 bytes to say which pawn). The data a
@@ -124,18 +124,18 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 # its changes. Returns the bytes, and counts them.
 func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 	var state := entity.state
-	# Claude 2026-11-30: as a client that only draws the pawn gets it: owner_only entries left out (NetworkSession._without).
+	# Claude 2026-11-30: as a client that only draws the pawn gets it: owner_only entries left out (NetDeltas.without_hidden).
 	var hidden := state.get_hidden_entries(false)
-	var now := NetworkSessionSingleton._without(state.get_state_values(tick), hidden)
+	var now := NetDeltas.without_hidden(state.get_state_values(tick), hidden)
 	var encodings := state.get_state_encodings()
 	var sync := [state.get_sync_values(), state.get_sync_encodings(), [], [], state.get_custom_values(tick)]
-	var then := NetworkSessionSingleton._without(state.get_state_values(tick - _interval), hidden) if state.has_state(tick - _interval) else []
+	var then := NetDeltas.without_hidden(state.get_state_values(tick - _interval), hidden) if state.has_state(tick - _interval) else []
 	var entry: Array
 	var full := then.size() != now.size()
 	if full:
 		entry = [entity.entity_id, now, encodings]
 	else:
-		var lists: Array = NetworkSession.delta_state_lists(now, then, encodings, _interval)
+		var lists: Array = NetDeltas.delta_state_lists(now, then, encodings, _interval)
 		entry = [entity.entity_id | NetworkSession.DELTA_ID_BIT, lists[0], lists[1]]
 	entry.append_array(sync)
 	var bytes := NetPackets.write_world(entry) # one entity's items, laid out flat as the server's snapshot lists them
@@ -157,8 +157,8 @@ func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 			continue
 		var buffer := NetPackets.new_buffer()
 		# Claude 2026-11-30: a record section (the ability section) is sent as a patch of its changed records, so price that.
-		if NetworkSessionSingleton._is_record_section(now[i]) and NetworkSessionSingleton._is_record_section(then[i]):
-			NetPackets.write_value(buffer, NetworkSessionSingleton._record_patch(now[i], then[i]), StateEncoding.RAW)
+		if NetDeltas.is_record_section(now[i]) and NetDeltas.is_record_section(then[i]):
+			NetPackets.write_value(buffer, NetDeltas.record_patch(now[i], then[i]), StateEncoding.RAW)
 		else:
 			NetPackets.write_value(buffer, now[i], encodings[i] if i < encodings.size() else StateEncoding.RAW)
 		var name: String = names[i] if i < names.size() else "?"
@@ -196,7 +196,7 @@ func _note_ai(pawn: Pawn, state: TickStateComponent, tick: int, counting: bool) 
 	var inputs := state.get_input_values(tick)
 	var before := state.get_input_values(tick - 1)
 	if not inputs.is_empty() and inputs.size() == before.size() and inputs != before:
-		var lists: Array = NetworkSession.delta_state_lists(inputs, before, state.get_input_encodings(), 1)
+		var lists: Array = NetDeltas.delta_state_lists(inputs, before, state.get_input_encodings(), 1)
 		var buffer := NetPackets.new_buffer()
 		NetPackets.write_list(buffer, lists[0], lists[1])
 		_commands += 1

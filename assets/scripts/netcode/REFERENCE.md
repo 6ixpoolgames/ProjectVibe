@@ -6,7 +6,10 @@ Every class in `assets/scripts/netcode/`, from its doc comments. The overview is
 
 - [LagCompensation](#lagcompensation)
 - [NetClock](#netclock)
+- [NetDeltas](#netdeltas)
 - [NetPackets](#netpackets)
+- [NetRelevancy](#netrelevancy)
+- [NetSpawnQueue](#netspawnqueue)
 - [NetworkEntity](#networkentity)
 - [StateEncoding](#stateencoding)
 - [TickStateComponent](#tickstatecomponent)
@@ -45,6 +48,9 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 ### Constants
 
 - `MAX_SAMPLES = 16`: How many recent pings count (about 4 s at the usual ping rate).
+- `PACE_MIN_SPAN_USEC = 1000000`: The shortest span of pongs the server's pace is measured over; shorter, it counts as on time.
+- `PACE_SLOWEST = 0.1`: The slowest pace believed: below it the server is all but stopped (a breakpoint, a long load), and the client waits on resyncs.
+- `PACE_ON_TIME = 0.97`: Paces this close to 1 count as 1, so ping noise doesn't nudge a server keeping real time.
 
 ### Functions
 
@@ -52,11 +58,34 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 - `add_sample(sent_usec: int, received_usec: int, server_tick: int, tick_usec: float) -> void`: Records a pong: when the ping was sent and the pong received (microseconds), the server tick it carried, and the length of a tick.
 - `get_sample_count() -> int`: How many pongs are being remembered, up to `MAX_SAMPLES`.
 - `get_rtt_usec() -> float`: The average round trip in microseconds. 0 before any sample.
-- `estimate_server_tick(now_usec: int, tick_usec: float) -> float`: Which tick the server is on right now, from the fastest recent ping. 0 before any sample.
+- `estimate_server_tick(now_usec: int, tick_usec: float) -> float`: Which tick the server is on right now, from the fastest recent ping, moving on at the server's measured pace (`get_pace()`). 0 before any sample.
+- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. Measured from the oldest and newest remembered pongs (at least `PACE_MIN_SPAN_USEC` apart, else 1), within `PACE_SLOWEST` and 1.
 - `get_lowest_rtt_usec() -> float`: The fastest recent round trip in microseconds, which a lag spike doesn't inflate. 0 before any sample.
 - `get_lead_ticks(tick_usec: float, margin_ticks: int, from_lowest: bool = false) -> int`: How many ticks ahead of the server a client should run: half the round trip plus `margin_ticks`.
   
   `from_lowest` uses the fastest ping instead of the average, since time dilation adds whatever more is needed.
+
+## NetDeltas
+
+`res://assets/scripts/netcode/NetDeltas.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Delta encoding for snapshots and inputs, as pure functions: what changed between two state lists, and a list rebuilt from a baseline and those changes; record sections (the ability section) patched record by record. Twin of NetCodec's delta functions (C++). Split out of [`NetworkSessionSingleton`](../singletons/REFERENCE.md#networksessionsingleton), which sends and receives what these make. Design: netcode spec 19.
+
+### Constants
+
+- `MASK_BITS = 30`: Values a change mask covers: one int's worth, short of the sign bit and the delta flag.
+
+### Functions
+
+- `without_hidden(values: Array, hidden: PackedInt32Array) -> Array` *(static)*
+- `delta_state_lists(now: Array, then: Array, encodings: Array, ticks_back: int, hidden: PackedInt32Array = PackedInt32Array()) -> Array` *(static)*: The change check for a delta: returns the values and encodings to send, laid out as ticks_back, masks, then each changed value. Empty if the lists differ in length or the result is too long. A value is unchanged if type and value match. Twin of NetCodec.delta_state (C++). Static, so it can be called without a session.
+- `_vector_step(encoding: Variant) -> float` *(static)*: The step a vector with this encoding is kept in (millimetres for mm and auto, centimetres for cm), or 0 for one that isn't.
+- `_in_step_range(v: Vector3, step: float) -> bool` *(static)*: Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the twins would differ). Twin of NetCodec's in_step_range.
+- `_steps_of(value: float, step: float) -> int` *(static)*: A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
+- `is_record_section(value: Variant) -> bool` *(static)*: True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a patch against the baseline instead of whole (pawn spec 16.3; Unreal's FastArraySerializer). Twin of NetCodec's is_record_section.
+- `record_patch(now: Array, then: Array) -> Array` *(static)*: The patch for a record section: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in the baseline (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records (and ones whose shape changed); removed: baseline indices. NetPackets writes it compactly. Twin of NetCodec's record_patch.
+- `apply_record_patch(base: Variant, patch: Array) -> Variant` *(static)*: A record section rebuilt from the baseline's and a patch (`_record_patch()`), sorted by name as AbilityManager keeps it. Null if the patch doesn't fit the baseline.
+- `apply_changes(base: Array, delta: Array, encodings: Array, allow_patches: bool = true) -> Variant` *(static)*: A list rebuilt from base and changes laid out as delta_state_lists gives them ([ticks back, masks..., changed values]), with a vector's change from base applied in steps of its encoding. Null if they don't fit. Static: the server rebuilds a client's redundant inputs with it too.
 
 ## NetPackets
 
@@ -70,7 +99,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 6`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 7`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`
@@ -84,7 +113,8 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Type.OWNER_CHANGED = 11`
 - `Type.CLIENT_MESSAGE = 12`
 - `Type.ACK = 13`
-- `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
+- `Type.VIEW = 14`
+- `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
 - `BAD = &"__net_bad_packet__"`: What `read_value()` returns for a broken packet. Stop reading when you see it.
 - `MAX_LIST_SIZE = 255`: The most values one list can hold: its count is one byte.
 - `INT24_LIMIT = 8388607`: The largest number 3 bytes hold, signed: about 8.3 km at 1 mm.
@@ -121,6 +151,47 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `write_world(entries: Array) -> PackedByteArray` *(static)*: A snapshot's entities as bytes, from a flat list of `WORLD_ENTRY_SIZE` items per entity. Twin: NetCodec does the same in C++, same bytes.
 - `read_world(buffer: StreamPeerBuffer, count: int) -> Variant` *(static)*: Reads count entities written by `write_world()`: [id, state, sync, input, custom] each. Null if the packet is broken.
 
+## NetRelevancy
+
+`res://assets/scripts/netcode/NetRelevancy.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Which entities each client is told of, and when (netcode spec 19): its list of known entities and the ones waiting, filled by relevancy (distance from its viewer) and emptied a few a tick by introductions (its own first, then nearest, in front of its camera before behind); one that stops being relevant is removed on that client. Also a client's side: sending its view. Its settings are [`NetworkSessionSingleton`](../singletons/REFERENCE.md#networksessionsingleton)'s (`NetworkSessionSingleton.relevancy_distance` and the rest), which owns one of these. Split out of the session.
+
+### Settings and properties
+
+- `session: NetworkSessionSingleton` = `null`: The session it works for.
+
+### Functions
+
+- `introduce() -> void`
+- `get_distance() -> float`: The distance entities are relevant within, in metres (`session.relevancy_distance`); 0 when everything is.
+- `relevant_to(peer: int, info: NetworkSessionSingleton.PeerRecord, entity: NetworkEntity, keeping: bool) -> bool`
+- `update() -> void`
+- `send_view() -> void`
+- `on_view(peer: int, bytes: PackedByteArray) -> void`
+- `peers_knowing(entity_id: int) -> int[]`
+
+## NetSpawnQueue
+
+`res://assets/scripts/netcode/NetSpawnQueue.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+A client's spawns waiting to be built: the server's spawn packets queue here and are built a few a frame (`NetworkSessionSingleton.max_builds_per_frame`), its own first, then those in its camera's view, then as they came. Until one is built, snapshot parts holding it aren't acknowledged, so the server sends its state again. Split out of the session, which owns one of these.
+
+### Settings and properties
+
+- `session: NetworkSessionSingleton` = `null`: The session it works for.
+
+### Functions
+
+- `add(entry: Array) -> bool`: Queues a spawn to build. False if this id is queued already.
+- `remove(entity_id: int) -> bool`: Drops a queued spawn (a despawn before it was built). True if it was queued.
+- `set_owner(entity_id: int, new_owner: int) -> bool`: A queued spawn's new owner (a change of owner before it was built). True if it was queued.
+- `clear() -> void`: Forgets everything queued (the session ended).
+- `is_empty() -> bool`: True with nothing queued.
+- `build() -> void`
+- `index_of(entity_id: int) -> int`
+- `size() -> int`: Client: how many spawns are waiting to be built (`session.max_builds_per_frame`).
+
 ## NetworkEntity
 
 `res://assets/scripts/netcode/NetworkEntity.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
@@ -144,6 +215,7 @@ Design: netcode spec 7, 10, 13.
 - `input_owner: Node` = `null`: The node that holds this entity's input, for the server's input hooks (a Pawn's ControllerManager sets itself). Null: the parent.
 - `entity_id: int` = `-1`: The same on every machine, given by NetworkSession at spawn. -1 until then.
 - `lingers: bool` = `false`: On: a despawn leaves it lingering, switched off (`lingering_started`), until its own code calls `stop_lingering()`, such as a pawn whose projectiles are still in flight (their hits need it). Off, the default: a despawn frees it at once. Server or offline.
+- `always_relevant: bool` = `false`: On: every client is told of it wherever it is, as if always in range (relevancy, `NetworkSession.relevancy_distance`): a scoreboard, a game-wide objective. An entity with no position is always relevant anyway.
 - `is_lingering: bool` = `false`: True while it lingers: despawned, waiting for `stop_lingering()`.
 - `type_name: String` = `""`: The name it was registered under with NetworkSession.register_type.
 - `owner_peer: int` = `0`: The peer that sends its input; 0 is the server itself, such as an AI pawn.
@@ -243,9 +315,10 @@ Add it as a child of the entity and list property names in the inspector: `input
 "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
 "_debug_counter server_only"       # rolled back and recorded, never sent
+"_path_cache unsaved"              # rolled back, but not written to save files (derived; a load works it out again)
 ```
 
-Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
+Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_load/REFERENCE.md#savegame)); `unsaved` leaves one out. Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
 
 ### Settings and properties
 
@@ -327,6 +400,8 @@ Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by
 - `get_hidden_entries(simulates: bool) -> PackedInt32Array`: The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
 - `get_state_values(tick: int) -> Array`: The saved state for a tick as a plain list (a copy), or empty if it's gone.
 - `get_input_values(tick: int) -> Array`: The saved input for a tick as a plain list, or empty if it's gone.
+- `save_values(tick: int) -> Dictionary`: What a save keeps of this entity ([`SaveGame`](../save_load/REFERENCE.md#savegame)), by entry name: each state entry not marked `unsaved` as recorded at `tick` (rounded), and each sync entry as it is now, named `"sync:<entry>"`. Values not there that tick are left out.
+- `load_saved_values(values: Dictionary, tick: int) -> void`: Puts a save's values back on the entity's nodes by entry name, as a rollback load does (`save_values()` made them). An entry the save hasn't got keeps its value (one added since the save); a saved name this entity doesn't list is skipped (one removed since). Then it's marked changed, so the next commit reads it, and told it was loaded at `tick`.
 - `get_sync_values() -> Array`: The current server-only values, as a plain list.
 - `get_state_encodings() -> Array`: The state list's encodings, in declared order. The same list each time until it changes, so don't change what you're given.
 - `get_input_encodings() -> Array`: The input list's encodings, kept like the state list's.
