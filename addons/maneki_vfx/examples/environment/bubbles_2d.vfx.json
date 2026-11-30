@@ -1,0 +1,70 @@
+{
+  "format": "maneki-vfx/0", "name": "bubbles_2d", "space": "2d", "duration": 4.0, "loop": true,
+  "comment": "Bubbles rising from the bottom of the water, swaying as they go and growing a little; a big bubble that reaches the end of its life pops into a quick ring and a spray of tiny bubbles. Silt drifts in the whole view behind them. 2D units are pixels and +y is down, so a negative gravity is buoyancy. Colors are the effect's own palette names (bubble, shine, silt): a style grades them but never replaces them, so water stays water.",
+  "palette": {"bubble": "#cdeeff", "shine": "#ffffff", "silt": "#86a9b8"},
+  "glow": {"intensity": 0.8, "bloom": 0.02, "threshold": 1.0},
+  "preview": {"extent": 250, "background": "#06182a"},
+  "layers": [
+    {
+      "id": "silt", "type": "burst", "role": "ambient", "rate": 30, "prewarm": true, "seed": 61,
+      "comment": "Tertiary: specks of silt in a 2D camera volume (emit_size 0 takes the viewport), sinking slowly and wandering. The volume wraps, so the view stays evenly filled; dim, below the glow threshold.",
+      "emit_shape": "volume", "emit_size": [0, 0, 0],
+      "direction": [0, 1, 0], "spread": 0.4, "speed": [4, 14], "turbulence": 8,
+      "lifetime": [6, 9], "size": [1.5, 3.5], "size_over_life": [[0, 1], [1, 1]],
+      "alpha_over_life": [[0, 0], [0.2, 0.55], [0.8, 0.55], [1, 0]],
+      "shape": "dot", "color": "$silt", "emission": 0.8
+    },
+    {
+      "id": "fizz", "type": "burst", "role": "ambient", "rate": 9, "prewarm": true, "seed": 62,
+      "comment": "Secondary: tiny bubbles, too small to pop: they jiggle fast (a high sway_rate) and dissolve, fading over the last 40% of their life.",
+      "emit_shape": "box", "emit_size": [320, 10, 0], "position": [0, 285],
+      "direction": [0, -1, 0], "spread": 0.15, "speed": [20, 60], "gravity": -120, "drag": 1.5,
+      "sway": 5, "sway_rate": [1.2, 2.4],
+      "lifetime": [2.5, 4.0], "size": [3, 7], "size_over_life": [[0, 0.6], [0.3, 1], [1, 0.8]],
+      "alpha_over_life": [[0, 0], [0.1, 0.8], [0.6, 0.8], [1, 0]],
+      "shape": "dot", "color": "$bubble", "emission": 1.2
+    },
+    {
+      "id": "bubbles", "type": "burst", "role": "core", "rate": 3.5, "prewarm": true, "seed": 63,
+      "comment": "Primary: each bubble is a thin ring mesh (inner 0.85 of its radius), so the rim stays thin at every size; the particle shape ring is a thick soft band that reads as a donut. size is the radius in pixels (a unit mesh scaled by size), 7 to 20: bubbles 14 to 40 px across. Buoyancy (gravity -220) against drag 1.6 sets a climb of about 140 px/s; sway rocks them side to side. Full alpha until the end of life, so the bubble is whole when it pops (the pop layers below replace it in the same frame). Lifetime 2.4 to 4.2 s pops them between the middle and the top of the view.",
+      "emit_shape": "box", "emit_size": [300, 12, 0], "position": [0, 290],
+      "direction": [0, -1, 0], "spread": 0.1, "speed": [20, 60], "gravity": -220, "drag": 1.6,
+      "sway": 14, "sway_rate": [0.7, 1.3],
+      "lifetime": [2.4, 4.2], "size": [7, 20],
+      "size_over_life": [[0, 0.8], [0.15, 1], [1, 1.15]],
+      "alpha_over_life": [[0, 0], [0.12, 0.85], [1, 0.85]],
+      "mesh": {"shape": "ring", "inner": 0.85, "outer": 1.0, "segments": 40},
+      "color": "$bubble", "emission": 1.25
+    },
+    {
+      "id": "shine", "type": "burst", "role": "glow", "rate": 3.5, "prewarm": true, "seed": 63,
+      "comment": "The highlight on each bubble: the same seed, rate, motion and size range as bubbles, so each particle here is the twin of one there (same birth, path, size pick and death). It is an arc mesh, a thin crescent just inside the rim, so it scales with its bubble. orient velocity turns the arc's middle (+x) along the motion: up, rocking a little as the bubble sways.",
+      "emit_shape": "box", "emit_size": [300, 12, 0], "position": [0, 290],
+      "direction": [0, -1, 0], "spread": 0.1, "speed": [20, 60], "gravity": -220, "drag": 1.6,
+      "sway": 14, "sway_rate": [0.7, 1.3],
+      "lifetime": [2.4, 4.2], "size": [7, 20],
+      "size_over_life": [[0, 0.8], [0.15, 1], [1, 1.15]],
+      "alpha_over_life": [[0, 0], [0.12, 0.9], [1, 0.9]],
+      "mesh": {"shape": "arc", "angle": 70, "inner": 0.58, "outer": 0.72, "taper": 1, "segments": 16},
+      "orient": "velocity",
+      "color": "$shine", "emission": 1.5
+    },
+    {
+      "id": "pop_ring", "type": "burst", "role": "core", "parent": "bubbles", "spawn_on": "death", "count": 1, "seed": 64,
+      "comment": "The pop: born where each bubble dies, a thin ring that snaps outward and fades in about 0.15 s. A child cannot take its parent's size, so its range spans the bubbles' radii at the end of their life (7 to 20, times 1.15).",
+      "speed": 0, "lifetime": [0.12, 0.18], "size": [8, 23],
+      "size_over_life": [[0, 1], [1, 1.7]], "alpha_over_life": [[0, 1], [1, 0]],
+      "mesh": {"shape": "ring", "inner": 0.88, "outer": 1.0, "segments": 40},
+      "color": "$bubble", "emission": 1.6
+    },
+    {
+      "id": "pop_spray", "type": "burst", "role": "sparks", "parent": "bubbles", "spawn_on": "death", "count": 6, "seed": 65,
+      "comment": "The pop's spray: tiny bubbles thrown out from the rim (a ring emitter, radial 1), braked by drag, still drifting up with a share of the bubble's own speed (inherit_velocity).",
+      "emit_shape": "ring", "emit_size": [12, 0, 0], "radial": 1, "speed": [70, 160], "drag": 6,
+      "gravity": -60, "inherit_velocity": 0.4,
+      "lifetime": [0.25, 0.45], "size": [2.5, 5], "size_over_life": [[0, 1], [1, 0.5]],
+      "alpha_over_life": [[0, 1], [0.6, 1], [1, 0]],
+      "shape": "dot", "color": "$bubble", "emission": 1.5
+    }
+  ]
+}

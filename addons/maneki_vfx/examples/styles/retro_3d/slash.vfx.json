@@ -1,0 +1,111 @@
+{
+  "format": "maneki-vfx/0", "name": "retro_3d_slash", "space": "3d", "duration": 0.4, "style": "retro_3d",
+  "comment": "A late-90s console sword slash. Built from few-segment meshes so the style's vertex snap makes their facets jitter, banded color (posterized ramps the 5-bit dither can carry), chunky dissolves from the 32 px kit noise, diamond sparks with no motion blur. No distortion, no bloom.",
+  "palette": {"core": "#ffffff", "primary": "#4fd2ff", "secondary": "#5a3cff", "accent": "#c4f2ff", "dark": "#160a40"},
+  "glow": {"intensity": 0.8, "bloom": 0.02, "threshold": 1.2}, "preview": {"extent": 1.8, "ground": -1.3, "center": [0, 0.2, 0]},
+  "layers": [
+    {
+      "id": "glint", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.05,
+      "comment": "Anticipation: a hard four-point glint where the blade starts.", "position": [-1.12, 0.6, 0.72],
+      "size": {"curve": [[0, 0.3], [0.4, 0.8], [1, 0.15]], "ease": "out"}, "rotation": [0, 0, 20],
+      "material": {
+        "nodes": [{"id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.14, "softness": 0.02}],
+        "color": "$core", "alpha": "star", "emission": 1.8
+      }
+    },
+    {
+      "id": "afterimage", "type": "mesh_shell", "role": "glow", "start": 0.03, "life": 0.3,
+      "comment": "Secondary: a wider, fainter 12-segment arc that lags the swing, with the low-res kit streak and noise textures scrolling along it (the period's textured trail). It drifts outward and breaks up in blocks.",
+      "mesh": {"shape": "arc", "angle": 170, "inner": 0.5, "outer": 1.78, "taper": 0.6, "bow": 0.1, "segments": 12},
+      "rotation": {"curve": [[0, [50, 0, -36]], [1, [50, 0, -46]]], "ease": "out"},
+      "scale": {"curve": [[0, 0.97], [1, 1.12]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "lines", "op": "scroll", "texture": "kit:streak", "speed": [-2.2, 0], "scale": [2, 2], "channel": "a"},
+          {"id": "blocks", "op": "scroll", "texture": "kit:noise", "speed": [-0.8, 0], "scale": [4, 1], "channel": "r"},
+          {
+            "id": "sweep", "op": "mask", "axis": "u", "start": {"curve": [[0, -0.9], [1, 0.7]]},
+            "end": {"curve": [[0, 0.0], [0.3, 1.02]], "ease": "out"}, "feather_start": 0.7, "feather_end": 0.1
+          },
+          {"id": "band", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.5, "feather_end": 0.3},
+          {"id": "shape", "op": "math", "fn": "multiply", "a": "sweep", "b": "band"},
+          {"id": "tex", "op": "math", "fn": "max", "a": "lines", "b": "blocks"},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "shape", "b": "tex"},
+          {"id": "cut", "op": "erode", "in": "field", "amount": {"curve": [[0, 0.15], [1, 0.9]], "ease": "in"}, "softness": 0.1},
+          {"id": "bands", "op": "posterize", "in": "field", "steps": 3},
+          {
+            "id": "tint", "op": "gradient_map", "in": "bands",
+            "gradient": [[0.0, "$secondary"], [0.5, "$secondary"], [1.0, "$primary"]]
+          }
+        ],
+        "color": "tint", "alpha": "cut", "emission": {"curve": [[0, 0.8], [1, 0.5]]}
+      },
+      "opacity": 0.8
+    },
+    {
+      "id": "body", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.32,
+      "comment": "The primary shape: a 14-segment arc drawn with mix, the period's half-transparent polygon. Its color is the arc's v, roughened by the 32 px kit noise, posterized into four flat bands (violet, cyan, pale, white at the cutting edge); the same noise eats it away in blocks as it dies. It rolls 10 degrees and grows a little through the swing, so its corners pop on the snap grid.",
+      "mesh": {"shape": "arc", "angle": 170, "inner": 0.62, "outer": 1.6, "taper": 0.7, "bow": 0.1, "segments": 14},
+      "rotation": {"curve": [[0, [50, 0, -36]], [1, [50, 0, -46]]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {
+            "id": "sweep", "op": "mask", "axis": "u", "start": {"curve": [[0, -0.9], [0.4, -0.25], [1, 0.6]]},
+            "end": {"curve": [[0, 0.03], [0.4, 1.04]], "ease": "out"}, "feather_start": 0.7, "feather_end": 0.02
+          },
+          {"id": "rim", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.9, "feather_end": 0.04},
+          {"id": "shape", "op": "math", "fn": "multiply", "a": "sweep", "b": "rim"},
+          {"id": "grain", "op": "scroll", "texture": "kit:noise", "speed": [-1.6, 0], "scale": [3, 1], "channel": "r"},
+          {"id": "detail", "op": "remap", "in": "grain", "from": [0, 1], "to": [0.45, 1]},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "shape", "b": "detail"},
+          {
+            "id": "cut", "op": "erode", "in": "field", "amount": {"curve": [[0, 0.12], [0.45, 0.2], [1, 0.85]], "ease": "in"},
+            "softness": 0.06
+          },
+          {"id": "edge", "op": "remap", "in": "uv.y", "from": [0, 1], "to": [0, 1], "power": 1.8},
+          {"id": "wobble", "op": "remap", "in": "grain", "from": [0, 1], "to": [0.7, 1.25]},
+          {"id": "lit", "op": "math", "fn": "multiply", "a": "edge", "b": "wobble"},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "lit", "b": "sweep"},
+          {"id": "bands", "op": "posterize", "in": "heat", "steps": 4},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "bands",
+            "gradient": [[0.0, "$secondary"], [0.34, "$primary"], [0.67, "$accent"], [1.0, "$core"]]
+          }
+        ],
+        "color": "ramp", "alpha": "cut", "emission": 1.0, "blend": "mix"
+      },
+      "scale": {"curve": [[0, 0.95], [1, 1.05]], "ease": "out"}
+    },
+    {
+      "id": "edge", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.22,
+      "comment": "The cutting edge: a thin 14-segment arc of flat white just ahead of the body, rolling with it. Thin bands on few segments are where the vertex snap shows most.",
+      "mesh": {"shape": "arc", "angle": 170, "inner": 1.5, "outer": 1.64, "bow": 0.1, "segments": 14},
+      "rotation": {"curve": [[0, [50, 0, -36]], [1, [50, 0, -46]]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {
+            "id": "sweep", "op": "mask", "axis": "u", "start": {"curve": [[0, -0.4], [0.6, 0.55], [1, 1.05]]},
+            "end": {"curve": [[0, 0.05], [0.6, 1.04]], "ease": "out"}, "feather_start": 0.35, "feather_end": 0.02
+          }
+        ],
+        "color": "$core", "alpha": "sweep", "emission": 1.6
+      },
+      "scale": {"curve": [[0, 0.95], [1, 1.04]], "ease": "out"}
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.0, "life": 0.1, "count": 30,
+      "comment": "Diamond sparks shed along the blade as it passes (a ring emitter laid like the arc, emit_sweep through the swing). No stretch: the period drew sparks as flat sprites, not streaks. They hang on drag and fall.",
+      "rotation": [50, 0, -40], "emit_shape": "ring", "emit_size": [1.56, 0, 0], "emit_angle": 170, "emit_sweep": true,
+      "direction": [0, 1, 0], "spread": 0.6, "radial": 0.6, "speed": [2, 8], "drag": 4.5, "gravity": -5, "lifetime": [0.2, 0.4],
+      "size": [0.045, 0.075], "stretch": 0, "shape": "diamond", "spin": [-240, 240], "size_over_life": [[0, 1], [0.6, 1], [1, 0.3]],
+      "emission": 1.6, "color": [[0, "$core"], [0.35, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "seed": 11
+    },
+    {
+      "id": "chips", "type": "burst", "role": "sparks", "start": 0.04, "life": 0.12, "count": 12,
+      "comment": "Tertiary: slow motes left on the blade's path that blink out in the stepped alpha.", "rotation": [50, 0, -40],
+      "emit_shape": "ring", "emit_size": [1.2, 0, 0], "emit_angle": 170, "emit_sweep": true, "direction": [0, 1, 0], "spread": 1.0,
+      "speed": [0.1, 0.5], "drag": 1, "gravity": -0.6, "lifetime": [0.2, 0.32], "size": [0.035, 0.05], "stretch": 0,
+      "shape": "diamond", "flicker": 0.6, "emission": 1.4, "color": [[0, "$core"], [0.5, "$accent"], [1, "$primary"]], "seed": 14
+    }
+  ]
+}

@@ -1,0 +1,129 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "slash_smear_2d",
+  "comment": "A sword smear for a 2D action game. One lead frame, the full smear on the next held beat, then it thins and erodes into streaks while the tail retreats. Rotate the whole effect to aim the swing; flip it with scale [1, -1].",
+  "space": "2d",
+  "duration": 0.32,
+  "palette": { "core": "#ffffff", "primary": "#6fdcff", "secondary": "#2a62ff", "accent": "#d9f8ff", "dark": "#0b1a4a" },
+  "glow": { "intensity": 0.8, "strength": 1.0, "bloom": 0.02, "threshold": 1.0 },
+  "preview": { "extent": 265, "center": [70, 30] },
+  "layers": [
+    {
+      "id": "air", "type": "distortion", "role": "distortion", "start": 0.02, "life": 0.22, "size": 600, "rotation": { "curve": [[0, -32], [1, -23]], "ease": "out" },
+      "comment": "Pushes the scene outward just past the blade. polar UVs: x is the angle (the arc spans 0.27..0.73), y the radius.",
+      "amount": { "curve": [[0, 0.03], [1, 0.0]], "ease": "out" },
+      "material": {
+        "nodes": [
+          { "id": "p", "op": "polar" },
+          { "id": "band", "op": "mask", "uv": "p", "axis": "v", "start": { "curve": [[0, 0.7], [1, 0.84]], "ease": "out" }, "end": { "curve": [[0, 0.84], [1, 1.0]], "ease": "out" }, "feather_start": 0.06, "feather_end": 0.06 },
+          { "id": "span", "op": "mask", "uv": "p", "axis": "u", "start": 0.27, "end": 0.74, "feather_start": 0.15, "feather_end": 0.05 },
+          { "id": "bend", "op": "math", "fn": "multiply", "a": "band", "b": "span" }
+        ],
+        "alpha": "bend"
+      }
+    },
+    {
+      "id": "echo", "type": "mesh_shell", "role": "core", "start": 0.034, "life": 0.12, "rotation": { "curve": [[0, -40], [1, -33]], "ease": "out" }, "scale": 262,
+      "comment": "The second smear frame: a thin arc just outside the main one, two frames late, fading in held steps.",
+      "opacity": { "curve": [[0, 0.85, "hold"], [0.3, 0.55, "hold"], [0.6, 0.25]] },
+      "mesh": { "shape": "arc", "angle": 150, "inner": 0.86, "outer": 1.0, "taper": 1.0 },
+      "material": {
+        "nodes": [
+          { "id": "grow", "op": "math", "fn": "pow", "a": "uv.x", "b": 1.5 },
+          { "id": "w", "op": "math", "fn": "multiply", "a": "grow", "b": { "curve": [[0, 1.2, "hold"], [0.3, 0.8, "hold"], [0.6, 0.45]] } },
+          { "id": "reach", "op": "math", "fn": "add", "a": "uv.y", "b": "w" },
+          { "id": "body", "op": "remap", "in": "reach", "from": [1.0, 1.04], "to": [0, 1] },
+          { "id": "sweep", "op": "mask", "axis": "u", "start": { "curve": [[0, 0.0], [1, 0.6]] }, "end": 1.02, "feather_start": 0.35, "feather_end": 0.02 },
+          { "id": "shape", "op": "math", "fn": "multiply", "a": "body", "b": "sweep" }
+        ],
+        "color": "$primary",
+        "alpha": "shape",
+        "emission": 1.8
+      }
+    },
+    {
+      "id": "smear", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.28, "rotation": { "curve": [[0, -32], [1, -23]], "ease": "out" }, "scale": 230,
+      "comment": "The body. On the arc u runs tail (0) to head (1) and v inner (0) to outer (1). w = u^1.3 * thickness is how far in from the outer edge the smear reaches, so it is thin at the tail and full at the head. Streak noise added to that depth makes the inner edge break into wisps as erode rises.",
+      "mesh": { "shape": "arc", "angle": 165, "inner": 0.45, "outer": 1.0, "taper": 0.9 },
+      "material": {
+        "nodes": [
+          { "id": "grow", "op": "math", "fn": "pow", "a": "uv.x", "b": 1.3 },
+          { "id": "w", "op": "math", "fn": "multiply", "a": "grow", "b": { "curve": [[0, 0.5, "hold"], [0.06, 1.2, "hold"], [0.12, 1.4]] } },
+          { "id": "reach", "op": "math", "fn": "add", "a": "uv.y", "b": "w" },
+          { "id": "inside", "op": "math", "fn": "subtract", "a": "reach", "b": 1.0 },
+          { "id": "streaks", "op": "noise", "scale": [2, 16], "speed": [-3, 0], "octaves": 2 },
+          { "id": "grain", "op": "remap", "in": "streaks", "from": [0.3, 0.7], "to": [0, 0.45] },
+          { "id": "dens", "op": "math", "fn": "add", "a": "inside", "b": "grain" },
+          { "id": "cut", "op": "erode", "in": "dens", "amount": { "curve": [[0, 0.0, "hold"], [0.18, 0.12, "hold"], [0.36, 0.3, "hold"], [0.5, 0.45], [1, 0.95]], "ease": "out" }, "softness": 0.02 },
+          { "id": "sweep", "op": "mask", "axis": "u", "start": { "curve": [[0, -0.3, "hold"], [0.3, 0.0], [0.9, 0.7]], "ease": "in" }, "end": { "curve": [[0, 0.4, "hold"], [0.06, 0.78, "hold"], [0.12, 1.02]] }, "feather_start": 0.3, "feather_end": 0.015 },
+          { "id": "shape", "op": "math", "fn": "multiply", "a": "cut", "b": "sweep" },
+          { "id": "ramp", "op": "gradient_map", "in": "uv.y", "gradient": [[0.0, "$secondary"], [0.42, "$secondary"], [0.55, "$primary"], [0.89, "$primary"], [0.93, "$accent"], [1.0, "$accent"]] },
+          { "id": "fibers", "op": "noise", "scale": [1, 22], "speed": [-2, 0], "octaves": 1, "seed": 4 },
+          { "id": "lines", "op": "remap", "in": "fibers", "from": [0.6, 0.64], "to": [0, 0.55] },
+          { "id": "tone", "op": "mix", "a": "ramp", "b": "$secondary", "t": "lines" }
+        ],
+        "color": "tone",
+        "alpha": "shape",
+        "emission": { "curve": [[0, 1.1], [0.3, 1.0], [1, 0.9]] }
+      }
+    },
+    {
+      "id": "edge", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.28, "rotation": { "curve": [[0, -32], [1, -23]], "ease": "out" }, "scale": 230,
+      "comment": "The hot leading edge: the outer 6% of the same band, in white above the glow threshold.",
+      "mesh": { "shape": "arc", "angle": 165, "inner": 0.45, "outer": 1.0, "taper": 0.9 },
+      "material": {
+        "nodes": [
+          { "id": "grow", "op": "math", "fn": "pow", "a": "uv.x", "b": 1.3 },
+          { "id": "w", "op": "math", "fn": "multiply", "a": "grow", "b": { "curve": [[0, 0.5, "hold"], [0.06, 1.2, "hold"], [0.12, 1.4]] } },
+          { "id": "reach", "op": "math", "fn": "add", "a": "uv.y", "b": "w" },
+          { "id": "body", "op": "remap", "in": "reach", "from": [1.0, 1.02], "to": [0, 1] },
+          { "id": "rim", "op": "remap", "in": "uv.y", "from": [0.925, 0.945], "to": [0, 1] },
+          { "id": "sweep", "op": "mask", "axis": "u", "start": { "curve": [[0, -0.3, "hold"], [0.3, 0.0], [0.9, 0.7]], "ease": "in" }, "end": { "curve": [[0, 0.4, "hold"], [0.06, 0.78, "hold"], [0.12, 1.02]] }, "feather_start": 0.3, "feather_end": 0.015 },
+          { "id": "a1", "op": "math", "fn": "multiply", "a": "body", "b": "rim" },
+          { "id": "a2", "op": "math", "fn": "multiply", "a": "a1", "b": "sweep" }
+        ],
+        "color": "$core",
+        "alpha": "a2",
+        "emission": { "curve": [[0, 3.5], [0.4, 2.6], [1, 1.6]] }
+      }
+    },
+    {
+      "id": "gleam", "type": "sprite", "role": "flash", "start": 0.034, "life": 0.09, "position": [142, 180], "rotation": { "curve": [[0, 8], [1, 30]] },
+      "comment": "A twinkle where the blade tip stops: a thin 4-point star squashed so the cross arm is shorter, and a small hot core.",
+      "size": { "curve": [[0, 300, "hold"], [0.37, 220, "hold"], [0.74, 120]] },
+      "material": {
+        "nodes": [
+          { "id": "squash", "op": "uv_transform", "scale": [1.0, 1.8], "rotate": 90 },
+          { "id": "twinkle", "op": "shape", "uv": "squash", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.07, "softness": 0.01 },
+          { "id": "hot", "op": "shape", "shape": "glow", "radius": 0.14, "thickness": 0.3 },
+          { "id": "all", "op": "math", "fn": "max", "a": "twinkle", "b": "hot" }
+        ],
+        "color": "$core",
+        "alpha": "all",
+        "emission": 3.5
+      }
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.0, "life": 0.04, "count": 18, "rotation": -30,
+      "comment": "Born along the blade's arc from tail to head as the smear sweeps in (emit_sweep over the 0.04 s life), flung outward.",
+      "emit_shape": "ring", "emit_size": [228, 0, 0], "emit_angle": 165, "emit_sweep": true, "radial": 0.55,
+      "direction": [0, 1, 0], "spread": 0.4, "speed": [200, 1200], "drag": 5, "gravity": 500,
+      "lifetime": [0.12, 0.26], "size": [5, 11], "stretch": 0.04, "shape": "spark",
+      "color": [[0, "$core"], [0.35, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 3.2
+    },
+    {
+      "id": "tip_sparks", "type": "burst", "role": "sparks", "start": 0.034, "count": 7, "position": [142, 180],
+      "direction": [-0.8, 0.6, 0], "spread": 0.2, "speed": [600, 1500], "drag": 5, "gravity": 400,
+      "lifetime": [0.16, 0.26], "size": [6, 10], "stretch": 0.045, "shape": "spark",
+      "color": [[0, "$core"], [0.35, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 3.5
+    },
+    {
+      "id": "motes", "type": "burst", "role": "sparks", "start": 0.03, "life": 0.06, "count": 14, "rotation": -30,
+      "comment": "Glints shed along the arc behind the blade; they drift out and fall while the smear fades.",
+      "emit_shape": "ring", "emit_size": [200, 0, 0], "emit_angle": 150, "emit_sweep": true, "radial": 1,
+      "speed": [40, 150], "drag": 2, "gravity": 160, "lifetime": [0.18, 0.24], "size": [12, 18],
+      "shape": "diamond", "spin": [-500, 500], "flicker": 0.4, "size_over_life": [[0, 1], [0.7, 0.85], [1, 0.4]], "alpha_over_life": [[0, 1], [0.75, 0.9], [1, 0]],
+      "color": [[0, "$core"], [0.5, "$accent"], [1, "$primary"]], "emission": 3.0
+    }
+  ]
+}

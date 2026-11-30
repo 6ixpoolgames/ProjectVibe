@@ -1,0 +1,235 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "magic_burst_2d",
+  "comment": "A spell release in three parts. Gather (0-0.38 s): the scene dims, a magic circle closes in and spins, streaks flow inward, the core charges. Release (0.38 s): a flash, an 8-point star and an X flare frozen for a short hit-stop, then a ring, rays and a chromatic split. After (0.42-1.2 s): a spiral of energy grows and erodes into wisps, and motes drift up.",
+  "space": "2d",
+  "duration": 1.15,
+  "palette": { "core": "#fff4ff", "primary": "#c77dff", "secondary": "#6a2cff", "accent": "#7ff6ff", "dark": "#14002e" },
+  "glow": { "intensity": 0.85, "strength": 1.0, "bloom": 0.02, "threshold": 1.0 },
+  "preview": { "extent": 370 },
+  "events": [
+    { "type": "cue", "at": 0.38, "name": "release" },
+    { "type": "hit_stop", "at": 0.42, "duration": 0.04 },
+    { "type": "shake", "at": 0.38, "duration": 0.35, "amplitude": 8, "frequency": 24 }
+  ],
+  "layers": [
+    {
+      "id": "dim", "type": "screen_flash", "role": "flash", "mode": "dim", "start": 0.0, "life": 0.8, "color_dark": "$dark",
+      "comment": "First in the list: in 2D a dim darkens what was drawn before it, so here only the scene behind the effect.",
+      "amount": { "curve": [[0, 0.0], [0.45, 0.55], [0.55, 0.5], [1, 0.0]], "ease": "in_out" }
+    },
+    {
+      "id": "shock", "type": "distortion", "role": "distortion", "start": 0.38, "life": 0.4,
+      "size": { "curve": [[0, 100], [1, 900]], "ease": "expo_out" },
+      "amount": { "curve": [[0, 0.045], [1, 0.0]] },
+      "material": {
+        "nodes": [ { "id": "band", "op": "shape", "shape": "ring", "radius": 0.8, "thickness": 0.15, "softness": 0.1 } ],
+        "alpha": "band"
+      }
+    },
+    {
+      "id": "sigil", "type": "sprite", "role": "core", "start": 0.0, "life": 0.38,
+      "comment": "A designed magic circle: an outer ring, a toothed band (a 48-point star cut to a radial band), a row of beads (voronoi with jitter 0 on polar UVs puts one cell at every 1/32 turn), an inner ring, and an 8-point star outline (a star minus a slightly smaller one) that turns against the circle. One layer per phase: this one closes in during the gather, sigil_pop flashes it at the release. A single layer keyed through both phases drifts out of step under a style's exaggeration.",
+      "size": { "curve": [[0, 540], [1, 300]], "ease": "in" },
+      "rotation": { "curve": [[0, 0], [1, 140]], "ease": "in" },
+      "opacity": { "curve": [[0, 0.0], [0.4, 0.85], [1, 1.0]] },
+      "material": {
+        "nodes": [
+          { "id": "outer", "op": "shape", "shape": "ring", "radius": 0.95, "thickness": 0.025, "softness": 0.008 },
+          { "id": "gear", "op": "shape", "shape": "star", "points": 48, "radius": 0.9, "thickness": 0.92, "softness": 0.006 },
+          { "id": "gearband", "op": "mask", "axis": "radial", "start": 0.8, "end": 1.0, "feather_start": 0.006, "feather_end": 0.006 },
+          { "id": "teeth", "op": "math", "fn": "multiply", "a": "gear", "b": "gearband" },
+          { "id": "inner", "op": "shape", "shape": "ring", "radius": 0.68, "thickness": 0.02, "softness": 0.008 },
+          { "id": "p", "op": "polar" },
+          { "id": "grid", "op": "voronoi", "uv": "p", "scale": [32, 10], "jitter": 0, "speed": [-0.6, 0] },
+          { "id": "beads", "op": "remap", "in": "grid", "from": [0.26, 0.2], "to": [0, 1] },
+          { "id": "beadrow", "op": "mask", "axis": "radial", "start": 0.71, "end": 0.79, "feather_start": 0.006, "feather_end": 0.006 },
+          { "id": "row", "op": "math", "fn": "multiply", "a": "beads", "b": "beadrow" },
+          { "id": "counter", "op": "uv_transform", "rotate": { "curve": [[0, 0], [1, -180]], "ease": "in" } },
+          { "id": "big8", "op": "shape", "uv": "counter", "shape": "star", "points": 8, "radius": 0.6, "thickness": 0.42, "softness": 0.006 },
+          { "id": "small8", "op": "shape", "uv": "counter", "shape": "star", "points": 8, "radius": 0.55, "thickness": 0.4, "softness": 0.006 },
+          { "id": "outline", "op": "math", "fn": "subtract", "a": "big8", "b": "small8" },
+          { "id": "hub", "op": "shape", "shape": "ring", "radius": 0.22, "thickness": 0.015, "softness": 0.006 },
+          { "id": "m1", "op": "math", "fn": "max", "a": "outer", "b": "teeth" },
+          { "id": "m2", "op": "math", "fn": "max", "a": "m1", "b": "inner" },
+          { "id": "m3", "op": "math", "fn": "max", "a": "m2", "b": "row" },
+          { "id": "m4", "op": "math", "fn": "max", "a": "m3", "b": "outline" },
+          { "id": "all", "op": "math", "fn": "max", "a": "m4", "b": "hub" }
+        ],
+        "color": "$primary",
+        "alpha": "all",
+        "emission": { "curve": [[0, 1.3], [1, 2.5]] }
+      }
+    },
+    {
+      "id": "sigil_pop", "type": "sprite", "role": "core", "start": 0.38, "life": 0.12,
+      "size": { "curve": [[0, 340], [1, 430]], "ease": "out" },
+      "rotation": { "curve": [[0, 140], [1, 170]] },
+      "opacity": { "curve": [[0, 1.0], [1, 0.0]], "ease": "in" },
+      "material": {
+        "nodes": [
+          { "id": "outer", "op": "shape", "shape": "ring", "radius": 0.95, "thickness": 0.025, "softness": 0.008 },
+          { "id": "gear", "op": "shape", "shape": "star", "points": 48, "radius": 0.9, "thickness": 0.92, "softness": 0.006 },
+          { "id": "gearband", "op": "mask", "axis": "radial", "start": 0.8, "end": 1.0, "feather_start": 0.006, "feather_end": 0.006 },
+          { "id": "teeth", "op": "math", "fn": "multiply", "a": "gear", "b": "gearband" },
+          { "id": "inner", "op": "shape", "shape": "ring", "radius": 0.68, "thickness": 0.02, "softness": 0.008 },
+          { "id": "p", "op": "polar" },
+          { "id": "grid", "op": "voronoi", "uv": "p", "scale": [32, 10], "jitter": 0, "speed": [-0.6, 0] },
+          { "id": "beads", "op": "remap", "in": "grid", "from": [0.26, 0.2], "to": [0, 1] },
+          { "id": "beadrow", "op": "mask", "axis": "radial", "start": 0.71, "end": 0.79, "feather_start": 0.006, "feather_end": 0.006 },
+          { "id": "row", "op": "math", "fn": "multiply", "a": "beads", "b": "beadrow" },
+          { "id": "counter", "op": "uv_transform", "rotate": { "curve": [[0, -180], [1, -220]] } },
+          { "id": "big8", "op": "shape", "uv": "counter", "shape": "star", "points": 8, "radius": 0.6, "thickness": 0.42, "softness": 0.006 },
+          { "id": "small8", "op": "shape", "uv": "counter", "shape": "star", "points": 8, "radius": 0.55, "thickness": 0.4, "softness": 0.006 },
+          { "id": "outline", "op": "math", "fn": "subtract", "a": "big8", "b": "small8" },
+          { "id": "hub", "op": "shape", "shape": "ring", "radius": 0.22, "thickness": 0.015, "softness": 0.006 },
+          { "id": "m1", "op": "math", "fn": "max", "a": "outer", "b": "teeth" },
+          { "id": "m2", "op": "math", "fn": "max", "a": "m1", "b": "inner" },
+          { "id": "m3", "op": "math", "fn": "max", "a": "m2", "b": "row" },
+          { "id": "m4", "op": "math", "fn": "max", "a": "m3", "b": "outline" },
+          { "id": "all", "op": "math", "fn": "max", "a": "m4", "b": "hub" }
+        ],
+        "color": "$primary",
+        "alpha": "all",
+        "emission": { "curve": [[0, 4.0], [1, 1.5]] }
+      }
+    },
+    {
+      "id": "inflow", "type": "burst", "role": "sparks", "start": 0.0, "life": 0.3, "rate": 90,
+      "comment": "A negative speed with radial 1 pulls particles in from the ring; lifetime is just under radius / speed, so they vanish as they reach the core.",
+      "emit_shape": "ring", "emit_size": [280, 0, 0], "radial": 1, "speed": [-680, -560], "turbulence": 18,
+      "lifetime": [0.38, 0.42], "size": [10, 15], "stretch": 0.045, "shape": "spark",
+      "size_over_life": [[0, 0.3], [0.4, 1], [1, 0.4]], "alpha_over_life": [[0, 0], [0.25, 1], [0.9, 1], [1, 0]],
+      "color": [[0, "$primary"], [0.6, "$accent"], [1, "$core"]], "emission": 3.0
+    },
+    {
+      "id": "charge", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.38,
+      "size": { "curve": [[0, 30], [0.5, 90], [0.7, 80], [0.85, 140], [1, 110]], "ease": "in_out" },
+      "material": {
+        "nodes": [ { "id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.4 } ],
+        "color": { "curve": [[0, "$primary"], [1, "$core"]] },
+        "alpha": "g",
+        "emission": { "curve": [[0, 1.0], [1, 3.5]], "ease": "in" }
+      }
+    },
+    {
+      "id": "swirl", "type": "sprite", "role": "core", "start": 0.421, "life": 0.55,
+      "comment": "Polar UVs twisted by the radius (distort by fresnel, which in 2D is the distance from the center) make spirals. Noise times voronoi gives the texture; a 3-lobe noise on the same UVs splits it into arms so the density is uneven. It starts after the hit-stop so the frozen frame stays clean.",
+      "size": { "curve": [[0, 300], [0.4, 560], [1, 640]], "ease": "out" },
+      "rotation": { "curve": [[0, 0], [1, 60]] },
+      "opacity": { "curve": [[0, 0.0], [0.08, 1.0]] },
+      "material": {
+        "nodes": [
+          { "id": "p", "op": "polar" },
+          { "id": "rad", "op": "fresnel", "power": 1 },
+          { "id": "twist", "op": "distort", "uv": "p", "by": "rad", "amount": 1.4 },
+          { "id": "flow", "op": "noise", "uv": "twist", "scale": [6, 3], "speed": [0.5, -1.2], "octaves": 3, "seed": 3 },
+          { "id": "cells", "op": "voronoi", "uv": "twist", "scale": [10, 5], "speed": [0.3, -0.8], "seed": 2 },
+          { "id": "web", "op": "remap", "in": "cells", "from": [0.25, 0.6], "to": [0, 1] },
+          { "id": "energy", "op": "math", "fn": "multiply", "a": "flow", "b": "web" },
+          { "id": "lobes", "op": "noise", "uv": "twist", "scale": [3, 1], "speed": [0.3, 0], "octaves": 1, "seed": 9 },
+          { "id": "arms", "op": "remap", "in": "lobes", "from": [0.3, 0.7], "to": [0.15, 1] },
+          { "id": "armed", "op": "math", "fn": "multiply", "a": "energy", "b": "arms" },
+          { "id": "ring", "op": "mask", "axis": "radial", "start": 0.12, "end": 0.95, "feather_start": 0.25, "feather_end": 0.35 },
+          { "id": "shaped", "op": "math", "fn": "multiply", "a": "armed", "b": "ring" },
+          { "id": "cut", "op": "erode", "in": "shaped", "amount": { "curve": [[0, 0.06], [0.3, 0.12], [1, 0.55]], "ease": "in" }, "softness": 0.06 },
+          { "id": "ramp", "op": "gradient_map", "in": "energy", "gradient": [[0.0, "$secondary"], [0.35, "$primary"], [0.6, "$accent"], [0.85, "$core"]] }
+        ],
+        "color": "ramp",
+        "alpha": "cut",
+        "emission": { "curve": [[0, 1.7], [0.3, 1.5], [1, 1.1]] }
+      }
+    },
+    {
+      "id": "blast", "type": "mesh_shell", "role": "core", "start": 0.38, "life": 0.36,
+      "mesh": { "shape": "ring", "inner": 0.8, "outer": 1.0, "segments": 96 },
+      "scale": { "curve": [[0, 50], [1, 360]], "ease": "expo_out" },
+      "material": {
+        "nodes": [
+          { "id": "band", "op": "mask", "axis": "v", "start": { "curve": [[0, 0.5], [1, 0.95]], "ease": "out" }, "end": 1.01, "feather_start": 0.04, "feather_end": 0.02 }
+        ],
+        "color": { "curve": [[0, "$accent"], [0.5, "$accent"], [1, "$primary"]] },
+        "alpha": "band",
+        "emission": { "curve": [[0, 2.6], [1, 1.2]] }
+      }
+    },
+    {
+      "id": "rays", "type": "sprite", "role": "glow", "start": 0.421, "life": 0.3,
+      "size": { "curve": [[0, 280], [1, 760]], "ease": "expo_out" },
+      "rotation": { "curve": [[0, 0], [1, -25]] },
+      "material": {
+        "nodes": [
+          { "id": "r", "op": "shape", "shape": "rays", "points": 22, "radius": 1.0, "thickness": { "curve": [[0, 0.25], [1, 0.06]] }, "softness": 0.02, "seed": 7 },
+          { "id": "hollow", "op": "mask", "axis": "radial", "start": { "curve": [[0, 0.25], [1, 0.7]], "ease": "out" }, "end": 1.2, "feather_start": 0.15, "feather_end": 0.01 },
+          { "id": "a", "op": "math", "fn": "multiply", "a": "r", "b": "hollow" },
+          { "id": "p", "op": "polar" },
+          { "id": "ramp", "op": "gradient_map", "in": "p.y", "gradient": [[0.0, "$core"], [0.3, "$accent"], [0.6, "$primary"], [1.0, "$secondary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": { "curve": [[0, 2.2], [1, 1.2]] }
+      }
+    },
+    {
+      "id": "core", "type": "sprite", "role": "core", "start": 0.38, "life": 0.45,
+      "size": { "curve": [[0, 90], [0.15, 90], [1, 60]], "ease": "out" },
+      "opacity": { "curve": [[0, 1], [1, 0]], "ease": "in" },
+      "material": {
+        "nodes": [ { "id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.5 } ],
+        "color": { "curve": [[0, "$core"], [0.3, "$accent"], [1, "$primary"]] },
+        "alpha": "g",
+        "emission": { "curve": [[0, 1.25], [1, 1.0]] }
+      }
+    },
+    {
+      "id": "star", "type": "sprite", "role": "glow", "start": 0.38, "life": 0.16, "rotation": 22.5,
+      "comment": "The release's shape: a crisp 8-point star, held through the hit-stop, then shrinking in steps.",
+      "size": { "curve": [[0, 420, "hold"], [0.25, 480, "hold"], [0.5, 330, "hold"], [0.75, 180]] },
+      "material": {
+        "nodes": [
+          { "id": "s", "op": "shape", "shape": "star", "points": 8, "radius": 1.0, "thickness": 0.24, "softness": 0.01 },
+          { "id": "p", "op": "polar" },
+          { "id": "ramp", "op": "gradient_map", "in": "p.y", "gradient": [[0.0, "$core"], [0.08, "$core"], [0.28, "$accent"], [0.6, "$primary"], [1.0, "$secondary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "s",
+        "emission": 1.15
+      }
+    },
+    {
+      "id": "flare", "type": "sprite", "role": "glow", "start": 0.38, "life": 0.14, "rotation": 45,
+      "size": { "curve": [[0, 820, "hold"], [0.25, 960, "hold"], [0.5, 640, "hold"], [0.75, 340]] },
+      "material": {
+        "nodes": [
+          { "id": "cross", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.05, "softness": 0.008 },
+          { "id": "p", "op": "polar" },
+          { "id": "ramp", "op": "gradient_map", "in": "p.y", "gradient": [[0.0, "$core"], [0.25, "$core"], [0.6, "$accent"], [1.0, "$primary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "cross",
+        "emission": 1.6
+      }
+    },
+    {
+      "id": "motes", "type": "burst", "role": "sparks", "start": 0.42, "life": 0.2, "count": 30,
+      "comment": "The lingering tail: they keep their size and fade only at the end of their life.",
+      "emit_shape": "sphere", "emit_size": [200, 0, 0], "speed": [20, 90], "gravity": -70, "turbulence": 22,
+      "lifetime": [0.4, 0.55], "size": [18, 28], "shape": "diamond", "spin": [-200, 200], "flicker": 0.6,
+      "size_over_life": [[0, 0], [0.15, 1], [0.75, 0.9], [1, 0.4]], "alpha_over_life": [[0, 0], [0.15, 1], [0.75, 0.9], [1, 0]],
+      "color": [[0, "$core"], [0.3, "$accent"], [1, "$primary"]], "emission": 3.0
+    },
+    {
+      "id": "flash", "type": "screen_flash", "role": "flash", "start": 0.38, "life": 0.03, "mode": "flash", "color": "$core",
+      "amount": { "curve": [[0, 0.35], [1, 0.1]] }
+    },
+    {
+      "id": "split", "type": "screen_flash", "role": "flash", "start": 0.38, "life": 0.03, "mode": "chroma", "offset": 0.03,
+      "comment": "The chromatic split runs before and after the hit-stop at 0.42 s but not during it, so the frozen frame stays clean.",
+      "amount": { "curve": [[0, 1.0], [1, 0.85]] }
+    },
+    {
+      "id": "split_after", "type": "screen_flash", "role": "flash", "start": 0.421, "life": 0.11, "mode": "chroma", "offset": 0.03,
+      "amount": { "curve": [[0, 0.8], [1, 0.0]], "ease": "out" }
+    }
+  ]
+}

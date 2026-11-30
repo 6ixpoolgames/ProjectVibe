@@ -1,0 +1,70 @@
+{
+  "format": "maneki-vfx/0", "name": "coin_burst_3d", "space": "3d", "duration": 0.4,
+  "comment": "Coins popping out of a chest or a defeated enemy at the origin (on the ground). Beats: a 3-frame glow swell, the pop at 0.05 s (flash, glint, sparkles, coins launched), the coins' flight to about 0.9 s, bounces until about 1.5 s, rest, then they shrink away by 2.15 s. A one-shot plays until its last particle dies, so the coins' lifetime sets the effect's length (2.33 s with the clinks' tail: see their _lifetime).",
+  "palette": {
+    "core": "#fffbe8", "primary": "#ffc83d", "secondary": "#e0801a", "accent": "#fff1a8", "dark": "#3a2004",
+    "gold": "#ffc22e", "gold_deep": "#d98a12", "gold_pale": "#ffe27a"
+  },
+  "glow": {"intensity": 0.9, "bloom": 0.04, "threshold": 1.0},
+  "preview": {"extent": 1.5, "ground": 0, "center": [0, 0.5, 0]},
+  "events": [
+    {"type": "cue", "at": 0.05, "name": "coins"},
+    {"type": "shake", "at": 0.05, "amplitude": 0.05, "duration": 0.15}
+  ],
+  "layers": [
+    {
+      "id": "swell", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.22, "position": [0, 0.45, 0],
+      "comment": "Anticipation and pop in one glow: small for the first 3 frames, full at the pop (0.05 s = 0.23 of its life), then it collapses.",
+      "size": {"curve": [[0, 0.3], [0.23, 1.6, "out"], [1, 0.6]], "ease": "in"},
+      "opacity": {"curve": [[0, 0.6], [0.23, 1], [1, 0]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "glow", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.6},
+          {"id": "heat", "op": "gradient_map", "in": "glow", "gradient": [[0, "$secondary"], [0.5, "$primary"], [1, "$core"]]}
+        ],
+        "color": "heat", "alpha": "glow", "emission": {"curve": [[0, 1.5], [0.23, 3.5], [1, 1.2]]}
+      }
+    },
+    {
+      "id": "glint", "type": "sprite", "role": "glow", "start": 0.05, "life": 0.16, "position": [0, 0.5, 0],
+      "comment": "A thin four-point star at the pop: the 'ting' that says treasure.",
+      "size": {"curve": [[0, 1.8], [1, 0.4]], "ease": "out"},
+      "rotation": [0, 0, 12],
+      "opacity": {"curve": [[0, 1], [0.6, 0.8], [1, 0]]},
+      "material": {
+        "nodes": [{"id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.07, "softness": 0.03}],
+        "color": "$core", "alpha": "star", "emission": 4
+      }
+    },
+    {
+      "id": "coins", "type": "burst", "role": "core", "start": 0.05, "count": 22, "seed": 31,
+      "comment": "Primary: solid gold discs (mesh radius 1, sized by size; blend mix writes depth). They tumble on their own axes, glint where they face the camera (shade 0.7 with emission 1.5 lifts the face-on gold over the glow threshold), bounce (drag 0) and lie flat once they settle. Each picks its own gold from color_random; the gold names are custom palette entries, so a style grades them but never turns them neon. They shrink away over the last 10% of their life.",
+      "position": [0, 0.45, 0], "emit_shape": "sphere", "emit_size": [0.15, 0, 0],
+      "direction": [0, 1, 0], "spread": 0.11, "speed": [4.2, 5.4], "gravity": -12, "drag": 0,
+      "lifetime": [1.9, 2.1],
+      "ground": 0, "on_ground": "bounce", "bounce": 0.4, "friction": 0.6,
+      "mesh": {"shape": "disc", "radius": 1}, "orient": "tumble", "spin": [450, 800], "shade": 0.7,
+      "size": [0.085, 0.105], "size_over_life": [[0, 0.6], [0.04, 1], [0.88, 1], [1, 0]],
+      "alpha_over_life": [[0, 1], [1, 1]],
+      "color": "#ffffff", "color_random": [[0, "$gold_deep"], [0.5, "$gold"], [1, "$gold_pale"]],
+      "emission": 1.5, "blend": "mix"
+    },
+    {
+      "id": "sparkles", "type": "burst", "role": "sparks", "start": 0.05, "count": 18, "seed": 32,
+      "comment": "Secondary: small twinkles thrown out with the coins, faster and shorter-lived, flickering.",
+      "position": [0, 0.5, 0], "emit_shape": "sphere", "emit_size": [0.1, 0, 0],
+      "direction": [0, 1, 0], "spread": 0.35, "speed": [3.5, 6.5], "drag": 2.5, "gravity": -3,
+      "lifetime": [0.4, 0.75], "size": [0.07, 0.12], "aspect": [0.45, 0.55], "shape": "diamond", "flicker": 0.5,
+      "size_over_life": [[0, 1], [0.6, 0.8], [1, 0]],
+      "color": [[0, "$core"], [0.4, "$accent"], [1, "$primary"]], "emission": 4
+    },
+    {
+      "id": "clinks", "type": "burst", "role": "sparks", "parent": "coins", "count": 3, "seed": 33,
+      "comment": "Tertiary: a pinch of gold specks where each coin first hits the ground (a child burst on land).",
+      "direction": [0, 1, 0], "spread": 0.35, "speed": [0.5, 1.2], "gravity": -6, "ground": 0,
+      "lifetime": [0.1, 0.18], "size": [0.02, 0.04],
+      "_lifetime": "Short on purpose: the effect's end counts a child as living its parent's whole lifetime plus its own, so every 0.1 s here is 0.1 s of empty tail after the last coin goes.",
+      "color": [[0, "$core"], [0.5, "$accent"], [1, "$primary"]], "emission": 3
+    }
+  ]
+}

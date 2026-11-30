@@ -1,0 +1,186 @@
+{
+  "format": "maneki-vfx/0", "name": "hologram_impact", "space": "3d", "duration": 0.67, "style": "hologram",
+  "comment": "A hit as a projected hologram: a dashed reticle locks on, then a hollow sphere shell with a fresnel rim and latitude slices bursts out, a scan plane (a horizontal slice) rises through it, a dashed HUD ring spreads, and a small wireframe globe spins at the hit point until it collapses into a line and blinks out. Data motes hang instead of falling. No smoke, no debris.",
+  "palette": {"core": "#e6fffb", "primary": "#3ff2ff", "secondary": "#1a8cff", "accent": "#9ffcff", "dark": "#001522"},
+  "glow": {"intensity": 0.9, "bloom": 0.04, "threshold": 1.0},
+  "preview": {"extent": 2.1, "ground": -1.2},
+  "events": [
+    {"type": "cue", "at": 0.085, "name": "hit"},
+    {"type": "shake", "at": 0.085, "duration": 0.3, "amplitude": 0.14, "frequency": 30},
+    {"type": "hit_stop", "at": 0.107, "duration": 0.05}
+  ],
+  "layers": [
+    {
+      "id": "lock", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.085,
+      "comment": "Anticipation: a dashed targeting ring with four ticks closes onto the hit point and turns, stuttering on.",
+      "size": {"curve": [[0, 2.2], [1, 0.45]], "ease": "in"},
+      "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, 90]]], "ease": "in"},
+      "opacity": {"curve": [[0, 0.4, "hold"], [0.25, 1, "hold"], [0.45, 0.5, "hold"], [0.6, 1]]},
+      "material": {
+        "nodes": [
+          {"id": "ring", "op": "shape", "shape": "ring", "radius": 0.82, "thickness": 0.05, "softness": 0.08},
+          {"id": "pol", "op": "polar"},
+          {"id": "dash_uv", "op": "combine", "x": "pol.x", "y": 0.5},
+          {"id": "dash_cells", "op": "voronoi", "uv": "dash_uv", "scale": [16, 1], "jitter": 0},
+          {"id": "dashes", "op": "remap", "in": "dash_cells", "from": [0.36, 0.24]},
+          {"id": "arcs", "op": "math", "fn": "multiply", "a": "ring", "b": "dashes"},
+          {"id": "ticks", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.04, "softness": 0.05},
+          {"id": "hole", "op": "shape", "shape": "circle", "radius": 0.9, "softness": 0.05},
+          {"id": "outer_ticks", "op": "math", "fn": "subtract", "a": "ticks", "b": "hole"},
+          {"id": "mark", "op": "math", "fn": "max", "a": "arcs", "b": "outer_ticks"}
+        ],
+        "color": "$accent", "alpha": "mark", "emission": 2.5
+      }
+    },
+    {
+      "id": "gather", "type": "burst", "role": "sparks", "start": 0.0, "count": 28,
+      "comment": "Anticipation: motes rush inward for the 5 frames before the hit (negative speed on a sphere emitter, radial 1). The style draws them as dots.",
+      "emit_shape": "sphere", "emit_size": [1.6, 0, 0], "radial": 1, "speed": [-17, -13], "lifetime": [0.083, 0.085],
+      "size": [0.06, 0.09], "size_over_life": [[0, 1], [1, 1]],
+      "alpha_over_life": [[0, 0.4], [0.5, 1], [1, 1]], "color": [[0, "$primary"], [1, "$core"]], "emission": 3,
+      "seed": 3
+    },
+    {
+      "id": "glitch_hit", "type": "screen_flash", "role": "flash", "start": 0.085, "life": 0.02, "mode": "chroma",
+      "comment": "The hit frame is a signal split for two frames (the style halves it), over before the hit-stop holds.",
+      "amount": 1.0, "offset": 0.05
+    },
+    {
+      "id": "core_glow", "type": "sprite", "role": "glow", "start": 0.085, "life": 0.16,
+      "comment": "A small hot center on the hit frame, so one frame is clearly the strongest. The style keeps glows at 0.6.",
+      "size": {"curve": [[0, 1.1], [1, 0.4]], "ease": "out"},
+      "opacity": {"curve": [[0, 1.0], [1, 0.0]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.9},
+          {"id": "heat", "op": "gradient_map", "in": "g", "gradient": [[0.0, "$secondary"], [0.5, "$primary"], [1.0, "$core"]]}
+        ],
+        "color": "heat", "alpha": "g", "emission": 2.5
+      }
+    },
+    {
+      "id": "line_flare", "type": "sprite", "role": "flash", "start": 0.085, "life": 0.1,
+      "comment": "A horizontal line of light across the hit, like a projector's scanline catching: it widens and thins.",
+      "size": {"curve": [[0, [4.5, 0.3]], [1, [5.5, 0.08]]], "ease": "out"},
+      "opacity": {"curve": [[0, 1.0], [0.5, 0.8], [1, 0.0]]},
+      "material": {
+        "nodes": [{"id": "s", "op": "shape", "shape": "streak", "radius": 1.0, "thickness": 0.35}],
+        "color": "$core", "alpha": "s", "emission": 4
+      }
+    },
+    {
+      "id": "shell", "type": "mesh_shell", "role": "core", "start": 0.085, "life": 0.42,
+      "comment": "Primary: a hollow sphere bursting out. Fresnel makes the rim bright and the face nearly clear; twelve latitude slices scroll up it. Some of its 16 horizontal rows drop out, re-picked ten times over the life (posterize on v and on life): an interlaced projection. The erode takes the faint body first, the slices next, the rim last. Opacity dips in hold steps: the shell, the globe and the HUD ring flicker together at 0.23-0.26 s of effect time, the shell and globe again at 0.33-0.35 s (keys placed for the style's exaggeration 1.2, which warps curve time as 1-(1-u)^1.2).",
+      "mesh": {"shape": "sphere", "radius": 1.0, "segments": 48},
+      "scale": {"curve": [[0, 0.3], [0.12, 0.9], [1, 1.15]], "ease": "expo_out"},
+      "opacity": {"curve": [[0, 1, "hold"], [0.398, 0.15, "hold"], [0.476, 1, "hold"], [0.65, 0.2, "hold"], [0.698, 0.9], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "rim", "op": "fresnel", "power": 3.5},
+          {"id": "lat_uv", "op": "combine", "x": 0.5, "y": "uv.y"},
+          {"id": "lat_cells", "op": "voronoi", "uv": "lat_uv", "scale": [1, 12], "speed": [0, -1.5], "jitter": 0},
+          {"id": "lat", "op": "remap", "in": "lat_cells", "from": [0.36, 0.5], "power": 2},
+          {"id": "lat_dim", "op": "math", "fn": "multiply", "a": "lat", "b": 0.6},
+          {"id": "hull", "op": "math", "fn": "max", "a": "rim", "b": "lat_dim"},
+          {"id": "body", "op": "math", "fn": "max", "a": "hull", "b": 0.03},
+          {
+            "id": "derez", "op": "erode", "in": "body",
+            "amount": {"curve": [[0, 0.0], [0.4, 0.02], [1, 0.95]], "ease": "in"},
+            "softness": 0.1
+          },
+          {"id": "row", "op": "posterize", "in": "uv.y", "steps": 16},
+          {"id": "jump", "op": "posterize", "in": "life", "steps": 10},
+          {"id": "jump_y", "op": "math", "fn": "multiply", "a": "jump", "b": 3.3},
+          {"id": "row_key", "op": "math", "fn": "add", "a": "row", "b": "jump_y"},
+          {"id": "row_uv", "op": "combine", "x": 0.5, "y": "row_key"},
+          {"id": "drop_n", "op": "noise", "uv": "row_uv", "scale": [1, 15], "octaves": 1, "seed": 2},
+          {"id": "keep", "op": "remap", "in": "drop_n", "from": [0.42, 0.48], "to": [0.15, 1]},
+          {"id": "shown", "op": "math", "fn": "multiply", "a": "body", "b": "derez"},
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "shown", "b": "keep"},
+          {"id": "tone", "op": "gradient_map", "in": "body", "gradient": [[0.0, "$secondary"], [0.5, "$primary"], [1.0, "$core"]]}
+        ],
+        "color": "tone", "alpha": "alpha",
+        "emission": {"curve": [[0, 2.2], [0.15, 1.4], [1, 0.9]]}
+      }
+    },
+    {
+      "id": "scan", "type": "mesh_shell", "role": "core", "start": 0.13, "life": 0.3,
+      "comment": "A scan plane rises through the shell: a flat disc, bright at its rim and nearly clear inside, that climbs at a steady speed and is scaled to the shell's width at each height (keys from the circle's profile), so it reads as a horizontal slice of the projection moving up.",
+      "mesh": {"shape": "disc", "radius": 1.0, "segments": 96},
+      "position": {"curve": [[0, [0, -0.9, 0]], [1, [0, 1.0, 0]]], "ease": "linear"},
+      "scale": {"curve": [[0, 0.36], [0.1, 0.68], [0.2, 0.85], [0.3, 0.96], [0.4, 1.02], [0.5, 1.04], [0.6, 1.03], [0.7, 0.99], [0.8, 0.9], [0.9, 0.75], [1, 0.5]], "ease": "linear"},
+      "opacity": {"curve": [[0, 0.0], [0.06, 1.0], [0.85, 1.0], [1, 0.0]]},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "remap", "in": "uv.y", "from": [0.86, 1.0], "power": 2},
+          {"id": "plane", "op": "math", "fn": "max", "a": "line", "b": 0.035},
+          {"id": "tone", "op": "gradient_map", "in": "plane", "gradient": [[0.0, "$secondary"], [1.0, "$accent"]]}
+        ],
+        "color": "tone", "alpha": "plane", "emission": 2.0
+      }
+    },
+    {
+      "id": "hud_ring", "type": "mesh_shell", "role": "core", "start": 0.09, "life": 0.36,
+      "comment": "A dashed HUD ring spreads from the hit, tilted toward the camera: both edges are lines, the band between them faint, cut into 48 dashes that crawl round.",
+      "mesh": {"shape": "ring", "inner": 0.9, "outer": 1.0, "segments": 96},
+      "rotation": [22, 0, -14],
+      "scale": {"curve": [[0, 0.3], [1, 2.0]], "ease": "expo_out"},
+      "opacity": {"curve": [[0, 1.0, "hold"], [0.446, 0.15, "hold"], [0.536, 0.85], [1, 0.0]]},
+      "material": {
+        "nodes": [
+          {"id": "outer_line", "op": "remap", "in": "uv.y", "from": [0.7, 1.0], "power": 2},
+          {"id": "inner_line", "op": "remap", "in": "uv.y", "from": [0.3, 0.0], "to": [0, 0.7], "power": 2},
+          {"id": "lines", "op": "math", "fn": "max", "a": "outer_line", "b": "inner_line"},
+          {"id": "band", "op": "math", "fn": "max", "a": "lines", "b": 0.1},
+          {"id": "dash_uv", "op": "combine", "x": "uv.x", "y": 0.5},
+          {"id": "dash_cells", "op": "voronoi", "uv": "dash_uv", "scale": [48, 1], "speed": [3, 0], "jitter": 0},
+          {"id": "dashes", "op": "remap", "in": "dash_cells", "from": [0.42, 0.3]},
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "band", "b": "dashes"},
+          {"id": "tone", "op": "gradient_map", "in": "band", "gradient": [[0.0, "$secondary"], [1.0, "$primary"]]}
+        ],
+        "color": "tone", "alpha": "alpha", "emission": 2.4
+      }
+    },
+    {
+      "id": "globe", "type": "mesh_shell", "role": "core", "start": 0.1, "life": 0.56,
+      "comment": "Secondary: a small wireframe globe (16 meridians, 8 parallels from u and v stripes) pops up at the hit point and spins. Slices of it drop out in steps. At the end it squashes into a line and then a dot: the projection switching off.",
+      "mesh": {"shape": "sphere", "radius": 0.5, "segments": 48},
+      "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 140, 0]]], "ease": "out"},
+      "scale": {"curve": [[0, [0.2, 0.2, 0.2]], [0.14, [1.0, 1.0, 1.0], "back_out"], [0.82, [1.0, 1.0, 1.0]], [0.92, [1.25, 0.04, 1.25]], [1, [0.02, 0.02, 0.02]]], "ease": "out"},
+      "opacity": {"curve": [[0, 1, "hold"], [0.272, 0.15, "hold"], [0.332, 1, "hold"], [0.47, 0.2, "hold"], [0.508, 1]]},
+      "material": {
+        "nodes": [
+          {"id": "mer_uv", "op": "combine", "x": "uv.x", "y": 0.5},
+          {"id": "mer_cells", "op": "voronoi", "uv": "mer_uv", "scale": [16, 1], "jitter": 0},
+          {"id": "meridians", "op": "remap", "in": "mer_cells", "from": [0.38, 0.5], "power": 1.5},
+          {"id": "par_uv", "op": "combine", "x": 0.5, "y": "uv.y"},
+          {"id": "par_cells", "op": "voronoi", "uv": "par_uv", "scale": [1, 8], "jitter": 0},
+          {"id": "parallels", "op": "remap", "in": "par_cells", "from": [0.38, 0.5], "power": 1.5},
+          {"id": "wire", "op": "math", "fn": "max", "a": "meridians", "b": "parallels"},
+          {"id": "rim", "op": "fresnel", "power": 3},
+          {"id": "rim_dim", "op": "math", "fn": "multiply", "a": "rim", "b": 0.6},
+          {"id": "lines", "op": "math", "fn": "max", "a": "wire", "b": "rim_dim"},
+          {"id": "row", "op": "posterize", "in": "uv.y", "steps": 8},
+          {"id": "jump", "op": "posterize", "in": "life", "steps": 9},
+          {"id": "jump_y", "op": "math", "fn": "multiply", "a": "jump", "b": 4.1},
+          {"id": "row_key", "op": "math", "fn": "add", "a": "row", "b": "jump_y"},
+          {"id": "row_uv", "op": "combine", "x": 0.5, "y": "row_key"},
+          {"id": "drop_n", "op": "noise", "uv": "row_uv", "scale": [1, 7], "octaves": 1, "seed": 5},
+          {"id": "keep", "op": "remap", "in": "drop_n", "from": [0.2, 0.26], "to": [0.15, 1]},
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "lines", "b": "keep"},
+          {"id": "tone", "op": "gradient_map", "in": "lines", "gradient": [[0.0, "$secondary"], [0.6, "$primary"], [1.0, "$accent"]]}
+        ],
+        "color": "tone", "alpha": "alpha", "emission": 2.0
+      }
+    },
+    {
+      "id": "motes", "type": "burst", "role": "sparks", "start": 0.12, "count": 60,
+      "comment": "Data motes thrown out radially when the hit-stop starts. They stop on heavy drag and drift up a little instead of falling, flickering. The style draws them as small dots with no stretch.",
+      "emit_shape": "sphere", "emit_size": [0.3, 0, 0], "radial": 1, "speed": [4, 12], "drag": 6, "gravity": 0.4,
+      "lifetime": [0.3, 0.55], "size": [0.06, 0.11], "shape": "dot", "flicker": 0.8,
+      "alpha_over_life": [[0, 1], [0.7, 1], [1, 0]],
+      "color": [[0, "$core"], [0.3, "$accent"], [1, "$secondary"]], "emission": 3.5,
+      "seed": 21
+    }
+  ]
+}

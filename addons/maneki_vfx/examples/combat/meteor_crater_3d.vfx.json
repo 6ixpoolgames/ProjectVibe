@@ -1,0 +1,388 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "meteor_crater_3d",
+  "comment": "A meteor that leaves a burning crater. The rock streaks down from the sky (0-0.45 s) and hits: a flash, a hold, a shockwave, rocks and a ring of dust; fire catches in the crater by 1.1 s. From 1.3 to 2.3 s is the sustain window: the crater burns for as long as the game holds the effect (flames, embers, smoke and the firelight all run on their own clocks, so the loop has no seam). release() lets it play on from 2.3: the flames sink, the embers stop, the glow cools to red and the smoke drifts off. Two points, sky and ground, aim the fall.",
+  "space": "3d",
+  "duration": 3.6,
+  "sustain": {"start": 1.3, "end": 2.3},
+  "palette": {"core": "#fff4dc", "primary": "#ff8c28", "secondary": "#e03a16", "accent": "#ffc860", "dark": "#3a0a04"},
+  "assets": {"fire": {"path": "res://addons/maneki_vfx/textures/flipbooks/fire_loop_8x8.png", "tiles": "none"}},
+  "glow": {"intensity": 0.9, "bloom": 0.05, "threshold": 1.0},
+  "preview": {"extent": 2.3, "ground": 0, "center": [-0.6, 1.0, 0], "loops": 2},
+  "points": {"sky": [-2.6, 3.3, -1.0], "ground": [0, 0.15, 0]},
+  "events": [
+    {"type": "cue", "at": 0.45, "name": "impact"},
+    {"type": "hit_stop", "at": 0.45, "duration": 0.06},
+    {"type": "shake", "at": 0.45, "amplitude": 0.35, "duration": 0.5}
+  ],
+  "layers": [
+    {
+      "id": "light",
+      "type": "light",
+      "role": "light",
+      "follow": "ground",
+      "position": [0, 0.55, 0],
+      "start": 0.45,
+      "life": 3.1,
+      "comment": "Firelight: a burst at the impact, settling to a flicker that holds through the loop and dies in the outro.",
+      "color": "$primary",
+      "range": 3.5,
+      "attenuation": 2.5,
+      "flicker": 0.35,
+      "flicker_rate": 8,
+      "seed": 3,
+      "energy": {"curve": [[0.0, 7], [0.0484, 3.5], [0.1774, 2.4], [0.2742, 2.4], [0.5968, 2.4], [0.7903, 0.8], [1.0, 0]]}
+    },
+    {
+      "id": "char",
+      "type": "decal",
+      "role": "ground",
+      "follow": "ground",
+      "position": [0, -0.15, 0],
+      "start": 0.45,
+      "life": 3.15,
+      "size": [2.6, 0.6, 2.6],
+      "comment": "The charred crater: a ragged dark patch that stays (mix).",
+      "opacity": {"curve": [[0.0, 0], [0.0159, 1], [0.9048, 1], [1.0, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "edge", "op": "noise", "scale": [4, 4], "octaves": 2, "seed": 9},
+          {"id": "bent", "op": "distort", "by": "edge", "amount": 0.18},
+          {"id": "patch", "op": "shape", "uv": "bent", "shape": "circle", "radius": 0.8, "softness": 0.25},
+          {"id": "ash", "op": "noise", "scale": [9, 9], "octaves": 3, "seed": 4},
+          {"id": "tone", "op": "gradient_map", "in": "ash", "gradient": [[0, "#030202"], [0.55, "#0a0706"], [0.8, "#241e1a"], [1, "#4a423c"]]},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "patch", "b": 0.95}
+        ],
+        "color": "tone",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "molten",
+      "type": "decal",
+      "role": "ground",
+      "follow": "ground",
+      "position": [0, -0.15, 0],
+      "start": 0.45,
+      "life": 3.15,
+      "size": [1.5, 0.6, 1.5],
+      "comment": "The molten floor of the crater: white-hot at the hit, a mottled burning bed through the loop, cooling to dull red in the outro.",
+      "opacity": {"curve": [[0.0, 1], [0.2698, 0.9], [0.5873, 0.9], [1.0, 0]], "ease": "in_out"},
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.8, "thickness": 0.4},
+          {"id": "mottle", "op": "noise", "scale": [6, 6], "speed": [0.05, 0.03], "octaves": 3, "seed": 2},
+          {"id": "coals", "op": "remap", "in": "mottle", "from": [0.35, 0.75], "to": [0.05, 1.0], "power": 1.6},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "g", "b": "coals"},
+          {"id": "ramp", "op": "gradient_map", "in": "heat", "gradient": [[0, "$dark"], [0.4, "$secondary"], [0.8, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp",
+        "alpha": "heat",
+        "emission": {"curve": [[0.0, 5], [0.0794, 2.6], [0.2698, 2.0], [0.5873, 2.0], [0.8413, 1.1], [1.0, 0.8]]}
+      }
+    },
+    {
+      "id": "trail",
+      "type": "beam",
+      "role": "trail",
+      "from": "sky",
+      "to": "ground",
+      "start": 0,
+      "life": 0.6,
+      "width": 0.32,
+      "comment": "The burning streak behind the rock: its front runs with the rock, its tail closes in behind it, and after the hit it sinks into the ground.",
+      "width_along": [[0, 0.3], [1, 1]],
+      "material": {
+        "nodes": [
+          {"id": "front", "op": "mask", "axis": "u", "start": {"curve": [[0.0, -0.35], [0.75, 0.7], [1.0, 1.05]], "ease": "in"}, "end": {"curve": [[0.0, 0], [0.75, 1.05]], "ease": "in"}, "feather_start": 0.35, "feather_end": 0.02},
+          {"id": "core", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "flow", "op": "noise", "scale": [8, 1], "speed": [-10, 0], "octaves": 2, "seed": 6},
+          {"id": "fire", "op": "remap", "in": "flow", "from": [0.25, 0.75], "to": [0.4, 1]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "core", "b": "fire"},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "front"},
+          {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$primary"], [0.85, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": 3.2
+      }
+    },
+    {
+      "id": "rock",
+      "type": "sprite",
+      "role": "core",
+      "span": {"from": "sky", "to": "ground", "at": {"curve": [[0.0, 0], [1.0, 1]], "ease": "in"}},
+      "start": 0,
+      "life": 0.45,
+      "size": 0.7,
+      "comment": "The meteor's head: a white-hot knot that falls along the segment from sky to ground (span at, a curve over its life).",
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.8},
+          {"id": "ramp", "op": "gradient_map", "in": "g", "gradient": [[0, "$secondary"], [0.5, "$primary"], [0.85, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp",
+        "alpha": "g",
+        "emission": 4.5
+      }
+    },
+    {
+      "id": "flash",
+      "type": "screen_flash",
+      "role": "flash",
+      "start": 0.46,
+      "life": 0.05,
+      "mode": "flash",
+      "color": "$accent",
+      "amount": 0.35
+    },
+    {
+      "id": "shockwave",
+      "type": "mesh_shell",
+      "role": "core",
+      "follow": "ground",
+      "position": [0, -0.1, 0],
+      "start": 0.45,
+      "life": 0.45,
+      "mesh": {"shape": "ring", "inner": 0.8, "outer": 1.0},
+      "scale": {"curve": [[0.0, 0.3], [1.0, 2.5]], "ease": "expo_out"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.8, "feather_end": 0.05},
+          {"id": "grain", "op": "noise", "scale": [16, 2], "speed": [0.5, 0]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "band", "b": "grain"},
+          {"id": "cut", "op": "erode", "in": "body", "amount": {"curve": [[0, 0], [1, 1]], "ease": "in"}, "softness": 0.2}
+        ],
+        "color": {"curve": [[0, "$core"], [0.4, "$primary"], [1, "$secondary"]]},
+        "alpha": "cut",
+        "emission": {"curve": [[0, 4], [1, 1]]}
+      }
+    },
+    {
+      "id": "impact_flare",
+      "type": "sprite",
+      "role": "flash",
+      "follow": "ground",
+      "position": [0, 0.25, 0],
+      "start": 0.45,
+      "life": 0.3,
+      "size": {"curve": [[0.0, 2.6], [1.0, 0.6]], "ease": "expo_out"},
+      "opacity": {"curve": [[0.0, 1], [1.0, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "star", "op": "shape", "shape": "star", "points": 6, "radius": 1, "thickness": 0.1, "softness": 0.03},
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.6, "thickness": 0.8},
+          {"id": "body", "op": "math", "fn": "max", "a": "star", "b": "g"},
+          {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$primary"], [1, "$core"]]}
+        ],
+        "color": "ramp",
+        "alpha": "body",
+        "emission": 5
+      }
+    },
+    {
+      "id": "rocks",
+      "type": "burst",
+      "role": "debris",
+      "follow": "ground",
+      "start": 0.45,
+      "count": 28,
+      "seed": 17,
+      "comment": "Chunks of the ground thrown out; they bounce and settle.",
+      "direction": [0, 1, 0],
+      "spread": 0.35,
+      "radial": 0.4,
+      "speed": [3.5, 7],
+      "gravity": -13,
+      "ground": 0,
+      "on_ground": "bounce",
+      "bounce": 0.3,
+      "friction": 0.5,
+      "lifetime": [1.6, 2.0],
+      "orient": "tumble",
+      "spin": [200, 500],
+      "mesh": {"shape": "sphere", "radius": 1},
+      "aspect": [0.7, 1.3],
+      "shade": 0.6,
+      "blend": "mix",
+      "size": [0.04, 0.09],
+      "size_over_life": [[0, 1], [0.85, 1], [1, 0]],
+      "alpha_over_life": [[0, 1], [1, 1]],
+      "color": "#2a201c",
+      "color_random": [[0, "#ffffff"], [1, "#8a7a70"]],
+      "emission": 1
+    },
+    {
+      "id": "dust",
+      "type": "burst",
+      "role": "smoke",
+      "follow": "ground",
+      "start": 0.47,
+      "count": 36,
+      "seed": 18,
+      "comment": "A ring of dust rolling out along the ground (mix, hex grays).",
+      "emit_shape": "ring",
+      "emit_size": [0.4, 0, 0],
+      "radial": 1,
+      "direction": [0, 0.15, 0],
+      "spread": 0.1,
+      "speed": [2.2, 4],
+      "drag": 2.5,
+      "lifetime": [1.0, 1.6],
+      "size": [0.3, 0.55],
+      "size_over_life": [[0, 0.5], [1, 1.8]],
+      "alpha_over_life": [[0, 0], [0.1, 0.5], [1, 0]],
+      "shape": "smoke",
+      "blend": "mix",
+      "emission": 1,
+      "color": [[0, "#7a6a5e"], [1, "#4a423c"]]
+    },
+    {
+      "id": "flame_main",
+      "type": "sprite",
+      "role": "core",
+      "follow": "ground",
+      "position": [0, 0.42, 0],
+      "start": 0.55,
+      "life": 2.6,
+      "size": {"curve": [[0.0, [0.252, 0.28]], [0.2115, [1.26, 1.4]], [0.2885, [1.26, 1.4]], [0.6731, [1.26, 1.4]], [0.9038, [0.315, 0.28]], [1.0, [0.0, 0.0]]], "ease": "in_out"},
+      "material": {
+        "nodes": [
+          {"id": "inset", "op": "uv_transform", "scale": [0.97, 0.97]},
+          {"id": "fb", "op": "flipbook", "uv": "inset", "texture": "fire", "fps": 20, "start": 0, "channel": "a"},
+          {"id": "soft", "op": "depth_fade", "distance": 0.12},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "fb", "b": "soft"},
+          {"id": "ramp", "op": "gradient_map", "in": "fb", "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.8, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": 1.8
+      }
+    },
+    {
+      "id": "flame_left",
+      "type": "sprite",
+      "role": "core",
+      "follow": "ground",
+      "position": [-0.32, 0.252, 0.12],
+      "start": 0.6,
+      "life": 2.5,
+      "size": {"curve": [[0.0, [0.168, 0.196]], [0.2, [0.84, 0.98]], [0.28, [0.84, 0.98]], [0.68, [0.84, 0.98]], [0.92, [0.21, 0.196]], [1.0, [0.0, 0.0]]], "ease": "in_out"},
+      "material": {
+        "nodes": [
+          {"id": "inset", "op": "uv_transform", "scale": [0.97, 0.97]},
+          {"id": "fb", "op": "flipbook", "uv": "inset", "texture": "fire", "fps": 22, "start": 23, "channel": "a"},
+          {"id": "soft", "op": "depth_fade", "distance": 0.12},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "fb", "b": "soft"},
+          {"id": "ramp", "op": "gradient_map", "in": "fb", "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.8, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": 1.8
+      }
+    },
+    {
+      "id": "flame_right",
+      "type": "sprite",
+      "role": "core",
+      "follow": "ground",
+      "position": [0.3, 0.224, -0.1],
+      "start": 0.62,
+      "life": 2.45,
+      "size": {"curve": [[0.0, [0.154, 0.182]], [0.1959, [0.77, 0.91]], [0.2776, [0.77, 0.91]], [0.6857, [0.77, 0.91]], [0.9306, [0.193, 0.182]], [1.0, [0.0, 0.0]]], "ease": "in_out"},
+      "material": {
+        "nodes": [
+          {"id": "inset", "op": "uv_transform", "scale": [0.97, 0.97]},
+          {"id": "fb", "op": "flipbook", "uv": "inset", "texture": "fire", "fps": 18, "start": 41, "channel": "a"},
+          {"id": "soft", "op": "depth_fade", "distance": 0.12},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "fb", "b": "soft"},
+          {"id": "ramp", "op": "gradient_map", "in": "fb", "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.8, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": 1.8
+      }
+    },
+    {
+      "id": "embers",
+      "type": "burst",
+      "role": "ambient",
+      "follow": "ground",
+      "position": [0, 0.1, 0],
+      "start": 0.6,
+      "life": 1.9,
+      "rate": 18,
+      "seed": 51,
+      "comment": "Embers lifting off the crater. The stream runs past the loop's end, so it keeps going, with no seam, for as long as the crater is held, and stops 0.2 s into the outro.",
+      "emit_shape": "box",
+      "emit_size": [0.35, 0.05, 0.35],
+      "direction": [0, 1, 0],
+      "spread": 0.2,
+      "speed": [0.6, 1.4],
+      "drag": 1.0,
+      "gravity": [0.12, 1.0, 0.03],
+      "lifetime": [1.0, 1.6],
+      "turbulence": 0.45,
+      "flicker": 0.6,
+      "size": [0.015, 0.035],
+      "size_over_life": [[0, 0.6], [0.15, 1], [1, 0]],
+      "alpha_over_life": [[0, 0], [0.08, 1], [0.7, 0.9], [1, 0]],
+      "stretch": 0.03,
+      "shape": "dot",
+      "emission": 7,
+      "color": [[0, "$accent"], [0.3, "$primary"], [0.75, "$secondary"], [1, "$dark"]]
+    },
+    {
+      "id": "smoke",
+      "type": "burst",
+      "role": "smoke",
+      "follow": "ground",
+      "position": [0, 0.7, 0],
+      "start": 0.7,
+      "life": 1.7,
+      "rate": 9,
+      "seed": 41,
+      "comment": "Dark smoke off the flames (mix, hex grays), through the loop and a little past it.",
+      "emit_shape": "sphere",
+      "emit_size": [0.15, 0, 0],
+      "direction": [0, 1, 0],
+      "spread": 0.15,
+      "speed": [0.3, 0.55],
+      "drag": 0.3,
+      "gravity": [0.1, 0.35, 0.0],
+      "lifetime": [1.4, 1.8],
+      "turbulence": 0.22,
+      "spin": [-30, 30],
+      "size": [0.22, 0.34],
+      "size_over_life": [[0, 0.6], [1, 2.6]],
+      "alpha_over_life": [[0, 0], [0.15, 0.28], [0.6, 0.16], [1, 0]],
+      "shape": "smoke",
+      "blend": "mix",
+      "emission": 1,
+      "color": [[0, "#6e5444"], [0.35, "#4c4440"], [1, "#2e2a28"]]
+    },
+    {
+      "id": "haze",
+      "type": "distortion",
+      "role": "distortion",
+      "follow": "ground",
+      "position": [0, 1.0, 0],
+      "start": 0.55,
+      "life": 2.6,
+      "size": [1.2, 1.4],
+      "mode": "wobble",
+      "amount": {"curve": [[0.0, 0], [0.2115, 0.012], [0.2885, 0.012], [0.6731, 0.012], [1.0, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "rise", "op": "noise", "scale": [3, 4], "speed": [0, 0.9], "octaves": 2},
+          {"id": "col", "op": "mask", "axis": "u", "start": 0, "end": 1, "feather_start": 0.45, "feather_end": 0.45},
+          {"id": "hgt", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.3},
+          {"id": "area", "op": "math", "fn": "multiply", "a": "col", "b": "hgt"},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "area", "b": "rise"}
+        ]
+      }
+    }
+  ]
+}

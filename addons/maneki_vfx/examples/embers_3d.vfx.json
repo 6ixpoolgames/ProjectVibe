@@ -1,0 +1,96 @@
+{
+  "format": "maneki-vfx/0", "name": "embers_3d", "space": "3d", "duration": 4.0, "loop": true,
+  "palette": {"core": "#fff4d6", "primary": "#ff8a2a", "secondary": "#e0301a", "accent": "#ffd36b", "dark": "#2a0a06"},
+  "glow": {"intensity": 0.9, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 1.7, "ground": 0, "center": [0, 1.0, 0]},
+  "layers": [
+    {
+      "id": "bed", "type": "mesh_shell", "role": "ground",
+      "comment": "The source: a glowing patch on the ground, mottled by slow noise, its outline bent by a second noise so it is a burnt patch, not a disc (a style with hard edges keeps the ragged outline). A flat quad with a radial mask keeps the noise in plain UVs. Its scroll runs on the loop's own clock, so it never jumps at the wrap.",
+      "mesh": {"shape": "quad", "size": [2.6, 2.6]}, "position": [0, 0.01, 0],
+      "material": {
+        "nodes": [
+          {"id": "edge", "op": "noise", "scale": [3, 3], "speed": [0.02, 0.0], "octaves": 2, "seed": 5},
+          {"id": "bent", "op": "distort", "by": "edge", "amount": 0.35},
+          {
+            "id": "falloff", "op": "mask", "axis": "radial", "start": -1.0, "end": 1.0, "feather_start": 0.01,
+            "feather_end": 1.0, "uv": "bent"
+          },
+          {"id": "mottle", "op": "noise", "scale": [5, 5], "speed": [0.05, 0.03], "octaves": 4},
+          {"id": "coals", "op": "remap", "in": "mottle", "from": [0.3, 0.75], "to": [0.25, 1.0], "power": 1.6},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "falloff", "b": "coals"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "heat",
+            "gradient": [[0.0, "$dark"], [0.3, "$secondary"], [0.65, "$primary"], [1.0, "$accent"]]
+          }
+        ],
+        "color": "ramp", "alpha": "heat", "emission": 2.2
+      },
+      "opacity": {"curve": [[0, 0.85], [0.3, 1.0], [0.55, 0.8], [0.8, 0.95], [1, 0.85]], "ease": "in_out"}
+    },
+    {
+      "id": "glow", "type": "sprite", "role": "glow",
+      "comment": "Soft heat glow in the air above the bed: low opacity with high emission gives the same added light, and stays under half an alpha step, so a style with alpha steps drops it instead of drawing a flat band. Its opacity curve starts and ends on the same value, so the loop has no seam.",
+      "position": [0, 0.35, 0], "size": [3.0, 1.4],
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.25},
+          {"id": "alpha", "op": "remap", "in": "g", "from": [0.1, 1.0], "to": [0.0, 1.0]}
+        ],
+        "color": "$primary", "alpha": "alpha", "emission": 2.6
+      },
+      "opacity": {"curve": [[0, 0.12], [0.23, 0.145], [0.41, 0.105], [0.63, 0.155], [0.82, 0.115], [1, 0.12]], "ease": "in_out"}
+    },
+    {
+      "id": "haze", "type": "distortion", "role": "distortion",
+      "comment": "Heat haze: noise scrolling upward bends the stage behind the column.",
+      "position": [0, 0.95, 0], "size": [1.8, 2.0], "mode": "wobble", "amount": 0.012,
+      "material": {
+        "nodes": [
+          {"id": "rise", "op": "noise", "scale": [3, 4], "speed": [0, 0.8], "octaves": 2},
+          {
+            "id": "column", "op": "mask", "axis": "u", "start": 0.0, "end": 1.0, "feather_start": 0.4,
+            "feather_end": 0.4
+          },
+          {
+            "id": "height", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.6,
+            "feather_end": 0.2
+          },
+          {"id": "area", "op": "math", "fn": "multiply", "a": "column", "b": "height"},
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "area", "b": "rise"}
+        ]
+      }
+    },
+    {
+      "id": "embers", "type": "burst", "role": "ambient", "rate": 30, "prewarm": true,
+      "comment": "Primary: embers rise on buoyancy (an upward gravity against drag sets their climb speed, its small x part is a breeze), wander, flicker, and burn out from yellow to dark red. rate + prewarm + loop keeps the column full with no restart.",
+      "position": [0, 0.05, 0], "emit_shape": "box", "emit_size": [1.1, 0.05, 1.1], "direction": [0, 1, 0],
+      "spread": 0.15, "speed": [0.3, 0.9], "drag": 1.2, "gravity": [0.18, 0.9, 0.05], "lifetime": [2.4, 3.4],
+      "turbulence": 0.5, "flicker": 0.6, "size": [0.035, 0.07], "size_over_life": [[0, 0.6], [0.15, 1], [1, 0]],
+      "alpha_over_life": [[0, 0], [0.08, 1], [0.7, 0.9], [1, 0]],
+      "stretch": 0.03, "shape": "dot", "emission": 9,
+      "color": [[0, "$accent"], [0.3, "$primary"], [0.75, "$secondary"], [1, "$dark"]],
+      "seed": 31
+    },
+    {
+      "id": "drifters", "type": "burst", "role": "ambient", "rate": 9, "prewarm": true,
+      "comment": "Larger, slower embers that wander more: depth variety, and what still reads from far away.",
+      "position": [0, 0.1, 0], "emit_shape": "box", "emit_size": [1.2, 0.1, 1.2], "direction": [0, 1, 0], "spread": 0.3,
+      "speed": [0.2, 0.5], "drag": 1.0, "gravity": [0.15, 0.6, 0.05], "lifetime": [3.0, 4.0], "turbulence": 0.6,
+      "flicker": 0.5, "size": [0.07, 0.11], "size_over_life": [[0, 0.5], [0.2, 1], [1, 0]],
+      "alpha_over_life": [[0, 0], [0.1, 1], [0.75, 0.8], [1, 0]],
+      "shape": "dot", "emission": 6,
+      "color": [[0, "$accent"], [0.35, "$primary"], [0.8, "$secondary"], [1, "$dark"]],
+      "seed": 34
+    },
+    {
+      "id": "pops", "type": "burst", "role": "sparks", "rate": 3, "prewarm": true,
+      "comment": "Secondary: now and then a hot spark pops out faster and falls back.",
+      "position": [0, 0.05, 0], "emit_shape": "box", "emit_size": [0.6, 0.02, 0.6], "direction": [0, 1, 0],
+      "spread": 0.25, "speed": [1.5, 2.8], "drag": 1.2, "gravity": -1.5, "lifetime": [0.6, 1.0], "flicker": 0.3,
+      "size": [0.015, 0.025], "stretch": 0.05, "shape": "spark", "emission": 8,
+      "color": [[0, "$core"], [0.4, "$accent"], [1, "$primary"]],
+      "seed": 32
+    }
+  ]
+}

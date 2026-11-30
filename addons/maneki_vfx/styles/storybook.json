@@ -1,0 +1,45 @@
+{
+  "name": "storybook",
+  "summary": "A picture book: pastel shapes with a soft plum outline, round puffs and fat stars instead of smoke and sparks, a bouncy pop, no debris and no glow.",
+  "direction": {
+    "shapes": "Round and friendly: puffs (kit:puff), fat stars (kit:star), circles, bulging arcs with round ends. No sharp shards, no thin streaks.",
+    "values": "Two or three soft values per shape: a pale highlight, the pastel body, the outline.",
+    "edges": "Clean (softness 0.1 or less); the style draws a plum outline at the shape's edge, so give shapes a little falloff.",
+    "timing": "Bouncy: scale keys with back_out eases (a pop that overshoots and settles), on twos, a short hold on the hit.",
+    "palette": "Pastel peach, rose, mint and cream with a plum outline; the style replaces the palette.",
+    "layers": "core shapes, puffs as smoke, stars as sparks, a gentle flash. No debris (the style drops it), no heat haze.",
+    "wrong": "Debris and rocks; sharp sparks; dark gritty smoke; additive glow and bloom; realistic timing.",
+    "examples": "examples/styles/storybook/slash.vfx.json, examples/styles/storybook/impact.vfx.json"
+  },
+  "rules": {
+    "forbid_roles": ["debris"],
+    "forbid_shapes": ["spark"],
+    "max_stretch": 0
+  },
+  "palette": {
+    "core": "#fffaf0",
+    "primary": "#ffd6a5",
+    "secondary": "#ffadad",
+    "accent": "#caffbf",
+    "dark": "#6d597a"
+  },
+  "edge_hardness": 0.6,
+  "frame_step": 12,
+  "exaggeration": 1.3,
+  "emission_scale": 0.45,
+  "flash_scale": 0.6,
+  "shake_scale": 0.8,
+  "glow": {"intensity": 0.0, "bloom": 0.0, "threshold": 4.0},
+  "blend": "mix",
+  "passes": [
+    {"pass": "outline", "threshold": 0.4, "width": 0.2, "color": "$dark"}
+  ],
+  "kit": {"folder": "kit/storybook"},
+  "roles": {
+    "debris": {"enabled": false},
+    "sparks": {"texture": "star", "stretch": 0, "size": 2.4, "count": 0.45},
+    "smoke": {"texture": "puff", "size": 1.2},
+    "glow": {"opacity": 0.8},
+    "distortion": {"enabled": false}
+  }
+}

@@ -1,0 +1,79 @@
+{
+  "format": "maneki-vfx/0", "name": "shield_3d", "space": "3d", "duration": 3.0, "loop": true,
+  "comment": "An idle energy dome: a sphere half sunk in the ground, a fresnel rim, a lattice of ring cells lit by a band that climbs the dome once a loop, a slow shimmer, a bright seam where it meets the ground (inverted depth_fade), a ring decal on the ground, drifting motes and a faint blue light. The climbing band starts below the ground and ends above the top, and every life-keyed curve starts and ends on the same value, so the loop has no seam.",
+  "palette": {"core": "#f0fbff", "primary": "#5fd0ff", "secondary": "#2a7bff", "accent": "#b8f0ff", "dark": "#061a3a"},
+  "glow": {"intensity": 0.9, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 1.5, "ground": 0, "center": [0, 0.6, 0]},
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light",
+      "comment": "A faint cold light inside the dome, breathing with the pulse.",
+      "position": [0, 0.9, 0], "color": "$primary", "range": 3.5, "attenuation": 1.5,
+      "energy": {"curve": [[0, 1.0], [0.5, 1.5], [1, 1.0]], "ease": "in_out"}
+    },
+    {
+      "id": "footprint", "type": "decal", "role": "ground",
+      "comment": "The dome's footprint on the ground: a bright ring at its edge, a fainter ring inside, a soft glow between.",
+      "position": [0, 0, 0], "size": [3.0, 0.4, 3.0],
+      "material": {
+        "nodes": [
+          {"id": "edge", "op": "shape", "shape": "ring", "radius": 0.8, "thickness": 0.05, "softness": 0.05},
+          {"id": "inner", "op": "shape", "shape": "ring", "radius": 0.68, "thickness": 0.015, "softness": 0.02},
+          {"id": "fill", "op": "shape", "shape": "glow", "radius": 0.82, "thickness": 0.7},
+          {"id": "inner_dim", "op": "math", "fn": "multiply", "a": "inner", "b": 0.5},
+          {"id": "fill_dim", "op": "math", "fn": "multiply", "a": "fill", "b": 0.05},
+          {"id": "rings", "op": "math", "fn": "max", "a": "edge", "b": "inner_dim"},
+          {"id": "all", "op": "math", "fn": "add", "a": "rings", "b": "fill_dim"},
+          {"id": "ramp", "op": "gradient_map", "in": "all", "gradient": [[0, "$secondary"], [0.6, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp", "alpha": "all", "emission": 2.0
+      },
+      "opacity": {"curve": [[0, 0.8], [0.5, 1.0], [1, 0.8]], "ease": "in_out"}
+    },
+    {
+      "id": "dome", "type": "mesh_shell", "role": "core",
+      "comment": "Primary. v runs from the sphere's bottom (0) to its top (1), so the part above the ground is v 0.5 to 1. The band climbs from v 0.2 to 1.25: hidden below the ground at the loop's start, gone past the top at its end. Each curve ends on a hold key back to its first value: the band snaps back at the wrap, while it is out of sight.",
+      "mesh": {"shape": "sphere", "radius": 1.2, "segments": 64},
+      "material": {
+        "nodes": [
+          {"id": "rim", "op": "fresnel", "power": 2.5},
+          {"id": "cells", "op": "voronoi", "scale": [18, 9], "jitter": 0, "seed": 3, "comment": "jitter 0: a regular lattice. voronoi is the distance to the nearest cell point, so a thin band of it at 0.5 draws a ring around each point, the rings touching: a lattice of cells."},
+          {"id": "up", "op": "remap", "in": "cells", "from": [0.45, 0.5], "to": [0, 1]},
+          {"id": "down", "op": "remap", "in": "cells", "from": [0.5, 0.55], "to": [1, 0]},
+          {"id": "ring_lines", "op": "math", "fn": "min", "a": "up", "b": "down"},
+          {"id": "below_pole", "op": "mask", "axis": "v", "start": -1, "end": 0.9, "feather_start": 0, "feather_end": 0.12, "comment": "The cells pinch at the pole: fade the lines out there."},
+          {"id": "lines", "op": "math", "fn": "multiply", "a": "ring_lines", "b": "below_pole"},
+          {
+            "id": "band", "op": "mask", "axis": "v",
+            "start": {"curve": [[0, 0.2], [0.999, 1.0, "hold"], [1, 0.2]]}, "end": {"curve": [[0, 0.45], [0.999, 1.25, "hold"], [1, 0.45]]},
+            "feather_start": 0.15, "feather_end": 0.05
+          },
+          {"id": "band_k", "op": "math", "fn": "multiply", "a": "band", "b": 0.6},
+          {"id": "lit", "op": "math", "fn": "add", "a": "band_k", "b": 0.35},
+          {"id": "net", "op": "math", "fn": "multiply", "a": "lines", "b": "lit"},
+          {"id": "rim_dim", "op": "math", "fn": "multiply", "a": "rim", "b": 0.9},
+          {"id": "shell", "op": "math", "fn": "max", "a": "rim_dim", "b": "net"},
+          {"id": "shimmer", "op": "noise", "scale": [12, 6], "speed": [0.05, 0.15], "octaves": 2, "seed": 5},
+          {"id": "shim_dim", "op": "math", "fn": "multiply", "a": "shimmer", "b": 0.12},
+          {"id": "band_fill", "op": "math", "fn": "multiply", "a": "band", "b": 0.15},
+          {"id": "glaze", "op": "math", "fn": "add", "a": "shim_dim", "b": "band_fill"},
+          {"id": "body", "op": "math", "fn": "add", "a": "shell", "b": "glaze"},
+          {"id": "soft", "op": "depth_fade", "distance": 0.18},
+          {"id": "contact", "op": "math", "fn": "subtract", "a": 1, "b": "soft"},
+          {"id": "heat", "op": "math", "fn": "add", "a": "body", "b": "contact"},
+          {"id": "ramp", "op": "gradient_map", "in": "heat", "gradient": [[0, "$dark"], [0.3, "$secondary"], [0.65, "$primary"], [0.9, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "heat", "emission": 1.8
+      },
+      "opacity": {"curve": [[0, 0.85], [0.5, 1.0], [1, 0.85]], "ease": "in_out"}
+    },
+    {
+      "id": "motes", "type": "burst", "role": "ambient", "rate": 12, "prewarm": true,
+      "comment": "Secondary: motes of light drifting up inside the dome.",
+      "position": [0, 0.45, 0], "emit_shape": "sphere", "emit_size": [0.9, 0, 0], "direction": [0, 1, 0], "spread": 1,
+      "speed": [0.05, 0.15], "gravity": 0.12, "lifetime": [1.5, 2.5], "turbulence": 0.2, "flicker": 0.4,
+      "size": [0.02, 0.04], "size_over_life": [[0, 0.5], [0.3, 1], [1, 0]], "alpha_over_life": [[0, 0], [0.3, 1], [1, 0]],
+      "shape": "dot", "emission": 4, "color": [[0, "$accent"], [0.5, "$primary"], [1, "$secondary"]], "seed": 61
+    }
+  ]
+}

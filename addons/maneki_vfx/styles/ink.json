@@ -1,0 +1,53 @@
+{
+  "name": "ink",
+  "summary": "Sumi ink and manga: shapes drawn as solid fills with an ink line around them, glows turned into screentone dots, dry-brush particles, one color and a vermilion accent, on twos, no glow.",
+  "direction": {
+    "shapes": "Brush strokes: arcs and sweeps that taper like a loaded brush (mask sweeps along u, kit:stroke scrolled along the arc), ink blots and splatters for impacts, dabs for sparks.",
+    "values": "Two: the fill and the ink line, plus one accent. Glows become halftone dots.",
+    "edges": "The style draws the line at an alpha threshold, so give shapes a soft falloff to draw it on (softness 0.15-0.3): a hard edge leaves a hairline.",
+    "timing": "On twos. Strokes are revealed along their path (sweep a mask), held, then broken up by erode. Line boil: the grain re-rolls every drawing.",
+    "palette": "Paper, ink and one accent (vermilion). The style replaces the palette. Show it on a light background (preview.background).",
+    "layers": "core strokes, glow as screentone, sparks as brush dabs, smoke as ink blots, an invert or flash frame on the hit. No distortion, nothing additive.",
+    "wrong": "Additive glow; many colors; motion blur; heat haze; shapes with no falloff (the line vanishes).",
+    "examples": "examples/styles/ink/slash.vfx.json, examples/styles/ink/impact.vfx.json"
+  },
+  "rules": {
+    "no_add": true,
+    "max_emission": 1.6,
+    "max_stretch": 0.02,
+    "max_colors": 8,
+    "forbid_roles": ["distortion"]
+  },
+  "palette": {
+    "core": "#f4ecda",
+    "primary": "#e9dfc8",
+    "secondary": "#c8102e",
+    "accent": "#c8102e",
+    "dark": "#141114"
+  },
+  "edge_hardness": 0.4,
+  "frame_step": 12,
+  "exaggeration": 1.6,
+  "emission_scale": 0.4,
+  "flash_scale": 1.0,
+  "shake_scale": 1.1,
+  "glow": {"intensity": 0.0, "bloom": 0.0, "threshold": 4.0},
+  "blend": "mix",
+  "passes": [
+    {"pass": "grain", "amount": 0.3, "scale": 1.5, "boil": 12},
+    {"pass": "outline", "threshold": 0.45, "width": 0.25, "color": "$dark"}
+  ],
+  "kit": {"folder": "kit/ink"},
+  "roles": {
+    "glow": {
+      "own_passes": [
+        {"pass": "halftone", "cell": 5, "angle": 45, "amount": 1},
+        {"pass": "outline", "threshold": 0.5, "width": 0, "color": "$dark"}
+      ],
+      "opacity": 0.9
+    },
+    "sparks": {"texture": "spark", "stretch": 0, "size": 2.2, "count": 0.6},
+    "smoke": {"texture": "smoke", "size": 1.2},
+    "distortion": {"enabled": false}
+  }
+}

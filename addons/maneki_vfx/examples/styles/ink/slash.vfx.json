@@ -1,0 +1,108 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "ink_slash",
+  "comment": "A sword slash drawn with a loaded sumi brush, for the ink style. One bold black crescent whose cutting edge is crisp and whose inner edge splits into dry bristle strands (kit:stroke), a paper-white edge along the blade with an ink line around it, a thin vermilion second stroke inside, screentone dots on the swept side, and ink flicked off the brush: dabs along the arc, droplets and a blot where the brush lifts. On twos (12 drawings a second): drawing 1 already shows two thirds of the stroke, drawing 2 the whole stroke with the accent, it holds for two drawings, then the tail dries out into strands and retreats toward the head. The style draws the line at the alpha band 0.2-0.45, so every shape here has a soft falloff to draw it on, and every color is used at emission 2.5 (x0.4 = 1.0, the palette's own value). Rotate the effect to aim the swing; flip it with scale [1, -1].",
+  "space": "2d",
+  "style": "ink",
+  "duration": 0.46,
+  "palette": {"core": "#f4ecda", "primary": "#e9dfc8", "secondary": "#c8102e", "accent": "#c8102e", "dark": "#141114"},
+  "preview": {"extent": 250, "center": [40, -40], "background": "#ece4d0"},
+  "layers": [
+    {
+      "id": "tone", "type": "mesh_shell", "role": "glow", "start": 0.084, "life": 0.25, "rotation": -55, "scale": 230,
+      "comment": "The swept side as screentone: role glow, so the style prints it as halftone dots, big next to the stroke and shrinking toward the center. It starts on drawing 2 and shrinks away (fading alpha shrinks the dots).",
+      "mesh": {"shape": "arc", "angle": 150, "inner": 0.15, "outer": 0.62, "taper": 0.7, "segments": 96},
+      "opacity": {"curve": [[0, 1], [0.4, 0.9], [1, 0.0]]},
+      "material": {
+        "nodes": [
+          {"id": "depth", "op": "remap", "in": "uv.y", "from": [0, 1], "to": [0, 0.8], "power": 1.8},
+          {"id": "along", "op": "remap", "in": "uv.x", "from": [0, 1], "to": [0.3, 1]},
+          {"id": "d", "op": "math", "fn": "multiply", "a": "depth", "b": "along"},
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -0.2, "end": 1.05, "feather_start": 0.5, "feather_end": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "d", "b": "sweep"}
+        ],
+        "color": "$dark", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "stroke", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.46, "rotation": -55, "scale": 230,
+      "comment": "The brush stroke, solid sumi black. On the arc u runs tail (0) to head (1), v inner (0) to outer (1). w is how far in from the cutting edge the ink reaches: it swells from a thin tail to its widest at three quarters of the arc, then narrows to a sharp head. Fine bristle streaks (noise stretched along u) and the dry-brush stroke texture (kit:stroke) added to that depth split the inner edge into strands; the thirst term takes ink away toward the tail, so the tail is dry brush (kasure) from the first drawing. After the hold, erode dries the strands out from the inside while the sweep's tail retreats toward the head.",
+      "mesh": {"shape": "arc", "angle": 160, "inner": 0.4, "outer": 1.0, "taper": 0.85, "segments": 128},
+      "material": {
+        "nodes": [
+          {"id": "hairs", "op": "texture", "texture": "kit:stroke", "channel": "r"},
+          {"id": "fib", "op": "noise", "scale": [3, 26], "octaves": 1, "seed": 4},
+          {"id": "bristle", "op": "math", "fn": "add", "a": "fib", "b": "hairs"},
+          {"id": "split", "op": "remap", "in": "bristle", "from": [0.55, 1.6], "to": [0, 0.5]},
+          {"id": "rise", "op": "remap", "in": "uv.x", "from": [0, 0.72], "to": [0.12, 1]},
+          {"id": "fall", "op": "remap", "in": "uv.x", "from": [0.8, 1.0], "to": [1, 0.35]},
+          {"id": "profile", "op": "math", "fn": "min", "a": "rise", "b": "fall"},
+          {"id": "w", "op": "math", "fn": "multiply", "a": "profile", "b": {"curve": [[0, 0.62], [0.2, 0.8], [1, 0.85]], "ease": "out"}},
+          {"id": "reach", "op": "math", "fn": "add", "a": "uv.y", "b": "w"},
+          {"id": "inside", "op": "math", "fn": "subtract", "a": "reach", "b": 1.0},
+          {"id": "thirst", "op": "remap", "in": "uv.x", "from": [0, 0.5], "to": [0.32, 0]},
+          {"id": "wet", "op": "math", "fn": "add", "a": "inside", "b": "split"},
+          {"id": "dens", "op": "math", "fn": "subtract", "a": "wet", "b": "thirst"},
+          {"id": "dry", "op": "erode", "in": "dens", "amount": {"curve": [[0, 0.0], [0.45, 0.0], [1, 0.62]]}, "softness": 0.15},
+          {"id": "sweep", "op": "mask", "axis": "u", "start": {"curve": [[0, -0.35], [0.45, -0.35], [1, 0.6]]}, "end": {"curve": [[0, 0.68], [0.18, 1.04]], "ease": "out"}, "feather_start": 0.4, "feather_end": 0.04},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "dry", "b": "sweep"}
+        ],
+        "color": "$dark", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "edge", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.25, "rotation": -55, "scale": 230,
+      "comment": "The blade's edge as a paper-white sliver just inside the cutting edge, with feathers on both sides so the style draws an ink line around it: on paper it reads as a highlight cut into the black, on a dark scene as the white of the slash. It lasts three drawings, then the stroke is ink alone.",
+      "mesh": {"shape": "arc", "angle": 160, "inner": 0.4, "outer": 1.0, "taper": 0.85, "segments": 128},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0.86, "end": 0.97, "feather_start": 0.06, "feather_end": 0.04},
+          {"id": "sweep", "op": "mask", "axis": "u", "start": {"curve": [[0, 0.1], [1, 0.6]], "ease": "in"}, "end": {"curve": [[0, 0.66], [0.33, 1.0]], "ease": "out"}, "feather_start": 0.35, "feather_end": 0.06},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "band", "b": "sweep"}
+        ],
+        "color": "$core", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "accent", "type": "mesh_shell", "role": "core", "start": 0.084, "life": 0.3, "rotation": -50, "scale": 230,
+      "comment": "The one accent: a vermilion second stroke inside the black one, drawn a drawing later. Its alpha ramps straight up from both edges of the band (remap, which the style's edge hardness leaves alone), so the alpha band 0.2-0.45 is wide enough for a clear ink line on each edge around a solid vermilion middle; the bristles erode it after the hold.",
+      "mesh": {"shape": "arc", "angle": 130, "inner": 0.27, "outer": 0.44, "taper": 1.0, "segments": 96},
+      "material": {
+        "nodes": [
+          {"id": "hairs", "op": "texture", "texture": "kit:stroke", "channel": "r"},
+          {"id": "lo", "op": "remap", "in": "uv.y", "from": [0.0, 0.42], "to": [0, 1]},
+          {"id": "hi", "op": "remap", "in": "uv.y", "from": [1.0, 0.58], "to": [0, 1]},
+          {"id": "band", "op": "math", "fn": "min", "a": "lo", "b": "hi"},
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -0.4, "end": {"curve": [[0, 0.3], [0.25, 1.05]], "ease": "out"}, "feather_start": 0.3, "feather_end": 0.06},
+          {"id": "drawn", "op": "math", "fn": "multiply", "a": "band", "b": "sweep"},
+          {"id": "brk", "op": "erode", "in": "hairs", "amount": {"curve": [[0, 0.0], [0.45, 0.0], [1, 1.0]], "ease": "in"}, "softness": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "drawn", "b": "brk"}
+        ],
+        "color": "$secondary", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "dabs", "type": "burst", "role": "sparks", "start": 0.0, "life": 0.09, "rotation": -55, "count": 30, "seed": 3,
+      "comment": "Ink flicked off the brush as it passes (emit_sweep along the cutting edge). Role sparks: the style draws them as brush dabs (kit:spark, 2.2x size, no stretch, 0.6x count).",
+      "emit_shape": "ring", "emit_size": [226, 0, 0], "emit_angle": 160, "emit_sweep": true, "radial": 0.8, "spread": 0.3,
+      "speed": [150, 650], "drag": 5, "gravity": 400, "lifetime": [0.2, 0.34], "size": [6, 12],
+      "size_over_life": [[0, 1], [1, 0.5]], "alpha_over_life": [[0, 1], [0.7, 1], [1, 0]], "color": "$dark", "emission": 2.5,
+      "blend": "mix"
+    },
+    {
+      "id": "drops", "type": "burst", "role": "debris", "start": 0.084, "position": [200, 100], "count": 14, "seed": 17,
+      "comment": "Round ink droplets flung off the head where the brush lifts, carried on along the swing (down and back) and falling. Role debris: the ink style leaves debris as written, so they stay round drops beside the long dabs.",
+      "direction": [-0.25, 1, 0], "spread": 0.22, "speed": [300, 950], "drag": 3.5, "gravity": 700, "lifetime": [0.25, 0.38],
+      "size": [4, 10], "size_over_life": [[0, 1], [1, 0.7]], "alpha_over_life": [[0, 1], [0.8, 1], [1, 0]], "shape": "dot",
+      "color": "$dark", "emission": 2.5, "blend": "mix"
+    },
+    {
+      "id": "blot", "type": "burst", "role": "smoke", "start": 0.084, "position": [204, 104], "count": 2, "seed": 5,
+      "comment": "One ink pool where the brush lifts off. Role smoke: under ink, kit:smoke is an ink blot. Fading alpha shrinks it inward through the outline, like ink soaking in.",
+      "direction": [0.4, 1, 0], "spread": 0.5, "speed": [20, 60], "drag": 4, "emit_shape": "sphere", "emit_size": [6, 0, 0],
+      "lifetime": [0.28, 0.36], "size": [34, 54], "size_over_life": [[0, 0.5], [0.25, 1], [1, 1.05]],
+      "alpha_over_life": [[0, 1], [0.55, 1], [1, 0]], "shape": "texture", "texture": "kit:smoke", "color": "$dark",
+      "emission": 2.5, "blend": "mix"
+    }
+  ]
+}

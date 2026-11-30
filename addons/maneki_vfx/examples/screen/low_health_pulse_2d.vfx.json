@@ -1,0 +1,87 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "low_health_pulse_2d",
+  "space": "2d",
+  "duration": 0.9,
+  "loop": true,
+  "comment": "A low-health warning for any game: the screen's edges darken to blood red and beat like a heart, lub-dub, about 67 a minute (one beat per 0.9 s loop). Every layer is a screen layer in screen UVs (origin screen), so it sits on the viewport wherever the effect is spawned: add it to the HUD's canvas or any 2D node and free it when health recovers. The center stays clear. The cues lub and dub fire on each beat, for a heartbeat sound. Every curve starts and ends on the resting value, so the loop has no seam. Colors are the effect's own palette names: a style grades them but never replaces them, so the warning stays red.",
+  "palette": {"blood_dark": "#1c0203", "blood": "#a50d14", "blood_hot": "#ff2626", "flush": "#ff3a3a"},
+  "glow": {"intensity": 0.8, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 300, "background": "#3a4a58"},
+  "events": [
+    {"type": "cue", "at": 0.0, "name": "lub"},
+    {"type": "cue", "at": 0.2, "name": "dub"}
+  ],
+  "layers": [
+    {
+      "id": "shade",
+      "type": "screen",
+      "role": "ambient",
+      "comment": "Tertiary, under the rest: the edges darken toward a near-black red, deepest in the corners. It breathes a little with the beat. A power curve on the radial mask's falloff keeps its inner edge soft (the screen blends in linear light, so a linear ramp shows a line).",
+      "opacity": {"curve": [[0, 0.75], [0.07, 0.9, "in_out"], [0.16, 0.8, "in_out"], [0.27, 0.86, "in_out"], [0.5, 0.75], [1, 0.75]]},
+      "material": {
+        "nodes": [
+          {"id": "rim", "op": "mask", "axis": "radial", "start": 0.55, "end": 4, "feather_start": 0.9, "feather_end": 0},
+          {"id": "soft", "op": "remap", "in": "rim", "from": [0, 1], "to": [0, 1], "power": 1.6}
+        ],
+        "color": "$blood_dark",
+        "alpha": "soft",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "beat",
+      "type": "screen",
+      "role": "core",
+      "comment": "Primary: the red band that beats. On each beat it swells inward from the edges (the mask's start pulls in) and brightens, the first beat (lub) strong, the second (dub) softer 0.2 s later, then it eases back out and rests. Mix blend, so it reads as red on a bright scene as well as a dark one. Slow noise bends the band's edge (distort), so it is never a perfect ellipse.",
+      "opacity": {"curve": [[0, 0.55], [0.05, 0.95, "out"], [0.15, 0.65, "in_out"], [0.22, 0.82, "out"], [0.5, 0.55, "in_out"], [1, 0.55]]},
+      "material": {
+        "nodes": [
+          {"id": "wx", "op": "noise", "scale": [4, 4], "speed": [0.05, 0.03], "octaves": 2, "seed": 3},
+          {"id": "wy", "op": "noise", "scale": [4, 4], "speed": [-0.04, 0.05], "octaves": 2, "seed": 9},
+          {"id": "push", "op": "combine", "x": "wx", "y": "wy"},
+          {"id": "bent", "op": "distort", "by": "push", "amount": 0.06},
+          {"id": "rim", "op": "mask", "uv": "bent", "axis": "radial", "start": {"curve": [[0, 0.86], [0.05, 0.6, "out"], [0.15, 0.76, "in_out"], [0.22, 0.68, "out"], [0.5, 0.86, "in_out"], [1, 0.86]]}, "end": 4, "feather_start": 0.5, "feather_end": 0},
+          {"id": "ramp", "op": "gradient_map", "in": "rim", "gradient": [[0, "$blood_hot"], [0.45, "$blood"], [1, "$blood_dark"]]}
+        ],
+        "color": "ramp",
+        "alpha": "rim",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "rim",
+      "type": "screen",
+      "role": "glow",
+      "comment": "Secondary: the hot inner edge of the band, a soft wide glow of brighter red that rides the band in and out (the same bent mask) and flares on the beat: the one part above the glow threshold (emission up to 1.8).",
+      "opacity": {"curve": [[0, 0.1], [0.05, 0.42, "out"], [0.15, 0.16, "in_out"], [0.22, 0.3, "out"], [0.5, 0.1, "in_out"], [1, 0.1]]},
+      "material": {
+        "nodes": [
+          {"id": "wx", "op": "noise", "scale": [4, 4], "speed": [0.05, 0.03], "octaves": 2, "seed": 3},
+          {"id": "wy", "op": "noise", "scale": [4, 4], "speed": [-0.04, 0.05], "octaves": 2, "seed": 9},
+          {"id": "push", "op": "combine", "x": "wx", "y": "wy"},
+          {"id": "bent", "op": "distort", "by": "push", "amount": 0.06},
+          {"id": "line", "op": "mask", "uv": "bent", "axis": "radial", "start": {"curve": [[0, 0.78], [0.05, 0.52, "out"], [0.15, 0.68, "in_out"], [0.22, 0.6, "out"], [0.5, 0.78, "in_out"], [1, 0.78]]}, "end": {"curve": [[0, 1.15], [0.05, 0.9, "out"], [0.15, 1.05, "in_out"], [0.22, 0.98, "out"], [0.5, 1.15, "in_out"], [1, 1.15]]}, "feather_start": 0.22, "feather_end": 0.3}
+        ],
+        "color": "$blood_hot",
+        "alpha": "line",
+        "emission": {"curve": [[0, 1.0], [0.05, 1.8, "out"], [0.15, 1.2, "in_out"], [0.22, 1.5, "out"], [0.5, 1.0, "in_out"], [1, 1.0]]}
+      }
+    },
+    {
+      "id": "flush",
+      "type": "screen",
+      "role": "flash",
+      "comment": "On the strong beat only, the whole view flushes faintly red for a few frames and fades, so the beat is felt even where the player is not looking at the edges.",
+      "opacity": {"curve": [[0, 0], [0.04, 0.09, "out"], [0.2, 0.0, "in"], [1, 0]]},
+      "material": {
+        "color": "$flush",
+        "alpha": 1,
+        "blend": "mix",
+        "emission": 1
+      }
+    }
+  ]
+}

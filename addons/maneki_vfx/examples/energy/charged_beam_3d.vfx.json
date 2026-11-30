@@ -1,0 +1,187 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "charged_beam_3d",
+  "comment": "A charged energy beam built on two points. Every layer names from or to (or spans between them), so a game aims it, or stops it at a wall, with one call: set_point(\"to\", hit). Charge (0-0.25 s: a glow swells on from and motes gather), fire at 0.25: a head runs out to the target in 0.12 s and the core, the sheath and a coil wind out behind it; impact at 0.37 (a flare, a light, sparks), dust hangs along the whole beam, and at 0.9 it shuts off, the sheath first and the core last.",
+  "space": "3d",
+  "duration": 1.25,
+  "palette": {"core": "#ffffff", "primary": "#6fe3ff", "secondary": "#2f7bff", "accent": "#c9f6ff", "dark": "#04102a"},
+  "glow": {"intensity": 0.9, "bloom": 0.05, "threshold": 1.0},
+  "preview": {"extent": 1.9, "ground": -1.0, "center": [0, -0.1, 0]},
+  "points": {"from": [-1.7, 0.45, 0.25], "to": [1.6, -0.35, -0.3]},
+  "events": [
+    {"type": "cue", "at": 0.25, "name": "fire"},
+    {"type": "shake", "at": 0.25, "amplitude": 0.06, "duration": 0.2},
+    {"type": "cue", "at": 0.37, "name": "hit"},
+    {"type": "hit_stop", "at": 0.37, "duration": 0.04},
+    {"type": "shake", "at": 0.37, "amplitude": 0.14, "duration": 0.3}
+  ],
+  "layers": [
+    {
+      "id": "muzzle_light", "type": "light", "role": "light", "follow": "from",
+      "life": 1.15, "color": "$primary", "range": 1.6, "flicker": 0.2, "flicker_rate": 18,
+      "energy": {"curve": [[0, 0.1], [0.2, 1.0], [0.22, 2.6], [0.3, 1.1], [0.78, 1.1], [0.85, 0.3], [1, 0]]}
+    },
+    {
+      "id": "charge", "type": "sprite", "role": "glow", "follow": "from",
+      "life": 0.3,
+      "comment": "Anticipation: a hot point on from that swells until the shot.",
+      "size": {"curve": [[0, 0.3], [0.8, 0.8], [1, 1.1]], "ease": "in"},
+      "opacity": {"curve": [[0, 0.4], [0.3, 0.9], [0.4, 0.6], [0.6, 1], [1, 1]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.7},
+          {"id": "ramp", "op": "gradient_map", "in": "g", "gradient": [[0, "$secondary"], [0.5, "$primary"], [0.9, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "g",
+        "emission": {"curve": [[0, 2], [1, 4.5]], "ease": "in"}
+      }
+    },
+    {
+      "id": "gather", "type": "burst", "role": "sparks", "follow": "from",
+      "life": 0.22, "rate": 110, "seed": 5,
+      "comment": "Motes streak in to the charge.",
+      "emit_shape": "sphere", "emit_size": [0.7, 0, 0], "radial": 1, "speed": [-6.5, -5.5],
+      "lifetime": [0.1, 0.12], "size": [0.02, 0.035], "stretch": 0.03, "shape": "spark",
+      "size_over_life": [[0, 1], [1, 1]], "alpha_over_life": [[0, 0], [0.3, 1], [1, 1]],
+      "color": [[0, "$primary"], [1, "$core"]], "emission": 3
+    },
+    {
+      "id": "fire_flash", "type": "screen_flash", "role": "flash",
+      "start": 0.25, "life": 0.033, "mode": "flash", "color": "$accent", "amount": 0.25
+    },
+    {
+      "id": "sheath", "type": "beam", "role": "glow", "from": "from", "to": "to",
+      "start": 0.25, "life": 0.85,
+      "comment": "A wide, dim sheath of blue haze around the core, flowing toward the target.",
+      "width": {"curve": [[0, 0], [0.04, 0.75], [0.15, 0.48], [0.5, 0.52], [0.76, 0.5], [0.86, 0.1], [1, 0]], "ease": "out"},
+      "width_along": [[0, 0.6], [0.12, 1], [1, 1]],
+      "material": {
+        "nodes": [
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0], [0.141, 1.05]], "ease": "out"}, "feather_start": 0.5, "feather_end": 0.04},
+          {"id": "soft", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "haze", "op": "remap", "in": "soft", "power": 1.7},
+          {"id": "flow", "op": "noise", "scale": [6, 2], "speed": [-6, 0.6], "octaves": 2, "seed": 3},
+          {"id": "wisp", "op": "remap", "in": "flow", "from": [0.25, 0.8], "to": [0.1, 1]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "haze", "b": "wisp"},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "sweep"}
+        ],
+        "color": "$secondary", "alpha": "a", "emission": 1.8
+      }
+    },
+    {
+      "id": "coil", "type": "mesh_shell", "role": "glow",
+      "span": {"from": "from", "to": "to", "stretch": true},
+      "start": 0.26, "life": 0.82,
+      "rotation": [0, 0, -90],
+      "comment": "A tube one unit long along +x (a cylinder turned onto its side), stretched to the beam's length by the span: a coil of light that winds along the beam and stays on it wherever the game puts the points.",
+      "mesh": {"shape": "cylinder", "radius_bottom": 0.11, "radius_top": 0.11, "height": 1, "segments": 32},
+      "opacity": {"curve": [[0, 0], [0.05, 1], [0.8, 1], [0.9, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "sweep", "op": "mask", "axis": "v", "start": -1, "end": {"curve": [[0, 0], [0.135, 1.05]], "ease": "out"}, "feather_start": 0.5, "feather_end": 0.04},
+          {"id": "twist", "op": "math", "fn": "multiply", "a": "uv.y", "b": 5},
+          {"id": "turned", "op": "math", "fn": "add", "a": "uv.x", "b": "twist"},
+          {"id": "helix", "op": "combine", "x": "turned", "y": "uv.y"},
+          {"id": "bands", "op": "noise", "uv": "helix", "scale": [6, 1], "speed": [-4, 0], "octaves": 1, "seed": 8},
+          {"id": "thin", "op": "remap", "in": "bands", "from": [0.6, 0.76]},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "thin", "b": "sweep"}
+        ],
+        "color": "$primary", "alpha": "a", "emission": 2
+      }
+    },
+    {
+      "id": "core", "type": "beam", "role": "core", "from": "from", "to": "to",
+      "start": 0.25, "life": 0.85,
+      "comment": "The thin white core, flashed fat as it fires and thinned out last at the shut-off.",
+      "width": {"curve": [[0, 0], [0.04, 0.14], [0.15, 0.075], [0.5, 0.08], [0.9, 0.07], [1, 0]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0], [0.141, 1.05]], "ease": "out"}, "feather_start": 0.5, "feather_end": 0.03},
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "hot", "op": "remap", "in": "line", "power": 1.5},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "hot", "b": "sweep"}
+        ],
+        "color": "$core", "alpha": "a",
+        "emission": {"curve": [[0, 5], [0.15, 4], [1, 3.5]]}
+      }
+    },
+    {
+      "id": "head", "type": "sprite", "role": "glow",
+      "span": {"from": "from", "to": "to", "at": {"curve": [[0, 0], [1, 1]], "ease": "out"}},
+      "start": 0.25, "life": 0.12, "size": 0.55,
+      "comment": "The beam's head: a bright knot that runs from from to to as the beam fires, its at a curve over its life.",
+      "opacity": {"curve": [[0, 1], [0.85, 1], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.9},
+          {"id": "ramp", "op": "gradient_map", "in": "g", "gradient": [[0, "$primary"], [0.6, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "g", "emission": 4
+      }
+    },
+    {
+      "id": "muzzle_flare", "type": "sprite", "role": "glow", "follow": "from",
+      "start": 0.25, "life": 0.87,
+      "size": {"curve": [[0, 1.2], [0.06, 0.65], [0.8, 0.6], [1, 0]], "ease": "out"},
+      "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, 60]]]},
+      "material": {
+        "nodes": [
+          {"id": "star", "op": "shape", "shape": "star", "points": 6, "radius": 1, "thickness": 0.1, "softness": 0.03},
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.5, "thickness": 0.9},
+          {"id": "body", "op": "math", "fn": "max", "a": "star", "b": "g"},
+          {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$primary"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "body",
+        "emission": {"curve": [[0, 4.5], [0.1, 3.2], [1, 3]]}
+      }
+    },
+    {
+      "id": "impact_light", "type": "light", "role": "light", "follow": "to", "position": [0, 0.35, 0],
+      "start": 0.37, "life": 0.85, "color": "$primary", "range": 2.0, "flicker": 0.3, "flicker_rate": 14, "seed": 4,
+      "energy": {"curve": [[0, 3], [0.1, 1.6], [0.62, 1.6], [0.72, 0.4], [1, 0]]}
+    },
+    {
+      "id": "impact_flare", "type": "sprite", "role": "glow", "follow": "to",
+      "start": 0.37, "life": 0.66,
+      "comment": "Where the beam lands: a glow and a four-point glint that throb, sitting on to wherever the game puts it.",
+      "size": {"curve": [[0, 1.5], [0.08, 0.85], [0.5, 0.8], [0.8, 0.9], [1, 0.1]], "ease": "out"},
+      "rotation": [0, 0, 15],
+      "opacity": {"curve": [[0, 1], [0.25, 0.8], [0.3, 1], [0.6, 0.85], [0.65, 1]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1, "thickness": 0.08, "softness": 0.03},
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.55, "thickness": 0.8},
+          {"id": "body", "op": "math", "fn": "max", "a": "star", "b": "g"},
+          {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$primary"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "body", "emission": 4
+      }
+    },
+    {
+      "id": "impact_sparks", "type": "burst", "role": "sparks", "follow": "to",
+      "start": 0.37, "count": 34, "seed": 12,
+      "comment": "The splash as the beam first lands.",
+      "direction": [0.4, 1, 0.2], "spread": 0.5, "speed": [3.5, 9], "drag": 4, "gravity": -12,
+      "lifetime": [0.25, 0.5], "size": [0.022, 0.045], "stretch": 0.035, "shape": "spark",
+      "color": [[0, "$core"], [0.3, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 4.5
+    },
+    {
+      "id": "spark_stream", "type": "burst", "role": "sparks", "follow": "to",
+      "start": 0.37, "life": 0.5, "rate": 120, "seed": 13,
+      "direction": [0.3, 1, 0.1], "spread": 0.4, "speed": [2.5, 6], "drag": 3, "gravity": -12,
+      "lifetime": [0.16, 0.32], "size": [0.018, 0.04], "stretch": 0.03, "shape": "spark",
+      "color": [[0, "$core"], [0.35, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 4
+    },
+    {
+      "id": "dust", "type": "burst", "role": "ambient",
+      "span": {"from": "from", "to": "to", "at": 0.5, "stretch": true},
+      "start": 0.3, "life": 0.6, "rate": 90, "seed": 21,
+      "comment": "Motes that hang along the whole beam: a box half a unit long, stretched by the span to half the beam's length either side of its middle.",
+      "emit_shape": "box", "emit_size": [0.5, 0.06, 0.06],
+      "direction": [0, 1, 0], "spread": 1, "speed": [0.05, 0.25], "drag": 1.5,
+      "lifetime": [0.35, 0.6], "size": [0.025, 0.05],
+      "size_over_life": [[0, 0.5], [0.3, 1], [1, 0.6]], "alpha_over_life": [[0, 0], [0.25, 1], [1, 0]],
+      "color": [[0, "$accent"], [1, "$primary"]], "emission": 2.2
+    }
+  ]
+}

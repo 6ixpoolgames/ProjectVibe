@@ -1,0 +1,32 @@
+{
+  "name": "realistic",
+  "summary": "Many small soft shapes in smooth time with a long fade: muted warm color, more and smaller sparks that fall, more smoke, faint flashes and a wide soft bloom.",
+  "direction": {
+    "shapes": "Many small soft shapes: dozens of sparks, several smoke puffs, a little debris. No single graphic shape; the hit is a cloud of detail.",
+    "values": "Continuous: a blackbody ramp (dark red, orange, yellow, white) on anything hot, soft value changes everywhere else.",
+    "edges": "Soft: softness and feather 0.15-0.4; edges come from noise and erode, never from a hard mask.",
+    "timing": "Smooth time (no frame step, no hold eases). A fast hit (1-2 frames) then a long fade: smoke lives 1-2 s, sparks 0.3-0.8 s.",
+    "palette": "Muted and physically motivated: blackbody colors for heat, gray-brown for smoke and dust (hex, so no style recolors it).",
+    "layers": "sparks with gravity, smoke (blend mix), debris, heat haze (distortion), a scorch or ground mark.",
+    "wrong": "Flat graphic shapes; stepped timing; sparks that float; a bright flash covering the screen; neon color.",
+    "examples": "examples/impact_3d.vfx.json, examples/embers_3d.vfx.json"
+  },
+  "rules": {
+    "spark_gravity": true,
+    "no_hold_ease": true,
+    "require_roles": ["sparks", "smoke"]
+  },
+  "grade": {"saturation": 0.42, "value": 0.9, "tint": "#ffeedd"},
+  "edge_hardness": 0.0,
+  "frame_step": 0,
+  "exaggeration": 1.0,
+  "emission_scale": 0.85,
+  "flash_scale": 0.2,
+  "shake_scale": 0.6,
+  "glow": {"intensity": 0.8, "bloom": 2.5, "threshold": 0.9},
+  "roles": {
+    "sparks": {"count": 1.6, "size": 0.65, "stretch": 1.3},
+    "smoke": {"count": 1.5, "scale": 1.15},
+    "glow": {"opacity": 0.75}
+  }
+}

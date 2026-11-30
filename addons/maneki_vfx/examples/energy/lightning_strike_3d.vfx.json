@@ -1,0 +1,508 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "lightning_strike_3d",
+  "comment": "A bolt from the sky to the ground. A faint stepped leader feels its way down (0-0.13 s); the strike lands at 0.13 (a thin white jagged core over a wide blue glow with forks, re-seeding, flickering like return strokes); the ground answers with a flash of light, a glowing decal, sparks and arcs crawling outward; a scorch with ember cracks lingers; two after-flickers re-light the same channel.",
+  "space": "3d",
+  "duration": 1.0,
+  "palette": {"core": "#ffffff", "primary": "#9ec4ff", "secondary": "#4a5cff", "accent": "#dce9ff", "dark": "#050407", "ember": "#ff7a2e"},
+  "glow": {"intensity": 0.9, "bloom": 0.04, "threshold": 1.0},
+  "preview": {"extent": 2.5, "ground": 0, "center": [0, 1.9, 0]},
+  "points": {"sky": [0.3, 3.8, -0.2], "ground": [0, 0, 0]},
+  "events": [
+    {"type": "cue", "at": 0.13, "name": "strike"},
+    {"type": "shake", "at": 0.14, "amplitude": 0.18, "duration": 0.4, "frequency": 32},
+    {"type": "hit_stop", "at": 0.175, "duration": 0.05}
+  ],
+  "layers": [
+    {
+      "id": "light",
+      "type": "light", "role": "light",
+      "start": 0,
+      "life": 1.0,
+      "follow": "ground", "position": [0, 1.6, 0.3],
+      "comment": "The bolt's light on the ground. life 1.0, so its keys read as seconds: faint flickers under the leader, a big flash at the strike, dips and re-lights in step with the bolt, then the two after-flickers.",
+      "range": 5,
+      "energy": {"curve": [[0, 0], [0.03, 0.5], [0.05, 0.1], [0.08, 0.8], [0.1, 0.15], [0.14, 3], [0.2, 1.6], [0.23, 2.6], [0.27, 1.2], [0.31, 2.6], [0.36, 0.8], [0.45, 3], [0.5, 0.6], [0.6, 1.8], [0.64, 0.3, "linear"], [0.7, 0]], "ease": "hold"},
+      "color": "$primary"
+    },
+    {
+      "id": "ember_light",
+      "type": "light", "role": "light",
+      "start": 0.18,
+      "life": 0.82,
+      "follow": "ground", "position": [0, 0.35, 0.1],
+      "comment": "The embers' own warm pool, low and close, so the dark scorch reads against it as the embers cool.",
+      "color": "$ember",
+      "range": 2.2,
+      "attenuation": 1.4,
+      "flicker": 0.25,
+      "flicker_rate": 8,
+      "energy": {"curve": [[0, 0], [0.1, 1.6], [0.5, 1.1], [1, 0]], "ease": "out"}
+    },
+    {
+      "id": "sky_glow",
+      "type": "sprite", "role": "glow",
+      "start": 0,
+      "life": 0.7,
+      "follow": "sky", "position": [0, 0.1, -0.2],
+      "size": 2.6,
+      "comment": "The cloud the bolt leaves from, lit from inside: flickers under the leader, flares at the strike.",
+      "opacity": {"curve": [[0, 0.1], [0.05, 0.35], [0.09, 0.1], [0.14, 0.5], [0.18, 1], [0.32, 0.5], [0.4, 0.8], [0.5, 0.3], [0.65, 0.6], [0.72, 0.15], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.5},
+          {"id": "cloud", "op": "noise", "scale": [3, 3], "speed": [0.2, 0.1], "octaves": 3},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "g", "b": "cloud"}
+        ],
+        "color": "$secondary",
+        "alpha": "a",
+        "emission": 1.2
+      }
+    },
+    {
+      "id": "leader",
+      "type": "beam", "role": "core",
+      "start": 0,
+      "life": 0.135,
+      "shape": "jagged",
+      "comment": "Anticipation: a thin stepped leader. Its head steps down the path (hold eases on the mask's end) with forks; dim, so the strike reads as the hit.",
+      "from": "sky",
+      "to": "ground",
+      "width": 0.035,
+      "jitter": 0.12,
+      "detail": 6,
+      "roughness": 0.6,
+      "strike_rate": 22,
+      "branches": 3,
+      "branch_length": 0.25,
+      "branch_angle": 40,
+      "seed": 5,
+      "opacity": {"curve": [[0, 0.5], [1, 0.9]]},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "head", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0.05], [0.2, 0.22], [0.4, 0.4], [0.6, 0.58], [0.8, 0.78], [1, 0.95]], "ease": "hold"}, "feather_start": 0.6, "feather_end": 0.02},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "line", "b": "head"}
+        ],
+        "color": "$primary",
+        "alpha": "a",
+        "emission": 2
+      }
+    },
+    {
+      "id": "bolt_glow",
+      "type": "beam", "role": "glow",
+      "start": 0.13,
+      "life": 0.34,
+      "shape": "jagged",
+      "comment": "The wide glow under the core: the same seed, rate and shape fields as bolt_core, so it wraps the same path and forks.",
+      "from": "sky",
+      "to": "ground",
+      "jitter": 0.12,
+      "detail": 6,
+      "roughness": 0.6,
+      "strike_rate": 20,
+      "branches": 4,
+      "branch_length": 0.3,
+      "branch_angle": 40,
+      "branch_width": 0.5,
+      "seed": 3,
+      "width": {"curve": [[0, 0.7], [0.15, 0.5], [1, 0.25]], "ease": "out"},
+      "opacity": {"curve": [[0, 0.8], [0.2, 0.35], [0.28, 0.8], [0.38, 0.25], [0.48, 0.7], [0.6, 0.2], [0.72, 0.45], [0.86, 0.1], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0.1], [0.04, 1.05]], "ease": "out"}, "feather_start": 0.5, "feather_end": 0.04},
+          {"id": "soft", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "falloff", "op": "remap", "in": "soft", "power": 2},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "falloff", "b": "sweep"}
+        ],
+        "color": "$secondary",
+        "alpha": "a",
+        "emission": 1.4
+      }
+    },
+    {
+      "id": "bolt_core",
+      "type": "beam", "role": "core",
+      "start": 0.13,
+      "life": 0.34,
+      "shape": "jagged",
+      "comment": "Primary: the thin white-hot core. It races from the sky to the ground in two frames (the mask's end), then flickers like return strokes (hold eases) and thins.",
+      "from": "sky",
+      "to": "ground",
+      "jitter": 0.12,
+      "detail": 6,
+      "roughness": 0.6,
+      "strike_rate": 20,
+      "branches": 4,
+      "branch_length": 0.3,
+      "branch_angle": 40,
+      "branch_width": 0.5,
+      "seed": 3,
+      "width": {"curve": [[0, 0.11], [0.15, 0.08], [1, 0.03]], "ease": "out"},
+      "opacity": {"curve": [[0, 1], [0.2, 0.45], [0.28, 1], [0.38, 0.3], [0.48, 0.9], [0.6, 0.25], [0.72, 0.55], [0.86, 0.12], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0.1], [0.04, 1.05]], "ease": "out"}, "feather_start": 0.5, "feather_end": 0.02},
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "line", "b": "sweep"},
+          {"id": "cool", "op": "remap", "in": "life", "from": [0, 1], "to": [1, 0.6]},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "line", "b": "cool"},
+          {"id": "ramp", "op": "gradient_map", "in": "hot", "gradient": [[0, "$secondary"], [0.45, "$primary"], [0.8, "$core"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": {"curve": [[0, 5], [0.3, 4], [1, 2.5]]}
+      }
+    },
+    {
+      "id": "bolt_channel",
+      "type": "beam", "role": "core",
+      "start": 0.14,
+      "life": 0.2,
+      "shape": "jagged",
+      "comment": "A second, fainter channel that crackles faster beside the main one, so the bolt is not one clean line.",
+      "from": "sky",
+      "to": "ground",
+      "jitter": 0.2,
+      "detail": 6,
+      "roughness": 0.65,
+      "strike_rate": 30,
+      "branches": 2,
+      "branch_length": 0.2,
+      "seed": 9,
+      "width": 0.035,
+      "opacity": {"curve": [[0, 0.8], [0.2, 0], [0.35, 0.7], [0.55, 0], [0.7, 0.5], [0.85, 0], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5}
+        ],
+        "color": "$primary",
+        "alpha": "line",
+        "emission": 2.5
+      }
+    },
+    {
+      "id": "flash",
+      "type": "screen_flash", "role": "flash",
+      "start": 0.14,
+      "life": 0.034,
+      "mode": "flash",
+      "color": "$accent",
+      "amount": 0.5
+    },
+    {
+      "id": "impact_glow",
+      "type": "decal", "role": "ground",
+      "start": 0.14,
+      "life": 0.45,
+      "follow": "ground",
+      "size": [2.0, 1, 2.0],
+      "comment": "The ground where it landed burns white-blue, cracked by voronoi lines, and cools.",
+      "opacity": {"curve": [[0, 1], [0.3, 0.7], [1, 0]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "pool", "op": "shape", "shape": "glow", "radius": 0.8, "thickness": 0.6},
+          {"id": "cells", "op": "voronoi", "scale": [7, 7], "seed": 2},
+          {"id": "cracks", "op": "remap", "in": "cells", "from": [0.3, 0.6], "power": 2},
+          {"id": "veins", "op": "math", "fn": "multiply", "a": "cracks", "b": "pool"},
+          {"id": "center", "op": "shape", "shape": "glow", "radius": 0.22, "thickness": 1.2},
+          {"id": "heat", "op": "math", "fn": "max", "a": "veins", "b": "center"},
+          {"id": "cool", "op": "remap", "in": "life", "from": [0, 1], "to": [1, 0.4]},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "heat", "b": "cool"},
+          {"id": "ramp", "op": "gradient_map", "in": "hot", "gradient": [[0, "$secondary"], [0.5, "$primary"], [0.9, "$core"]]}
+        ],
+        "color": "ramp",
+        "alpha": "heat",
+        "emission": {"curve": [[0, 1.8], [1, 1.0]]}
+      }
+    },
+    {
+      "id": "scorch",
+      "type": "decal", "role": "ground",
+      "start": 0.15,
+      "life": 0.85,
+      "follow": "ground",
+      "size": [2.4, 1, 2.4],
+      "comment": "Tertiary: a dark burn mark with a ragged edge that stays after everything else.",
+      "opacity": {"curve": [[0, 0], [0.08, 1], [0.75, 1], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "wob", "op": "noise", "scale": [5, 5], "octaves": 2, "seed": 8},
+          {"id": "warp", "op": "distort", "by": "wob", "amount": 0.07},
+          {"id": "disc", "op": "shape", "shape": "circle", "radius": 0.5, "softness": 0.18},
+          {"id": "rays", "op": "shape", "uv": "warp", "shape": "rays", "points": 11, "radius": 0.98, "thickness": 0.4, "softness": 0.04, "seed": 3},
+          {"id": "fall", "op": "mask", "axis": "radial", "start": -1, "end": 1.1, "feather_start": 0.01, "feather_end": 0.85},
+          {"id": "streaks", "op": "math", "fn": "multiply", "a": "rays", "b": "fall"},
+          {"id": "body", "op": "math", "fn": "max", "a": "disc", "b": "streaks"},
+          {"id": "rag", "op": "noise", "scale": [6, 6], "octaves": 3, "seed": 4},
+          {"id": "grain", "op": "remap", "in": "rag", "from": [0.2, 0.8], "to": [0.72, 1]},
+          {"id": "burn", "op": "math", "fn": "multiply", "a": "body", "b": "grain"}
+        ],
+        "color": "$dark",
+        "alpha": "burn",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "embers",
+      "type": "decal", "role": "ground",
+      "start": 0.2,
+      "life": 0.8,
+      "follow": "ground",
+      "size": [2.4, 1, 2.4],
+      "comment": "Tertiary: glowing ember lines along the scorch's rays (the same rays shape and seed), which burn back from their tips to the center as they cool.",
+      "opacity": {"curve": [[0, 0], [0.08, 1], [0.7, 0.8], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "wob", "op": "noise", "scale": [5, 5], "octaves": 2, "seed": 8},
+          {"id": "warp", "op": "distort", "by": "wob", "amount": 0.07},
+          {"id": "rays", "op": "shape", "uv": "warp", "shape": "rays", "points": 11, "radius": 0.9, "thickness": 0.12, "softness": 0.03, "seed": 3},
+          {"id": "fall", "op": "mask", "axis": "radial", "start": -1, "end": 1.1, "feather_start": 0.01, "feather_end": 0.85},
+          {"id": "lines", "op": "math", "fn": "multiply", "a": "rays", "b": "fall"},
+          {"id": "flick", "op": "noise", "scale": [8, 8], "speed": [0.6, 0.4], "octaves": 2, "seed": 6},
+          {"id": "broken", "op": "remap", "in": "flick", "from": [0.25, 0.7], "to": [0.3, 1]},
+          {"id": "veins", "op": "math", "fn": "multiply", "a": "lines", "b": "broken"},
+          {"id": "center", "op": "shape", "shape": "glow", "radius": 0.2, "thickness": 0.9},
+          {"id": "heat", "op": "math", "fn": "max", "a": "veins", "b": "center"},
+          {"id": "a", "op": "erode", "in": "heat", "amount": {"curve": [[0, 0], [0.3, 0.1], [1, 0.85]], "ease": "in"}, "softness": 0.15},
+          {"id": "ramp", "op": "gradient_map", "in": "heat", "gradient": [[0, "$ember"], [0.8, "$ember"], [1, "#ffd9a0"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": {"curve": [[0, 4], [0.5, 2.5], [1, 1.5]]}
+      }
+    },
+    {
+      "id": "impact_flare",
+      "type": "sprite", "role": "glow",
+      "start": 0.14,
+      "life": 0.22,
+      "follow": "ground", "position": [0, 0.15, 0],
+      "comment": "Secondary: a crisp four-point glint over a hot glow where the bolt meets the ground, softened into the ground.",
+      "size": {"curve": [[0, 2.2], [1, 0.7]], "ease": "out"},
+      "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1, "thickness": 0.08, "softness": 0.03},
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.35, "thickness": 1.0},
+          {"id": "body", "op": "math", "fn": "max", "a": "star", "b": "g"},
+          {"id": "soft", "op": "depth_fade", "distance": 0.25},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "soft"},
+          {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$primary"], [0.6, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": {"curve": [[0, 4], [1, 1.8]]}
+      }
+    },
+    {
+      "id": "arc_a",
+      "type": "beam", "role": "sparks",
+      "start": 0.14,
+      "life": 0.2,
+      "shape": "jagged",
+      "comment": "Arcs crawl out along the ground from the impact (three short jagged beams just above it).",
+      "from": [0, 0.04, 0],
+      "follow": "ground", "to": [1.1, 0.04, 0.5],
+      "width": 0.035,
+      "jitter": 0.22,
+      "detail": 5,
+      "strike_rate": 30,
+      "seed": 21,
+      "opacity": {"curve": [[0, 1], [0.3, 0.3], [0.45, 1], [0.7, 0.2], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "reach", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0.1], [0.3, 1]], "ease": "out"}, "feather_start": 0.3, "feather_end": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "line", "b": "reach"}
+        ],
+        "color": "$primary",
+        "alpha": "a",
+        "emission": 3
+      }
+    },
+    {
+      "id": "arc_b",
+      "type": "beam", "role": "sparks",
+      "start": 0.15,
+      "life": 0.18,
+      "shape": "jagged",
+      "from": [0, 0.04, 0],
+      "follow": "ground", "to": [-1, 0.04, 0.6],
+      "width": 0.03,
+      "jitter": 0.22,
+      "detail": 5,
+      "strike_rate": 30,
+      "seed": 22,
+      "opacity": {"curve": [[0, 1], [0.25, 0.2], [0.4, 1], [0.75, 0.2], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "reach", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0.1], [0.3, 1]], "ease": "out"}, "feather_start": 0.3, "feather_end": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "line", "b": "reach"}
+        ],
+        "color": "$primary",
+        "alpha": "a",
+        "emission": 3
+      }
+    },
+    {
+      "id": "arc_c",
+      "type": "beam", "role": "sparks",
+      "start": 0.145,
+      "life": 0.22,
+      "shape": "jagged",
+      "from": [0, 0.04, 0],
+      "follow": "ground", "to": [-0.3, 0.04, -1.1],
+      "width": 0.03,
+      "jitter": 0.22,
+      "detail": 5,
+      "strike_rate": 30,
+      "seed": 23,
+      "opacity": {"curve": [[0, 1], [0.35, 0.25], [0.5, 0.9], [0.8, 0.15], [1, 0]], "ease": "hold"},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "reach", "op": "mask", "axis": "u", "start": -1, "end": {"curve": [[0, 0.1], [0.3, 1]], "ease": "out"}, "feather_start": 0.3, "feather_end": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "line", "b": "reach"}
+        ],
+        "color": "$primary",
+        "alpha": "a",
+        "emission": 3
+      }
+    },
+    {
+      "id": "sparks",
+      "type": "burst", "role": "sparks",
+      "start": 0.14,
+      "count": 60,
+      "seed": 11,
+      "comment": "Secondary: sparks thrown up and out of the impact; they hang on drag and fall back.",
+      "follow": "ground", "position": [0, 0.05, 0],
+      "direction": [0, 1, 0],
+      "spread": 0.45,
+      "speed": [5, 13],
+      "drag": 4,
+      "gravity": -12,
+      "lifetime": [0.25, 0.6],
+      "size": [0.03, 0.07],
+      "stretch": 0.04,
+      "shape": "spark",
+      "color": [[0, "$core"], [0.3, "$accent"], [0.65, "$primary"], [1, "$secondary"]],
+      "emission": 5
+    },
+    {
+      "id": "dust",
+      "type": "burst", "role": "smoke",
+      "start": 0.15,
+      "life": 0.04,
+      "count": 12,
+      "seed": 14,
+      "comment": "Tertiary: dust kicked out along the ground (hex grays, so no style turns it neon).",
+      "follow": "ground", "position": [0, 0.15, 0],
+      "emit_shape": "ring",
+      "emit_size": [0.25, 0, 0],
+      "radial": 1,
+      "speed": [1.2, 2.6],
+      "drag": 2.5,
+      "gravity": 0.4,
+      "lifetime": [0.6, 0.85],
+      "size": [0.4, 0.8],
+      "size_over_life": [[0, 0.5], [1, 1.4]],
+      "alpha_over_life": [[0, 0], [0.12, 0.6], [0.5, 0.35], [1, 0]],
+      "shape": "smoke",
+      "blend": "mix",
+      "emission": 1,
+      "color": [[0, "#9a9eae"], [1, "#4a4c58"]]
+    },
+    {
+      "id": "after_glow_1",
+      "type": "beam", "role": "glow",
+      "start": 0.45,
+      "life": 0.05,
+      "shape": "jagged",
+      "comment": "After-flicker 1: the same seed and the same first shape as the strike re-light the channel briefly.",
+      "from": "sky",
+      "to": "ground",
+      "jitter": 0.12,
+      "detail": 6,
+      "roughness": 0.6,
+      "strike_rate": 0,
+      "branches": 4,
+      "branch_length": 0.3,
+      "branch_angle": 40,
+      "branch_width": 0.5,
+      "seed": 3,
+      "width": 0.35,
+      "opacity": {"curve": [[0, 0.6], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "soft", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
+          {"id": "a", "op": "remap", "in": "soft", "power": 2}
+        ],
+        "color": "$secondary",
+        "alpha": "a",
+        "emission": 1.4
+      }
+    },
+    {
+      "id": "after_core_1",
+      "type": "beam", "role": "core",
+      "start": 0.45,
+      "life": 0.05,
+      "shape": "jagged",
+      "from": "sky",
+      "to": "ground",
+      "jitter": 0.12,
+      "detail": 6,
+      "roughness": 0.6,
+      "strike_rate": 0,
+      "branches": 4,
+      "branch_length": 0.3,
+      "branch_angle": 40,
+      "branch_width": 0.5,
+      "seed": 3,
+      "width": 0.05,
+      "opacity": {"curve": [[0, 1], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5}
+        ],
+        "color": "$accent",
+        "alpha": "line",
+        "emission": 3
+      }
+    },
+    {
+      "id": "after_core_2",
+      "type": "beam", "role": "core",
+      "start": 0.6,
+      "life": 0.04,
+      "shape": "jagged",
+      "comment": "After-flicker 2: dimmer and thinner.",
+      "from": "sky",
+      "to": "ground",
+      "jitter": 0.12,
+      "detail": 6,
+      "roughness": 0.6,
+      "strike_rate": 0,
+      "branches": 4,
+      "branch_length": 0.3,
+      "branch_angle": 40,
+      "branch_width": 0.5,
+      "seed": 3,
+      "width": 0.035,
+      "opacity": {"curve": [[0, 0.7], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "line", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5}
+        ],
+        "color": "$primary",
+        "alpha": "line",
+        "emission": 2.5
+      }
+    }
+  ]
+}

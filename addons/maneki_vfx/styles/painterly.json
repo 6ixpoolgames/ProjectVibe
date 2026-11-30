@@ -1,0 +1,46 @@
+{
+  "name": "painterly",
+  "summary": "Watercolor: soft washes whose edges pool darker, on paper grain, slow to start and slow to fade, laid on the scene instead of lighting it, with blotted puffs and dabs for particles and no bloom.",
+  "direction": {
+    "shapes": "Soft blobs and washes: big round or torn shapes, kit:smoke and kit:puff, few of them. Particles are dabs, not sparks.",
+    "values": "Two or three, close together; the darker one at the wash's edge (the style darkens edges where alpha falls off).",
+    "edges": "Soft (softness 0.2-0.5): the edge darkening needs a falloff to pool in.",
+    "timing": "Slow: drawn on eights (the style steps the clock), curves lean late (exaggeration 0.75). Shapes bloom open and fade over 0.5-1.5 s.",
+    "palette": "Earthy and warm, low emission (the style scales it down so color does not burn to white): ocher, vermilion, paper white, a plum shadow.",
+    "layers": "core washes, smoke washes, sparks as dabs, a soft flash. No distortion, no additive light.",
+    "wrong": "Additive glow and bloom; neon; thin sharp sparks; snappy timing; hard vector edges.",
+    "examples": "examples/styles/painterly/slash.vfx.json, examples/styles/painterly/impact.vfx.json"
+  },
+  "rules": {
+    "no_add": true,
+    "max_emission": 1.5,
+    "max_stretch": 0,
+    "forbid_roles": ["distortion"]
+  },
+  "palette": {
+    "core": "#fbf3e4",
+    "primary": "#e9a03b",
+    "secondary": "#c0462b",
+    "accent": "#f2d07e",
+    "dark": "#3b2a3f"
+  },
+  "edge_hardness": 0.0,
+  "frame_step": 8,
+  "exaggeration": 0.75,
+  "emission_scale": 0.35,
+  "flash_scale": 0.4,
+  "shake_scale": 0.7,
+  "glow": {"intensity": 0.0, "bloom": 0.0, "threshold": 4.0},
+  "blend": "mix",
+  "passes": [
+    {"pass": "edge_darken", "amount": 0.75},
+    {"pass": "grain", "amount": 0.35, "scale": 2.5}
+  ],
+  "kit": {"folder": "kit/painterly"},
+  "roles": {
+    "sparks": {"texture": "spark", "stretch": 0, "size": 2.0, "count": 0.5},
+    "smoke": {"texture": "smoke", "count": 1.2, "size": 1.3},
+    "glow": {"opacity": 0.7},
+    "distortion": {"enabled": false}
+  }
+}

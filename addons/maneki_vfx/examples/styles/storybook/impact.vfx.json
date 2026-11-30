@@ -1,0 +1,148 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "storybook_impact",
+  "comment": "A picture-book hit, drawn on twos (the style's 12 fps). Drawing 0 is a small round puff, the anticipation. Drawing 1 is the hit, held by the hit-stop: a lumpy cream cloud popped past full size, a fat rose star bonked on top and five short plum bonk marks around it. Then it bounces: a rebound smaller, a settle, and the cloud shrinks away while the round puffs it threw out pop and shrink around it and fat mint stars hop up from behind it and fall. The style draws the plum outline on every shape, so each shape keeps a soft falloff (softness 0.2-0.4) for it; nothing fades by opacity (a fading shape turns into outline), it shrinks instead. No debris, no glow, no flash: a book page does not light up. Every scale key sits on a drawing (a drawing shows the middle of its 1/12 s step, read through the style's exaggeration 1.3: a key at u shows at life 1 - (1 - u)^1.3), so the overshoot is a drawing you see, not a frame you miss; the back_out eases give the same pop when the effect plays smooth under another style.",
+  "space": "2d",
+  "style": "storybook",
+  "duration": 0.5,
+  "palette": { "core": "#fffaf0", "primary": "#ffd6a5", "secondary": "#ffadad", "accent": "#caffbf", "dark": "#6d597a" },
+  "preview": { "extent": 270, "center": [0, -30], "background": "#f3e8d6" },
+  "events": [
+    { "type": "cue", "at": 0.085, "name": "hit" },
+    { "type": "hit_stop", "at": 0.085, "duration": 0.07 },
+    { "type": "shake", "at": 0.085, "amplitude": 7, "duration": 0.22, "frequency": 20 }
+  ],
+  "layers": [
+    {
+      "id": "puffs", "type": "burst", "role": "smoke", "start": 0.085, "count": 8, "seed": 11,
+      "comment": "Round cream puffs, bits of the cloud thrown out from under its rim: born on a ring inside the rim and drawn behind the cloud, so the hit drawing hides them; then they burst out past the rim, they hang (drag), pop to full size, turn peach and shrink away around it. Opacity stays 1 so the outline never eats them.",
+      "emit_shape": "ring", "emit_size": [90, 0, 0], "radial": 1,
+      "speed": [800, 1000], "drag": 5, "gravity": -90, "spin": [-80, 80],
+      "lifetime": [0.36, 0.44], "size": [62, 84],
+      "size_over_life": [[0, 0.45], [0.22, 1.15], [0.42, 0.95], [0.6, 1.0], [1, 0.0]],
+      "alpha_over_life": [[0, 1], [1, 1]],
+      "shape": "texture", "texture": "kit:puff",
+      "color": [[0, "$core"], [0.55, "$core"], [1, "$primary"]], "emission": 2.2
+    },
+    {
+      "id": "stars", "type": "burst", "role": "sparks", "start": 0.085, "count": 11, "seed": 3,
+      "comment": "Fat stars that hop up from behind the cloud, spin and fall. Drawn behind the cloud, so the hit drawing stays clean and they pop out over its rim on the next. The style makes sparks 2.4 times bigger and 0.45 as many, so 11 small ones here are 5 fat ones (about 55-70 px) on screen.",
+      "direction": [0, -1, 0], "spread": 0.45, "speed": [650, 900], "drag": 3, "gravity": 1100, "spin": [-220, 220],
+      "emit_shape": "ring", "emit_size": [70, 0, 0], "radial": 0.35,
+      "lifetime": [0.36, 0.44], "size": [23, 29],
+      "size_over_life": [[0, 0.4], [0.15, 1.15], [0.3, 1.0], [0.8, 1.0], [1, 0.0]],
+      "alpha_over_life": [[0, 1], [1, 1]],
+      "shape": "texture", "texture": "kit:star",
+      "color": "$accent", "emission": 2.2
+    },
+    {
+      "id": "cloud", "type": "sprite", "role": "core", "start": 0.0, "life": 0.5, "size": 340,
+      "comment": "The cloud: a round middle and seven lumpy lobes of different sizes at uneven angles (circles moved by uv_transform offsets), joined with max so the style draws one plum line around the whole cloud. Softness 0.3 makes that line about 4 px at full size (the style keeps 40% of every softness). Shading is the same cloud nudged up and to the left: where the nudged cloud still covers, cream; the strip it uncovers along each lobe's lower right is the peach shadow, two flat values like a painted book. Scale on the drawings: 0.35 (the anticipation puff), 1.22 on the held hit, 0.9 rebound, 1.02 settle, then 0.7 and 0.35 shrinking away.",
+      "scale": { "curve": [[0, 0.3], [0.107, 0.35, "back_out"], [0.312, 1.22, "in_out"], [0.504, 0.9, "back_out"], [0.68, 1.02, "in"], [0.835, 0.7, "in"], [0.96, 0.35], [1, 0.2]] },
+      "rotation": { "curve": [[0, -10], [0.107, -8, "back_out"], [0.312, 5, "in_out"], [0.504, -3, "back_out"], [0.68, 0]] },
+      "material": {
+        "nodes": [
+          { "id": "middle", "op": "shape", "shape": "circle", "radius": 0.52, "softness": 0.3 },
+          { "id": "o0", "op": "uv_transform", "offset": [-0.047, -0.266] },
+          { "id": "l0", "op": "shape", "uv": "o0", "shape": "circle", "radius": 0.36, "softness": 0.3 },
+          { "id": "o1", "op": "uv_transform", "offset": [0.198, -0.198] },
+          { "id": "l1", "op": "shape", "uv": "o1", "shape": "circle", "radius": 0.3, "softness": 0.3 },
+          { "id": "o2", "op": "uv_transform", "offset": [0.266, 0.047] },
+          { "id": "l2", "op": "shape", "uv": "o2", "shape": "circle", "radius": 0.33, "softness": 0.3 },
+          { "id": "o3", "op": "uv_transform", "offset": [0.114, 0.245] },
+          { "id": "l3", "op": "shape", "uv": "o3", "shape": "circle", "radius": 0.27, "softness": 0.3 },
+          { "id": "o4", "op": "uv_transform", "offset": [-0.135, 0.234] },
+          { "id": "l4", "op": "shape", "uv": "o4", "shape": "circle", "radius": 0.31, "softness": 0.3 },
+          { "id": "o5", "op": "uv_transform", "offset": [-0.276, 0.049] },
+          { "id": "l5", "op": "shape", "uv": "o5", "shape": "circle", "radius": 0.28, "softness": 0.3 },
+          { "id": "o6", "op": "uv_transform", "offset": [-0.251, -0.145] },
+          { "id": "l6", "op": "shape", "uv": "o6", "shape": "circle", "radius": 0.25, "softness": 0.3 },
+          { "id": "m1", "op": "math", "fn": "max", "a": "middle", "b": "l0" },
+          { "id": "m2", "op": "math", "fn": "max", "a": "m1", "b": "l1" },
+          { "id": "m3", "op": "math", "fn": "max", "a": "m2", "b": "l2" },
+          { "id": "m4", "op": "math", "fn": "max", "a": "m3", "b": "l3" },
+          { "id": "m5", "op": "math", "fn": "max", "a": "m4", "b": "l4" },
+          { "id": "m6", "op": "math", "fn": "max", "a": "m5", "b": "l5" },
+          { "id": "cloud", "op": "math", "fn": "max", "a": "m6", "b": "l6" },
+          { "id": "nudge", "op": "uv_transform", "offset": [0.035, 0.045] },
+          { "id": "n_mid", "op": "shape", "uv": "nudge", "shape": "circle", "radius": 0.52, "softness": 0.3 },
+          { "id": "q0", "op": "uv_transform", "uv": "nudge", "offset": [-0.047, -0.266] },
+          { "id": "n0", "op": "shape", "uv": "q0", "shape": "circle", "radius": 0.36, "softness": 0.3 },
+          { "id": "q1", "op": "uv_transform", "uv": "nudge", "offset": [0.198, -0.198] },
+          { "id": "n1", "op": "shape", "uv": "q1", "shape": "circle", "radius": 0.3, "softness": 0.3 },
+          { "id": "q2", "op": "uv_transform", "uv": "nudge", "offset": [0.266, 0.047] },
+          { "id": "n2", "op": "shape", "uv": "q2", "shape": "circle", "radius": 0.33, "softness": 0.3 },
+          { "id": "q3", "op": "uv_transform", "uv": "nudge", "offset": [0.114, 0.245] },
+          { "id": "n3", "op": "shape", "uv": "q3", "shape": "circle", "radius": 0.27, "softness": 0.3 },
+          { "id": "q4", "op": "uv_transform", "uv": "nudge", "offset": [-0.135, 0.234] },
+          { "id": "n4", "op": "shape", "uv": "q4", "shape": "circle", "radius": 0.31, "softness": 0.3 },
+          { "id": "q5", "op": "uv_transform", "uv": "nudge", "offset": [-0.276, 0.049] },
+          { "id": "n5", "op": "shape", "uv": "q5", "shape": "circle", "radius": 0.28, "softness": 0.3 },
+          { "id": "q6", "op": "uv_transform", "uv": "nudge", "offset": [-0.251, -0.145] },
+          { "id": "n6", "op": "shape", "uv": "q6", "shape": "circle", "radius": 0.25, "softness": 0.3 },
+          { "id": "k1", "op": "math", "fn": "max", "a": "n_mid", "b": "n0" },
+          { "id": "k2", "op": "math", "fn": "max", "a": "k1", "b": "n1" },
+          { "id": "k3", "op": "math", "fn": "max", "a": "k2", "b": "n2" },
+          { "id": "k4", "op": "math", "fn": "max", "a": "k3", "b": "n3" },
+          { "id": "k5", "op": "math", "fn": "max", "a": "k4", "b": "n4" },
+          { "id": "k6", "op": "math", "fn": "max", "a": "k5", "b": "n5" },
+          { "id": "lit_soft", "op": "math", "fn": "max", "a": "k6", "b": "n6" },
+          { "id": "lit", "op": "remap", "in": "lit_soft", "from": [0.55, 0.65] },
+          { "id": "tone", "op": "mix", "a": "$primary", "b": "$core", "t": "lit" }
+        ],
+        "color": "tone",
+        "alpha": "cloud",
+        "emission": 2.2
+      }
+    },
+    {
+      "id": "bonk_marks", "type": "sprite", "role": "core", "start": 0.085, "life": 0.2, "size": 520,
+      "comment": "Five short plum ink ovals around the cloud, the marks a picture book draws around a bonked head, in two pairs (upper left, upper right) and one alone (lower left): on the held hit drawing just outside the rim, one drawing later further out and smaller, then gone. Each oval is a circle in a turned, squashed frame: the first uv_transform turns the mark's direction (phi degrees, from +x toward +y, which is down) onto +x (rotate -phi); the second squashes across it (scale [1, 3.0]) and moves it out to D (offset [-D, 0]), so the circle reads 3 times longer than wide, pointing out from the center. Marks at phi -140, -112, -58, -32, 150.",
+      "scale": { "curve": [[0, 0.85, "back_out"], [0.25, 1.0, "out"], [0.71, 1.22], [1, 1.25]] },
+      "material": {
+        "nodes": [
+          { "id": "t0", "op": "uv_transform", "rotate": 140 },
+          { "id": "s0", "op": "uv_transform", "uv": "t0", "scale": [1, 3.0], "offset": [-0.41, 0] },
+          { "id": "d0", "op": "shape", "uv": "s0", "shape": "circle", "radius": { "curve": [[0, 0.15], [0.25, 0.15], [0.71, 0.093], [1, 0.068]] }, "softness": 0.28 },
+          { "id": "t1", "op": "uv_transform", "rotate": 112 },
+          { "id": "s1", "op": "uv_transform", "uv": "t1", "scale": [1, 3.0], "offset": [-0.43, 0] },
+          { "id": "d1", "op": "shape", "uv": "s1", "shape": "circle", "radius": { "curve": [[0, 0.125], [0.25, 0.125], [0.71, 0.077], [1, 0.056]] }, "softness": 0.28 },
+          { "id": "t2", "op": "uv_transform", "rotate": 58 },
+          { "id": "s2", "op": "uv_transform", "uv": "t2", "scale": [1, 3.0], "offset": [-0.42, 0] },
+          { "id": "d2", "op": "shape", "uv": "s2", "shape": "circle", "radius": { "curve": [[0, 0.145], [0.25, 0.145], [0.71, 0.09], [1, 0.065]] }, "softness": 0.28 },
+          { "id": "t3", "op": "uv_transform", "rotate": 32 },
+          { "id": "s3", "op": "uv_transform", "uv": "t3", "scale": [1, 3.0], "offset": [-0.4, 0] },
+          { "id": "d3", "op": "shape", "uv": "s3", "shape": "circle", "radius": { "curve": [[0, 0.115], [0.25, 0.115], [0.71, 0.071], [1, 0.052]] }, "softness": 0.28 },
+          { "id": "t4", "op": "uv_transform", "rotate": -150 },
+          { "id": "s4", "op": "uv_transform", "uv": "t4", "scale": [1, 3.0], "offset": [-0.42, 0] },
+          { "id": "d4", "op": "shape", "uv": "s4", "shape": "circle", "radius": { "curve": [[0, 0.14], [0.25, 0.14], [0.71, 0.087], [1, 0.063]] }, "softness": 0.28 },
+          { "id": "j1", "op": "math", "fn": "max", "a": "d0", "b": "d1" },
+          { "id": "j2", "op": "math", "fn": "max", "a": "j1", "b": "d2" },
+          { "id": "j3", "op": "math", "fn": "max", "a": "j2", "b": "d3" },
+          { "id": "marks", "op": "math", "fn": "max", "a": "j3", "b": "d4" }
+        ],
+        "color": "$dark",
+        "alpha": "marks",
+        "emission": 2.2
+      }
+    },
+    {
+      "id": "bonk", "type": "sprite", "role": "core", "start": 0.085, "life": 0.415, "size": 200, "position": [6, -8],
+      "comment": "A fat rose star bonked on top of the cloud on the hit drawing, already past full size, with a crisp cream shine dot at its upper left. It rebounds and wobbles with the cloud (keys on drawings 1 to 5) and shrinks away with it.",
+      "scale": { "curve": [[0, 0.4, "back_out"], [0.123, 1.18, "in_out"], [0.367, 0.86, "back_out"], [0.593, 1.0, "in"], [0.79, 0.72, "in"], [0.949, 0.32], [1, 0.25]] },
+      "rotation": { "curve": [[0, -24, "back_out"], [0.123, -12, "in_out"], [0.367, 9, "back_out"], [0.593, -3]] },
+      "material": {
+        "nodes": [
+          { "id": "star", "op": "shape", "shape": "star", "points": 5, "radius": 0.92, "thickness": 0.54, "softness": 0.4 },
+          { "id": "spot", "op": "uv_transform", "offset": [0.13, 0.12] },
+          { "id": "shine", "op": "shape", "uv": "spot", "shape": "circle", "radius": 0.14, "softness": 0.12 },
+          { "id": "dot", "op": "remap", "in": "shine", "from": [0.4, 0.6] },
+          { "id": "tone", "op": "mix", "a": "$secondary", "b": "$core", "t": "dot" }
+        ],
+        "color": "tone",
+        "alpha": "star",
+        "emission": 2.2
+      }
+    }
+  ]
+}

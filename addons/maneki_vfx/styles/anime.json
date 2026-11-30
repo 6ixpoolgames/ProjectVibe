@@ -1,0 +1,27 @@
+{
+  "name": "anime",
+  "summary": "Hard-edged, saturated shapes animated on twos, with a fast attack, a long settle, a held hit with an impact frame, and smoke drawn on threes with a hard shadow side.",
+  "direction": {
+    "shapes": "A few big pointed shapes: one crescent or spike fan carries the hit, three to five sharp secondary shards or speed lines, no fine noise. Shapes taper to points.",
+    "values": "Two or three flat values per shape: a white core, the main hue, a darker colored shadow (never gray). Use gradient_map with hard steps (two stops at one position) or posterize 3.",
+    "edges": "Hard: softness and feather 0.1 or less as written (the style draws them at a third). Edges come from erode thresholds and masks, not from blur.",
+    "timing": "On twos (12 drawings a second). 2-4 frames of anticipation, the hit, a hold of 3-6 frames (hit_stop 0.05-0.1 s) with an impact frame of 1-3 frames, then a fast break-up over 10-20 frames.",
+    "palette": "Saturated. Core white, primary and secondary a strong hue pair, shadows colored (deep blue, purple or red), never neutral gray.",
+    "layers": "core (the main shape), flash (an impact frame on every hit_stop), sparks as sharp shards, smoke with a solid shadow side; speed lines as a rays sprite or the impact frame's lines.",
+    "wrong": "Soft gradients and blur; gray smoke; a hit with no hold or no impact frame; many small particles instead of a few big shapes; motion that eases in instead of snapping.",
+    "examples": "examples/slash_3d.vfx.json, examples/impact_3d.vfx.json, examples/hit_spark_2d.vfx.json"
+  },
+  "rules": {"max_softness": 0.03, "hit_stop_flash": true, "min_hit_stop": 0.05, "max_gradient_stops": 4},
+  "grade": {"saturation": 1.4, "value": 1.05},
+  "edge_hardness": 0.7,
+  "frame_step": 12,
+  "exaggeration": 1.8,
+  "emission_scale": 1.0,
+  "flash_scale": 1.0,
+  "shake_scale": 1.25,
+  "glow": {"intensity": 1.0, "bloom": 0.5},
+  "roles": {
+    "smoke": {"edge_hardness": 1.0, "frame_step": 8},
+    "sparks": {"size": 1.3, "count": 0.7}
+  }
+}

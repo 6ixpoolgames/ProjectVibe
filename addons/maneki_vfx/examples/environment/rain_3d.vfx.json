@@ -1,0 +1,45 @@
+{
+  "format": "maneki-vfx/0", "name": "rain_3d", "space": "3d", "duration": 4.0, "loop": true,
+  "comment": "Rain that fills the view wherever the camera is: streaks in a camera volume fall to the ground, and where each one lands a few droplets jump and a ring spreads. Every layer is a stream (or a child of one) on the loop's running clock, so the loop point is invisible. Place the effect at ground level: the ground sits at its origin.",
+  "palette": {"core": "#eef5ff", "primary": "#a9c6ee", "secondary": "#5f7fa8", "dark": "#141b26"},
+  "glow": {"intensity": 0.8, "bloom": 0.02, "threshold": 1.0},
+  "preview": {"extent": 3.0, "ground": 0, "center": [0, 1.2, 0], "background": "#0b0f15"},
+  "layers": [
+    {
+      "id": "drops", "type": "burst", "role": "ambient", "rate": 2000, "prewarm": true, "seed": 3,
+      "comment": "Primary: the streaks. With a ground the volume follows the camera only sideways, so every drop starts at the layer's height and falls to the ground, where it dies and its children start. Density in view is rate / (box area x fall speed): the height only sets how many particles that costs, so 8 m is enough to start above a game camera. Fall time is 8 m / 10-12 m/s, at most about 0.81 s with the slant, so lifetime 0.9 covers it: a shorter one kills drops in mid-air, at full alpha and without a splash. 2000 a second x 0.9 s = 1800 particles; rate stops at 2000, so heavier rain takes a second layer (sheet). volume_ahead 14, a little more than the box's half width, puts the box's near face about a meter in front of the camera, so the drops that would brush the lens are not there or fade out in the box's edge (volume_fade, the next 1.3 m) instead of crossing the frame as thick bars. The box does not turn with the camera: this works best when the camera looks roughly along x or z (the front preview camera, at 22 degrees); looking along a diagonal, the box's corner sits behind the camera and the nearest drops show. A slight wind in direction slants every streak the same way. Hex colors on purpose: a style must not turn rain neon.",
+      "position": [0, 8, 0], "emit_shape": "volume", "emit_size": [11, 0, 11], "volume_ahead": 14, "volume_fade": 0.12,
+      "direction": [0.12, -1, 0.04], "spread": 0.01, "speed": [10, 12], "lifetime": [0.9, 0.9],
+      "ground": 0, "on_ground": "die",
+      "orient": "velocity", "shape": "spark", "size": [0.022, 0.032], "aspect": [4, 6], "stretch": 0.035,
+      "size_over_life": [[0, 1], [1, 1]], "alpha_over_life": [[0, 0], [0.08, 0.65], [1, 0.65]],
+      "color": "#b8d2f5", "emission": 1.3
+    },
+    {
+      "id": "sheet", "type": "burst", "role": "ambient", "rate": 1600, "prewarm": true, "seed": 6,
+      "comment": "Thinner, fainter streaks in the same box: they nearly double the density for the price of plain particles (no splash children, 1360 of them) and read as the rain further off.",
+      "position": [0, 8, 0], "emit_shape": "volume", "emit_size": [11, 0, 11], "volume_ahead": 14, "volume_fade": 0.12,
+      "direction": [0.13, -1, 0.05], "spread": 0.015, "speed": [11, 13], "lifetime": [0.85, 0.85],
+      "ground": 0, "on_ground": "die",
+      "orient": "velocity", "shape": "spark", "size": [0.014, 0.02], "aspect": [4, 6], "stretch": 0.035,
+      "size_over_life": [[0, 1], [1, 1]], "alpha_over_life": [[0, 0], [0.08, 0.4], [1, 0.4]],
+      "color": "#9fb9de", "emission": 1.2
+    },
+    {
+      "id": "splash", "type": "burst", "role": "sparks", "parent": "drops", "count": 2, "seed": 4,
+      "comment": "Secondary: two droplets jump from each landing and fall back under gravity. They streak along their motion so a landing reads as a little crown, not two dots. A child of a stream draws parent particles x count x 2 cycles (1800 x 2 x 2 = 7200), though only about 1000 are alive at once. Their color is the palette's core, the one color here a style may tint (a neon street, a pale ghost light).",
+      "direction": [0, 1, 0], "spread": 0.35, "speed": [0.8, 1.8], "gravity": -9.8, "ground": 0,
+      "lifetime": [0.2, 0.32], "orient": "velocity", "shape": "spark", "size": [0.025, 0.035], "aspect": [1.5, 2.5],
+      "stretch": 0.02, "size_over_life": [[0, 1], [1, 0.6]], "alpha_over_life": [[0, 0.9], [1, 0.3]],
+      "color": "$core", "emission": 1.4
+    },
+    {
+      "id": "ripple", "type": "burst", "role": "ground", "parent": "drops", "count": 1, "seed": 5,
+      "comment": "Tertiary: a thin ring lies on the ground where each drop lands and spreads as it fades, so the ground reads as wet from both cameras. A ring mesh, not the ring shape: the shape's line thickens as it grows into a donut, the mesh keeps a thin rim (inner 0.86 of its radius). A mesh is scaled by size from its unit radius, so size here is the ring's radius.",
+      "mesh": {"shape": "ring", "inner": 0.86, "outer": 1, "segments": 20},
+      "speed": 0, "lifetime": [0.45, 0.6], "orient": "flat", "size": [0.14, 0.22],
+      "size_over_life": [[0, 0.15], [1, 1]], "alpha_over_life": [[0, 0.55], [1, 0]],
+      "color": "#a9c6ee", "emission": 1.1
+    }
+  ]
+}

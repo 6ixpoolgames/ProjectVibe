@@ -1,0 +1,121 @@
+{
+  "format": "maneki-vfx/0", "name": "torch_3d", "space": "3d", "duration": 4.0, "loop": true,
+  "comment": "A wall torch: three flipbook flames out of step on a short stick, a soft glow, rising embers and a warm flickering light on the ground. Everything runs on time (flipbook fps, scroll, flicker, a prewarmed stream), so the loop has no seam; the glow's opacity curve starts and ends on the same value.",
+  "palette": {"core": "#fff6e0", "primary": "#ff9a2e", "secondary": "#e2401a", "accent": "#ffd36b", "dark": "#3a0804"},
+  "assets": {"fire": {"path": "res://addons/maneki_vfx/textures/flipbooks/fire_loop_8x8.png", "tiles": "none"}},
+  "glow": {"intensity": 0.9, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 0.9, "ground": -1.4, "center": [0, 0.1, 0]},
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light",
+      "comment": "The pool of warm light on the ground under the torch.",
+      "position": [0, 0.3, 0.1], "color": "$primary", "energy": 3.0, "range": 3.0, "attenuation": 2.0, "flicker": 0.35, "flicker_rate": 8, "seed": 4
+    },
+    {
+      "id": "stick", "type": "mesh_shell", "role": "core",
+      "comment": "The handle: a dark tapered stick, darker at its silhouette (fresnel) so it reads round.",
+      "position": [0, -0.6, 0],
+      "mesh": {"shape": "cylinder", "radius_bottom": 0.028, "radius_top": 0.04, "height": 0.5, "segments": 16},
+      "material": {
+        "nodes": [
+          {"id": "rim", "op": "fresnel", "power": 1.5},
+          {"id": "wood", "op": "gradient_map", "in": "rim", "gradient": [[0, "#4a2e1a"], [1, "#0e0805"]]}
+        ],
+        "color": "wood", "alpha": 1, "blend": "mix", "emission": 1
+      }
+    },
+    {
+      "id": "head", "type": "mesh_shell", "role": "core",
+      "comment": "The wrapped, pitch-soaked head: charcoal, with coals glowing toward its top.",
+      "position": [0, -0.14, 0],
+      "mesh": {"shape": "cylinder", "radius_bottom": 0.045, "radius_top": 0.065, "height": 0.16, "segments": 20},
+      "material": {
+        "nodes": [
+          {"id": "coal", "op": "noise", "scale": [6, 3], "speed": [0.05, 0.1], "octaves": 2, "seed": 3},
+          {"id": "up", "op": "remap", "in": "uv.y", "from": [0.3, 1], "to": [0, 1], "power": 1.5},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "coal", "b": "up"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "heat",
+            "gradient": [[0, "#120905"], [0.35, "#1c0c06"], [0.6, "$secondary"], [1, "$accent"]]
+          }
+        ],
+        "color": "ramp", "alpha": 1, "blend": "mix", "emission": 1.6
+      }
+    },
+    {
+      "id": "glow", "type": "sprite", "role": "glow",
+      "comment": "A soft warm glow around the flame. Low opacity, high emission; the curve flickers and ends where it starts.",
+      "position": [0, 0.3, 0], "size": [1.6, 1.8],
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.85, "thickness": 0.3},
+          {"id": "a", "op": "remap", "in": "g", "from": [0.12, 1.0], "to": [0.0, 1.0], "power": 1.5}
+        ],
+        "color": "$primary", "alpha": "a", "emission": 2.5
+      },
+      "opacity": {"curve": [[0, 0.16], [0.13, 0.2], [0.29, 0.14], [0.47, 0.21], [0.66, 0.15], [0.84, 0.19], [1, 0.16]], "ease": "in_out"}
+    },
+    {
+      "id": "flame_back", "type": "sprite", "role": "core",
+      "comment": "Primary: the big outer flame, cooler (orange to yellow at most). The inset uv_transform works around a 1-pixel seam on a flipbook sprite's left and top edges (the flipbook's wrap at a UV just below 0 picks the smallest mip there).",
+      "position": [0, 0.39, -0.01], "size": [0.72, 0.92],
+      "material": {
+        "nodes": [
+          {"id": "inset", "op": "uv_transform", "scale": [0.97, 0.97], "comment": "Keeps the UVs inside 0..1 at the quad edge (see flame_back)."},
+          {"id": "fb", "op": "flipbook", "uv": "inset", "texture": "fire", "fps": 20, "start": 0, "channel": "a"},
+          {"id": "ramp", "op": "gradient_map", "in": "fb", "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.8, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp", "alpha": "fb", "emission": 1.5
+      }
+    },
+    {
+      "id": "flame_side", "type": "sprite", "role": "core",
+      "comment": "A second, smaller tongue leaning the other way, out of step with the first.",
+      "position": [0.04, 0.27, 0.01], "rotation": [0, 0, -8], "size": [0.46, 0.64],
+      "material": {
+        "nodes": [
+          {"id": "inset", "op": "uv_transform", "scale": [0.97, 0.97], "comment": "Keeps the UVs inside 0..1 at the quad edge (see flame_back)."},
+          {"id": "fb", "op": "flipbook", "uv": "inset", "texture": "fire", "fps": 24, "start": 23, "channel": "a"},
+          {"id": "ramp", "op": "gradient_map", "in": "fb", "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.8, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp", "alpha": "fb", "emission": 1.5
+      }
+    },
+    {
+      "id": "flame_core", "type": "sprite", "role": "core",
+      "comment": "The white-hot core low in the flame.",
+      "position": [-0.02, 0.19, 0.02], "size": [0.3, 0.44],
+      "material": {
+        "nodes": [
+          {"id": "inset", "op": "uv_transform", "scale": [0.97, 0.97], "comment": "Keeps the UVs inside 0..1 at the quad edge (see flame_back)."},
+          {"id": "fb", "op": "flipbook", "uv": "inset", "texture": "fire", "fps": 26, "start": 41, "channel": "a"},
+          {"id": "ramp", "op": "gradient_map", "in": "fb", "gradient": [[0, "$secondary"], [0.4, "$primary"], [0.75, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "fb", "emission": 2.6
+      }
+    },
+    {
+      "id": "embers", "type": "burst", "role": "ambient", "rate": 9, "prewarm": true,
+      "comment": "Secondary: sparks lifted off the flame, wandering and burning out.",
+      "position": [0, 0.3, 0], "emit_shape": "sphere", "emit_size": [0.08, 0, 0], "direction": [0, 1, 0], "spread": 0.2,
+      "speed": [0.4, 1.0], "drag": 1.2, "gravity": [0.1, 1.1, 0.0], "lifetime": [1.0, 1.9],
+      "turbulence": 0.3, "flicker": 0.6, "size": [0.014, 0.03], "size_over_life": [[0, 0.6], [0.15, 1], [1, 0]],
+      "alpha_over_life": [[0, 0], [0.08, 1], [0.7, 0.9], [1, 0]], "stretch": 0.03, "shape": "dot", "emission": 7,
+      "color": [[0, "$accent"], [0.3, "$primary"], [0.75, "$secondary"], [1, "$dark"]], "seed": 21
+    },
+    {
+      "id": "haze", "type": "distortion", "role": "distortion",
+      "comment": "Tertiary: heat haze above the flame.",
+      "position": [0, 0.95, 0], "size": [0.6, 0.9], "mode": "wobble", "amount": 0.008,
+      "material": {
+        "nodes": [
+          {"id": "rise", "op": "noise", "scale": [3, 4], "speed": [0, 0.9], "octaves": 2},
+          {"id": "col", "op": "mask", "axis": "u", "start": 0, "end": 1, "feather_start": 0.45, "feather_end": 0.45},
+          {"id": "hgt", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.3},
+          {"id": "area", "op": "math", "fn": "multiply", "a": "col", "b": "hgt"},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "area", "b": "rise"}
+        ]
+      }
+    }
+  ]
+}

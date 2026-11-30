@@ -1,0 +1,119 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "painterly_impact",
+  "comment": "A hit as a loaded brush slapped onto wet paper, for the painterly style. A vermilion splat lands at once, a round body with uneven lobes and a ring of tapering arms of different lengths; droplets and dabs are thrown out and land; the water under it blooms open for half a second into a pale wash with a cauliflower tide line; then everything dries: the color pales and each wash breaks into islands that keep their darker rims. Every wash has the same alpha profile, because the style's edge_darken darkens color wherever alpha is between 0 and 1: alpha 1 inside (the color stays clean), a band at 0.72-0.78 along the edge (the pigment pooled there, drawn at about 40-50% brightness), then a crisp drop to nothing. Drying subtracts a rising amount from the wash's inside-distance field, so the edge creeps inward along noise and every island keeps that profile. Colors run at emission 2.9 (x0.35 = 1.0, the palette's own value); nothing in a wash is lighter than the paper. The particles are listed under the splat, so the ones that land on it are covered.",
+  "space": "2d",
+  "duration": 1.3,
+  "style": "painterly",
+  "palette": { "core": "#fbf3e4", "primary": "#e9a03b", "secondary": "#c0462b", "accent": "#f2d07e", "dark": "#3b2a3f" },
+  "preview": { "extent": 260, "background": "#efe6d4" },
+  "events": [
+    { "type": "cue", "at": 0.03, "name": "hit" },
+    { "type": "hit_stop", "at": 0.065, "duration": 0.07 },
+    { "type": "shake", "at": 0.03, "amplitude": 8, "duration": 0.3, "frequency": 18 }
+  ],
+  "layers": [
+    {
+      "id": "bloom", "type": "sprite", "role": "smoke", "start": 0.04, "life": 1.12,
+      "size": { "curve": [[0, 230], [0.35, 410], [1, 450]], "ease": "out" },
+      "rotation": { "curve": [[0, 0], [1, 10]] },
+      "comment": "The water the brush carried, blooming out under the splat: a pale wash whose edge is torn by two noises, a slow one for its lobes and a fine one added to the radius for the cauliflower edge water makes as it pushes into damp paper. inside = how far in from that edge, so the alpha profile gives it a crisp tide line all the way around. It is the splat's own pigment, diluted by the water: mixed with $core by 0.6 inside (apricot) but only 0.12 at the edge, where the water carried the pigment out, so the tide line pools a warm brown-red instead of the gray a fully diluted edge gives. Still darker than the paper everywhere: watercolor only darkens what it lies on.",
+      "material": {
+        "nodes": [
+          { "id": "wob", "op": "noise", "scale": [3, 3], "octaves": 3, "seed": 5 },
+          { "id": "wuv", "op": "distort", "by": "wob", "amount": 0.42 },
+          { "id": "p", "op": "polar", "uv": "wuv" },
+          { "id": "cauli", "op": "noise", "scale": [11, 11], "octaves": 2, "seed": 9 },
+          { "id": "cr", "op": "remap", "in": "cauli", "from": [0, 1], "to": [-0.06, 0.06] },
+          { "id": "r2", "op": "math", "fn": "add", "a": "p.y", "b": "cr" },
+          { "id": "in1", "op": "math", "fn": "subtract", "a": 0.8, "b": "r2" },
+          { "id": "in2", "op": "math", "fn": "multiply", "a": "in1", "b": 3.2 },
+          { "id": "inside", "op": "remap", "in": "in2", "from": [0, 1], "to": [0, 1] },
+          { "id": "dryn", "op": "noise", "scale": [8, 8], "octaves": 3, "seed": 12 },
+          { "id": "dryr", "op": "remap", "in": "dryn", "from": [0.25, 0.75], "to": [0.4, 1.3] },
+          { "id": "d1", "op": "math", "fn": "multiply", "a": "inside", "b": "dryr" },
+          { "id": "dry", "op": "math", "fn": "subtract", "a": "d1", "b": { "curve": [[0, 0.0], [0.25, 0.05], [0.6, 0.4], [0.95, 1.05]] } },
+          { "id": "body", "op": "remap", "in": "dry", "from": [0.0, 0.03], "to": [0, 1] },
+          { "id": "pool", "op": "remap", "in": "dry", "from": [0.03, 0.18], "to": [0.78, 1.0] },
+          { "id": "wash", "op": "math", "fn": "min", "a": "body", "b": "pool" },
+          { "id": "wet", "op": "noise", "scale": [4, 4], "octaves": 2, "seed": 6 },
+          { "id": "wt", "op": "remap", "in": "wet", "from": [0, 1], "to": [-0.2, 0.2] },
+          { "id": "depth", "op": "remap", "in": "dry", "from": [0.0, 0.5], "to": [0, 1] },
+          { "id": "tone", "op": "math", "fn": "add", "a": "depth", "b": "wt" },
+          { "id": "ramp", "op": "gradient_map", "in": "tone", "gradient": [[0, "$secondary"], [0.35, "$primary"], [1, "$primary"]] },
+          { "id": "thin", "op": "remap", "in": "dry", "from": [0.0, 0.4], "to": [0.12, 0.6] },
+          { "id": "dilute", "op": "mix", "a": "ramp", "b": "$core", "t": "thin" }
+        ],
+        "color": "dilute",
+        "alpha": "wash",
+        "emission": 2.9
+      }
+    },
+    {
+      "id": "drops", "type": "burst", "role": "debris", "start": 0.04, "count": 18, "seed": 17,
+      "comment": "Spatter: round droplets of every size, thrown out, landing and sitting on the paper until they dry.",
+      "speed": [380, 1300], "drag": 5.5, "gravity": 140, "spread": 1,
+      "lifetime": [0.8, 1.1], "size": [5, 17],
+      "size_over_life": [[0, 0.7], [0.12, 1], [1, 1]],
+      "alpha_over_life": [[0, 1.8], [0.88, 1.8], [1, 0]],
+      "shape": "dot",
+      "color": "$secondary",
+      "emission": 2.9
+    },
+    {
+      "id": "dabs", "type": "burst", "role": "sparks", "start": 0.04, "count": 18, "seed": 4,
+      "comment": "Thrown paint. Under painterly a sparks layer draws kit:spark as a leaf-shaped dab, twice the size, half as many, with no stretch. kit:spark's rgb and alpha are both about 0.55-0.8 inside: alpha_over_life 2.2 makes the dab solid (the shader clamps alpha to 1) so only its edge pools, and emission 4.25 (x0.35 = 1.49, under the style's 1.5) lifts its rgb back toward the palette's color. Keep dabs big (here 28-40 px on screen): kit:spark is 4:1 on a square quad, so a small one is mipmapped into a soft square. They dry from vermilion to ocher.",
+      "speed": [260, 820], "drag": 4, "gravity": 80, "spread": 1, "spin": [-40, 40],
+      "lifetime": [0.7, 1.05], "size": [14, 20],
+      "size_over_life": [[0, 0.6], [0.15, 1], [0.85, 0.95], [1, 0.6]],
+      "alpha_over_life": [[0, 2.2], [0.85, 2.2], [1, 0]],
+      "shape": "spark",
+      "color": [[0, "$secondary"], [0.5, "$secondary"], [1, "$primary"]],
+      "emission": 4.25
+    },
+    {
+      "id": "splat", "type": "sprite", "role": "core", "start": 0.02, "life": 1.0, "rotation": 10,
+      "size": { "curve": [[0, 300], [0.1, 350], [1, 375]], "ease": "out" },
+      "comment": "The paint itself. On polar UVs (x around the center, y out from it) the splat reaches 0.4 of the quad plus gentle lobes (slow noise around the angle) plus arms: voronoi on the angle alone (eleven cells around the circle) is a cone at each cell's point, so 1 - it peaks sharply and each arm tapers to a point, and each cell's point sits at a random distance, so the arms come out of different lengths (noise peaks are flat-topped and give blunt bars instead). The longest stops at 0.96, inside the quad; inside = how far in from that reach. It lands at once, creeps a little wider, then dries from the rim and the arms inward. Its drying noise has a steep range (0.25-1.5), so only a thin strip of the field is in the 0.8 band at any moment: with a flat field the whole splat would pass through the band together and go muddy. Vermilion and ocher mingle in it like two wet pigments, and it pales toward pale gold as it dries.",
+      "material": {
+        "nodes": [
+          { "id": "wob", "op": "noise", "scale": [5, 5], "octaves": 3, "seed": 3 },
+          { "id": "wuv", "op": "distort", "by": "wob", "amount": 0.07 },
+          { "id": "p", "op": "polar", "uv": "wuv" },
+          { "id": "lobe", "op": "noise", "uv": "p", "scale": [6, 1], "octaves": 2, "seed": 3 },
+          { "id": "lr", "op": "remap", "in": "lobe", "from": [0.2, 0.8], "to": [-0.05, 0.06] },
+          { "id": "ang", "op": "combine", "x": "p.x", "y": 0.5 },
+          { "id": "cells", "op": "voronoi", "uv": "ang", "scale": [11, 1], "seed": 4 },
+          { "id": "peak", "op": "math", "fn": "subtract", "a": 1.0, "b": "cells" },
+          { "id": "sr", "op": "remap", "in": "peak", "from": [0.5, 1.0], "to": [0.0, 0.5] },
+          { "id": "r1", "op": "math", "fn": "add", "a": "lr", "b": "sr" },
+          { "id": "reach", "op": "math", "fn": "add", "a": "r1", "b": 0.4 },
+          { "id": "in1", "op": "math", "fn": "subtract", "a": "reach", "b": "p.y" },
+          { "id": "in2", "op": "math", "fn": "multiply", "a": "in1", "b": 6.0 },
+          { "id": "inside", "op": "remap", "in": "in2", "from": [0, 1], "to": [0, 1] },
+          { "id": "dryn", "op": "noise", "scale": [7, 7], "octaves": 3, "seed": 14 },
+          { "id": "dryr", "op": "remap", "in": "dryn", "from": [0.3, 0.7], "to": [0.25, 1.5] },
+          { "id": "d1", "op": "math", "fn": "multiply", "a": "inside", "b": "dryr" },
+          { "id": "dry", "op": "math", "fn": "subtract", "a": "d1", "b": { "curve": [[0, 0.0], [0.25, 0.03], [0.55, 0.3], [0.95, 1.1]] } },
+          { "id": "body", "op": "remap", "in": "dry", "from": [0.0, 0.035], "to": [0, 1] },
+          { "id": "pool", "op": "remap", "in": "dry", "from": [0.035, 0.3], "to": [0.72, 1.0] },
+          { "id": "wash", "op": "math", "fn": "min", "a": "body", "b": "pool" },
+          { "id": "mingle", "op": "noise", "scale": [3, 3], "octaves": 2, "seed": 8 },
+          { "id": "mr", "op": "remap", "in": "mingle", "from": [0.2, 0.8], "to": [0, 0.5] },
+          { "id": "out", "op": "math", "fn": "multiply", "a": "p.y", "b": 0.3 },
+          { "id": "hue", "op": "math", "fn": "add", "a": "mr", "b": "out" },
+          { "id": "ramp", "op": "gradient_map", "in": "hue", "gradient": [[0, "$secondary"], [0.5, "$secondary"], [0.85, "$primary"], [1, "$primary"]] },
+          { "id": "drying", "op": "mix", "a": "ramp", "b": "$accent", "t": { "curve": [[0, 0.0], [0.4, 0.0], [1, 0.3]] } }
+        ],
+        "color": "drying",
+        "alpha": "wash",
+        "emission": 2.9
+      }
+    },
+    {
+      "id": "flash", "type": "screen_flash", "role": "flash", "start": 0.03, "life": 0.034, "mode": "flash", "color": "$accent",
+      "comment": "A soft warm wash over the frame as the brush lands (the style scales flashes to 0.4), ending before the hit-stop so it does not hold.",
+      "amount": { "curve": [[0, 0.6], [1, 0.2]] }
+    }
+  ]
+}

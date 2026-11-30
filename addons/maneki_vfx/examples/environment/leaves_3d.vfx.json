@@ -1,0 +1,52 @@
+{
+  "format": "maneki-vfx/0", "name": "leaves_3d", "space": "3d", "duration": 6.0, "loop": true,
+  "comment": "Autumn leaves falling from a canopy above the frame, rocking as they swing down, settling flat on the ground and fading there. The leaf colors are the effect's own palette names (leaf_*): a style grades them (duller and darker in dark_fantasy, brighter in toon) but replaces only the five standard names, so leaves never turn neon. Leaves and bits are drawn with blend mix: they cover what is behind them and never glow; only the sun motes bloom.",
+  "palette": {
+    "leaf_red": "#a3301c", "leaf_orange": "#d2621d", "leaf_gold": "#e3a536", "leaf_olive": "#8d8a33",
+    "leaf_brown": "#6e4322", "twig": "#4a3020", "sun": "#ffe2a8"
+  },
+  "glow": {"intensity": 0.8, "bloom": 0.02, "threshold": 1.0},
+  "preview": {"extent": 1.6, "ground": 0, "center": [0, 1.2, 0], "background": "#13151b"},
+  "layers": [
+    {
+      "id": "leaves", "type": "burst", "role": "core", "rate": 8, "prewarm": true, "seed": 41,
+      "comment": "Primary. Gravity against a high drag gives a leaf's slow terminal fall (about g / drag = 1.1 m/s), and gravity's small x and z parts are a breeze (they drift at gravity / drag too). sway swings each leaf along its own direction and, with orient tumble, rocks it the way it swings: the falling-leaf motion. The fall from 3.5 m takes about 3.3 s; lifetime 5 to 6.5 s leaves each leaf 1.7 to 3.2 s on the ground before it fades in the last 14% of its life, so the air holds about as many leaves as the ground. spin is low (30 to 120 degrees a second) so the rocking that sway adds is not lost in a fast tumble. Each leaf is a disc mesh of radius 1 stretched by aspect into an ellipse (size is then its half width: 0.12 to 0.18 m across, 0.18 to 0.36 m long); a mesh with blend mix writes depth, so leaves hide each other in the right order (cards with blend mix draw in index order). color_random gives each leaf one color from the autumn ramp for its whole life; color white shows the pick alone; shade darkens a leaf turned away from the camera, so it flickers light and dark as it turns.",
+      "emit_shape": "box", "emit_size": [2.4, 0.3, 1.5], "position": [0, 3.5, 0],
+      "direction": [0, 1, 0], "spread": 1.0, "speed": [0.0, 0.3],
+      "gravity": [2.0, -9.8, 0.4], "drag": 9.0,
+      "orient": "tumble", "spin": [30, 120], "sway": 0.35, "sway_rate": [0.35, 0.6],
+      "ground": 0, "on_ground": "stick",
+      "lifetime": [5.0, 6.5], "size": [0.06, 0.09], "aspect": [1.5, 2.0], "size_over_life": [[0, 1], [1, 1]],
+      "alpha_over_life": [[0, 0], [0.05, 1], [0.86, 1], [1, 0]],
+      "mesh": {"shape": "disc", "radius": 1, "segments": 16}, "blend": "mix", "shade": 0.6,
+      "color": "#ffffff",
+      "color_random": [[0, "$leaf_red"], [0.3, "$leaf_orange"], [0.6, "$leaf_gold"], [0.8, "$leaf_olive"], [1, "$leaf_brown"]],
+      "emission": 1.0
+    },
+    {
+      "id": "bits", "type": "burst", "role": "debris", "rate": 4, "prewarm": true, "seed": 42,
+      "comment": "Secondary: small broken bits and stems, thinner (aspect 3), spinning faster and falling faster (less drag), so the layers differ in size and speed.",
+      "emit_shape": "box", "emit_size": [2.2, 0.3, 1.4], "position": [0, 3.4, 0],
+      "direction": [0, 1, 0], "spread": 1.0, "speed": [0.0, 0.3],
+      "gravity": [2.0, -9.8, 0.4], "drag": 5.0,
+      "orient": "tumble", "spin": [250, 550], "sway": 0.1, "sway_rate": [0.6, 1.0],
+      "ground": 0, "on_ground": "stick",
+      "lifetime": [4.0, 5.5], "size": [0.035, 0.06], "aspect": [2.5, 4.0], "size_over_life": [[0, 1], [1, 1]],
+      "alpha_over_life": [[0, 0], [0.05, 1], [0.85, 1], [1, 0]],
+      "shape": "diamond", "blend": "mix", "shade": 0.5,
+      "color": "#ffffff",
+      "color_random": [[0, "$leaf_brown"], [1, "$twig"]],
+      "emission": 1.0
+    },
+    {
+      "id": "motes", "type": "burst", "role": "ambient", "rate": 5, "prewarm": true, "seed": 43,
+      "comment": "Tertiary: pollen and dust catching the low sun between the leaves, the only thing that glows. They hang and wander instead of falling.",
+      "emit_shape": "box", "emit_size": [2.5, 1.3, 1.5], "position": [0, 1.6, 0],
+      "direction": [0, 1, 0], "spread": 1.0, "speed": [0.02, 0.08],
+      "turbulence": 0.06, "sway": 0.1, "sway_rate": [0.1, 0.25],
+      "lifetime": [4.0, 6.0], "size": [0.02, 0.035], "size_over_life": [[0, 0.6], [0.5, 1], [1, 0.5]],
+      "alpha_over_life": [[0, 0], [0.25, 1], [0.75, 1], [1, 0]], "flicker": 0.6,
+      "shape": "dot", "color": "$sun", "emission": 1.7
+    }
+  ]
+}

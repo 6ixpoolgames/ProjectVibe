@@ -1,0 +1,863 @@
+{
+  "format": "maneki-vfx/0",
+  "about": "The fixed vocabulary of an effect spec. The validator, the Godot runtime and the skill's reference all read this file; nothing outside it is valid in a spec.",
+  "types": {
+    "number": "A constant number.",
+    "int": "A constant whole number.",
+    "bool": "true or false.",
+    "string": "Text.",
+    "enum": "One of the listed options.",
+    "value": "A number, or a curve over the layer's life: {\"curve\": [[t, v], ...], \"ease\": \"linear\"}. t runs 0..1 across the layer's life. A key may carry its own ease as a third item: [t, v, \"out\"].",
+    "value2": "Like value, with [x, y] in place of each number. A single number or number curve means the same on both axes.",
+    "value3": "Like value, with [x, y, z] in place of each number.",
+    "vec2": "A constant [x, y].",
+    "vec3": "A constant [x, y, z].",
+    "range": "[min, max]: each particle picks a number between them. A single number means no spread.",
+    "color": "\"#rrggbb\", \"#rrggbbaa\", [r, g, b] or [r, g, b, a] (linear, may exceed 1 for HDR: it blooms, but on screen each channel stops at 1 on its own, so keep_hue keeps a hot color's hue), or a palette name such as \"$core\". Palette names follow the style; hex and arrays never change.",
+    "color_value": "A color, or a curve whose values are colors.",
+    "gradient": "A ramp: [[position, color], ...] with positions 0..1.",
+    "curve01": "Points over a particle's life: [[t, v], ...], t 0..1.",
+    "input": "A node id from earlier in the same material, one part of one (\"uv.x\", \"uv.y\", \"<id>.x\", \"<id>.r\" ...), a built-in, or a value. The built-ins: \"uv\" (the mesh's own UVs; as a number, u), \"life\" (0..1 across the layer's life) and \"time\" (seconds since the layer began).",
+    "uv": "A node id that produces UVs, or \"uv\" for the mesh's own.",
+    "asset": "A name from the spec's assets map or the project's asset manifest.",
+    "position": "value2 in a 2D effect (pixels), value3 in a 3D effect (meters).",
+    "rotation": "Degrees. A value in 2D; a value3 of XYZ euler angles in 3D.",
+    "scale": "A value, or a value2 (2D) / value3 (3D).",
+    "color_input": "A color_value, or a node id (a node that outputs color, or a number read as gray).",
+    "gradient_or_color": "A color, or a gradient.",
+    "gravity": "A number (a pull along the vertical axis) or a vector. Always in world space: a rotated effect still falls down.",
+    "palette": "{name: color literal}. Names are used as \"$name\".",
+    "assets": "{name: file path}, or {name: {path, kind, tiles, srgb, filter}}.",
+    "glow_scale": "{intensity, strength, bloom, threshold}: multipliers on the effect's glow.",
+    "path_points": "[[t, position], ...], t 0..1 over the layer's life.",
+    "ease": "One of the eases.",
+    "any": "Any JSON value.",
+    "motion": "{asset, offset}: the motion file the effect follows (see Motion).",
+    "anchors": "{name: track} or {name: [first track, second track]}: names for points of the motion file. A two-point anchor is a blade: a trail on it is a ribbon from the first point to the second. {name: group} names a group of the motion file.",
+    "anchor": "An anchor name from the effect's anchors, or a track name of its motion file (a one-point anchor). A burst's emit_anchor also takes a group of the motion file (many points).",
+    "position_or_anchor": "A position, or a name: a point of the effect's points (see point), or an anchor (see anchor), whose first point it rides on.",
+    "point": "The name of one of the effect's points, or an anchor name (see anchor). A point sits where the spec's points put it until the game moves it with set_point or bind_point.",
+    "points": "{name: position}: named places the effect's layers share, in the effect's space ([x, y] pixels in 2D, [x, y, z] meters in 3D). Constants: a game moves them.",
+    "span": "An object with the fields of the Span section: the segment between two points a layer is placed on.",
+    "sustain": "An object with the fields of the Sustain section: the loop between an effect's intro and its outro.",
+    "enum_list": "A list of options, each one of those listed.",
+    "direction": "An object with the fields of the Direction section: what an agent builds for the style, in words.",
+    "style_rules": "An object with the fields of the Style Rules section: what the validator checks in an effect played with the style.",
+    "roles": "{role: rule}: each key a role from the Roles section, each value an object with the fields of the Role Rule section.",
+    "role_rule": "An object with the fields of the Role Rule section.",
+    "passes": "A list of shader passes, each {\"pass\": \"<name>\", ...its fields} from the Passes section, applied in order to every material.",
+    "kit": "An object with the fields of the Kit section: the style's own kit textures.",
+    "kit_texture": "A path to an image (relative to the style file), or {path, tiles, srgb, filter} like an asset entry."
+  },
+  "eases": ["linear", "in", "out", "in_out", "hold", "expo_in", "expo_out", "back_out"],
+  "builtin_palette": {
+    "core": "#ffffff",
+    "primary": "#ffb347",
+    "secondary": "#ff5a1f",
+    "accent": "#fff1a8",
+    "dark": "#2a0d05"
+  },
+  "effect": {
+    "format": { "type": "string", "doc": "\"maneki-vfx/0\"." },
+    "name": { "type": "string", "doc": "A short name for the effect." },
+    "space": { "type": "enum", "options": ["2d", "3d"], "required": true, "doc": "2D effects use pixels and canvas shaders; 3D effects use meters and spatial shaders." },
+    "duration": { "type": "number", "required": true, "min": 0.01, "max": 60, "doc": "Seconds on the effect's clock, not counting hit-stop holds. Particles born before the end live out their lifetime: a one-shot effect plays until the last one is gone." },
+    "loop": { "type": "bool", "default": false, "doc": "Ambient effects loop. Curves wrap; scrolling and continuous particles keep running. For a loop that fades in and out (a campfire that is lit and put out), use sustain instead." },
+    "sustain": { "type": "sustain", "doc": "A loop inside a one-shot effect: {\"start\": 1.2, \"end\": 2.4} on the effect's clock. The effect plays its intro from 0, and on reaching end goes back to start for as long as the game holds it; player.release() lets it play on from end through the outro, and it frees itself as a one-shot does. A held beam, a crater that burns until released, a fire that is lit and put out. Not with loop." },
+    "style": { "type": "string", "doc": "Path to a style profile, relative to the spec, or a built-in name (anime, toon, realistic, dark_fantasy, cyberpunk, pixel_art, ink, painterly, flipbook_drawn, hologram, retro_3d, storybook)." },
+    "palette": { "type": "palette", "doc": "The effect's own colors by name: core, primary, secondary, accent, dark, plus any others. A style grades them or replaces them." },
+    "assets": { "type": "assets", "doc": "name -> file path relative to the spec (or res://). Textures, meshes." },
+    "glow": { "type": "glow", "doc": "The HDR glow the effect expects: intensity, strength, bloom, threshold." },
+    "events": { "type": "events", "doc": "Timed gameplay beats: hit_stop, shake, cue." },
+    "preview": { "type": "preview", "doc": "How the previewer and the render command frame the effect. It changes nothing in a game." },
+    "layers": { "type": "layers", "required": true, "doc": "Drawn in order." },
+    "motion": { "type": "motion", "doc": "The motion file the effect follows: named points baked through one clip of a rigged model (tools/bake_motion.gd). In a game, place the effect at the model's root as it stands when the clip starts, and start it when the clip reaches motion.offset. bind_skeleton switches it to the live skeleton." },
+    "anchors": { "type": "anchors", "doc": "Names for the motion's points that layers use: a trail's path {\"type\": \"anchor\"} and a layer's follow. Without a motion or a live binding an anchor sits at the effect's origin." },
+    "points": { "type": "points", "doc": "Named places the layers share: {\"from\": [0, 1, 0], \"to\": [6, 1, 0]}. A beam's from and to, a layer's follow, and a layer's span name them, so a game aims or shortens the whole effect by moving one point: player.set_point(\"to\", world position) or player.bind_point(\"to\", node). Declare every place two or more layers share here, not as the same numbers in each layer." }
+  },
+  "preview": {
+    "extent": { "type": "number", "min": 0.01, "doc": "How far the effect reaches from its origin: meters in 3D (default 2), pixels in 2D (default 300). The camera frames this." },
+    "ground": { "type": "number", "default": -1, "doc": "3D: the ground's height relative to the effect's origin. -1 puts the origin at chest height." },
+    "center": { "type": "position", "default": 0, "doc": "The point the camera looks at, relative to the effect's origin." },
+    "background": { "type": "color", "default": "#0d0e13" },
+    "model": { "type": "asset", "space": "3d", "doc": "A rigged model (.glb, .gltf or an imported scene) drawn at the effect's origin, its clip (the motion's) posed at the motion's offset plus effect time on every frame. Set ground to 0 for a model standing on its origin." },
+    "model_hide": { "type": "any", "space": "3d", "doc": "Names of the model's nodes to hide in the preview: props it holds in other clips (a pack's character often carries every weapon)." },
+    "live": { "type": "bool", "default": false, "doc": "Preview the effect the way a game plays it bound to a skeleton: the motion file is recorded frame by frame at 60 fps through the live path instead of read baked." },
+    "loops": { "type": "int", "default": 2, "min": 1, "max": 8, "doc": "An effect with sustain: how many times the sheet and the previewer play the loop between the intro and the outro, as a game holding it that long would. 1 plays the effect straight through." }
+  },
+  "glow": {
+    "intensity": { "type": "number", "default": 0.9, "min": 0, "max": 8 },
+    "strength": { "type": "number", "default": 1.0, "min": 0, "max": 2 },
+    "bloom": { "type": "number", "default": 0.08, "min": 0, "max": 1 },
+    "threshold": { "type": "number", "default": 1.0, "min": 0, "max": 8, "doc": "Brightness above which a pixel glows. Colors times emission above this value bloom." }
+  },
+  "events": {
+    "hit_stop": {
+      "summary": "Holds the whole effect on one frame. The game hears the hit_stop signal and can freeze gameplay for the same time.",
+      "fields": {
+        "at": { "type": "number", "required": true, "min": 0 },
+        "duration": { "type": "number", "default": 0.06, "min": 0, "max": 1 }
+      }
+    },
+    "shake": {
+      "summary": "Camera shake that decays. The preview and the render move their own camera; a game hears the shake signal.",
+      "fields": {
+        "at": { "type": "number", "required": true, "min": 0 },
+        "duration": { "type": "number", "default": 0.25, "min": 0, "max": 5 },
+        "amplitude": { "type": "number", "default": 0.3, "min": 0, "doc": "Meters in 3D, pixels in 2D.", "default_2d": 12 },
+        "frequency": { "type": "number", "default": 28, "min": 1, "max": 120 }
+      }
+    },
+    "cue": {
+      "summary": "A named moment for gameplay code or sound. Emitted as the cue signal.",
+      "fields": {
+        "at": { "type": "number", "required": true, "min": 0 },
+        "name": { "type": "string", "required": true }
+      }
+    }
+  },
+  "layer_common": {
+    "type": { "type": "string", "required": true },
+    "id": { "type": "string", "doc": "A name for error messages and for a game to find the layer." },
+    "start": { "type": "number", "default": 0, "min": 0, "doc": "Seconds on the effect's clock." },
+    "life": { "type": "number", "min": 0, "doc": "Seconds. Default: until the effect ends. For a burst it is the emission window (0 = all at once)." },
+    "position": { "type": "position", "default": 0 },
+    "rotation": { "type": "rotation", "default": 0 },
+    "scale": { "type": "scale", "default": 1 },
+    "opacity": { "type": "value", "default": 1, "min": 0 },
+    "enabled": { "type": "bool", "default": true },
+    "follow": { "type": "point", "doc": "The layer's origin rides on this point of the effect's points, or on this anchor (its first point); position offsets it from there. An impact on a beam's far end (\"to\"), an aura on a hand, a glow on a blade. A burst's particles ride along too." },
+    "span": { "type": "span", "doc": "Places the layer on the segment between two points (see the Span section): at a part of the way along, turned along it, and stretched to its length if asked. A sheath or a coil along a beam, dust laid along it, a head that travels from one end to the other. Not with follow." },
+    "role": { "type": "enum", "options": ["core", "glow", "smoke", "sparks", "debris", "flash", "distortion", "ground", "ambient", "trail", "light"], "doc": "What the layer is in the effect, so a style can treat it (see the Roles section). Left out, it is inferred from the type and blend, and the validator says which." }
+  },
+  "layers": {
+    "mesh_shell": {
+      "summary": "A simple mesh (arc, ring, disc, cylinder, cone, sphere) whose material carries the look. The main body of slashes, shockwaves, shields and pillars.",
+      "fields": {
+        "mesh": { "type": "mesh", "required": true },
+        "material": { "type": "material", "required": true }
+      }
+    },
+    "sprite": {
+      "summary": "A flat quad with a material. It faces the camera in 3D unless billboard is false. Glows, flares, smears, procedural shapes.",
+      "fields": {
+        "size": { "type": "value2", "default": 1, "doc": "Meters in 3D, pixels in 2D.", "default_2d": 120 },
+        "billboard": { "type": "bool", "default": true, "space": "3d" },
+        "material": { "type": "material", "required": true },
+        "plane": { "type": "enum", "options": ["xy", "xz"], "default": "xy", "space": "3d", "doc": "With billboard false: xy stands the quad up facing +Z; xz lays it flat like the arc, ring and disc meshes." }
+      }
+    },
+    "burst": {
+      "summary": "Particles. Their motion is a closed formula of time (launch speed, drag, gravity), so any frame can be shown directly and every engine plays them the same.",
+      "fields": {
+        "count": { "type": "int", "default": 24, "min": 1, "max": 4000, "doc": "Particles in a one-shot burst. Ignored when rate is set." },
+        "rate": { "type": "number", "default": 0, "min": 0, "max": 2000, "doc": "Particles per second, emitted through the layer's life (in a looping effect: all the time). 0 = a one-shot burst." },
+        "prewarm": { "type": "bool", "default": false, "doc": "With rate: start as if it had been running. For ambient loops." },
+        "lifetime": { "type": "range", "default": [0.3, 0.6], "min": 0.01, "max": 60, "doc": "How long each particle lives, in seconds: each picks a value between the two." },
+        "speed": { "type": "range", "default": [2, 5], "doc": "Launch speed. Meters per second in 3D, pixels per second in 2D.", "default_2d": [120, 320] },
+        "direction": { "type": "vec3", "default": [0, 1, 0], "doc": "The cone's axis. In 2D only x and y count and +y is down the screen." },
+        "spread": { "type": "number", "default": 1, "min": 0, "max": 1, "doc": "0 = a line along direction, 0.5 = a half sphere, 1 = every direction." },
+        "gravity": { "type": "gravity", "default": 0, "doc": "A number pulls along the vertical axis (negative = falls in 3D; positive = falls in 2D), or a vector. World space: turning the layer or the effect does not turn gravity." },
+        "drag": { "type": "number", "default": 0, "min": 0, "max": 40, "doc": "How fast launch speed dies. 3-8 gives the fast-then-hang motion of sparks." },
+        "emit_shape": { "type": "enum", "options": ["point", "sphere", "ring", "box", "volume", "anchor"], "default": "point", "doc": "volume fills a box (3D) or the viewport (2D) around the camera: see follow_camera. anchor: each particle is born where emit_anchor is at its birth and stays in the effect (or, live, in the world) while the anchor moves on: sparks left behind a blade, an aura off a body." },
+        "emit_size": { "type": "vec3", "default": [0, 0, 0], "doc": "Radius for sphere and ring (x), half extents for box and volume. A 2D volume axis left at 0 takes the viewport's half size. anchor: x scatters each birth within that radius of the anchor's point." },
+        "emit_angle": { "type": "number", "default": 360, "min": 1, "max": 360, "doc": "ring: the part of the circle that emits, in degrees, centered like an arc mesh (on -Z in 3D, on +X in 2D)." },
+        "emit_sweep": { "type": "bool", "default": false, "doc": "ring: births travel along the ring through the layer's life instead of landing at random, so sparks leave a blade as it passes." },
+        "size": { "type": "range", "default": [0.05, 0.12], "min": 0, "doc": "Meters in 3D, pixels in 2D.", "default_2d": [5, 12] },
+        "size_over_life": { "type": "curve01", "default": [[0, 1], [1, 0]] },
+        "color": { "type": "gradient_or_color", "default": [[0, "$core"], [0.3, "$primary"], [1, "$secondary"]], "doc": "A color, or a gradient across the particle's life." },
+        "alpha_over_life": { "type": "curve01", "default": [[0, 1], [0.7, 1], [1, 0]] },
+        "emission": { "type": "value", "default": 2, "min": 0, "doc": "Multiplies the color. A curve runs over the emission window, or over the longest lifetime in a one-shot burst." },
+        "shape": { "type": "enum", "options": ["dot", "spark", "diamond", "ring", "smoke", "texture"], "default": "dot" },
+        "texture": { "type": "asset", "doc": "For shape texture." },
+        "radial": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "With an emit_shape: 1 launches each particle straight out from the emitter's center, 0 keeps the cone." },
+        "stretch": { "type": "number", "default": 0, "min": 0, "max": 4, "doc": "Motion blur: each particle is drawn as long as the distance it covers in this many seconds. Sparks use 0.02-0.06." },
+        "spin": { "type": "range", "default": [0, 0], "doc": "Degrees per second." },
+        "turbulence": { "type": "number", "default": 0, "min": 0, "doc": "Sideways wander, in the layer's distance unit." },
+        "flicker": { "type": "number", "default": 0, "min": 0, "max": 1 },
+        "blend": { "type": "enum", "options": ["add", "mix"], "default": "add" },
+        "backing": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "With blend add: how much each particle darkens what is behind it, by its own alpha, before adding its light, so colored sparks stay colored over a bright sky (see the material's backing). 0 is pure add." },
+        "keep_hue": { "type": "bool", "default": false, "doc": "Keeps a particle color brighter than white on its own hue instead of clipping toward white (see the material's keep_hue)." },
+        "seed": { "type": "int", "default": 1 },
+        "orient": { "type": "enum", "options": ["camera", "velocity", "flat", "tumble"], "default": "camera", "doc": "How each particle is turned. camera: faces the camera, spin rolls it. velocity: its length (x) lies along its motion. flat (3D): lies on the ground, or the layer's XZ plane without one, spin turning it there. tumble: turns in 3D around its own random axis at spin degrees a second (in 2D a card flipping over). stretch works with camera and velocity only. A mesh with camera keeps its own axes." },
+        "aspect": { "type": "range", "default": [1, 1], "min": 0.01, "max": 100, "doc": "Each particle's length over its width: its quad is size across and size x aspect along x (along its motion with orient velocity). 4 is a streak, 0.5 a wide sliver." },
+        "color_random": { "type": "gradient_or_color", "doc": "Each particle picks one color from this ramp at random, keeps it all its life, and multiplies color by it. Set color to \"#ffffff\" to show the pick alone: autumn leaves, mixed coins." },
+        "mesh": { "type": "mesh", "doc": "Draws each particle as this mesh (a built-in shape or a mesh asset), scaled by size, instead of a quad. shape is ignored then, except texture, which is sampled at the mesh's UVs." },
+        "shade": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "Darkens a mesh or a turned card (orient tumble or flat) where it faces away from the camera, so it reads as solid and glints as it turns. 0.5 is a good start." },
+        "tiles": { "type": "vec2", "default": [1, 1], "min": 1, "max": 64, "doc": "shape texture as a flipbook: columns and rows of frames in the texture, read left to right, top to bottom." },
+        "frames": { "type": "int", "default": 0, "min": 0, "max": 4096, "doc": "Flipbook: how many frames are used, from the first tile. 0 = every tile." },
+        "fps": { "type": "number", "default": 0, "min": 0, "max": 120, "doc": "Flipbook: frames a second, looping. 0 plays the frames once across the particle's life." },
+        "random_frame": { "type": "bool", "default": false, "doc": "Flipbook: each particle starts on a random frame." },
+        "orbit": { "type": "range", "default": [0, 0], "doc": "Degrees a second each particle circles the emitter's center, around orbit_axis (in 2D around the screen's normal, positive clockwise on screen). Vortices, auras, charge-ups." },
+        "orbit_axis": { "type": "vec3", "default": [0, 1, 0], "space": "3d", "doc": "The axis orbit turns around, through the emitter's center." },
+        "attract": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "Pulls each particle to attract_to over its life: 1 arrives exactly at the end of its life, 0.5 gets halfway. Charge-ups, absorbs, heals that gather." },
+        "attract_to": { "type": "vec3", "default": [0, 0, 0], "doc": "Where attract pulls to, relative to the emitter's center, in the layer's units." },
+        "attract_power": { "type": "number", "default": 2, "min": 0.1, "max": 8, "doc": "How the pull grows over the particle's life: 1 steady, 2 slow then fast (sucked in), 0.5 fast then slow." },
+        "sway": { "type": "number", "default": 0, "min": 0, "doc": "Side-to-side drift, in the layer's distance unit: leaves, petals, snow. In 3D each particle sways along its own horizontal direction, in 2D along x. With orient tumble the particle also rocks, tilting the way it swings." },
+        "sway_rate": { "type": "range", "default": [0.5, 1.2], "min": 0, "max": 20, "doc": "Swings a second." },
+        "follow_camera": { "type": "bool", "default": true, "doc": "emit_shape volume: the box moves with the camera, and a particle that leaves it comes back on the far side (fading near the faces), so rain and snow fill the view wherever the camera is. With a ground the box follows only sideways. false keeps the box around the emitter, still wrapping." },
+        "volume_ahead": { "type": "number", "default": 0, "min": 0, "space": "3d", "doc": "emit_shape volume with follow_camera: moves the box this far ahead of the camera, along where it looks, so fewer particles are spent behind it." },
+        "volume_fade": { "type": "number", "default": 0.15, "min": 0, "max": 0.5, "doc": "emit_shape volume: the part of the box, inward from each face particles wrap across, over which they fade, so wrapping never pops." },
+        "ground": { "type": "number", "doc": "A ground at this height in the effect's space (3D: meters, up is +y; 2D: pixels down the screen, the ground below the effect). A particle that reaches it does what on_ground says; nothing sinks through it. Left out: no ground." },
+        "on_ground": { "type": "enum", "options": ["die", "stick", "bounce"], "default": "die", "doc": "die: gone where it lands. stick: stays where it landed until its lifetime ends. bounce: bounces (bounce, friction) until it rests, which needs drag 0." },
+        "bounce": { "type": "number", "default": 0.4, "min": 0, "max": 0.95, "doc": "on_ground bounce: the share of its speed into the ground a particle keeps at each bounce." },
+        "friction": { "type": "number", "default": 0.3, "min": 0, "max": 1, "doc": "on_ground bounce: the share of its speed along the ground a particle loses at each bounce." },
+        "parent": { "type": "string", "doc": "Makes this burst a child: the id of an earlier burst in the effect. count is then particles per parent particle, born where and when it lands (spawn_on land) or dies (death). A child takes its parent's start, life and place; its own position offsets it. Splashes, ripples, fireworks." },
+        "spawn_on": { "type": "enum", "options": ["land", "death"], "default": "land", "doc": "With parent: land is the parent particle's first touch of its ground; death the end of its life, or where it lands with on_ground die." },
+        "inherit_velocity": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "With parent: the share of the parent particle's velocity at that moment the children add to their own launch. With emit_shape anchor: the share of the anchor's velocity at each particle's birth added to its launch, so sparks fly on along a swing." },
+        "leave_behind": { "type": "bool", "default": false, "doc": "With a position curve: each particle stays where the emitter was when it was born instead of moving with the layer, so an emitter that travels leaves a wake (sparks behind a missile, dust behind a dash). Each particle's birth place is read from the position curve at its birth, so any frame is still exact. In a one-shot effect only; not with follow, span, parent or an anchor emitter, and a rotation or scale curve on the layer still turns the whole wake." },
+        "ribbon": { "type": "number", "default": 0, "min": 0, "max": 4, "doc": "Draws each particle as a ribbon along the last this-many seconds of its own path, as wide as the particle, fading to its tail. 0 = no ribbon. Not with mesh." },
+        "ribbon_segments": { "type": "int", "default": 8, "min": 2, "max": 32, "doc": "Joints along each ribbon." },
+        "emit_anchor": { "type": "anchor", "doc": "emit_shape anchor: the anchor, track or group particles are born on. A two-point anchor puts each between its points (emit_along); a group (tools/bake_motion.gd --surface) on one of its points at random." },
+        "emit_along": { "type": "range", "default": [0, 1], "min": 0, "max": 1, "doc": "emit_shape anchor on a two-point anchor: where between its first point (0) and its second (1) each particle is born. [0.6, 1] keeps to a blade's outer part." }
+      }
+    },
+    "trail": {
+      "summary": "A ribbon that follows a moving point: a weapon tip, a projectile, a spiral. The point's path is part of the spec.",
+      "fields": {
+        "path": { "type": "path", "required": true },
+        "length": { "type": "number", "default": 0.12, "min": 0.005, "max": 10, "doc": "Seconds of path the ribbon covers behind the head." },
+        "width": { "type": "value", "default": 0.2, "min": 0, "doc": "Meters in 3D, pixels in 2D.", "default_2d": 18 },
+        "width_along": { "type": "curve01", "default": [[0, 1], [1, 0]], "doc": "Width from the head (0) to the tail (1)." },
+        "segments": { "type": "int", "default": 24, "min": 2, "max": 128 },
+        "facing": { "type": "enum", "options": ["camera", "plane"], "default": "camera", "space": "3d", "doc": "plane lays the ribbon flat in an arc path's plane." },
+        "material": { "type": "material", "required": true }
+      }
+    },
+    "screen_flash": {
+      "summary": "A full-screen beat of one to a few frames: a flash, an invert, a two-tone impact frame or a chromatic split, drawn over everything; or a dim, drawn behind the effect so the effect stands out. Pair it with a hit_stop and a shake event.",
+      "fields": {
+        "mode": { "type": "enum", "options": ["flash", "invert", "impact", "chroma", "dim"], "default": "flash" },
+        "amount": { "type": "value", "default": 1, "min": 0, "max": 1 },
+        "color": { "type": "color", "default": "$core", "doc": "flash: the color added. impact: the light tone." },
+        "color_dark": { "type": "color", "default": "#000000", "doc": "impact: the dark tone. dim: the color the scene behind the effect darkens toward." },
+        "threshold": { "type": "number", "default": 0.35, "min": 0, "max": 1, "doc": "impact: the brightness that splits light from dark." },
+        "lines": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "impact: strength of radial speed lines around the effect." },
+        "offset": { "type": "number", "default": 0.012, "min": 0, "max": 0.2, "doc": "chroma: the split, as a fraction of the screen." }
+      }
+    },
+    "distortion": {
+      "summary": "Bends what is behind it: shockwave rings, heat haze. The material's alpha is the strength of the bend at each point.",
+      "fields": {
+        "size": { "type": "value2", "default": 2, "doc": "Meters in 3D, pixels in 2D.", "default_2d": 240 },
+        "amount": { "type": "value", "default": 0.03, "min": 0, "max": 0.5, "doc": "The bend, as a fraction of the screen." },
+        "mode": { "type": "enum", "options": ["radial", "wobble"], "default": "radial", "doc": "radial pushes away from the center; wobble pushes by the strength's own slope (haze)." },
+        "billboard": { "type": "bool", "default": true, "space": "3d" },
+        "material": { "type": "material", "required": true },
+        "plane": { "type": "enum", "options": ["xy", "xz"], "default": "xy", "space": "3d", "doc": "With billboard false: xy stands the quad up facing +Z; xz lays it flat like the arc, ring and disc meshes." }
+      }
+    },
+    "beam": {
+      "summary": "A ribbon from one point to another: lightning, lasers, tethers, chain lightning. u runs along it from from (0) to to (1), v across. It faces the camera in 3D. Several beams stacked on the same ends name the effect's points, so a game moves them all at once with player.set_point(\"to\", world position).",
+      "fields": {
+        "from": { "type": "position_or_anchor", "default": 0, "doc": "Where the beam starts: a point of the effect's points (\"from\"), which every layer on it shares and the game moves; an anchor name, and the end rides on that anchor's first point, baked or live; or a position in the layer's space. player.set_point(layer id, \"from\", world position) moves this one beam's end alone." },
+        "to": { "type": "position_or_anchor", "default": [0, 2, 0], "default_2d": [200, 0], "doc": "Where the beam ends: a point name, an anchor name, or a position (meters in 3D, pixels in 2D), like from." },
+        "shape": { "type": "enum", "options": ["straight", "sag", "jagged"], "default": "straight", "doc": "straight; sag droops in the middle like a rope or a tether; jagged is lightning (midpoint displacement), with a new shape strike_rate times a second." },
+        "width": { "type": "value", "default": 0.15, "min": 0, "doc": "Meters in 3D, pixels in 2D.", "default_2d": 14 },
+        "width_along": { "type": "curve01", "default": [[0, 1], [1, 1]], "doc": "Width from from (0) to to (1)." },
+        "segments": { "type": "int", "default": 32, "min": 1, "max": 256, "doc": "straight and sag: segments along the beam. A jagged beam has 2^detail." },
+        "sag": { "type": "value", "default": 0.5, "doc": "sag: how far the middle droops, downward in world space. Meters in 3D, pixels in 2D.", "default_2d": 40 },
+        "jitter": { "type": "value", "default": 0.15, "min": 0, "doc": "jagged: the largest sideways step, as a part of the beam's length." },
+        "detail": { "type": "int", "default": 5, "min": 1, "max": 8, "doc": "jagged: levels of midpoint displacement; the beam has 2^detail segments." },
+        "roughness": { "type": "number", "default": 0.55, "min": 0, "max": 1, "doc": "jagged: each level's step as a part of the level before. Low is smooth, high is crackly." },
+        "strike_rate": { "type": "number", "default": 12, "min": 0, "max": 120, "doc": "jagged: new shapes per second (it re-seeds on floor(time x strike_rate)). 0 keeps one shape." },
+        "branches": { "type": "int", "default": 0, "min": 0, "max": 16, "doc": "jagged: forks off the beam. Each starts at a point of the beam, takes its u from there and thins toward its tip." },
+        "branch_length": { "type": "number", "default": 0.35, "min": 0.01, "max": 1, "doc": "jagged: a fork's length as a part of the beam's." },
+        "branch_angle": { "type": "number", "default": 35, "min": 0, "max": 90, "doc": "jagged: the most a fork turns away from the beam, in degrees." },
+        "branch_width": { "type": "number", "default": 0.5, "min": 0, "max": 1, "doc": "jagged: a fork's width as a part of the beam's." },
+        "seed": { "type": "int", "default": 1 },
+        "material": { "type": "material", "required": true }
+      }
+    },
+    "light": {
+      "summary": "A point light that lights the scene around the effect: a torch's pool of light, a muzzle flash on the walls. An OmniLight3D in 3D, a PointLight2D in 2D. It lights the game's own lit surfaces (the render shows it on the ground), not the effect's other layers, which glow by emission.",
+      "fields": {
+        "color": { "type": "color_value", "default": "$primary", "doc": "A color, or a color curve over the layer's life." },
+        "energy": { "type": "value", "default": 2, "min": 0, "doc": "Brightness. Multiplied by opacity and the style's emission_scale." },
+        "range": { "type": "value", "default": 4, "min": 0.01, "doc": "How far it reaches. Meters in 3D, pixels in 2D.", "default_2d": 300 },
+        "flicker": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "How far energy dips at random: 0 steady, 0.3 a torch, 0.7 a guttering flame. A function of time, so it scrubs." },
+        "flicker_rate": { "type": "number", "default": 10, "min": 0.1, "max": 60, "doc": "Flicker changes per second." },
+        "attenuation": { "type": "number", "default": 1, "min": 0.01, "max": 8, "space": "3d", "doc": "How fast it falls off toward its range: 1 is natural, 2 and up hug the source." },
+        "shadows": { "type": "bool", "default": false, "doc": "Casts shadows. Costly; off is the usual choice for an effect." },
+        "seed": { "type": "int", "default": 1, "doc": "Lights with different seeds flicker out of step." }
+      }
+    },
+    "screen": {
+      "summary": "A material drawn over the whole screen in screen UVs: rain sheets, speed lines, a pulse at the screen's edges, a tint. u runs left to right, v top to bottom. Drawn over the scene and the effect, under screen flashes. Its material is a 2D one in either space (no depth_fade).",
+      "material_space": "2d",
+      "fields": {
+        "material": { "type": "material", "required": true },
+        "origin": { "type": "enum", "options": ["screen", "effect"], "default": "screen", "doc": "effect moves the UVs so (0.5, 0.5) sits on the effect's origin on screen: speed lines and pulses centered on a hit." },
+        "square": { "type": "bool", "default": false, "doc": "Stretches u by the screen's aspect around the origin, so a circle stays round and a line keeps its angle; u then runs past 0..1 at the sides of a wide screen." }
+      }
+    },
+    "decal": {
+      "summary": "A material projected down onto whatever is under it: the ground, a slope, a character. Scorch marks, glowing runes, a magic circle, the glow of a crater. It reads this frame's depth, so it lands on the game's opaque surfaces, not on the effect's other layers. u runs along x and v along z, as on a sprite laid flat.",
+      "space": "3d",
+      "fields": {
+        "size": { "type": "value3", "default": [2, 1, 2], "min": 0, "doc": "The box it projects in, meters: x and z are the footprint, y how far it reaches above and below its origin, all told." },
+        "fade": { "type": "number", "default": 0.3, "min": 0, "max": 1, "doc": "How softly it fades toward the box's top and bottom, as a part of its height." },
+        "normal_fade": { "type": "number", "default": 0.5, "min": 0, "max": 1, "doc": "Fades it on surfaces turned away from the box's y axis: 0 paints walls as much as floors, 1 only flat floors." },
+        "material": { "type": "material", "required": true }
+      }
+    }
+  },
+  "material": {
+    "nodes": { "type": "nodes", "default": [], "doc": "Shader nodes, in order. A node may read only nodes above it." },
+    "color": { "type": "color_input", "default": "$primary", "doc": "A color (or a curve of colors), or the id of a node that outputs color." },
+    "alpha": { "type": "input", "doc": "A node id or a value. Default: the last node that outputs a number, or 1 when no node does." },
+    "emission": { "type": "value", "default": 1, "min": 0, "doc": "Multiplies the color. Above the glow threshold it blooms." },
+    "blend": { "type": "enum", "options": ["add", "mix"], "default": "add" },
+    "backing": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "With blend add: how much the layer darkens what is behind it, by its own alpha, before it adds its light (1 replaces the background under its solid parts, 0.5 halves it). Over a dark background it changes nothing; over a bright sky or snow it keeps a glowing colored shape from washing out to white, where pure add can only brighten and every channel clips. Use 0.6 to 1 on the colored layers of a glow and leave the white core at 0." },
+    "keep_hue": { "type": "bool", "default": false, "doc": "Keeps a color brighter than white on its own hue: the color times emission is scaled down until its brightest channel is 1, so [3, 1.2, 0.3] draws as the orange [1, 0.4, 0.1] instead of clipping to yellow-white. The layer then adds no bloom of its own; let a white core carry the glow." },
+    "depth_test": { "type": "bool", "default": true, "space": "3d" }
+  },
+  "meshes": {
+    "arc": {
+      "summary": "A flat band along part of a circle. It lies in the XZ plane in 3D. u runs along the arc, v from the inner edge (0) to the outer (1). \"arc_180\" is short for an arc of 180 degrees.",
+      "fields": {
+        "angle": { "type": "number", "default": 180, "min": 1, "max": 360 },
+        "inner": { "type": "number", "default": 0.6, "min": 0, "default_2d": 60 },
+        "outer": { "type": "number", "default": 1, "min": 0.001, "default_2d": 100 },
+        "bow": { "type": "number", "default": 0, "space": "3d", "doc": "Lifts the outer edge, making a shallow cone." },
+        "taper": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "Narrows the band toward both ends." },
+        "segments": { "type": "int", "default": 48, "min": 3, "max": 256 }
+      }
+    },
+    "ring": {
+      "summary": "A full arc.",
+      "fields": {
+        "inner": { "type": "number", "default": 0.6, "min": 0, "default_2d": 60 },
+        "outer": { "type": "number", "default": 1, "min": 0.001, "default_2d": 100 },
+        "bow": { "type": "number", "default": 0, "space": "3d" },
+        "segments": { "type": "int", "default": 64, "min": 3, "max": 256 }
+      }
+    },
+    "disc": {
+      "summary": "A filled circle. u runs around it, v from the center (0) to the rim (1).",
+      "fields": {
+        "radius": { "type": "number", "default": 1, "min": 0.001, "default_2d": 100 },
+        "segments": { "type": "int", "default": 48, "min": 3, "max": 256 }
+      }
+    },
+    "quad": {
+      "summary": "A flat rectangle with plain UVs. It lies in the XZ plane in 3D.",
+      "fields": {
+        "size": { "type": "vec2", "default": [1, 1], "default_2d": [100, 100] }
+      }
+    },
+    "cylinder": {
+      "summary": "An open tube around the Y axis. u runs around it, v from the bottom (0) to the top (1). \"cone\" is short for a cylinder with radius_top 0.",
+      "space": "3d",
+      "fields": {
+        "radius_bottom": { "type": "number", "default": 1, "min": 0 },
+        "radius_top": { "type": "number", "default": 1, "min": 0 },
+        "height": { "type": "number", "default": 2, "min": 0.001 },
+        "segments": { "type": "int", "default": 48, "min": 3, "max": 256 }
+      }
+    },
+    "sphere": {
+      "summary": "A sphere. u runs around the Y axis, v from the bottom (0) to the top (1).",
+      "space": "3d",
+      "fields": {
+        "radius": { "type": "number", "default": 1, "min": 0.001 },
+        "segments": { "type": "int", "default": 32, "min": 4, "max": 128 }
+      }
+    },
+    "strip": {
+      "summary": "A ribbon laid along a path: a waterfall, a river, a road of light. u runs along the path, v across it from one edge (0) to the other (1).",
+      "fields": {
+        "path": { "type": "path", "required": true, "doc": "The center line: an arc, or points whose t (0..1) is the u of that point. The path's ease is not used." },
+        "width": { "type": "number", "default": 1, "min": 0, "doc": "Meters in 3D, pixels in 2D.", "default_2d": 100 },
+        "width_along": { "type": "curve01", "default": [[0, 1], [1, 1]], "doc": "Width from the strip's start (0) to its end (1)." },
+        "normal": { "type": "vec3", "default": [0, 1, 0], "space": "3d", "doc": "The width lies across the path and square to this direction: [0, 1, 0] keeps it level, so a river lies flat and a waterfall's width stays horizontal as it falls." },
+        "tile": { "type": "number", "default": 0, "min": 0, "doc": "Meters (pixels in 2D) of strip per unit of u, so a long strip repeats its noise or texture at one scale; 0 runs u 0..1 over the whole strip." },
+        "segments": { "type": "int", "default": 48, "min": 2, "max": 512 }
+      }
+    },
+    "asset": {
+      "summary": "The user's own mesh, from the assets.",
+      "fields": {
+        "asset": { "type": "asset", "required": true }
+      }
+    }
+  },
+  "paths": {
+    "arc": {
+      "summary": "The point swings around a center.",
+      "fields": {
+        "center": { "type": "position", "default": 0 },
+        "radius": { "type": "value", "default": 1, "default_2d": 100 },
+        "from": { "type": "number", "default": -90, "doc": "Degrees." },
+        "to": { "type": "number", "default": 90, "doc": "Degrees." },
+        "axis": { "type": "enum", "options": ["x", "y", "z"], "default": "y", "space": "3d", "doc": "The axis the point swings around." },
+        "rise": { "type": "value", "default": 0, "doc": "Offset along the axis as the point travels (3D)." },
+        "ease": { "type": "ease", "default": "out" }
+      }
+    },
+    "points": {
+      "summary": "The point passes through keyed positions on a smooth curve.",
+      "fields": {
+        "points": { "type": "path_points", "required": true, "doc": "[[t, position], ...], t 0..1 over the layer's life." },
+        "ease": { "type": "ease", "default": "linear" }
+      }
+    },
+    "anchor": {
+      "summary": "The point is an anchor of the effect's motion: a weapon on a swinging arm. On a two-point anchor the trail is a ribbon from the first point (v = 0) to the second (v = 1), and width, width_along and facing do not apply; on a one-point anchor it keeps them. The ribbon starts at the layer's start.",
+      "fields": {
+        "anchor": { "type": "anchor", "required": true, "doc": "An anchor name, or a track of the motion file." }
+      }
+    }
+  },
+  "motion": {
+    "asset": { "type": "asset", "required": true, "doc": "A motion file (.motion.json) from the spec's assets or the project's assets.json." },
+    "offset": { "type": "number", "default": 0, "min": 0, "doc": "The clip time, in seconds, at effect time 0. Anchors read the clip at offset plus effect time; a hit-stop holds them with the effect." }
+  },
+  "sustain": {
+    "start": { "type": "number", "required": true, "min": 0, "doc": "Where the loop starts, in seconds on the effect's clock. Before it is the intro." },
+    "end": { "type": "number", "required": true, "min": 0, "doc": "Where the loop ends: on reaching it a held effect goes back to start. After it is the outro, up to duration. Make what is on screen at end match what is on screen at start: curves keyed on a layer's life wrap here, while scrolling, flicker, strikes and particle streams keep counting, so only curves need care (the Loops lint names any that jump). release() takes effect at the next end, so a short loop answers a release sooner." }
+  },
+  "span": {
+    "from": { "type": "point", "required": true, "doc": "The segment's first end: a point name (or an anchor name)." },
+    "to": { "type": "point", "required": true, "doc": "The segment's other end." },
+    "at": { "type": "value", "default": 0, "doc": "Where along the segment the layer's origin sits: 0 at from, 1 at to, 0.5 halfway. A curve over the layer's life moves it along: a head that travels out to the target." },
+    "align": { "type": "bool", "default": true, "doc": "Turns the layer so its +x runs from from to to (in 3D its +y stays as close to up as it can). The layer's own position and rotation then apply in that frame: position [0, 0.2, 0] lifts it off the line. false keeps the layer's own axes." },
+    "stretch": { "type": "bool", "default": false, "doc": "Scales the layer's x by the segment's length, so a layer built one unit long along +x (from x 0 to 1) runs the whole segment and follows it when the game moves a point. On a burst it stretches the emitter instead (emit_size x times the length) and leaves the particles' size, speed and gravity alone." }
+  },
+  "nodes": {
+    "noise": {
+      "summary": "Soft cloudy noise, 0..1. Tiles when scale is whole numbers.",
+      "out": "float",
+      "fn": "mvfx_noise",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "scale": { "type": "value2", "default": [4, 4] },
+        "speed": { "type": "vec2", "default": [0, 0], "doc": "Scroll, in cells per second: speed x time is added after scale, so at scale 4 a speed of 1 moves the noise a quarter of the UVs each second." },
+        "octaves": { "type": "int", "default": 3, "min": 1, "max": 5 },
+        "seed": { "type": "number", "default": 0 }
+      }
+    },
+    "voronoi": {
+      "summary": "Cell noise: 0 at each cell's point, rising toward the cell walls. Cracks, energy, caustics.",
+      "out": "float",
+      "fn": "mvfx_voronoi",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "scale": { "type": "value2", "default": [5, 5] },
+        "speed": { "type": "vec2", "default": [0, 0], "doc": "Scroll, in cells per second: speed x time is added after scale, so at scale 5 a speed of 1 moves the cells a fifth of the UVs each second." },
+        "jitter": { "type": "number", "default": 1, "min": 0, "max": 1 },
+        "seed": { "type": "number", "default": 0 }
+      }
+    },
+    "texture": {
+      "summary": "Samples one of the assets.",
+      "out": "by_channel",
+      "fn": "texture",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "texture": { "type": "asset", "required": true },
+        "channel": { "type": "enum", "options": ["r", "g", "b", "a", "luma", "rgba"], "default": "r", "doc": "rgba outputs color; the others output one number." }
+      }
+    },
+    "scroll": {
+      "summary": "Moves UVs over time. With a texture it samples the texture at the moving UVs; without one it outputs the UVs for another node.",
+      "out": "scroll",
+      "fn": "mvfx_scroll",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "texture": { "type": "asset" },
+        "speed": { "type": "vec2", "default": [1, 0], "doc": "UVs per second." },
+        "scale": { "type": "vec2", "default": [1, 1] },
+        "channel": { "type": "enum", "options": ["r", "g", "b", "a", "luma", "rgba"], "default": "r" }
+      }
+    },
+    "uv_transform": {
+      "summary": "Scales, offsets and rotates UVs around a pivot.",
+      "out": "vec2",
+      "fn": "mvfx_uv_transform",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "scale": { "type": "value2", "default": [1, 1] },
+        "offset": { "type": "value2", "default": [0, 0] },
+        "rotate": { "type": "value", "default": 0, "doc": "Degrees." },
+        "pivot": { "type": "vec2", "default": [0.5, 0.5] }
+      }
+    },
+    "polar": {
+      "summary": "Turns UVs into (angle, radius): x runs 0..1 around the center, y is 0 at the center and 1 at the quad's edge. Feed it to noise for radial streaks.",
+      "out": "vec2",
+      "fn": "mvfx_polar",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "center": { "type": "vec2", "default": [0.5, 0.5] },
+        "radial_scale": { "type": "number", "default": 1 },
+        "angular_scale": { "type": "number", "default": 1 }
+      }
+    },
+    "distort": {
+      "summary": "Pushes UVs by another node's output, to warp what is sampled next.",
+      "out": "vec2",
+      "fn": "mvfx_distort",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "by": { "type": "input", "required": true },
+        "amount": { "type": "value", "default": 0.1 }
+      }
+    },
+    "combine": {
+      "summary": "Builds UVs from two numbers: x and y. Use it to feed any two inputs to a node that wants UVs.",
+      "out": "vec2",
+      "fn": "vec2",
+      "params": {
+        "x": { "type": "input", "required": true },
+        "y": { "type": "input", "required": true }
+      }
+    },
+    "erode": {
+      "summary": "Dissolves: a 0..1 mask of where the input is above a rising threshold, smoothstep(amount, amount + softness, in): 0 at or under amount, 1 from amount + softness up. It does not pass the input through; multiply by the input to keep its shading. At amount 0 everything above 0 shows (fading in over softness); at 1 nothing does. The style's edge hardness sharpens softness.",
+      "out": "float",
+      "fn": "mvfx_erode",
+      "params": {
+        "in": { "type": "input", "required": true },
+        "amount": { "type": "value", "default": 0.5, "min": 0, "max": 1 },
+        "softness": { "type": "value", "default": 0.1, "min": 0, "max": 1 }
+      }
+    },
+    "mask": {
+      "summary": "A band along one axis with feathered ends, all inside start..end: 0 at start, rising to 1 at start + feather_start, 1 until end - feather_end, back to 0 at end, and 0 outside. Animate start and end to sweep a slash along its arc.",
+      "out": "float",
+      "fn": "mvfx_mask",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "axis": { "type": "enum", "options": ["u", "v", "radial"], "default": "u" },
+        "start": { "type": "value", "default": 0 },
+        "end": { "type": "value", "default": 1 },
+        "feather_start": { "type": "value", "default": 0.1, "min": 0 },
+        "feather_end": { "type": "value", "default": 0.1, "min": 0 }
+      }
+    },
+    "shape": {
+      "summary": "A procedural shape centered in the UVs, 1 inside and 0 outside. radius 1 touches the quad's edge.",
+      "out": "float",
+      "fn": "mvfx_shape",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "shape": { "type": "enum", "options": ["circle", "ring", "crescent", "star", "diamond", "box", "streak", "rays", "glow"], "default": "circle" },
+        "radius": { "type": "value", "default": 0.8, "min": 0 },
+        "thickness": { "type": "value", "default": 0.2, "min": 0, "doc": "ring: band width. star: inner radius as a part of the outer (0.4 is a classic star, 0.1 a thin spiked one). diamond, box, streak: height ratio. rays: ray width 0..1. glow: falloff sharpness." },
+        "softness": { "type": "value", "default": 0.05, "min": 0 },
+        "points": { "type": "int", "default": 5, "min": 2, "max": 64, "doc": "star and rays." },
+        "offset": { "type": "value2", "default": [0.35, 0], "doc": "crescent: where the cut-out circle sits." },
+        "seed": { "type": "number", "default": 0, "doc": "rays: varies each ray's length." }
+      }
+    },
+    "flipbook": {
+      "summary": "Plays a flipbook: a texture holding frames in a grid, read left to right, then top to bottom. By frames per second, or spread over the layer's life, cross-fading between frames so a slow flipbook stays smooth.",
+      "out": "by_channel",
+      "fn": "mvfx_flipbook",
+      "params": {
+        "uv": { "type": "uv", "default": "uv" },
+        "texture": { "type": "asset", "required": true, "doc": "The atlas. Give its asset \"tiles\": \"none\" so frames do not bleed into each other at the quad's edge." },
+        "tiles": { "type": "vec2", "default": [8, 8], "doc": "Columns and rows in the atlas." },
+        "frames": { "type": "int", "default": 0, "min": 0, "max": 4096, "doc": "Frames in use, from the first; 0 means columns x rows." },
+        "fps": { "type": "number", "default": 0, "min": 0, "max": 240, "doc": "Frames per second, looping. 0 spreads the frames over the layer's life instead." },
+        "loops": { "type": "number", "default": 1, "min": 0.01, "max": 100, "doc": "With fps 0: how many times it plays through over the layer's life. 1 plays once and holds the last frame." },
+        "start": { "type": "value", "default": 0, "doc": "The frame to begin on (in frames, not seconds). Copies with different starts do not play in step." },
+        "blend": { "type": "bool", "default": true, "doc": "Cross-fades each frame into the next; false steps from frame to frame." },
+        "channel": { "type": "enum", "options": ["r", "g", "b", "a", "luma", "rgba"], "default": "r", "doc": "rgba outputs color; the others output one number." }
+      }
+    },
+    "depth_fade": {
+      "summary": "1 in the open, falling to 0 where the surface comes close to the scene behind it (soft particles: no hard line where smoke, fog or a beam meets the ground) and, with near, close to the camera. It reads this frame's depth and keeps nothing. Multiply it into alpha.",
+      "space": "3d",
+      "out": "float",
+      "fn": "mvfx_depth_fade",
+      "params": {
+        "distance": { "type": "value", "default": 0.5, "min": 0, "doc": "Meters in front of the scene's surfaces over which it fades in." },
+        "near": { "type": "value", "default": 0, "min": 0, "doc": "Meters from the camera inside which it fades out; 0 is off." }
+      }
+    },
+    "fresnel": {
+      "summary": "Bright where a 3D surface turns away from the camera. In 2D: bright toward the quad's edge.",
+      "out": "float",
+      "fn": "mvfx_fresnel",
+      "params": {
+        "power": { "type": "value", "default": 2, "min": 0.1 }
+      }
+    },
+    "gradient_map": {
+      "summary": "Colors a number through a ramp: 0 picks the ramp's start, 1 its end. A hot core to a cooler edge is the usual ramp.",
+      "out": "vec4",
+      "fn": "texture",
+      "params": {
+        "in": { "type": "input", "required": true },
+        "gradient": { "type": "gradient", "required": true }
+      }
+    },
+    "remap": {
+      "summary": "Moves a number from one range to another, with an optional power curve.",
+      "out": "float",
+      "fn": "mvfx_remap",
+      "params": {
+        "in": { "type": "input", "required": true },
+        "from": { "type": "vec2", "default": [0, 1] },
+        "to": { "type": "vec2", "default": [0, 1] },
+        "power": { "type": "value", "default": 1, "min": 0.01 },
+        "clamp": { "type": "bool", "default": true }
+      }
+    },
+    "posterize": {
+      "summary": "Snaps a number to a few flat steps. Toon bands.",
+      "out": "float",
+      "fn": "mvfx_posterize",
+      "params": {
+        "in": { "type": "input", "required": true },
+        "steps": { "type": "int", "default": 3, "min": 2, "max": 16 }
+      }
+    },
+    "math": {
+      "summary": "Combines two inputs.",
+      "out": "float",
+      "fn": "mvfx_math",
+      "params": {
+        "fn": { "type": "enum", "options": ["multiply", "add", "subtract", "min", "max", "pow", "screen"], "default": "multiply" },
+        "a": { "type": "input", "required": true },
+        "b": { "type": "input", "required": true }
+      }
+    },
+    "mix": {
+      "summary": "Blends from a to b by t. With colors it outputs color.",
+      "out": "mix",
+      "fn": "mvfx_mix",
+      "params": {
+        "a": { "type": "color_input", "required": true },
+        "b": { "type": "color_input", "required": true },
+        "t": { "type": "input", "required": true }
+      }
+    }
+  },
+  "style": {
+    "name": { "type": "string" },
+    "summary": { "type": "string" },
+    "palette": { "type": "palette", "doc": "Names set here replace the effect's own colors. Leave it out to keep the effect's hues." },
+    "grade": { "type": "grade", "doc": "Applied to the effect's palette colors the style does not replace." },
+    "edge_hardness": { "type": "number", "default": 0, "min": 0, "max": 1, "doc": "0 keeps every softness as written; 1 makes erode, mask and shape edges hard." },
+    "frame_step": { "type": "number", "default": 0, "min": 0, "max": 60, "doc": "Frames per second the effect's clock snaps to. 12 is animating on twos at 24. 0 is smooth. Screen flashes and events keep the smooth clock." },
+    "exaggeration": { "type": "number", "default": 1, "min": 0.25, "max": 4, "doc": "Above 1, curves race through their start and linger on their end: a faster attack, a longer settle." },
+    "alpha_steps": { "type": "int", "default": 0, "min": 0, "max": 16, "doc": "Snaps opacity to this many flat steps, to the nearest: opacity under half a step disappears. 0 is smooth." },
+    "emission_scale": { "type": "number", "default": 1, "min": 0, "max": 4 },
+    "flash_scale": { "type": "number", "default": 1, "min": 0, "max": 2, "doc": "Scales every screen_flash amount." },
+    "shake_scale": { "type": "number", "default": 1, "min": 0, "max": 2 },
+    "scanlines": { "type": "number", "default": 0, "min": 0, "max": 1 },
+    "glow": { "type": "glow_scale", "doc": "Multipliers on the effect's glow: intensity, bloom, threshold." },
+    "direction": { "type": "direction", "doc": "What to build for this style, in words an agent follows: shapes, values and edges, timing in frames, palette, layers, what looks wrong, and the style's own example effects. validate.gd --style <name> with no file prints it." },
+    "rules": { "type": "style_rules", "doc": "Checks the validator runs on an effect played with this style. A broken rule is a warning that names the field and the fix." },
+    "roles": { "type": "roles", "doc": "How the style treats each role of layer: drop it, scale it, retime it, swap its particles or textures. Roles it does not name are drawn as the effect says." },
+    "blend": { "type": "enum", "options": ["add", "mix"], "doc": "Replaces every material's and burst's blend. Left out, each keeps its own. mix lets dark colors and outlines show; add only brightens." },
+    "passes": { "type": "passes", "doc": "Shader passes drawn over every material and burst, in order: outline, halftone, dither, pixelate, chroma_split, glitch, edge_darken, grain, scanlines, alpha_steps, vertex_snap. Screen flashes and distortion are left alone. Sizes are in game pixels: in a 3D effect, pixels of the frame at the project's window height (display/window/size/viewport_height), so a smaller render draws a smaller grid; in a 2D effect, canvas units, so the grid follows the camera's zoom." },
+    "kit": { "type": "kit", "doc": "The style's own kit textures. An effect that names a kit texture (\"kit:smoke\") gets the style's when it has one, else the built-in default kit's." }
+  },
+  "grade": {
+    "saturation": { "type": "number", "default": 1, "min": 0, "max": 3 },
+    "value": { "type": "number", "default": 1, "min": 0, "max": 3 },
+    "hue_shift": { "type": "number", "default": 0, "min": -180, "max": 180, "doc": "Degrees." },
+    "tint": { "type": "color", "default": "#ffffff", "doc": "Multiplied in." }
+  },
+  "direction": {
+    "shapes": { "type": "string", "doc": "The shape vocabulary: which shapes, how many, how big." },
+    "values": { "type": "string", "doc": "How many values (light to dark steps) a shape has, and where the brightest sits." },
+    "edges": { "type": "string", "doc": "Edge softness as numbers (softness, feather) and what makes an edge." },
+    "timing": { "type": "string", "doc": "A timing template in frames at 60 fps: anticipation, hit, hold, decay, and the drawing rate." },
+    "palette": { "type": "string", "doc": "The palette rule: how many colors, which hues, what is forbidden." },
+    "layers": { "type": "string", "doc": "Layers and roles the style needs, and those it forbids." },
+    "wrong": { "type": "string", "doc": "What looks wrong in this style, so the critique can name it." },
+    "examples": { "type": "string", "doc": "The style's own example effects to start from, relative to the addon folder." }
+  },
+  "style_rules": {
+    "max_softness": { "type": "number", "min": 0, "doc": "Every softness and feather in a material, after the style's edge hardness for that layer's role, at most this. Hard-edged styles." },
+    "hit_stop_flash": { "type": "bool", "doc": "Every hit_stop has a screen_flash of mode impact, invert or flash within 0.1 s of it." },
+    "min_hit_stop": { "type": "number", "min": 0, "doc": "Every hit_stop holds at least this many seconds." },
+    "max_stretch": { "type": "number", "min": 0, "doc": "No burst's stretch (motion blur), after the role's stretch, above this." },
+    "max_colors": { "type": "int", "min": 1, "doc": "At most this many different colors in the effect's palette names, gradients and colors." },
+    "max_gradient_stops": { "type": "int", "min": 2, "doc": "No gradient (a gradient_map's or a burst's color) with more values than this: a few flat values. Neighboring stops of one color count once, so a hard step of two values, [[0, a], [0.5, a], [0.5, b], [1, b]], is two." },
+    "max_emission": { "type": "number", "min": 0, "doc": "No material or burst emission (after the style's emission_scale and the role's emission) above this: nothing glows." },
+    "spark_gravity": { "type": "bool", "doc": "Every burst with the role sparks has gravity." },
+    "no_hold_ease": { "type": "bool", "doc": "No curve uses the hold ease: motion stays smooth." },
+    "no_add": { "type": "bool", "doc": "No material or burst draws with the add blend (after the style's blend): colors sit on the scene instead of lighting it." },
+    "max_layers": { "type": "int", "min": 1, "doc": "At most this many layers that the style keeps." },
+    "max_particles": { "type": "int", "min": 1, "doc": "All one-shot bursts together launch at most this many particles (after the roles' count)." },
+    "forbid_roles": { "type": "enum_list", "options": ["core", "glow", "smoke", "sparks", "debris", "flash", "distortion", "ground", "ambient", "trail", "light"], "doc": "Roles the style has no place for. A layer with one of them is reported unless the style drops that role." },
+    "require_roles": { "type": "enum_list", "options": ["core", "glow", "smoke", "sparks", "debris", "flash", "distortion", "ground", "ambient", "trail", "light"], "doc": "Roles a one-shot effect in this style should have." },
+    "forbid_shapes": { "type": "enum_list", "options": ["dot", "spark", "diamond", "ring", "smoke", "texture"], "doc": "Burst shapes the style does not draw (after the role's shape)." }
+  },
+  "roles": {
+    "core": { "type": "role_rule", "doc": "The main shape: a slash body, an impact's hot center, a ring, a bolt. Inferred for a mesh_shell with blend add, and for a beam (the bolt, laser or tether is the effect's main line)." },
+    "glow": { "type": "role_rule", "doc": "Soft light around the core: halos, flares, gleams. Inferred for any other sprite." },
+    "smoke": { "type": "role_rule", "doc": "Smoke, dust and mist that darken or veil. Inferred for a burst with shape smoke or blend mix, and a sprite or mesh_shell with blend mix." },
+    "sparks": { "type": "role_rule", "doc": "Small fast particles that light up. Inferred for any other burst: a one-shot burst, or one with a rate in an effect that does not loop." },
+    "debris": { "type": "role_rule", "doc": "Solid chunks, chips and rocks that fall. Never inferred: set it." },
+    "flash": { "type": "role_rule", "doc": "Full-screen beats and one- or two-frame flares. Inferred for screen_flash, and for a screen layer in an effect that does not loop (speed lines, a pulse at the hit)." },
+    "distortion": { "type": "role_rule", "doc": "Bends of the scene: shockwave bends, heat haze. Inferred for distortion." },
+    "ground": { "type": "role_rule", "doc": "Marks on the ground: scorch, cracks, a flat ring. Inferred for decal, and for a sprite laid flat (billboard false, plane xz)." },
+    "ambient": { "type": "role_rule", "doc": "Things that hang in the air for a long time: embers, motes, a looping bed. Inferred for a burst with a rate and for a screen layer, in a looping effect." },
+    "trail": { "type": "role_rule", "doc": "Ribbons behind a moving point. Inferred for trail." },
+    "light": { "type": "role_rule", "doc": "Light cast on the scene. Inferred for light." }
+  },
+  "role_rule": {
+    "enabled": { "type": "bool", "default": true, "doc": "false drops every layer of this role." },
+    "scale": { "type": "number", "default": 1, "min": 0, "doc": "Multiplies the layer's scale (a burst's spread and particle size with it)." },
+    "opacity": { "type": "number", "default": 1, "min": 0, "doc": "Multiplies the layer's opacity (a screen_flash's amount)." },
+    "emission": { "type": "number", "default": 1, "min": 0, "doc": "Multiplies emission, after the style's emission_scale." },
+    "count": { "type": "number", "default": 1, "min": 0, "doc": "Bursts: multiplies count and rate (at least one particle is kept)." },
+    "stretch": { "type": "number", "default": 1, "min": 0, "doc": "Bursts: multiplies stretch. 0 removes motion blur." },
+    "size": { "type": "number", "default": 1, "min": 0, "doc": "Bursts: multiplies particle size (scale moves them too; this does not)." },
+    "frame_step": { "type": "number", "min": 0, "max": 60, "doc": "This role's own drawing rate, in place of the style's: smoke on threes under sparks on ones." },
+    "exaggeration": { "type": "number", "min": 0.25, "max": 4, "doc": "This role's own exaggeration, in place of the style's." },
+    "edge_hardness": { "type": "number", "min": 0, "max": 1, "doc": "This role's own edge hardness, in place of the style's." },
+    "shape": { "type": "enum", "options": ["dot", "spark", "diamond", "ring", "smoke", "texture"], "doc": "Bursts: the particle shape." },
+    "texture": { "type": "enum", "options": ["streak", "noise", "smoke", "spark", "puff", "ramp", "stroke", "star"], "doc": "A kit texture. Bursts draw their particles with it (shape texture); a material layer's kit textures are all replaced by it." },
+    "blend": { "type": "enum", "options": ["add", "mix"], "doc": "This role's blend, in place of the style's and the layer's." },
+    "passes": { "type": "bool", "default": true, "doc": "false leaves this role out of the style's passes." },
+    "own_passes": { "type": "passes", "doc": "This role's own pass list, drawn in place of the style's: halftone on glows while cores get an ink line." }
+  },
+  "passes": {
+    "outline": {
+      "summary": "An ink line round every shape. With pixels 0, alpha at or above threshold is a hard fill and the band just under it the ink color: it needs a soft edge, and fading opacity moves the line inward like an erode. With pixels above 0, a line that many game pixels wide is drawn outside the shape: it works on hard edges and fades with the shape. Needs blend mix to show a dark ink.",
+      "fields": {
+        "threshold": { "type": "number", "default": 0.5, "min": 0.01, "max": 1, "doc": "The alpha where the fill starts (with pixels: where the shape's edge is)." },
+        "width": { "type": "number", "default": 0.15, "min": 0, "max": 1, "doc": "The ink band, in alpha below the threshold: wider on soft shapes. Ignored when pixels is above 0." },
+        "pixels": { "type": "number", "default": 0, "min": 0, "max": 16, "doc": "A line this many game pixels wide outside every shape, found by reading the shape around each pixel: it shows on hard edges, keeps its width as the shape fades, and costs eight more reads of the material. With pixelate, use a multiple of its size. 0 draws the line in the alpha band (threshold and width)." },
+        "color": { "type": "color", "default": "$dark", "doc": "The ink." }
+      }
+    },
+    "halftone": {
+      "summary": "Alpha drawn as printed dots on a screen-space grid: big dots where alpha is high, none where it is low.",
+      "fields": {
+        "cell": { "type": "number", "default": 6, "min": 1, "max": 64, "doc": "Dot spacing in game pixels." },
+        "angle": { "type": "number", "default": 45, "doc": "Grid angle, degrees." },
+        "amount": { "type": "number", "default": 1, "min": 0, "max": 1, "doc": "1 is all dots; less mixes the smooth alpha back in." }
+      }
+    },
+    "dither": {
+      "summary": "Ordered (Bayer 4x4) dithering: color and alpha snap to a few levels, with a fixed screen pattern in between.",
+      "fields": {
+        "levels": { "type": "int", "default": 4, "min": 2, "max": 256, "doc": "Levels per channel: 32 is 5-bit color, 2 is on or off." },
+        "size": { "type": "number", "default": 1, "min": 1, "max": 16, "doc": "Game pixels per pattern cell; match a pixelate size." },
+        "strength": { "type": "number", "default": 1, "min": 0, "max": 1, "doc": "0 snaps with no pattern (flat bands), 1 is full dithering." },
+        "alpha": { "type": "bool", "default": true, "doc": "Dither alpha too." },
+        "color": { "type": "bool", "default": true, "doc": "Dither color." }
+      }
+    },
+    "pixelate": {
+      "summary": "Every material is sampled once per block of game pixels, on one grid shared by every layer. The grid scales with the render, so a preview at half size shows the blocks the game will.",
+      "fields": {
+        "size": { "type": "number", "default": 4, "min": 1, "max": 64, "doc": "Block size in game pixels (it may be fractional: one art pixel measured from a screenshot)." }
+      }
+    },
+    "chroma_split": {
+      "summary": "Red and blue drawn shifted apart along a screen direction: a color fringe on every shape.",
+      "fields": {
+        "offset": { "type": "number", "default": 2, "min": 0, "max": 32, "doc": "Game pixels each way." },
+        "angle": { "type": "number", "default": 0, "doc": "Direction of the split, degrees (0 is horizontal)." }
+      }
+    },
+    "glitch": {
+      "summary": "Horizontal slices of every shape jump sideways, re-picked a few times a second.",
+      "fields": {
+        "rate": { "type": "number", "default": 12, "min": 0.1, "max": 60, "doc": "New slices per second." },
+        "band": { "type": "number", "default": 6, "min": 1, "max": 128, "doc": "Slice height in game pixels." },
+        "amount": { "type": "number", "default": 0.15, "min": 0, "max": 1, "doc": "The part of the slices that move." },
+        "strength": { "type": "number", "default": 12, "min": 0, "max": 256, "doc": "How far a slice moves, game pixels." }
+      }
+    },
+    "edge_darken": {
+      "summary": "Darkens color where alpha is between full and none, the way watercolor pools at a wash's edge. A negative amount brightens instead: a rim.",
+      "fields": {
+        "amount": { "type": "number", "default": 0.5, "min": -2, "max": 1 }
+      }
+    },
+    "grain": {
+      "summary": "Paper grain in screen space eats into alpha.",
+      "fields": {
+        "amount": { "type": "number", "default": 0.35, "min": 0, "max": 1 },
+        "scale": { "type": "number", "default": 3, "min": 0.5, "max": 64, "doc": "Grain size in game pixels." },
+        "boil": { "type": "number", "default": 0, "min": 0, "max": 30, "doc": "New grain this many times a second (0 holds it still): a drawn line's boil." }
+      }
+    },
+    "scanlines": {
+      "summary": "Dims alternate rows of game pixels. The style field scanlines is this pass at spacing 4.",
+      "fields": {
+        "amount": { "type": "number", "default": 0.85, "min": 0, "max": 1 },
+        "spacing": { "type": "number", "default": 4, "min": 2, "max": 64, "doc": "Game pixels per dark and light pair." },
+        "speed": { "type": "number", "default": 0, "doc": "Game pixels per second the lines travel." }
+      }
+    },
+    "alpha_steps": {
+      "summary": "Opacity snaps to the nearest of a few flat steps. The style field alpha_steps is this pass.",
+      "fields": {
+        "steps": { "type": "int", "default": 3, "min": 2, "max": 16 }
+      }
+    },
+    "vertex_snap": {
+      "summary": "Every vertex snaps to a grid of game pixels, so shapes wobble and jitter as they move.",
+      "fields": {
+        "size": { "type": "number", "default": 4, "min": 1, "max": 64, "doc": "Grid size in game pixels." }
+      }
+    }
+  },
+  "kit": {
+    "folder": { "type": "string", "doc": "A folder (relative to the style file) holding <name>.png for any of the names below. flipbook_drawn's shapes are painted gray times the shape, read with channel r." },
+    "filter": { "type": "enum", "options": ["linear", "nearest"], "default": "linear", "doc": "How the style's kit textures are sampled. nearest keeps hard pixels." },
+    "streak": { "type": "kit_texture", "tiles": "u", "srgb": false, "doc": "Soft horizontal streaks with a bright head toward +u. Scroll along u for slashes and trails." },
+    "noise": { "type": "kit_texture", "tiles": "both", "srgb": false, "doc": "Cloudy noise using the whole 0..1 range, for erode thresholds and distortion." },
+    "smoke": { "type": "kit_texture", "tiles": "none", "srgb": false, "doc": "One puff of smoke, centered: white, its shape in alpha (read it with channel a)." },
+    "spark": { "type": "kit_texture", "tiles": "none", "srgb": false, "doc": "One spark or glint, centered, long along x in a square image: white, its shape in alpha." },
+    "puff": { "type": "kit_texture", "tiles": "none", "srgb": false, "doc": "A round cartoon puff with a hard edge, centered: white, its shape in alpha." },
+    "ramp": { "type": "kit_texture", "tiles": "u", "srgb": true, "doc": "A color ramp along u, for gradient looks sampled from a texture." },
+    "stroke": { "type": "kit_texture", "tiles": "u", "srgb": false, "doc": "A dry-brush stroke along u, ragged at both ends." },
+    "star": { "type": "kit_texture", "tiles": "none", "srgb": false, "doc": "A five-point star, centered: white, its shape in alpha." }
+  },
+  "asset_manifest": {
+    "about": "vfx/assets.json in the user's project. Every spec in the project can use these names. It has three parts: assets (name -> asset), nodes (name -> the project's own shader node) and palette (name -> color, the project's colors, which an effect's own palette overrides).",
+    "asset": {
+      "path": { "type": "string", "required": true, "doc": "Relative to the manifest, or res://." },
+      "kind": { "type": "enum", "options": ["texture", "mesh", "motion"], "default": "texture" },
+      "description": { "type": "string", "doc": "What it shows and how to use it: tiling, flow direction, which channel holds what." },
+      "tiles": { "type": "enum", "options": ["none", "u", "v", "both"], "default": "both" },
+      "srgb": { "type": "bool", "default": false, "doc": "true for color art, false for masks and noise." },
+      "filter": { "type": "enum", "options": ["linear", "nearest"], "default": "linear", "doc": "nearest keeps hard pixels (pixel art); linear blends between them." }
+    },
+    "node": {
+      "include": { "type": "string", "required": true, "doc": "A .gdshaderinc file with the function." },
+      "fn": { "type": "string", "required": true },
+      "out": { "type": "enum", "options": ["float", "vec2", "vec4"], "default": "float" },
+      "args": { "type": "any", "required": true, "doc": "[{\"name\": ..., \"type\": \"uv\" | \"input\" | \"value\" | \"value2\" | \"color_value\" | \"texture\", \"default\": ...}] in the function's own order. A texture arg takes an asset name and reaches the function as a sampler2D." },
+      "summary": { "type": "string" }
+    }
+  },
+  "compat": {
+    "about": "How files written for an earlier release keep loading. Effects, style files and assets.json take an optional \"format\" tag; a file without one is maneki-vfx/0. formats lists every format this addon reads, oldest first: the last is the one it writes, and each later format's renames turn a file of the format before it into one of this format. renames lists names changed inside the current format. in is where the name lives: a group of fields such as style_rules, layer_common or layers.burst, or a list of kinds (layers, nodes, events, meshes, paths, passes) for a kind's own name. field is set when an option of that enum field was renamed. new is left out when the name was removed, and note then says what to do instead. A file that uses an old name loads with a warning that names the new one until error_from (by default the next minor release after since), and from then on fails with an error that still names it. A removed layer type, node, event or pass is left out of the file meanwhile; a removed mesh shape or path type is an error from the start. A name renamed again gets a second record from its middle name, and a file with either old name goes straight to the newest. The skill's scripts/migrate.sh rewrites a file to the current names and format.",
+    "formats": [
+      { "format": "maneki-vfx/0", "since": "0.2.0" }
+    ],
+    "renames": []
+  },
+  "about_structure": {
+    "layers": "Every layer has a \"type\" naming its kind. Layers draw in list order.",
+    "nodes": "Every node has an \"op\" naming its kind and an optional \"id\": lowercase letters, digits and _, starting with a letter, up to 32 characters, not uv, life or time. A node without an id is named n<index>.",
+    "meshes": "A mesh is a name (\"arc_140\", \"ring\", \"cone\", an asset name) or an object with a \"shape\".",
+    "events": "Every event has a \"type\" naming its kind and an \"at\" time on the effect's clock.",
+    "paths": "A trail's path is an object with a \"type\" naming its kind.",
+    "ignored": "A key named \"comment\", or one starting with \"_\", is ignored in the effect, a layer, a material, a node, a mesh, a path, an event, a style and a manifest entry. It is not allowed inside a curve, a palette, the assets map or a glow.",
+    "node_outputs": {
+      "float": "a number",
+      "vec2": "UVs",
+      "vec4": "color",
+      "by_channel": "color when channel is rgba, otherwise a number",
+      "scroll": "with a texture: as by_channel; without: UVs",
+      "mix": "color when a or b is color, otherwise a number",
+      "combine": "UVs"
+    },
+    "defaults": "A field with \"default_2d\" uses that default in a 2D effect (pixels) and \"default\" in a 3D one (meters)."
+  }
+}

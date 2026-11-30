@@ -1,0 +1,45 @@
+{
+  "name": "hologram",
+  "summary": "A projected hologram: one or two cool hues, bright rims where shapes thin out, a traveling scanline, slices that jump, no smoke or debris.",
+  "direction": {
+    "shapes": "Shells and slices: fresnel rims on spheres and rings, horizontal bands (mask on v), wireframe-like lines (voronoi edges). Hollow shapes over filled ones.",
+    "values": "A bright rim and a faint body: alpha 0.2-0.4 inside, 1 at the rim (the style brightens edges).",
+    "edges": "Medium: softness 0.05-0.2 so the rim has a falloff to brighten.",
+    "timing": "Smooth, with flicker: opacity curves with a few dips, the style's slices jump six times a second, scanlines travel up the screen.",
+    "palette": "One or two cool hues, cyan and blue; the style replaces the palette.",
+    "layers": "core shells, glow, thin sparks as dots. No smoke, no debris (the style drops them).",
+    "wrong": "Warm colors; solid opaque shapes; smoke; falling debris; heavy bloom that hides the lines.",
+    "examples": "examples/styles/hologram/slash.vfx.json, examples/styles/hologram/impact.vfx.json"
+  },
+  "rules": {
+    "forbid_roles": ["smoke", "debris"],
+    "max_colors": 6,
+    "forbid_shapes": ["smoke"]
+  },
+  "palette": {
+    "core": "#e6fffb",
+    "primary": "#3ff2ff",
+    "secondary": "#1a8cff",
+    "accent": "#9ffcff",
+    "dark": "#001522"
+  },
+  "edge_hardness": 0.3,
+  "frame_step": 0,
+  "exaggeration": 1.2,
+  "emission_scale": 0.9,
+  "flash_scale": 0.5,
+  "shake_scale": 0.5,
+  "glow": {"intensity": 1.0, "bloom": 0.6},
+  "passes": [
+    {"pass": "edge_darken", "amount": -1.2},
+    {"pass": "glitch", "rate": 6, "band": 3, "amount": 0.08, "strength": 6},
+    {"pass": "scanlines", "amount": 0.6, "spacing": 3, "speed": 40}
+  ],
+  "roles": {
+    "smoke": {"enabled": false},
+    "debris": {"enabled": false},
+    "sparks": {"shape": "dot", "stretch": 0, "size": 0.7},
+    "glow": {"opacity": 0.6},
+    "distortion": {"enabled": false}
+  }
+}

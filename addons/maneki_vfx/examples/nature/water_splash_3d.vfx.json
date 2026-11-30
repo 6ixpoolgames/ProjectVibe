@@ -1,0 +1,270 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "water_splash_3d",
+  "space": "3d",
+  "duration": 1.5,
+  "comment": "Something drops into water. Place the effect on the water's surface (its origin is the surface). At 0 a thin crown of water shoots up and out, its rim breaking into prongs; droplets leave the crown, arc up and fall back, and where each lands a smaller splash jumps and a tiny ring spreads. At 0.14 s the central jet rises and falls back. Three ripple rings spread over the surface and a low mist hangs and fades. Colors are the effect's own palette names (foam, water, deep, mist): a style grades them but never replaces them, so water stays water.",
+  "palette": {"foam": "#ffffff", "water": "#cfe6fb", "deep": "#5e93c4", "mist": "#e4f0fb"},
+  "glow": {"intensity": 0.7, "bloom": 0.02, "threshold": 1.0},
+  "preview": {"extent": 1.1, "ground": 0, "center": [0, 0.3, 0], "background": "#0b141d"},
+  "events": [
+    {"type": "cue", "at": 0.0, "name": "splash"}
+  ],
+  "layers": [
+    {
+      "id": "entry",
+      "type": "sprite",
+      "role": "glow",
+      "life": 0.12,
+      "comment": "The moment of entry: a quick pale burst at the surface, under the glow threshold except for its first frames.",
+      "position": [0, 0.05, 0],
+      "size": {"curve": [[0, 0.25], [1, 0.7]], "ease": "out"},
+      "opacity": {"curve": [[0, 1], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.6}
+        ],
+        "color": "$foam",
+        "alpha": "g",
+        "emission": {"curve": [[0, 1.6], [1, 1.0]]}
+      }
+    },
+    {
+      "id": "crown",
+      "type": "mesh_shell",
+      "role": "core",
+      "life": 0.55,
+      "comment": "Primary: the crown, an open flared tube that widens fast and rises, then slumps. Its rim is cut into prongs by noise around u (a whole-number scale, so no seam around the tube); the sheet is faint in the middle and bright at its silhouette (fresnel), so it reads as a thin wall of water. It breaks up from the start of its fall (erode).",
+      "mesh": {"shape": "cylinder", "radius_bottom": 0.09, "radius_top": 0.26, "height": 0.42, "segments": 64},
+      "scale": {"curve": [[0, [0.5, 0.1, 0.5]], [0.3, [1.5, 1.0, 1.5]], [1, [1.9, 0.3, 1.9]]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "teeth", "op": "noise", "scale": [16, 1], "octaves": 2, "seed": 3},
+          {"id": "tops", "op": "remap", "in": "teeth", "from": [0.3, 0.7], "to": [0.45, 1.0]},
+          {"id": "under", "op": "math", "fn": "subtract", "a": "tops", "b": "uv.y"},
+          {"id": "rim", "op": "remap", "in": "under", "from": [0.0, 0.06], "to": [0, 1]},
+          {"id": "edge", "op": "fresnel", "power": 2.0},
+          {"id": "sheet", "op": "remap", "in": "edge", "from": [0, 1], "to": [0.12, 1]},
+          {"id": "lip", "op": "remap", "in": "under", "from": [0.12, 0.0], "to": [0, 0.6]},
+          {"id": "shine", "op": "math", "fn": "max", "a": "sheet", "b": "lip"},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "rim", "b": "shine"},
+          {"id": "streak", "op": "noise", "scale": [24, 3], "speed": [0, -1.5], "octaves": 2, "seed": 7},
+          {"id": "grain", "op": "remap", "in": "streak", "from": [0.2, 0.8], "to": [0.45, 1]},
+          {"id": "wet", "op": "math", "fn": "multiply", "a": "body", "b": "grain"},
+          {"id": "cut", "op": "erode", "in": "wet", "amount": {"curve": [[0, 0], [0.35, 0.04], [1, 0.8]], "ease": "in"}, "softness": 0.2},
+          {"id": "ramp", "op": "gradient_map", "in": "uv.y", "gradient": [[0, "$deep"], [0.55, "$water"], [1, "$foam"]]}
+        ],
+        "color": "ramp",
+        "alpha": "cut",
+        "emission": 1.0
+      },
+      "opacity": {"curve": [[0, 1], [0.7, 0.8], [1, 0]]}
+    },
+    {
+      "id": "crown_drops",
+      "type": "burst",
+      "role": "sparks",
+      "start": 0.02,
+      "count": 64,
+      "seed": 11,
+      "comment": "Secondary: droplets thrown off the crown's rim. A ring emitter the crown's size, half radial and half up, so they leave up and outward; under gravity they arc and fall back to the surface (ground 0), where they die and their children start. The lifetime outlasts the longest flight so none dies in the air.",
+      "position": [0, 0.04, 0],
+      "emit_shape": "ring",
+      "emit_size": [0.16, 0, 0],
+      "radial": 0.45,
+      "direction": [0, 1, 0],
+      "spread": 0.12,
+      "speed": [1.8, 3.5],
+      "drag": 0.4,
+      "gravity": -9.8,
+      "ground": 0,
+      "on_ground": "die",
+      "lifetime": [0.85, 0.85],
+      "orient": "velocity",
+      "shape": "dot",
+      "stretch": 0.018,
+      "aspect": [1.0, 1.6],
+      "size": [0.016, 0.036],
+      "size_over_life": [[0, 1], [1, 0.8]],
+      "alpha_over_life": [[0, 1], [1, 0.9]],
+      "color": [[0, "$foam"], [1, "$water"]],
+      "emission": 1.35
+    },
+    {
+      "id": "jet",
+      "type": "burst",
+      "role": "sparks",
+      "start": 0.14,
+      "count": 10,
+      "seed": 12,
+      "comment": "The central jet: a few big drops shot straight up after the crown, in a narrow line, falling back to the center.",
+      "position": [0, 0.02, 0],
+      "direction": [0, 1, 0],
+      "spread": 0.02,
+      "speed": [1.8, 2.9],
+      "gravity": -9.8,
+      "ground": 0,
+      "on_ground": "die",
+      "lifetime": [0.65, 0.65],
+      "orient": "velocity",
+      "shape": "dot",
+      "stretch": 0.03,
+      "aspect": [1.0, 1.4],
+      "size": [0.026, 0.05],
+      "size_over_life": [[0, 1], [1, 0.8]],
+      "alpha_over_life": [[0, 1], [1, 0.9]],
+      "color": [[0, "$foam"], [1, "$water"]],
+      "emission": 1.35
+    },
+    {
+      "id": "splashlets",
+      "type": "burst",
+      "role": "sparks",
+      "parent": "crown_drops",
+      "count": 2,
+      "seed": 13,
+      "comment": "Where each droplet lands, two tiny drops jump and fall back.",
+      "direction": [0, 1, 0],
+      "spread": 0.35,
+      "speed": [0.4, 0.9],
+      "gravity": -9.8,
+      "ground": 0,
+      "lifetime": [0.12, 0.2],
+      "orient": "velocity",
+      "shape": "dot",
+      "stretch": 0.02,
+      "size": [0.006, 0.012],
+      "size_over_life": [[0, 1], [1, 0.6]],
+      "alpha_over_life": [[0, 1], [1, 0.4]],
+      "color": "$water",
+      "emission": 1.3
+    },
+    {
+      "id": "ripplets",
+      "type": "burst",
+      "role": "ground",
+      "parent": "crown_drops",
+      "count": 1,
+      "seed": 14,
+      "comment": "And a tiny ring spreads where each droplet lands: a thin ring mesh lying flat (size is its radius).",
+      "position": [0, 0.004, 0],
+      "mesh": {"shape": "ring", "inner": 0.82, "outer": 1, "segments": 20},
+      "speed": 0,
+      "lifetime": [0.3, 0.45],
+      "orient": "flat",
+      "size": [0.035, 0.06],
+      "size_over_life": [[0, 0.15], [1, 1]],
+      "alpha_over_life": [[0, 0.7], [1, 0]],
+      "color": "$water",
+      "emission": 1.1
+    },
+    {
+      "id": "foam",
+      "type": "sprite",
+      "role": "ground",
+      "billboard": false,
+      "plane": "xz",
+      "start": 0.0,
+      "life": 0.9,
+      "comment": "Churned water at the center, lying on the surface: a noisy patch that grows a little and erodes away.",
+      "position": [0, 0.003, 0],
+      "size": {"curve": [[0, 0.3], [1, 0.7]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "disc", "op": "shape", "shape": "circle", "radius": 0.8, "softness": 0.6},
+          {"id": "churn", "op": "noise", "scale": [6, 6], "speed": [0.15, 0.1], "octaves": 3, "seed": 2},
+          {"id": "froth", "op": "remap", "in": "churn", "from": [0.35, 0.75], "to": [0, 1]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "disc", "b": "froth"},
+          {"id": "cut", "op": "erode", "in": "body", "amount": {"curve": [[0, 0.0], [1, 1]], "ease": "in"}, "softness": 0.35}
+        ],
+        "color": "$foam",
+        "alpha": "cut",
+        "emission": 1.0
+      },
+      "opacity": {"curve": [[0, 0.55], [1, 0.3]]}
+    },
+    {
+      "id": "ripple_1",
+      "type": "mesh_shell",
+      "role": "ground",
+      "start": 0.0,
+      "life": 1.3,
+      "comment": "Tertiary: three ripple rings spread over the surface, each later, slower and fainter than the one before. Thin ring meshes, soft on the inside, fading as they spread.",
+      "position": [0, 0.005, 0],
+      "mesh": {"shape": "ring", "inner": 0.955, "outer": 1.0, "segments": 128},
+      "scale": {"curve": [[0, 0.12], [1, 1.15]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.6, "feather_end": 0.25}
+        ],
+        "color": "$water",
+        "alpha": "band",
+        "emission": 1.1
+      },
+      "opacity": {"curve": [[0, 0.7], [0.5, 0.42], [1, 0]]}
+    },
+    {
+      "id": "ripple_2",
+      "type": "mesh_shell",
+      "role": "ground",
+      "start": 0.12,
+      "life": 1.25,
+      "position": [0, 0.005, 0],
+      "mesh": {"shape": "ring", "inner": 0.955, "outer": 1.0, "segments": 128},
+      "scale": {"curve": [[0, 0.12], [1, 0.85]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.6, "feather_end": 0.25}
+        ],
+        "color": "$water",
+        "alpha": "band",
+        "emission": 1.1
+      },
+      "opacity": {"curve": [[0, 0.55], [0.5, 0.33], [1, 0]]}
+    },
+    {
+      "id": "ripple_3",
+      "type": "mesh_shell",
+      "role": "ground",
+      "start": 0.3,
+      "life": 1.15,
+      "position": [0, 0.005, 0],
+      "mesh": {"shape": "ring", "inner": 0.955, "outer": 1.0, "segments": 128},
+      "scale": {"curve": [[0, 0.12], [1, 0.6]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.6, "feather_end": 0.25}
+        ],
+        "color": "$water",
+        "alpha": "band",
+        "emission": 1.1
+      },
+      "opacity": {"curve": [[0, 0.45], [0.5, 0.27], [1, 0]]}
+    },
+    {
+      "id": "mist",
+      "type": "burst",
+      "role": "smoke",
+      "start": 0.03,
+      "count": 12,
+      "seed": 15,
+      "comment": "A little spray mist that hangs over the splash and thins out. Mix blend, so overlaps stay soft instead of adding to white.",
+      "position": [0, 0.12, 0],
+      "emit_shape": "sphere",
+      "emit_size": [0.14, 0, 0],
+      "direction": [0, 1, 0],
+      "spread": 0.6,
+      "speed": [0.25, 0.8],
+      "drag": 2.5,
+      "gravity": 0.15,
+      "lifetime": [0.7, 1.2],
+      "size": [0.14, 0.26],
+      "size_over_life": [[0, 0.5], [1, 1.6]],
+      "alpha_over_life": [[0, 0], [0.15, 0.32], [1, 0]],
+      "shape": "smoke",
+      "blend": "mix",
+      "color": "$mist",
+      "emission": 1.0
+    }
+  ]
+}

@@ -1,0 +1,151 @@
+{
+  "format": "maneki-vfx/0", "name": "level_up_3d", "space": "3d", "duration": 1.5,
+  "comment": "A level-up on a character standing at the origin (about 1.8 m tall), played once. Beats: a short wind-up, a glow gathering at the feet (0 to 0.08 s); the hit at 0.08 s: a 2-frame flash, a column of gold light that shoots up past the head in 6 frames with streaks racing up it, a ring bursting out along the ground and a second, slower one, a star glint at the chest, sparkles thrown up that tumble back down, a light flaring on the floor; then the column narrows and burns away (0.4 to 0.95 s) while more sparkles drift down from above the head and the rings fade (to about 1.6 s).",
+  "palette": { "core": "#fffbe8", "primary": "#ffd34d", "secondary": "#ff9a1f", "accent": "#fff1a8", "dark": "#2a1604" },
+  "glow": { "intensity": 0.9, "strength": 1.0, "bloom": 0.04, "threshold": 1.0 },
+  "preview": { "extent": 2.4, "ground": 0, "center": [0, 1.35, 0] },
+  "events": [
+    { "type": "cue", "at": 0.08, "name": "level_up" },
+    { "type": "shake", "at": 0.08, "amplitude": 0.08, "duration": 0.25 }
+  ],
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light", "start": 0, "life": 1.5, "position": [0, 0.8, 0.2],
+      "comment": "A warm flare on the floor at the hit, decaying with the column.",
+      "color": "$primary", "range": 4, "attenuation": 1.5,
+      "energy": { "curve": [[0, 0.5], [0.05, 1.5], [0.06, 8], [0.15, 4.5], [0.6, 1.2], [1, 0]], "ease": "out" }
+    },
+    {
+      "id": "windup", "type": "sprite", "role": "ground", "billboard": false, "plane": "xz", "start": 0, "life": 0.14, "position": [0, 0.01, 0],
+      "comment": "Anticipation: a glow at the feet that tightens and brightens for 5 frames, then is swallowed by the hit.",
+      "size": { "curve": [[0, 2.0], [0.55, 1.0], [1, 1.6]], "ease": "in" },
+      "opacity": { "curve": [[0, 0], [0.4, 0.9], [0.6, 1], [1, 0]] },
+      "material": {
+        "nodes": [
+          { "id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.7 },
+          { "id": "ramp", "op": "gradient_map", "in": "g", "gradient": [[0, "$secondary"], [0.6, "$primary"], [1, "$core"]] }
+        ],
+        "color": "ramp", "alpha": "g", "emission": { "curve": [[0, 1.5], [0.55, 3.5], [1, 2]] }
+      }
+    },
+    {
+      "id": "flash", "type": "screen_flash", "role": "flash", "start": 0.08, "life": 0.035, "mode": "flash",
+      "color": "$accent", "amount": { "curve": [[0, 0.4], [1, 0.12]] }
+    },
+    {
+      "id": "column", "type": "mesh_shell", "role": "core", "start": 0.08, "life": 0.85,
+      "comment": "Primary: the column. A v mask's head shoots from the feet to the top in about 6 frames (0.12 of the life) with a hot band at the head; vertical light lines scroll up it; it pops wide, then narrows while its foot lifts off the ground and the light leaves upward.",
+      "mesh": { "shape": "cylinder", "radius_bottom": 0.6, "radius_top": 0.45, "height": 3.2, "segments": 48 },
+      "scale": { "curve": [[0, [0.4, 1, 0.4]], [0.08, [1.2, 1, 1.2], "out"], [0.3, [1, 1, 1]], [1, [0.35, 1, 0.35]]], "ease": "in_out" },
+      "material": {
+        "nodes": [
+          { "id": "rise", "op": "mask", "axis": "v", "start": -1, "end": { "curve": [[0, 0], [0.12, 1.05]], "ease": "out" }, "feather_start": 0, "feather_end": 0.06 },
+          { "id": "head", "op": "mask", "axis": "v", "start": { "curve": [[0, -0.15], [0.12, 0.9], [0.2, 1.05]], "ease": "out" }, "end": { "curve": [[0, 0], [0.12, 1.05]], "ease": "out" }, "feather_start": 0.12, "feather_end": 0.04 },
+          { "id": "top", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.6 },
+          { "id": "lines_noise", "op": "noise", "scale": [24, 1], "speed": [0, -2.5], "octaves": 1, "seed": 6 },
+          { "id": "lines", "op": "remap", "in": "lines_noise", "from": [0.4, 0.75], "to": [0.2, 1], "power": 1.5 },
+          { "id": "rim", "op": "fresnel", "power": 2 },
+          { "id": "edge", "op": "remap", "in": "rim", "from": [0, 1], "to": [0.35, 1] },
+          { "id": "s1", "op": "math", "fn": "multiply", "a": "lines", "b": "edge" },
+          { "id": "s2", "op": "math", "fn": "multiply", "a": "s1", "b": "top" },
+          { "id": "s3", "op": "math", "fn": "multiply", "a": "s2", "b": "rise" },
+          { "id": "head_edge", "op": "math", "fn": "multiply", "a": "head", "b": "edge" },
+          { "id": "headlit", "op": "math", "fn": "multiply", "a": "head_edge", "b": "top" },
+          { "id": "body", "op": "math", "fn": "max", "a": "s3", "b": "headlit" },
+          { "id": "burn", "op": "mask", "axis": "v", "start": { "curve": [[0, -1], [0.4, -0.3], [1, 1.05]], "ease": "in" }, "end": 2, "feather_start": 0.4, "feather_end": 0 },
+          { "id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "burn" },
+          { "id": "cool", "op": "remap", "in": "life", "from": [0, 1], "to": [1, 0.55] },
+          { "id": "hot", "op": "math", "fn": "multiply", "a": "body", "b": "cool" },
+          { "id": "ramp", "op": "gradient_map", "in": "hot", "gradient": [[0, "$secondary"], [0.5, "$primary"], [0.85, "$accent"], [1, "$core"]] }
+        ],
+        "color": "ramp", "alpha": "a", "emission": { "curve": [[0, 2.2], [0.15, 1.6], [1, 1.2]] }
+      }
+    },
+    {
+      "id": "core_beam", "type": "mesh_shell", "role": "core", "start": 0.08, "life": 0.6,
+      "comment": "A thin white-gold core up the middle of the column, gone first.",
+      "mesh": { "shape": "cylinder", "radius_bottom": 0.16, "radius_top": 0.1, "height": 3.4, "segments": 32 },
+      "scale": { "curve": [[0, [0.5, 1, 0.5]], [0.1, [1.4, 1, 1.4], "out"], [1, [0.2, 1, 0.2]]], "ease": "in" },
+      "material": {
+        "nodes": [
+          { "id": "rise", "op": "mask", "axis": "v", "start": -1, "end": { "curve": [[0, 0.05], [0.16, 1.05]], "ease": "out" }, "feather_start": 0, "feather_end": 0.05 },
+          { "id": "top", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.55 },
+          { "id": "a", "op": "math", "fn": "multiply", "a": "rise", "b": "top" }
+        ],
+        "color": { "curve": [[0, "$core"], [0.5, "$accent"], [1, "$primary"]] }, "alpha": "a",
+        "emission": { "curve": [[0, 2.6], [0.3, 1.9], [1, 1.2]] }
+      },
+      "opacity": { "curve": [[0, 1], [0.6, 0.8], [1, 0]] }
+    },
+    {
+      "id": "ring", "type": "mesh_shell", "role": "core", "start": 0.08, "life": 0.55, "position": [0, 0.03, 0],
+      "comment": "A thick bright ring bursting out along the ground (expo_out), breaking up as it slows.",
+      "mesh": { "shape": "ring", "inner": 0.78, "outer": 1.0, "segments": 96 },
+      "scale": { "curve": [[0, 0.3], [1, 2.4]], "ease": "expo_out" },
+      "opacity": { "curve": [[0, 1], [0.55, 0.75], [1, 0]] },
+      "material": {
+        "nodes": [
+          { "id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.75, "feather_end": 0.06 },
+          { "id": "grain", "op": "noise", "scale": [16, 1], "octaves": 2, "seed": 2 },
+          { "id": "body", "op": "math", "fn": "multiply", "a": "band", "b": "grain" },
+          { "id": "cut", "op": "erode", "in": "body", "amount": { "curve": [[0, 0.03], [1, 0.8]], "ease": "in" }, "softness": 0.2 },
+          { "id": "ramp", "op": "gradient_map", "in": "band", "gradient": [[0, "$secondary"], [0.6, "$primary"], [1, "$accent"]] }
+        ],
+        "color": "ramp", "alpha": "cut", "emission": { "curve": [[0, 3.0], [1, 1.3]] }
+      }
+    },
+    {
+      "id": "ring_slow", "type": "mesh_shell", "role": "core", "start": 0.12, "life": 0.9, "position": [0, 0.02, 0],
+      "comment": "A thin second ring, later and slower, so the ground answer has two beats.",
+      "mesh": { "shape": "ring", "inner": 0.93, "outer": 1.0, "segments": 96 },
+      "scale": { "curve": [[0, 0.4], [1, 1.6]], "ease": "expo_out" },
+      "opacity": { "curve": [[0, 0.9], [0.6, 0.6], [1, 0]] },
+      "material": {
+        "nodes": [ { "id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.3 } ],
+        "color": "$primary", "alpha": "band", "emission": { "curve": [[0, 2.4], [1, 1.2]] }
+      }
+    },
+    {
+      "id": "glint", "type": "sprite", "role": "glow", "start": 0.08, "life": 0.3, "position": [0, 1.1, 0], "rotation": [0, 0, 12],
+      "comment": "Secondary: a crisp four-point star at the chest, biggest in 2 frames.",
+      "size": { "curve": [[0, 0.8], [0.07, 2.8, "out"], [1, 0.6]], "ease": "in" },
+      "opacity": { "curve": [[0, 1], [0.5, 0.85], [1, 0]] },
+      "material": {
+        "nodes": [
+          { "id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.06, "softness": 0.03 },
+          { "id": "g", "op": "shape", "shape": "glow", "radius": 0.35, "thickness": 1.0 },
+          { "id": "body", "op": "math", "fn": "max", "a": "star", "b": "g" },
+          { "id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$primary"], [0.6, "$accent"], [1, "$core"]] }
+        ],
+        "color": "ramp", "alpha": "body", "emission": { "curve": [[0, 4], [1, 1.6]] }
+      }
+    },
+    {
+      "id": "streaks", "type": "burst", "role": "sparks", "start": 0.08, "life": 0.06, "count": 26, "seed": 41,
+      "comment": "Thin streaks racing straight up from a ring around the feet: the column's speed lines.",
+      "position": [0, 0.05, 0], "emit_shape": "ring", "emit_size": [0.55, 0, 0],
+      "direction": [0, 1, 0], "spread": 0.02, "speed": [9, 15], "drag": 3,
+      "lifetime": [0.3, 0.45], "stretch": 0.07, "shape": "spark", "size": [0.025, 0.04],
+      "color": [[0, "$core"], [0.4, "$accent"], [1, "$primary"]], "emission": 3.5
+    },
+    {
+      "id": "sparkles_up", "type": "burst", "role": "sparks", "start": 0.08, "count": 34, "seed": 42,
+      "comment": "Secondary: star sparkles thrown up and out of the column; they slow, then fall back around the character, spinning and twinkling.",
+      "position": [0, 0.4, 0], "emit_shape": "sphere", "emit_size": [0.3, 0, 0],
+      "direction": [0, 1, 0], "spread": 0.35, "speed": [3, 6], "drag": 2, "gravity": -6,
+      "lifetime": [0.9, 1.3], "shape": "texture", "texture": "kit:star", "size": [0.11, 0.18], "spin": [-240, 240], "flicker": 0.35,
+      "size_over_life": [[0, 0.4], [0.1, 1], [0.8, 0.8], [1, 0]], "alpha_over_life": [[0, 1], [0.8, 1], [1, 0]],
+      "color": [[0, "$core"], [0.3, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 3
+    },
+    {
+      "id": "sparkles_down", "type": "burst", "role": "ambient", "start": 0.25, "life": 0.4, "count": 26, "seed": 43,
+      "comment": "Tertiary: smaller sparkles drifting down from above the head with a sway, the decay after the column is gone.",
+      "position": [0, 2.4, 0], "emit_shape": "sphere", "emit_size": [0.9, 0, 0],
+      "direction": [0, -1, 0], "spread": 0.2, "speed": [0.2, 0.5], "gravity": -0.6, "drag": 0.8,
+      "sway": 0.12, "sway_rate": [0.6, 1.2], "lifetime": [0.7, 0.9],
+      "shape": "texture", "texture": "kit:star", "size": [0.07, 0.12], "spin": [-120, 120], "flicker": 0.5,
+      "size_over_life": [[0, 0], [0.15, 1], [0.85, 0.9], [1, 0]], "alpha_over_life": [[0, 1], [0.85, 1], [1, 0]],
+      "color": [[0, "$accent"], [0.6, "$primary"], [1, "$secondary"]], "emission": 2.6
+    }
+  ]
+}

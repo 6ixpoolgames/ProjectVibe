@@ -1,0 +1,38 @@
+{
+  "name": "flipbook_drawn",
+  "summary": "Hand-drawn cards: about 16 drawings over a hit, painted gray shapes colored through a ramp, a hard drawn edge that boils every drawing, particles as drawn cards with no motion blur.",
+  "direction": {
+    "shapes": "Drawn cards: sprites carrying a painted gray texture (kit:puff, kit:smoke, kit:spark) colored by a gradient_map. Each card is one drawing; swap or scale them per drawing rather than animating smooth gradients.",
+    "values": "Painted grays in three steps read through a ramp: dark edge, mid body, light top-left.",
+    "edges": "Hard drawn edges (softness 0.05 or less), with a darker edge band painted into the card.",
+    "timing": "About 16 drawings over the hit (12 a second, the style's clock); holds of 2-3 drawings on the hit.",
+    "palette": "Any; the effect's own hues, slightly saturated.",
+    "layers": "Cards replace layers: a few textured sprites and particle cards. No distortion. (Flipbook textures with many frames per card need the flipbook node, not in this build: until then a card is one drawing.)",
+    "wrong": "Smooth procedural gradients; motion blur; dozens of tiny particles; soft glows instead of drawn shapes.",
+    "examples": "examples/styles/flipbook_drawn/slash.vfx.json, examples/styles/flipbook_drawn/impact.vfx.json"
+  },
+  "rules": {
+    "max_softness": 0.05,
+    "max_stretch": 0,
+    "max_layers": 9,
+    "forbid_roles": ["distortion"]
+  },
+  "grade": {"saturation": 1.15, "value": 1.0},
+  "edge_hardness": 0.85,
+  "frame_step": 12,
+  "exaggeration": 1.5,
+  "emission_scale": 1.0,
+  "flash_scale": 1.0,
+  "shake_scale": 1.1,
+  "glow": {"intensity": 0.3, "bloom": 0.0, "threshold": 2.0},
+  "passes": [
+    {"pass": "grain", "amount": 0.1, "scale": 1.2, "boil": 12},
+    {"pass": "edge_darken", "amount": 0.5}
+  ],
+  "kit": {"folder": "kit/flipbook_drawn"},
+  "roles": {
+    "sparks": {"texture": "spark", "stretch": 0, "size": 1.8, "count": 0.5},
+    "smoke": {"texture": "smoke", "size": 1.3},
+    "distortion": {"enabled": false}
+  }
+}

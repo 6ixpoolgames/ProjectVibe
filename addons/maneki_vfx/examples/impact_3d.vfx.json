@@ -1,0 +1,207 @@
+{
+  "format": "maneki-vfx/0", "name": "impact_3d", "space": "3d", "duration": 1.125,
+  "palette": {
+    "core": "#fffaf0", "primary": "#ff9d2e", "secondary": "#ff3f1a", "accent": "#ffe48a", "dark": "#1c0710",
+    "smoke": "#8a7a70"
+  },
+  "glow": {"intensity": 0.9, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 2.3},
+  "events": [
+    {"type": "cue", "at": 0.085, "name": "hit"},
+    {"type": "shake", "at": 0.085, "duration": 0.4, "amplitude": 0.14, "frequency": 30},
+    {"type": "hit_stop", "at": 0.127, "duration": 0.07}
+  ],
+  "layers": [
+    {
+      "id": "gather_lines", "type": "burst", "role": "sparks", "start": 0.0, "count": 30,
+      "comment": "Anticipation: streaks rush inward for the 5 frames before the hit (negative speed on a sphere emitter with radial 1). The hit sits just after 1/12 s, so styles drawn on twos show the strike in their second drawing.",
+      "emit_shape": "sphere", "emit_size": [1.6, 0, 0], "radial": 1, "speed": [-17, -13], "lifetime": [0.083, 0.085],
+      "size": [0.025, 0.04], "stretch": 0.025, "shape": "spark", "size_over_life": [[0, 1], [1, 1]],
+      "alpha_over_life": [[0, 0.5], [0.5, 1], [1, 1]], "color": [[0, "$primary"], [1, "$core"]], "emission": 3,
+      "seed": 3
+    },
+    {
+      "id": "gather_ring", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.085,
+      "size": {"curve": [[0, 2.4], [1, 0.3]], "ease": "in"},
+      "opacity": {"curve": [[0, 0.5], [0.6, 0.85], [1, 1.0]]},
+      "material": {
+        "nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.85, "thickness": 0.06, "softness": 0.04}],
+        "color": "$accent", "alpha": "ring", "emission": 2.5
+      }
+    },
+    {
+      "id": "impact_frame", "type": "screen_flash", "role": "flash", "start": 0.085, "life": 0.0245, "mode": "impact",
+      "comment": "The impact frame: light shapes on dark with speed lines (1-2 frames), then one reversed frame, then the hit-stop holds on the starburst. Each window is at least 1/60 s, so no 60 fps phase skips it.",
+      "color": "$core", "color_dark": "$dark", "threshold": 0.85, "lines": 0.8
+    },
+    {
+      "id": "impact_frame_rev", "type": "screen_flash", "role": "flash", "start": 0.1095, "life": 0.017, "mode": "impact",
+      "color": "$dark", "color_dark": "$core", "threshold": 0.85, "lines": 0.8
+    },
+    {
+      "id": "halo", "type": "sprite", "role": "glow", "start": 0.085, "life": 0.22,
+      "comment": "Primary: a wide soft halo under a small white-hot core. Both are full size on the hit frame, then collapse.",
+      "size": {"curve": [[0, 2.4], [1, 1.4]], "ease": "out"},
+      "material": {
+        "nodes": [{"id": "glow", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.35}],
+        "color": "$primary", "alpha": "glow", "emission": 0.6
+      },
+      "opacity": {"curve": [[0, 1.0], [1, 0.0]], "ease": "out"}
+    },
+    {
+      "id": "core", "type": "sprite", "role": "core", "start": 0.085, "life": 0.26,
+      "size": {"curve": [[0, 0.6], [0.12, 0.75], [1, 0.08]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "glow", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 1.4},
+          {
+            "id": "heat", "op": "gradient_map", "in": "glow",
+            "gradient": [[0.0, "$secondary"], [0.3, "$primary"], [0.6, "$accent"], [0.85, "$core"]]
+          }
+        ],
+        "color": "heat", "alpha": "glow",
+        "emission": {"curve": [[0, 3.5], [0.3, 2.5], [1, 1.2]]}
+      }
+    },
+    {
+      "id": "flare", "type": "sprite", "role": "glow", "start": 0.085, "life": 0.13,
+      "comment": "A thin four-point star over the core: the crisp glint that makes the hit read as a strike, not a glow.",
+      "size": {"curve": [[0, 3.6], [1, 1.2]], "ease": "out"},
+      "rotation": [0, 0, 14],
+      "material": {
+        "nodes": [
+          {
+            "id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.08,
+            "softness": 0.03
+          }
+        ],
+        "color": "$core", "alpha": "star", "emission": 4
+      },
+      "opacity": {"curve": [[0, 1.0], [0.5, 0.9], [1, 0.0]]}
+    },
+    {
+      "id": "rays", "type": "sprite", "role": "glow", "start": 0.085, "life": 0.14,
+      "size": {"curve": [[0, 2.8], [1, 4.0]], "ease": "out"},
+      "rotation": [0, 0, 8],
+      "material": {
+        "nodes": [
+          {
+            "id": "rays", "op": "shape", "shape": "rays", "points": 15, "radius": 1.0, "thickness": 0.1,
+            "softness": 0.01, "seed": 5
+          },
+          {
+            "id": "fade", "op": "mask", "axis": "radial", "start": -1.0, "end": 1.0, "feather_start": 0.01,
+            "feather_end": 1.2
+          },
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "rays", "b": "fade"}
+        ],
+        "color": "$accent", "alpha": "alpha", "emission": 3.5
+      },
+      "opacity": {"curve": [[0, 1.0], [0.4, 0.8], [1, 0.0]]}
+    },
+    {
+      "id": "shock_ring", "type": "sprite", "role": "core", "start": 0.095, "life": 0.36,
+      "comment": "The shockwave: a camera-facing ring with a hard bright front and a soft inside, its edge bent by noise and eroded into broken arcs from the start; plus a tilted flat ring for depth and a distortion ring that bends the stage.",
+      "size": {"curve": [[0, 0.6], [1, 4.0]], "ease": "expo_out"},
+      "material": {
+        "nodes": [
+          {"id": "pol", "op": "polar"},
+          {"id": "wob", "op": "noise", "uv": "pol", "scale": [10, 2], "octaves": 2, "seed": 3},
+          {"id": "bent", "op": "distort", "uv": "pol", "by": "wob", "amount": 0.12},
+          {
+            "id": "front", "op": "mask", "uv": "bent", "axis": "v",
+            "start": {"curve": [[0, 0.6], [1, 0.86]], "ease": "out"},
+            "end": 0.9,
+            "feather_start": {"curve": [[0, 0.3], [1, 0.05]], "ease": "out"},
+            "feather_end": 0.03
+          },
+          {"id": "breakup", "op": "noise", "uv": "pol", "scale": [28, 3], "octaves": 3, "seed": 9},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "front", "b": "breakup"},
+          {
+            "id": "alpha", "op": "erode", "in": "field",
+            "amount": {"curve": [[0, 0.12], [0.35, 0.35], [1, 0.8]]},
+            "softness": 0.12
+          },
+          {
+            "id": "heat", "op": "gradient_map", "in": "front",
+            "gradient": [[0.0, "$secondary"], [0.6, "$primary"], [1.0, "$accent"]]
+          }
+        ],
+        "color": "heat", "alpha": "alpha", "emission": {"curve": [[0, 4.0], [1, 1.5]]}, "depth_test": false
+      },
+      "opacity": {"curve": [[0, 1.0], [0.35, 0.75], [1, 0.0]]}
+    },
+    {
+      "id": "shock_disc", "type": "mesh_shell", "role": "ground", "start": 0.1, "life": 0.3,
+      "mesh": {"shape": "ring", "inner": 0.9, "outer": 1.0},
+      "scale": {"curve": [[0, 0.3], [1, 2.3]], "ease": "expo_out"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.9, "feather_end": 0.08},
+          {"id": "breakup", "op": "noise", "scale": [16, 2], "octaves": 3, "seed": 4},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "band", "b": "breakup"},
+          {
+            "id": "alpha", "op": "erode", "in": "field",
+            "amount": {"curve": [[0, 0.22], [0.4, 0.45], [1, 0.9]]},
+            "softness": 0.15
+          }
+        ],
+        "color": "$primary", "alpha": "alpha", "emission": 3
+      },
+      "opacity": {"curve": [[0, 1.0], [1, 0.0]], "ease": "in"},
+      "rotation": [22, 0, -14]
+    },
+    {
+      "id": "shock_bend", "type": "distortion", "role": "distortion", "start": 0.095, "life": 0.4,
+      "size": {"curve": [[0, 0.6], [1, 4.4]], "ease": "expo_out"},
+      "amount": {"curve": [[0, 0.06], [1, 0.0]]},
+      "material": {"nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.8, "thickness": 0.25, "softness": 0.15}]}
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.128, "count": 70,
+      "comment": "Secondary: radial sparks that leave fast, hang on drag, then fall. They are born on a 0.35 m sphere just after the hit-stop starts, and their emission curve (over the longest lifetime) keeps the first frames dim, so the release does not read as a white ball.",
+      "emit_shape": "sphere", "emit_size": [0.35, 0, 0], "speed": [8, 22], "drag": 4, "gravity": -9,
+      "lifetime": [0.35, 0.8], "size": [0.04, 0.08], "stretch": 0.05, "shape": "spark",
+      "emission": {"curve": [[0, 1.2], [0.12, 4.5], [1, 4.0]]},
+      "color": [[0, "$core"], [0.25, "$accent"], [0.6, "$primary"], [1, "$secondary"]],
+      "seed": 21,
+      "alpha_over_life": [[0, 0.15], [0.08, 1], [0.7, 1], [1, 0]],
+      "radial": 1
+    },
+    {
+      "id": "sparks_fast", "type": "burst", "role": "sparks", "start": 0.085, "count": 26,
+      "comment": "Fast streaks that are already flying when the hit-stop freezes the frame, so the held frame shows a starburst.",
+      "emit_shape": "sphere", "emit_size": [0.1, 0, 0], "speed": [18, 30], "drag": 6, "gravity": -6,
+      "lifetime": [0.15, 0.3], "size": [0.05, 0.09], "stretch": 0.03, "shape": "spark", "emission": 8,
+      "color": [[0, "$core"], [0.4, "$accent"], [1, "$primary"]],
+      "seed": 24
+    },
+    {
+      "id": "embers", "type": "burst", "role": "sparks", "start": 0.1317, "count": 30, "emit_shape": "sphere", "emit_size": [0.2, 0, 0],
+      "speed": [3, 8], "drag": 2.5, "gravity": -6, "lifetime": [0.5, 0.85], "size": [0.05, 0.09], "flicker": 0.5,
+      "shape": "dot", "emission": 6,
+      "color": [[0, "$accent"], [0.5, "$primary"], [1, "$secondary"]],
+      "seed": 22
+    },
+    {
+      "id": "smoke", "type": "burst", "role": "smoke", "start": 0.105, "life": 0.05, "count": 14,
+      "comment": "Tertiary: a central smoke puff that starts fire-lit (primary), cools to gray and rises slowly.",
+      "emit_shape": "sphere", "emit_size": [0.3, 0, 0], "speed": [1.2, 3.0], "drag": 3.0, "gravity": 0.5,
+      "lifetime": [0.7, 1.0], "size": [0.7, 1.2], "size_over_life": [[0, 0.5], [1, 1.5]],
+      "alpha_over_life": [[0, 0.0], [0.08, 0.7], [0.5, 0.45], [1, 0.0]],
+      "shape": "smoke", "blend": "mix", "emission": 1,
+      "color": [[0, "$primary"], [0.2, "$smoke"], [1, "$dark"]],
+      "seed": 23
+    },
+    {
+      "id": "smoke_ring", "type": "burst", "role": "smoke", "start": 0.135, "life": 0.06, "count": 16,
+      "comment": "A ring of smoke puffs pushed out sideways by the shockwave, so the smoke is a spreading cloud, not one puff.",
+      "rotation": [22, 0, -14], "emit_shape": "ring", "emit_size": [0.35, 0, 0], "radial": 1, "speed": [2.5, 4.5],
+      "drag": 3.5, "gravity": 0.3, "lifetime": [0.6, 0.95], "size": [0.5, 0.9], "size_over_life": [[0, 0.4], [1, 1.4]],
+      "alpha_over_life": [[0, 0.0], [0.1, 0.55], [0.5, 0.35], [1, 0.0]],
+      "shape": "smoke", "blend": "mix", "emission": 1,
+      "color": [[0, "$primary"], [0.15, "$smoke"], [1, "$dark"]],
+      "seed": 25
+    }
+  ]
+}

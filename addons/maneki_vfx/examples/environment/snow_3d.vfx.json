@@ -1,0 +1,39 @@
+{
+  "format": "maneki-vfx/0", "name": "snow_3d", "space": "3d", "duration": 6.0, "loop": true,
+  "comment": "Snow drifting through the view wherever the camera is: the flakes are in camera volumes with no ground, so every axis wraps and they fill the space around the camera, in front of it and above it, over any terrain. Big flakes in a small box near the camera over fine flakes in a big one give the depth; a third volume, with a ground, keeps wisps of blown snow streaming along the floor. Every layer is a stream on the loop's running clock, so the loop point is invisible. The flakes pass through the floor and the floor hides them: no landing.",
+  "palette": {"core": "#ffffff", "primary": "#dce8f8", "secondary": "#9fb4d0", "accent": "#e4f2ff", "dark": "#1a2230"},
+  "glow": {"intensity": 0.7, "bloom": 0.02, "threshold": 1.0},
+  "preview": {"extent": 3.0, "ground": 0, "center": [0, 1.2, 0], "background": "#0c0f16"},
+  "layers": [
+    {
+      "id": "fine", "type": "burst", "role": "ambient", "rate": 640, "prewarm": true, "seed": 21,
+      "comment": "Secondary in size, primary in number: the far snow. Without a ground the box wraps on every axis and follows the camera's height too, so a camera looking down puts part of it under the floor, where those flakes are hidden: a box of 18 x 10 x 18 m pushed 9 m ahead keeps that share near a third and still holds the view out to where a flake shrinks below a pixel. A slow fall, a light wind in direction, and a gentle sway along each flake's own horizontal line. Lifetime only paces the fade in and out: the box keeps every flake in view. 3840 particles, near the burst's 4000. Hex colors on purpose: a style must not tint snow.",
+      "emit_shape": "volume", "emit_size": [9, 5, 9], "volume_ahead": 9, "volume_fade": 0.15,
+      "direction": [0.15, -1, 0.05], "spread": 0.08, "speed": [0.4, 0.7], "lifetime": [5, 6],
+      "sway": 0.15, "sway_rate": [0.35, 0.6], "turbulence": 0.08,
+      "shape": "dot", "size": [0.022, 0.035],
+      "size_over_life": [[0, 1], [1, 1]], "alpha_over_life": [[0, 0], [0.15, 0.7], [0.85, 0.7], [1, 0]],
+      "color": "#e6eefa", "emission": 1.1
+    },
+    {
+      "id": "flakes", "type": "burst", "role": "ambient", "rate": 110, "prewarm": true, "seed": 22,
+      "comment": "Primary: the near flakes, twice the size, falling and swaying a little faster, so they read as closer. Their box (8 m a side) sits 6 m ahead: its near face stays a meter or so in front of the front camera and below the high one, so no flake brushes the lens as a blur that fills the frame. 770 particles.",
+      "emit_shape": "volume", "emit_size": [4, 4, 4], "volume_ahead": 6, "volume_fade": 0.2,
+      "direction": [0.15, -1, 0.05], "spread": 0.1, "speed": [0.6, 1.0], "lifetime": [5, 7],
+      "sway": 0.25, "sway_rate": [0.3, 0.55], "turbulence": 0.12,
+      "shape": "dot", "size": [0.045, 0.08],
+      "size_over_life": [[0, 1], [1, 1]], "alpha_over_life": [[0, 0], [0.15, 0.9], [0.85, 0.9], [1, 0]],
+      "color": "#f4f8ff", "emission": 1.2
+    },
+    {
+      "id": "drift", "type": "burst", "role": "ambient", "rate": 20, "prewarm": true, "seed": 24,
+      "comment": "Tertiary: faint wisps of blown snow stream along the floor with the wind. A camera volume with a ground follows the camera only sideways and keeps the vertical where the layer puts it, so these stay in a thin band above the ground (y 0.15 to 0.55) wherever the camera goes. They move level (spread 0), so none ever reaches the ground and vanishes; sway and turbulence vary them without pushing them into it. Stretched along their motion and spreading as they go (size 0.7 to 1.2), smoke that erodes as it ages, mix blend so overlaps lighten like haze instead of adding up to white. The palette's primary, the one color here a style may tint.",
+      "position": [0, 0.35, 0], "emit_shape": "volume", "emit_size": [9, 0.2, 9], "volume_ahead": 9, "volume_fade": 0.2,
+      "ground": 0, "direction": [1, 0, 0.3], "spread": 0, "speed": [0.8, 1.4], "lifetime": [3.5, 5],
+      "sway": 0.3, "sway_rate": [0.15, 0.3], "turbulence": 0.15,
+      "orient": "velocity", "shape": "smoke", "blend": "mix", "size": [0.6, 1.0], "aspect": [2.5, 3.5],
+      "size_over_life": [[0, 0.7], [1, 1.2]], "alpha_over_life": [[0, 0], [0.3, 0.07], [0.7, 0.06], [1, 0]],
+      "color": "$primary", "emission": 1
+    }
+  ]
+}

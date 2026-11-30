@@ -1,0 +1,92 @@
+{
+  "format": "maneki-vfx/0", "name": "dissolve_3d", "space": "3d", "duration": 2.0,
+  "comment": "An object burning away: a 1 m sphere resting on the ground stands in for it (a defeated enemy, a dispelled barrier). Beats: hot spots open at the top (0.1 to 0.4 s), then a ragged burning edge sweeps down the sphere (0.4 to 1.8 s): white at the very edge, orange behind it, a charred band where the surface is about to go; embers peel off the edge and rise, thin smoke drifts up, a warm light grows with the burn; the last scraps go at the bottom by 2.0 s and the embers fade by about 2.6 s. The cut is one field, f = 0.7 x (1 - v) + 0.3 x noise, eroded by a rising amount, so the object, its rim and its char all read the same field and stay aligned. The embers come from four rings at fixed heights, each emitting while the edge passes it (see the report: nothing can emit from a moving erode edge).",
+  "palette": {
+    "core": "#fff4d6", "primary": "#ffb03a", "secondary": "#ff4a12", "accent": "#ffe08a", "dark": "#1a0703",
+    "body": "#7d8aa0", "body_dark": "#262b38",
+    "ember": [3.2, 0.85, 0.12], "ember_hot": [4.2, 2.3, 0.6], "ember_white": [4.6, 4.1, 3.0]
+  },
+  "glow": { "intensity": 0.9, "strength": 1.0, "bloom": 0.04, "threshold": 1.0 },
+  "preview": { "extent": 1.6, "ground": 0, "center": [0, 1.0, 0] },
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light", "start": 0, "life": 2.0, "position": [0, 1.0, 0.6],
+      "comment": "Firelight on the floor, growing with the length of the burning edge and dying with the last scraps.",
+      "color": "$primary", "range": 3.2, "attenuation": 1.4, "flicker": 0.3, "flicker_rate": 10, "seed": 6,
+      "energy": { "curve": [[0, 0], [0.15, 0.4], [0.45, 1.5], [0.8, 1.3], [0.95, 0.4], [1, 0]], "ease": "in_out" }
+    },
+    {
+      "id": "body", "type": "mesh_shell", "role": "core", "start": 0, "life": 2.0, "position": [0, 1.0, 0],
+      "comment": "Primary: the object and its burning edge in one material. Mix blend so it reads as a solid thing: lit toward the top, darker at its silhouette (fresnel), charred near the edge, cut hard where the field falls under the amount; the band just inside the cut is mixed to HDR ember colors (palette arrays above 1), white in its outer third, so it blooms although the blend is mix. The edge was first its own additive sphere a hair outside this one, but 3D layers do not draw in list order (every mesh_shell has render priority 0), so this sphere's near side painted over it: see the report.",
+      "mesh": { "shape": "sphere", "radius": 1.0, "segments": 64 },
+      "material": {
+        "nodes": [
+          { "id": "n", "op": "noise", "scale": [6, 4], "octaves": 3, "seed": 11 },
+          { "id": "slope", "op": "remap", "in": "uv.y", "from": [0, 1], "to": [0.7, 0] },
+          { "id": "grain", "op": "math", "fn": "multiply", "a": "n", "b": 0.3 },
+          { "id": "f", "op": "math", "fn": "add", "a": "slope", "b": "grain" },
+          { "id": "keep", "op": "erode", "in": "f", "amount": { "curve": [[0, 0], [0.12, 0.15], [0.95, 0.9], [1, 1]] }, "softness": 0.012 },
+          { "id": "charred", "op": "erode", "in": "f", "amount": { "curve": [[0, 0.03], [0.12, 0.18], [0.95, 0.93], [1, 1]] }, "softness": 0.07 },
+          { "id": "char", "op": "math", "fn": "subtract", "a": "keep", "b": "charred" },
+          { "id": "sil", "op": "fresnel", "power": 1.6 },
+          { "id": "top_lit", "op": "remap", "in": "uv.y", "from": [0.2, 1], "to": [0.55, 0] },
+          { "id": "shade_t", "op": "math", "fn": "max", "a": "sil", "b": "top_lit" },
+          { "id": "surface", "op": "mix", "a": "$body", "b": "$body_dark", "t": "shade_t" },
+          { "id": "burnt", "op": "mix", "a": "surface", "b": "$dark", "t": "char" },
+          { "id": "e_mid", "op": "erode", "in": "f", "amount": { "curve": [[0, 0.015], [0.12, 0.165], [0.95, 0.915], [1, 1]] }, "softness": 0.015 },
+          { "id": "e_in", "op": "erode", "in": "f", "amount": { "curve": [[0, 0.035], [0.12, 0.185], [0.95, 0.935], [1, 1]] }, "softness": 0.04 },
+          { "id": "band", "op": "math", "fn": "subtract", "a": "keep", "b": "e_in" },
+          { "id": "hot_a", "op": "math", "fn": "multiply", "a": "e_mid", "b": 0.5 },
+          { "id": "hot_b", "op": "math", "fn": "multiply", "a": "e_in", "b": 0.5 },
+          { "id": "hot_c", "op": "math", "fn": "subtract", "a": "keep", "b": "hot_a" },
+          { "id": "heat", "op": "math", "fn": "subtract", "a": "hot_c", "b": "hot_b" },
+          { "id": "rim", "op": "gradient_map", "in": "heat", "gradient": [[0, "$ember"], [0.5, "$ember"], [0.8, "$ember_hot"], [1, "$ember_white"]] },
+          { "id": "final", "op": "mix", "a": "burnt", "b": "rim", "t": "band" }
+        ],
+        "color": "final", "alpha": "keep", "blend": "mix", "emission": 1
+      }
+    },
+    {
+      "id": "embers_1", "type": "burst", "role": "sparks", "start": 0.45, "life": 0.35, "rate": 70, "seed": 21,
+      "comment": "Embers peeling off the edge as it passes this ring (0.7 m above the center), rising on the heat and wandering.",
+      "position": [0, 1.7, 0], "emit_shape": "ring", "emit_size": [0.72, 0, 0], "radial": 1,
+      "speed": [0.2, 0.6], "spread": 0.3, "direction": [0, 1, 0], "drag": 1, "gravity": 1.6, "turbulence": 0.2, "flicker": 0.5,
+      "lifetime": [0.5, 0.85], "shape": "dot", "size": [0.03, 0.055],
+      "size_over_life": [[0, 1], [0.7, 0.7], [1, 0]], "alpha_over_life": [[0, 1], [0.75, 1], [1, 0]],
+      "color": [[0, "$core"], [0.25, "$accent"], [0.6, "$primary"], [1, "$secondary"]], "emission": 3
+    },
+    {
+      "id": "embers_2", "type": "burst", "role": "sparks", "start": 0.78, "life": 0.24, "rate": 90, "seed": 22,
+      "position": [0, 1.25, 0], "emit_shape": "ring", "emit_size": [0.97, 0, 0], "radial": 1,
+      "speed": [0.2, 0.6], "spread": 0.3, "direction": [0, 1, 0], "drag": 1, "gravity": 1.6, "turbulence": 0.2, "flicker": 0.5,
+      "lifetime": [0.5, 0.85], "shape": "dot", "size": [0.03, 0.055],
+      "size_over_life": [[0, 1], [0.7, 0.7], [1, 0]], "alpha_over_life": [[0, 1], [0.75, 1], [1, 0]],
+      "color": [[0, "$core"], [0.25, "$accent"], [0.6, "$primary"], [1, "$secondary"]], "emission": 3
+    },
+    {
+      "id": "embers_3", "type": "burst", "role": "sparks", "start": 1.02, "life": 0.26, "rate": 90, "seed": 23,
+      "position": [0, 0.75, 0], "emit_shape": "ring", "emit_size": [0.97, 0, 0], "radial": 1,
+      "speed": [0.2, 0.6], "spread": 0.3, "direction": [0, 1, 0], "drag": 1, "gravity": 1.6, "turbulence": 0.2, "flicker": 0.5,
+      "lifetime": [0.5, 0.85], "shape": "dot", "size": [0.03, 0.055],
+      "size_over_life": [[0, 1], [0.7, 0.7], [1, 0]], "alpha_over_life": [[0, 1], [0.75, 1], [1, 0]],
+      "color": [[0, "$core"], [0.25, "$accent"], [0.6, "$primary"], [1, "$secondary"]], "emission": 3
+    },
+    {
+      "id": "embers_4", "type": "burst", "role": "sparks", "start": 1.28, "life": 0.32, "rate": 80, "seed": 24,
+      "position": [0, 0.3, 0], "emit_shape": "ring", "emit_size": [0.72, 0, 0], "radial": 1,
+      "speed": [0.2, 0.6], "spread": 0.3, "direction": [0, 1, 0], "drag": 1, "gravity": 1.6, "turbulence": 0.2, "flicker": 0.5,
+      "lifetime": [0.45, 0.7], "shape": "dot", "size": [0.03, 0.055],
+      "size_over_life": [[0, 1], [0.7, 0.7], [1, 0]], "alpha_over_life": [[0, 1], [0.75, 1], [1, 0]],
+      "color": [[0, "$core"], [0.25, "$accent"], [0.6, "$primary"], [1, "$secondary"]], "emission": 3
+    },
+    {
+      "id": "smoke", "type": "burst", "role": "smoke", "start": 0.35, "life": 0.9, "rate": 10, "seed": 31,
+      "comment": "Tertiary: thin dark smoke rising off the burn (hex grays, so no style turns it neon).",
+      "position": [0, 1.6, 0], "emit_shape": "sphere", "emit_size": [0.5, 0, 0],
+      "direction": [0, 1, 0], "spread": 0.2, "speed": [0.3, 0.6], "drag": 0.6, "gravity": 0.5, "turbulence": 0.15,
+      "lifetime": [0.8, 1.0], "shape": "smoke", "blend": "mix", "size": [0.35, 0.6],
+      "size_over_life": [[0, 0.5], [1, 1.6]], "alpha_over_life": [[0, 0], [0.2, 0.35], [1, 0]],
+      "color": [[0, "#4a4644"], [1, "#2a2827"]], "emission": 1
+    }
+  ]
+}

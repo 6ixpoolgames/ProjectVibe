@@ -1,0 +1,38 @@
+{
+  "name": "cyberpunk",
+  "summary": "Neon cyan, magenta and violet that glow hard through a wide bloom, with scanlines, a color split on every shape and glitch slices that jump on stepped beats.",
+  "direction": {
+    "shapes": "Thin lines and grids: rings of thin lines, voronoi cells remapped to edges, streaks. Geometric, not organic.",
+    "values": "A hot thin core line, the rest dark: most area at low alpha, the brightness in lines.",
+    "edges": "Medium (softness 0.05-0.15) on lines; hard masks on grids.",
+    "timing": "Smooth, with stepped glitch beats: hold eases on a few keys, a flicker, slices that jump (the style's glitch pass).",
+    "palette": "Cyan and magenta with violet; the style replaces the palette.",
+    "layers": "core lines, glow, sparks as stretched streaks, a chroma screen_flash on the hit. Smoke reads poorly: the style fades it.",
+    "wrong": "Warm organic fire; soft round puffs; brown smoke; no glow.",
+    "examples": "examples/magic_burst_2d.vfx.json, examples/slash_3d.vfx.json"
+  },
+  "rules": {"max_gradient_stops": 4},
+  "palette": {
+    "core": "#e8fdff",
+    "primary": "#00e5ff",
+    "secondary": "#ff1fd2",
+    "accent": "#a64dff",
+    "dark": "#14002e"
+  },
+  "edge_hardness": 0.4,
+  "frame_step": 0,
+  "exaggeration": 1.4,
+  "emission_scale": 1.15,
+  "flash_scale": 1.0,
+  "shake_scale": 1.0,
+  "scanlines": 0.85,
+  "glow": {"intensity": 1.5, "bloom": 1.2},
+  "passes": [
+    {"pass": "chroma_split", "offset": 1.5, "angle": 0},
+    {"pass": "glitch", "rate": 8, "band": 5, "amount": 0.12, "strength": 10}
+  ],
+  "roles": {
+    "smoke": {"opacity": 0.4},
+    "sparks": {"stretch": 1.5}
+  }
+}

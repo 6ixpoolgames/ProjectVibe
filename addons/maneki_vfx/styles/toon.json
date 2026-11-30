@@ -1,0 +1,32 @@
+{
+  "name": "toon",
+  "summary": "Flat cartoon shapes: fully hard edges, banded opacity and color, bright saturated color on twos, the action done in its first quarter, few layers and no bloom.",
+  "direction": {
+    "shapes": "Big simple shapes with round ends: a fat arc, a round burst, a star. Fewer, larger pieces than you think; no fine detail.",
+    "values": "Three flat values at most, crunched in the bright zone: posterize 3 before the gradient_map, or hard ramp steps. The style bands color into flat steps too.",
+    "edges": "Fully hard (the style sets edge hardness 1): write softness 0.03 or less so nothing relies on a soft falloff.",
+    "timing": "On twos. The main action is done by a quarter of a layer's life, then the shape erodes away over the rest: key opacity and scale early, erode amount late.",
+    "palette": "Bright and saturated, painted look: a pale core, one strong hue, a darker hue for the shadow band. Kit textures (kit:puff, kit:noise) read through a gradient_map.",
+    "layers": "Few layers: a core, one secondary (sparks or puffs) and an impact frame. No heat haze or distortion (the style drops it).",
+    "wrong": "Soft glows; more than eight layers; gradients with many stops; heat haze; tiny particles.",
+    "examples": "examples/slash_smear_2d.vfx.json, examples/hit_spark_2d.vfx.json"
+  },
+  "rules": {"max_softness": 0.03, "hit_stop_flash": true, "max_layers": 8, "max_gradient_stops": 3},
+  "grade": {"saturation": 1.6, "value": 1.1},
+  "edge_hardness": 1.0,
+  "frame_step": 12,
+  "exaggeration": 2.5,
+  "alpha_steps": 3,
+  "emission_scale": 0.8,
+  "flash_scale": 1.0,
+  "shake_scale": 1.4,
+  "glow": {"intensity": 0.2, "bloom": 0.0, "threshold": 2.0},
+  "passes": [
+    {"pass": "dither", "levels": 5, "strength": 0, "alpha": false, "color": true}
+  ],
+  "roles": {
+    "distortion": {"enabled": false},
+    "sparks": {"size": 1.4, "count": 0.6},
+    "glow": {"opacity": 0.8}
+  }
+}

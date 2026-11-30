@@ -1,0 +1,48 @@
+{
+  "name": "pixel_art",
+  "summary": "Pixel art: every layer on one grid of 4-pixel blocks, five fixed colors, on/off alpha, no anti-aliasing, no motion blur, no bloom, animated at 12 drawings a second with pixel sprites for sparks and puffs.",
+  "direction": {
+    "shapes": "Chunky, readable shapes that survive a 4-pixel grid: thick arcs and rings (at least 3 blocks wide), crosses and diamonds for sparks, round puffs. Nothing thinner than a block.",
+    "values": "Three to five flat colors from the palette: gradient_map with hard steps (two stops at one position), at most 4 stops.",
+    "edges": "Hard: softness 0.03 or less. The style snaps alpha to on and off with a dither, so soft edges become noisy pixels, not gradients.",
+    "timing": "12 drawings a second (the style steps the clock); smoke on 8. A smear frame (a wide stretched shape for 1-2 drawings) instead of motion blur; holds of 2-4 drawings on the hit.",
+    "palette": "A fixed palette of five: the style replaces the effect's colors. Use palette names only.",
+    "layers": "core, sparks (the style draws them as pixel crosses), smoke as pixel puffs, an impact flash. No distortion (the style drops it) and no bloom.",
+    "wrong": "Thin lines that break up on the grid; stretch (motion blur); soft glows; more than eight colors; tiny particles that vanish between blocks.",
+    "examples": "examples/styles/pixel_art/slash.vfx.json, examples/styles/pixel_art/impact.vfx.json"
+  },
+  "rules": {
+    "max_softness": 0.03,
+    "max_stretch": 0,
+    "max_colors": 8,
+    "max_gradient_stops": 4,
+    "forbid_roles": ["distortion"]
+  },
+  "palette": {
+    "core": "#fff1e8",
+    "primary": "#ffa300",
+    "secondary": "#ff004d",
+    "accent": "#ffec27",
+    "dark": "#1d2b53"
+  },
+  "edge_hardness": 1.0,
+  "frame_step": 12,
+  "exaggeration": 1.6,
+  "emission_scale": 1.0,
+  "flash_scale": 1.0,
+  "shake_scale": 1.0,
+  "glow": {"intensity": 0.0, "bloom": 0.0, "threshold": 4.0},
+  "passes": [
+    {"pass": "pixelate", "size": 4},
+    {"pass": "dither", "levels": 2, "size": 4, "strength": 1, "alpha": true, "color": false},
+    {"pass": "dither", "levels": 6, "size": 4, "strength": 0, "alpha": false, "color": true}
+  ],
+  "kit": {"folder": "kit/pixel_art", "filter": "nearest"},
+  "roles": {
+    "sparks": {"texture": "spark", "stretch": 0, "size": 2.5, "count": 0.5},
+    "debris": {"texture": "puff", "stretch": 0, "size": 1.5},
+    "smoke": {"texture": "puff", "frame_step": 8, "size": 1.2},
+    "ambient": {"texture": "spark", "size": 2.0},
+    "distortion": {"enabled": false}
+  }
+}

@@ -12,6 +12,7 @@ Several Claude instances may work on this project at the same time, each on its 
 |---|---|---|
 | `gameplay-net` | Gameplay and networking | `pawn/`, `abilities/`, `ai/`, `units/`, `spawning/`, `game_mode/`, `netcode/`, `singletons/NetworkSession.gd`, `entities/`, `state_store/`, `native/` (the C++ library and its DLL), `tools/test_lock.py`, `tools/godot_run.sh`, `tools/run_tests.sh` |
 | `ui-dialogue` | UI and dialogue (text, vocalizations) | `dialogue/`, `audio/`, `ui/`, `tools/audio/`, `docs/dialogue/`, `default_bus_layout.tres`, the dialogue sample |
+| `vfx` | Visual effects | `addons/maneki_vfx/` (the fork), `assets/vfx/`, `assets/scripts/vfx/`, `tools/vfx/`, `docs/vfx/`. Agents outside this table (Codex, Antigravity) draft effects in the workspace's `art/wip/vfx/` and hand them over: `docs/vfx/VFX_STANDARDS.md` |
 
 A new instance picks a short name for its area, adds a row here in its first commit, and says so in a note.
 

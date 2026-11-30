@@ -1,0 +1,136 @@
+{
+  "format": "maneki-vfx/0", "name": "muzzle_flash_3d",
+  "comment": "A gunshot from a barrel at the origin pointing +X (to the right of the front camera). Three frames of flash, each held and each a different drawing (size, length and roll keyed with hold eases): a big white-hot star at the muzzle and a forward jet of flame on two crossed quads (one standing, one lying flat, so both cameras see it), with a 2-frame light on the scene; a few sparks thrown forward; then a wisp of smoke drifting forward and up and thinning out by 0.8 s.",
+  "space": "3d", "duration": 0.8,
+  "palette": {"core": "#fffbea", "primary": "#ffc23a", "secondary": "#ff6a14", "accent": "#ffe58a", "dark": "#2a1404"},
+  "glow": {"intensity": 0.9, "bloom": 0.04, "threshold": 1.0},
+  "preview": {"extent": 0.85, "ground": -1.2, "center": [0.6, 0.05, 0]},
+  "events": [
+    {"type": "cue", "at": 0.0, "name": "shot"},
+    {"type": "shake", "at": 0.0, "amplitude": 0.04, "duration": 0.1, "frequency": 40}
+  ],
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light", "start": 0.0, "life": 0.05,
+      "comment": "The flash lights the scene for the flash's three frames.",
+      "position": [0.25, 0, 0], "color": "$primary", "range": 2.2,
+      "energy": {"curve": [[0, 2.2, "hold"], [0.333, 1.4, "hold"], [0.667, 0.6]]},
+      "attenuation": 2.0
+    },
+    {
+      "id": "jet_side", "type": "sprite", "role": "core", "start": 0.0, "life": 0.05,
+      "comment": "Primary: the forward jet seen from the side, a long diamond with spikes, white at the muzzle and orange at its tip. Standing in XY, facing the front camera.",
+      "billboard": false, "plane": "xy",
+      "position": {"curve": [[0, [0.62, 0, 0], "hold"], [0.333, [0.5, 0, 0], "hold"], [0.667, [0.3, 0, 0]]]},
+      "size": {"curve": [[0, [1.35, 0.42], "hold"], [0.333, [1.05, 0.32], "hold"], [0.667, [0.6, 0.2]]]},
+      "material": {
+        "nodes": [
+          {"id": "fwd", "op": "uv_transform", "offset": [-0.22, 0]},
+          {
+            "id": "jet", "op": "shape", "uv": "fwd", "shape": "diamond", "radius": 0.95, "thickness": 0.42,
+            "softness": 0.08
+          },
+          {
+            "id": "spikes", "op": "shape", "uv": "fwd", "shape": "rays", "points": 9, "radius": 1.0,
+            "thickness": 0.22, "softness": 0.03, "seed": 5
+          },
+          {"id": "body", "op": "math", "fn": "max", "a": "jet", "b": "spikes"},
+          {
+            "id": "back", "op": "mask", "axis": "u", "start": 0.04, "end": 1.2, "feather_start": 0.08,
+            "feather_end": 0.01
+          },
+          {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "back"},
+          {"id": "heat", "op": "remap", "in": "uv.x", "from": [0.05, 1.0], "to": [1, 0], "power": 1.4},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "heat", "b": "jet"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "hot",
+            "gradient": [[0, "$secondary"], [0.35, "$primary"], [0.7, "$accent"], [1, "$core"]]
+          }
+        ],
+        "color": "ramp", "alpha": "a",
+        "emission": {"curve": [[0.0, 4, "hold"], [0.333, 3.2, "hold"], [0.667, 2.2]]},
+        "depth_test": true
+      }
+    },
+    {
+      "id": "jet_top", "type": "sprite", "role": "core", "start": 0.0, "life": 0.05,
+      "comment": "The same jet lying flat (XZ), for the high camera.",
+      "billboard": false, "plane": "xz",
+      "position": {"curve": [[0, [0.62, 0, 0], "hold"], [0.333, [0.5, 0, 0], "hold"], [0.667, [0.3, 0, 0]]]},
+      "size": {"curve": [[0, [1.35, 0.42], "hold"], [0.333, [1.05, 0.32], "hold"], [0.667, [0.6, 0.2]]]},
+      "material": {
+        "nodes": [
+          {"id": "fwd", "op": "uv_transform", "offset": [-0.22, 0]},
+          {
+            "id": "jet", "op": "shape", "uv": "fwd", "shape": "diamond", "radius": 0.95, "thickness": 0.42,
+            "softness": 0.08
+          },
+          {
+            "id": "spikes", "op": "shape", "uv": "fwd", "shape": "rays", "points": 9, "radius": 1.0,
+            "thickness": 0.22, "softness": 0.03, "seed": 5
+          },
+          {"id": "body", "op": "math", "fn": "max", "a": "jet", "b": "spikes"},
+          {
+            "id": "back", "op": "mask", "axis": "u", "start": 0.04, "end": 1.2, "feather_start": 0.08,
+            "feather_end": 0.01
+          },
+          {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "back"},
+          {"id": "heat", "op": "remap", "in": "uv.x", "from": [0.05, 1.0], "to": [1, 0], "power": 1.4},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "heat", "b": "jet"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "hot",
+            "gradient": [[0, "$secondary"], [0.35, "$primary"], [0.7, "$accent"], [1, "$core"]]
+          }
+        ],
+        "color": "ramp", "alpha": "a",
+        "emission": {"curve": [[0.0, 4, "hold"], [0.333, 3.2, "hold"], [0.667, 2.2]]}
+      }
+    },
+    {
+      "id": "star", "type": "sprite", "role": "core", "start": 0.0, "life": 0.05,
+      "comment": "The muzzle's own burst, camera-facing: a fat five-point star rolled to a new angle each frame, shrinking.",
+      "position": [0.08, 0, 0],
+      "size": {"curve": [[0, 0.45, "hold"], [0.333, 0.36, "hold"], [0.667, 0.24]]},
+      "rotation": {"curve": [[0.0, [0, 0, 0], "hold"], [0.333, [0, 0, 38], "hold"], [0.667, [0, 0, 71]]]},
+      "material": {
+        "nodes": [
+          {"id": "s", "op": "shape", "shape": "star", "points": 5, "radius": 1.0, "thickness": 0.4, "softness": 0.06},
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 0.5, "thickness": 0.8},
+          {"id": "body", "op": "math", "fn": "max", "a": "s", "b": "g"},
+          {"id": "p", "op": "polar"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "p.y",
+            "gradient": [[0, "$core"], [0.35, "$core"], [0.6, "$accent"], [1, "$primary"]]
+          }
+        ],
+        "color": "ramp", "alpha": "body",
+        "emission": {"curve": [[0, 3.2, "hold"], [0.333, 2.8, "hold"], [0.667, 2.2]]}
+      }
+    },
+    {
+      "id": "glow", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.067,
+      "comment": "A soft warm halo around the muzzle, one frame longer than the flash so it does not cut off hard.",
+      "position": [0.15, 0, 0], "size": {"curve": [[0, 1.1], [1, 0.6]], "ease": "out"},
+      "opacity": {"curve": [[0, 1], [0.5, 0.7], [1, 0]]},
+      "material": {
+        "nodes": [{"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.45}],
+        "color": "$primary", "alpha": "g", "emission": 1.3
+      }
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.0, "count": 9, "seed": 7,
+      "comment": "Secondary: a few hot sparks thrown forward out of the barrel, hanging on drag and falling.",
+      "position": [0.1, 0, 0], "direction": [1, 0, 0], "spread": 0.16, "speed": [7, 14], "drag": 5, "gravity": -6,
+      "lifetime": [0.12, 0.28], "size": [0.015, 0.03], "stretch": 0.03, "shape": "spark",
+      "color": [[0, "$core"], [0.4, "$primary"], [1, "$secondary"]], "emission": 4
+    },
+    {
+      "id": "smoke", "type": "burst", "role": "smoke", "start": 0.01, "life": 0.1, "count": 18, "seed": 11,
+      "comment": "Tertiary: a wisp of smoke pushed out of the barrel: many small puffs on a narrow cone with a wide spread of speeds, so drag strings them out along the barrel's line into one streak; it slows, curls up and thins away (hex grays, so no style recolors it).",
+      "position": [0.12, 0, 0], "direction": [1, 0.15, 0], "spread": 0.06, "speed": [0.25, 2.8], "drag": 3.2,
+      "gravity": 0.3, "turbulence": 0.1, "lifetime": [0.5, 0.75], "size": [0.14, 0.22],
+      "size_over_life": [[0, 0.6], [1, 2.6]], "alpha_over_life": [[0, 0], [0.1, 0.34], [0.5, 0.2], [1, 0]],
+      "shape": "smoke", "blend": "mix", "emission": 1, "color": [[0, "#a49a90"], [1, "#6e6a66"]], "spin": [-50, 50]
+    }
+  ]
+}

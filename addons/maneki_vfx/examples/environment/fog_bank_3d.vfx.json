@@ -1,0 +1,1666 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "fog_bank_3d",
+  "comment": "A low bank of fog drifting over the ground, a 6 s loop. Five flat slices at rising heights (denser and slower below, thinner, paler and faster above) give it thickness and shear, and slow smoke wisps drift through. Every slice fades out where it nears the ground (depth_fade), so nothing cuts the floor with a line. Grays are hex so no style turns the fog neon; only the moonlit top tint follows the palette. Everything moves by scrolling or a prewarmed stream: no seam at the wrap.",
+  "space": "3d",
+  "duration": 6.0,
+  "loop": true,
+  "palette": {
+    "core": "#f2f6fa",
+    "primary": "#c9d2db",
+    "secondary": "#8f9aa6",
+    "accent": "#dce8f4",
+    "dark": "#252b33"
+  },
+  "glow": {
+    "intensity": 0.5,
+    "strength": 1.0,
+    "bloom": 0.0,
+    "threshold": 1.0
+  },
+  "preview": {
+    "extent": 3.0,
+    "ground": 0,
+    "center": [
+      0,
+      0.4,
+      0
+    ]
+  },
+  "layers": [
+    {
+      "id": "slice_0",
+      "type": "sprite", "role": "ambient",
+      "billboard": false,
+      "plane": "xz",
+      "position": [
+        -0.12,
+        0.1,
+        0.08
+      ],
+      "size": [
+        10,
+        5.5
+      ],
+      "opacity": 0.5,
+      "material": {
+        "nodes": [
+          {
+            "id": "edge",
+            "op": "noise",
+            "scale": [
+              3,
+              2
+            ],
+            "speed": [
+              0.03,
+              0.01
+            ],
+            "octaves": 2,
+            "seed": 4
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "edge",
+            "amount": 0.35
+          },
+          {
+            "id": "foot",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "radial",
+            "start": -1,
+            "end": 0.95,
+            "feather_start": 0.01,
+            "feather_end": 0.7
+          },
+          {
+            "id": "big",
+            "op": "noise",
+            "scale": [
+              4,
+              2
+            ],
+            "speed": [
+              0.07,
+              0.02
+            ],
+            "octaves": 4,
+            "seed": 1
+          },
+          {
+            "id": "fine",
+            "op": "noise",
+            "scale": [
+              10,
+              5
+            ],
+            "speed": [
+              0.15400000000000003,
+              -0.04
+            ],
+            "octaves": 3,
+            "seed": 2
+          },
+          {
+            "id": "mixd",
+            "op": "mix",
+            "a": "big",
+            "b": "fine",
+            "t": 0.35
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "mixd",
+            "from": [
+              0.18,
+              0.78
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "dens",
+            "b": "foot"
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.4
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "body",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "dens",
+            "gradient": [
+              [
+                0,
+                "#6f7984"
+              ],
+              [
+                1,
+                "#b9c1c9"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      },
+      "comment": "Fog as five flat slices stacked from 0.1 m to 1 m: each one smaller, sparser, paler and faster than the one below, so the bank is dense on the ground, thins into tufts on top and shears as it drifts. Seen low, the slices overlap into a thick band; seen from above, into a mottled sheet. A slice's footprint is a soft oval bent by slow noise, so the bank's edge is ragged. depth_fade takes each slice out where it nears the ground, so none cuts the floor with a line (the lowest fades most from above, least from a low camera)."
+    },
+    {
+      "id": "slice_1",
+      "type": "sprite", "role": "ambient",
+      "billboard": false,
+      "plane": "xz",
+      "position": [
+        0.0,
+        0.3,
+        -0.08
+      ],
+      "size": [
+        9.4,
+        5.2
+      ],
+      "opacity": 0.42,
+      "material": {
+        "nodes": [
+          {
+            "id": "edge",
+            "op": "noise",
+            "scale": [
+              3,
+              2
+            ],
+            "speed": [
+              0.04,
+              0.01
+            ],
+            "octaves": 2,
+            "seed": 14
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "edge",
+            "amount": 0.38
+          },
+          {
+            "id": "foot",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "radial",
+            "start": -1,
+            "end": 0.92,
+            "feather_start": 0.01,
+            "feather_end": 0.7
+          },
+          {
+            "id": "big",
+            "op": "noise",
+            "scale": [
+              4,
+              2
+            ],
+            "speed": [
+              0.1,
+              0.02
+            ],
+            "octaves": 4,
+            "seed": 11
+          },
+          {
+            "id": "fine",
+            "op": "noise",
+            "scale": [
+              10,
+              5
+            ],
+            "speed": [
+              0.22000000000000003,
+              -0.04
+            ],
+            "octaves": 3,
+            "seed": 12
+          },
+          {
+            "id": "mixd",
+            "op": "mix",
+            "a": "big",
+            "b": "fine",
+            "t": 0.35
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "mixd",
+            "from": [
+              0.24,
+              0.8
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "dens",
+            "b": "foot"
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "body",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "dens",
+            "gradient": [
+              [
+                0,
+                "#76808b"
+              ],
+              [
+                1,
+                "#bdc5cd"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "slice_2",
+      "type": "sprite", "role": "ambient",
+      "billboard": false,
+      "plane": "xz",
+      "position": [
+        0.12,
+        0.52,
+        0.08
+      ],
+      "size": [
+        8.6,
+        4.8
+      ],
+      "opacity": 0.36,
+      "material": {
+        "nodes": [
+          {
+            "id": "edge",
+            "op": "noise",
+            "scale": [
+              3,
+              2
+            ],
+            "speed": [
+              0.05,
+              0.01
+            ],
+            "octaves": 2,
+            "seed": 24
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "edge",
+            "amount": 0.42
+          },
+          {
+            "id": "foot",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "radial",
+            "start": -1,
+            "end": 0.88,
+            "feather_start": 0.01,
+            "feather_end": 0.7
+          },
+          {
+            "id": "big",
+            "op": "noise",
+            "scale": [
+              4,
+              2
+            ],
+            "speed": [
+              0.14,
+              0.02
+            ],
+            "octaves": 4,
+            "seed": 21
+          },
+          {
+            "id": "fine",
+            "op": "noise",
+            "scale": [
+              10,
+              5
+            ],
+            "speed": [
+              0.30800000000000005,
+              -0.04
+            ],
+            "octaves": 3,
+            "seed": 22
+          },
+          {
+            "id": "mixd",
+            "op": "mix",
+            "a": "big",
+            "b": "fine",
+            "t": 0.35
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "mixd",
+            "from": [
+              0.32,
+              0.84
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "dens",
+            "b": "foot"
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.8
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "body",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "dens",
+            "gradient": [
+              [
+                0,
+                "#7d8792"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "slice_3",
+      "type": "sprite", "role": "ambient",
+      "billboard": false,
+      "plane": "xz",
+      "position": [
+        -0.12,
+        0.75,
+        -0.08
+      ],
+      "size": [
+        7.8,
+        4.4
+      ],
+      "opacity": 0.3,
+      "material": {
+        "nodes": [
+          {
+            "id": "edge",
+            "op": "noise",
+            "scale": [
+              3,
+              2
+            ],
+            "speed": [
+              0.06,
+              0.01
+            ],
+            "octaves": 2,
+            "seed": 34
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "edge",
+            "amount": 0.45
+          },
+          {
+            "id": "foot",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "radial",
+            "start": -1,
+            "end": 0.84,
+            "feather_start": 0.01,
+            "feather_end": 0.7
+          },
+          {
+            "id": "big",
+            "op": "noise",
+            "scale": [
+              4,
+              2
+            ],
+            "speed": [
+              0.18,
+              0.02
+            ],
+            "octaves": 4,
+            "seed": 31
+          },
+          {
+            "id": "fine",
+            "op": "noise",
+            "scale": [
+              10,
+              5
+            ],
+            "speed": [
+              0.396,
+              -0.04
+            ],
+            "octaves": 3,
+            "seed": 32
+          },
+          {
+            "id": "mixd",
+            "op": "mix",
+            "a": "big",
+            "b": "fine",
+            "t": 0.35
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "mixd",
+            "from": [
+              0.4,
+              0.88
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "dens",
+            "b": "foot"
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 1.0
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "body",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "dens",
+            "gradient": [
+              [
+                0,
+                "#848e99"
+              ],
+              [
+                1,
+                "#c7cfd7"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "slice_4",
+      "type": "sprite", "role": "ambient",
+      "billboard": false,
+      "plane": "xz",
+      "position": [
+        0.0,
+        0.98,
+        0.08
+      ],
+      "size": [
+        7,
+        4
+      ],
+      "opacity": 0.24,
+      "material": {
+        "nodes": [
+          {
+            "id": "edge",
+            "op": "noise",
+            "scale": [
+              3,
+              2
+            ],
+            "speed": [
+              0.07,
+              0.01
+            ],
+            "octaves": 2,
+            "seed": 44
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "edge",
+            "amount": 0.5
+          },
+          {
+            "id": "foot",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "radial",
+            "start": -1,
+            "end": 0.8,
+            "feather_start": 0.01,
+            "feather_end": 0.7
+          },
+          {
+            "id": "big",
+            "op": "noise",
+            "scale": [
+              4,
+              2
+            ],
+            "speed": [
+              0.22,
+              0.02
+            ],
+            "octaves": 4,
+            "seed": 41
+          },
+          {
+            "id": "fine",
+            "op": "noise",
+            "scale": [
+              10,
+              5
+            ],
+            "speed": [
+              0.48400000000000004,
+              -0.04
+            ],
+            "octaves": 3,
+            "seed": 42
+          },
+          {
+            "id": "mixd",
+            "op": "mix",
+            "a": "big",
+            "b": "fine",
+            "t": 0.35
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "mixd",
+            "from": [
+              0.47,
+              0.92
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "dens",
+            "b": "foot"
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 1.2
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "body",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "dens",
+            "gradient": [
+              [
+                0,
+                "#8b95a0"
+              ],
+              [
+                1,
+                "$accent"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "puff_a",
+      "type": "sprite", "role": "ambient",
+      "position": [
+        -2.0,
+        0.3,
+        0.35
+      ],
+      "size": [
+        3.6,
+        1.6
+      ],
+      "opacity": 0.34,
+      "material": {
+        "nodes": [
+          {
+            "id": "warp",
+            "op": "noise",
+            "scale": [
+              3,
+              3
+            ],
+            "speed": [
+              0.05,
+              0.01
+            ],
+            "octaves": 3,
+            "seed": 51
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "warp",
+            "amount": 0.25
+          },
+          {
+            "id": "ends",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "u",
+            "start": 0,
+            "end": 1,
+            "feather_start": 0.3,
+            "feather_end": 0.3
+          },
+          {
+            "id": "rise",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "v",
+            "start": 0.05,
+            "end": 1,
+            "feather_start": 0.4,
+            "feather_end": 0.05
+          },
+          {
+            "id": "env",
+            "op": "math",
+            "fn": "multiply",
+            "a": "ends",
+            "b": "rise"
+          },
+          {
+            "id": "layers",
+            "op": "noise",
+            "uv": "bent",
+            "scale": [
+              2.5,
+              3
+            ],
+            "speed": [
+              0.11000000000000001,
+              0
+            ],
+            "octaves": 4,
+            "seed": 52
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "layers",
+            "from": [
+              0.25,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "env",
+            "b": "dens"
+          },
+          {
+            "id": "wisp",
+            "op": "remap",
+            "in": "body",
+            "from": [
+              0.05,
+              0.65
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "wisp",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "wisp",
+            "gradient": [
+              [
+                0,
+                "#87919b"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      },
+      "comment": "Camera-facing walls of haze give the bank a body and a soft, uneven top from a low camera, which flat slices cannot. Each is dense at its foot and thins upward (a v mask), soft at its ends (a u mask), both bent by slow noise so the outline is ragged, filled with horizontally stretched noise and thresholded, so the haze looks layered rather than lumpy and its top breaks into wisps. Each sits partly in the ground: the floor hides its lower part and depth_fade melts the line where it meets it (from above, most of each lies in that fade, so the slices carry the look there). Each drifts at its own speed, so they slide past each other."
+    },
+    {
+      "id": "puff_b",
+      "type": "sprite", "role": "ambient",
+      "position": [
+        0.0,
+        0.35,
+        -0.55
+      ],
+      "size": [
+        4.2,
+        1.8
+      ],
+      "opacity": 0.34,
+      "material": {
+        "nodes": [
+          {
+            "id": "warp",
+            "op": "noise",
+            "scale": [
+              3,
+              3
+            ],
+            "speed": [
+              0.04,
+              0.01
+            ],
+            "octaves": 3,
+            "seed": 61
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "warp",
+            "amount": 0.25
+          },
+          {
+            "id": "ends",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "u",
+            "start": 0,
+            "end": 1,
+            "feather_start": 0.3,
+            "feather_end": 0.3
+          },
+          {
+            "id": "rise",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "v",
+            "start": 0.05,
+            "end": 1,
+            "feather_start": 0.4,
+            "feather_end": 0.05
+          },
+          {
+            "id": "env",
+            "op": "math",
+            "fn": "multiply",
+            "a": "ends",
+            "b": "rise"
+          },
+          {
+            "id": "layers",
+            "op": "noise",
+            "uv": "bent",
+            "scale": [
+              2.5,
+              3
+            ],
+            "speed": [
+              0.08800000000000001,
+              0
+            ],
+            "octaves": 4,
+            "seed": 62
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "layers",
+            "from": [
+              0.25,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "env",
+            "b": "dens"
+          },
+          {
+            "id": "wisp",
+            "op": "remap",
+            "in": "body",
+            "from": [
+              0.05,
+              0.65
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "wisp",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "wisp",
+            "gradient": [
+              [
+                0,
+                "#87919b"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "puff_c",
+      "type": "sprite", "role": "ambient",
+      "position": [
+        1.88,
+        0.3,
+        0.25
+      ],
+      "size": [
+        3.6,
+        1.5
+      ],
+      "opacity": 0.34,
+      "material": {
+        "nodes": [
+          {
+            "id": "warp",
+            "op": "noise",
+            "scale": [
+              3,
+              3
+            ],
+            "speed": [
+              0.06,
+              0.01
+            ],
+            "octaves": 3,
+            "seed": 71
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "warp",
+            "amount": 0.25
+          },
+          {
+            "id": "ends",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "u",
+            "start": 0,
+            "end": 1,
+            "feather_start": 0.3,
+            "feather_end": 0.3
+          },
+          {
+            "id": "rise",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "v",
+            "start": 0.05,
+            "end": 1,
+            "feather_start": 0.4,
+            "feather_end": 0.05
+          },
+          {
+            "id": "env",
+            "op": "math",
+            "fn": "multiply",
+            "a": "ends",
+            "b": "rise"
+          },
+          {
+            "id": "layers",
+            "op": "noise",
+            "uv": "bent",
+            "scale": [
+              2.5,
+              3
+            ],
+            "speed": [
+              0.132,
+              0
+            ],
+            "octaves": 4,
+            "seed": 72
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "layers",
+            "from": [
+              0.25,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "env",
+            "b": "dens"
+          },
+          {
+            "id": "wisp",
+            "op": "remap",
+            "in": "body",
+            "from": [
+              0.05,
+              0.65
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "wisp",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "wisp",
+            "gradient": [
+              [
+                0,
+                "#87919b"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "puff_d",
+      "type": "sprite", "role": "ambient",
+      "position": [
+        2.6,
+        0.25,
+        -0.6
+      ],
+      "size": [
+        3.0,
+        1.3
+      ],
+      "opacity": 0.28,
+      "material": {
+        "nodes": [
+          {
+            "id": "warp",
+            "op": "noise",
+            "scale": [
+              3,
+              3
+            ],
+            "speed": [
+              0.05,
+              0.01
+            ],
+            "octaves": 3,
+            "seed": 81
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "warp",
+            "amount": 0.25
+          },
+          {
+            "id": "ends",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "u",
+            "start": 0,
+            "end": 1,
+            "feather_start": 0.3,
+            "feather_end": 0.3
+          },
+          {
+            "id": "rise",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "v",
+            "start": 0.05,
+            "end": 1,
+            "feather_start": 0.4,
+            "feather_end": 0.05
+          },
+          {
+            "id": "env",
+            "op": "math",
+            "fn": "multiply",
+            "a": "ends",
+            "b": "rise"
+          },
+          {
+            "id": "layers",
+            "op": "noise",
+            "uv": "bent",
+            "scale": [
+              2.5,
+              3
+            ],
+            "speed": [
+              0.11000000000000001,
+              0
+            ],
+            "octaves": 4,
+            "seed": 82
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "layers",
+            "from": [
+              0.25,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "env",
+            "b": "dens"
+          },
+          {
+            "id": "wisp",
+            "op": "remap",
+            "in": "body",
+            "from": [
+              0.05,
+              0.65
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "wisp",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "wisp",
+            "gradient": [
+              [
+                0,
+                "#87919b"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "puff_e",
+      "type": "sprite", "role": "ambient",
+      "position": [
+        0.25,
+        0.25,
+        0.95
+      ],
+      "size": [
+        3.4,
+        1.2
+      ],
+      "opacity": 0.28,
+      "material": {
+        "nodes": [
+          {
+            "id": "warp",
+            "op": "noise",
+            "scale": [
+              3,
+              3
+            ],
+            "speed": [
+              0.07,
+              0.01
+            ],
+            "octaves": 3,
+            "seed": 91
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "warp",
+            "amount": 0.25
+          },
+          {
+            "id": "ends",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "u",
+            "start": 0,
+            "end": 1,
+            "feather_start": 0.3,
+            "feather_end": 0.3
+          },
+          {
+            "id": "rise",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "v",
+            "start": 0.05,
+            "end": 1,
+            "feather_start": 0.4,
+            "feather_end": 0.05
+          },
+          {
+            "id": "env",
+            "op": "math",
+            "fn": "multiply",
+            "a": "ends",
+            "b": "rise"
+          },
+          {
+            "id": "layers",
+            "op": "noise",
+            "uv": "bent",
+            "scale": [
+              2.5,
+              3
+            ],
+            "speed": [
+              0.15400000000000003,
+              0
+            ],
+            "octaves": 4,
+            "seed": 92
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "layers",
+            "from": [
+              0.25,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "env",
+            "b": "dens"
+          },
+          {
+            "id": "wisp",
+            "op": "remap",
+            "in": "body",
+            "from": [
+              0.05,
+              0.65
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "wisp",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "wisp",
+            "gradient": [
+              [
+                0,
+                "#87919b"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "puff_f",
+      "type": "sprite", "role": "ambient",
+      "position": [
+        -3.25,
+        0.25,
+        -0.75
+      ],
+      "size": [
+        3.0,
+        1.3
+      ],
+      "opacity": 0.28,
+      "material": {
+        "nodes": [
+          {
+            "id": "warp",
+            "op": "noise",
+            "scale": [
+              3,
+              3
+            ],
+            "speed": [
+              0.045,
+              0.01
+            ],
+            "octaves": 3,
+            "seed": 101
+          },
+          {
+            "id": "bent",
+            "op": "distort",
+            "by": "warp",
+            "amount": 0.25
+          },
+          {
+            "id": "ends",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "u",
+            "start": 0,
+            "end": 1,
+            "feather_start": 0.3,
+            "feather_end": 0.3
+          },
+          {
+            "id": "rise",
+            "op": "mask",
+            "uv": "bent",
+            "axis": "v",
+            "start": 0.05,
+            "end": 1,
+            "feather_start": 0.4,
+            "feather_end": 0.05
+          },
+          {
+            "id": "env",
+            "op": "math",
+            "fn": "multiply",
+            "a": "ends",
+            "b": "rise"
+          },
+          {
+            "id": "layers",
+            "op": "noise",
+            "uv": "bent",
+            "scale": [
+              2.5,
+              3
+            ],
+            "speed": [
+              0.099,
+              0
+            ],
+            "octaves": 4,
+            "seed": 102
+          },
+          {
+            "id": "dens",
+            "op": "remap",
+            "in": "layers",
+            "from": [
+              0.25,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "body",
+            "op": "math",
+            "fn": "multiply",
+            "a": "env",
+            "b": "dens"
+          },
+          {
+            "id": "wisp",
+            "op": "remap",
+            "in": "body",
+            "from": [
+              0.05,
+              0.65
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "soft",
+            "op": "depth_fade",
+            "distance": 0.6
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "wisp",
+            "b": "soft"
+          },
+          {
+            "id": "ramp",
+            "op": "gradient_map",
+            "in": "wisp",
+            "gradient": [
+              [
+                0,
+                "#87919b"
+              ],
+              [
+                1,
+                "#c2cad2"
+              ]
+            ]
+          }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "wisps",
+      "type": "burst", "role": "ambient",
+      "rate": 2.5,
+      "prewarm": true,
+      "seed": 7,
+      "comment": "Slow smoke wisps carried along the bank by the breeze (a sideways gravity against drag), swelling as they go.",
+      "position": [
+        -0.6,
+        0.55,
+        0
+      ],
+      "emit_shape": "box",
+      "emit_size": [
+        2.4,
+        0.15,
+        1.2
+      ],
+      "direction": [
+        1,
+        0,
+        0
+      ],
+      "spread": 0.2,
+      "speed": [
+        0.15,
+        0.3
+      ],
+      "drag": 0.5,
+      "gravity": [
+        0.12,
+        0.01,
+        0
+      ],
+      "lifetime": [
+        4,
+        5.5
+      ],
+      "size": [
+        0.9,
+        1.4
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.6
+        ],
+        [
+          1,
+          1.3
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.25,
+          0.22
+        ],
+        [
+          0.7,
+          0.18
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "spin": [
+        -6,
+        6
+      ],
+      "shape": "smoke",
+      "blend": "mix",
+      "emission": 1,
+      "color": [
+        [
+          0,
+          "#c8d0d8"
+        ],
+        [
+          1,
+          "#9aa4ae"
+        ]
+      ]
+    }
+  ]
+}

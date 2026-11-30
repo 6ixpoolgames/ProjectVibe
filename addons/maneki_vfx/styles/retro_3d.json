@@ -1,0 +1,38 @@
+{
+  "name": "retro_3d",
+  "summary": "A late-90s console: vertices that snap to a coarse screen grid, a low internal resolution, 5-bit color with an ordered dither, stepped transparency, low-res nearest-filtered sprites, full frame rate and no bloom.",
+  "direction": {
+    "shapes": "Low-poly and blocky: few segments on meshes (12-24 on rings and arcs), sprites with low-res kit textures, diamond particles. Shapes wobble as their vertices snap.",
+    "values": "Banded: 5-bit color (the style dithers it). Avoid subtle gradients that only band.",
+    "edges": "Medium; the low resolution and stepped alpha do the rest.",
+    "timing": "Full frame rate (no frame step): the jitter comes from the vertex snap, not from held drawings.",
+    "palette": "Slightly muted, as authored; the style grades it a little.",
+    "layers": "core meshes, sprite glows, diamond sparks, textured smoke. No distortion (consoles of the time could not read the screen back).",
+    "wrong": "Heat haze; high-segment smooth meshes; soft bloom; motion blur on sparks.",
+    "examples": "examples/styles/retro_3d/slash.vfx.json, examples/styles/retro_3d/impact.vfx.json"
+  },
+  "rules": {
+    "max_stretch": 0,
+    "forbid_roles": ["distortion"]
+  },
+  "grade": {"saturation": 0.9, "value": 0.95},
+  "edge_hardness": 0.5,
+  "frame_step": 0,
+  "exaggeration": 1.0,
+  "emission_scale": 0.8,
+  "flash_scale": 0.8,
+  "shake_scale": 1.0,
+  "glow": {"intensity": 0.3, "bloom": 0.0, "threshold": 1.6},
+  "passes": [
+    {"pass": "vertex_snap", "size": 6},
+    {"pass": "pixelate", "size": 2},
+    {"pass": "dither", "levels": 32, "size": 2, "strength": 1, "alpha": false, "color": true},
+    {"pass": "alpha_steps", "steps": 4}
+  ],
+  "kit": {"folder": "kit/retro_3d", "filter": "nearest"},
+  "roles": {
+    "sparks": {"shape": "diamond", "stretch": 0, "size": 1.5},
+    "smoke": {"texture": "smoke"},
+    "distortion": {"enabled": false}
+  }
+}

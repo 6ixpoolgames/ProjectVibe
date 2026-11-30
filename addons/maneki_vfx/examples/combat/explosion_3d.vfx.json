@@ -1,0 +1,228 @@
+{
+  "format": "maneki-vfx/0", "name": "explosion_3d",
+  "comment": "A grenade or barrel blowing up on the ground at the origin. Beats: a 3-frame pinch of white light (0-0.045 s); the detonation at 0.045 (a flash, the light on the ground spiking, a white-hot core, the fireball of flipbook puffs bursting out, sparks and debris launched, a shockwave ring along the ground); a 3-frame hit-stop at 0.078 on the expanding fireball; the fireball rolls up and cools through orange and red into dark smoke by about 0.8 s; burning chunks and rocks fall and bounce until about 1.6 s; smoke lingers and breaks up to the end; a scorch stays on the ground.",
+  "space": "3d", "duration": 2.0,
+  "palette": {"core": "#fff6e0", "primary": "#ffa630", "secondary": "#ff4a14", "accent": "#ffd870", "dark": "#2a0c06"},
+  "assets": {"puff": {"path": "res://addons/maneki_vfx/textures/flipbooks/smoke_puff_8x8.png", "tiles": "none"}},
+  "glow": {"intensity": 0.9, "bloom": 0.04, "threshold": 1.0},
+  "preview": {"extent": 3.0, "ground": 0, "center": [0, 1.1, 0]},
+  "events": [
+    {"type": "cue", "at": 0.045, "name": "boom"},
+    {"type": "shake", "at": 0.045, "amplitude": 0.32, "duration": 0.55, "frequency": 26},
+    {"type": "hit_stop", "at": 0.078, "duration": 0.05}
+  ],
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light", "start": 0.04, "life": 1.0,
+      "comment": "The blast lights the ground: a spike for a few frames, then the fireball's orange glow dying as it turns to smoke.",
+      "position": [0, 0.9, 0], "range": 6, "attenuation": 1.2, "flicker": 0.25, "flicker_rate": 14, "seed": 3,
+      "color": {"curve": [[0, "$accent"], [0.15, "$primary"], [1, "$secondary"]]},
+      "energy": {"curve": [[0, 0], [0.02, 6], [0.12, 4], [0.45, 1.4], [1, 0]], "ease": "out"}
+    },
+    {
+      "id": "scorch", "type": "decal", "role": "ground", "start": 0.08,
+      "comment": "Tertiary: a ragged black burn with rays, darkening the ground (mix). It fades in under the blast and stays to the end.",
+      "position": [0, 0, 0], "size": [3.4, 1, 3.4], "opacity": {"curve": [[0, 0], [0.05, 1], [0.85, 1], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "wob", "op": "noise", "scale": [5, 5], "octaves": 2, "seed": 8},
+          {"id": "warp", "op": "distort", "by": "wob", "amount": 0.08},
+          {"id": "disc", "op": "shape", "uv": "warp", "shape": "circle", "radius": 0.45, "softness": 0.25},
+          {
+            "id": "rays", "op": "shape", "uv": "warp", "shape": "rays", "points": 13, "radius": 0.95,
+            "thickness": 0.35, "softness": 0.05, "seed": 6
+          },
+          {
+            "id": "fall", "op": "mask", "axis": "radial", "start": -1, "end": 1.1, "feather_start": 0.01,
+            "feather_end": 0.9
+          },
+          {"id": "streaks", "op": "math", "fn": "multiply", "a": "rays", "b": "fall"},
+          {"id": "body", "op": "math", "fn": "max", "a": "disc", "b": "streaks"},
+          {"id": "rag", "op": "noise", "scale": [7, 7], "octaves": 3, "seed": 4},
+          {"id": "grain", "op": "remap", "in": "rag", "from": [0.2, 0.8], "to": [0.65, 1]},
+          {"id": "burn", "op": "math", "fn": "multiply", "a": "body", "b": "grain"}
+        ],
+        "color": "#0c0806", "alpha": "burn", "blend": "mix", "emission": 1
+      }
+    },
+    {
+      "id": "scorch_embers", "type": "decal", "role": "ground", "start": 0.1, "life": 1.3,
+      "comment": "Glowing cracks along the scorch's rays that burn back from their tips and cool, so the mark reads as hot after the fireball has gone.",
+      "position": [0, 0, 0], "size": [3.4, 1, 3.4], "opacity": {"curve": [[0, 0], [0.06, 1], [0.7, 0.8], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "wob", "op": "noise", "scale": [5, 5], "octaves": 2, "seed": 8},
+          {"id": "warp", "op": "distort", "by": "wob", "amount": 0.08},
+          {
+            "id": "rays", "op": "shape", "uv": "warp", "shape": "rays", "points": 13, "radius": 0.85,
+            "thickness": 0.1, "softness": 0.03, "seed": 6
+          },
+          {
+            "id": "fall", "op": "mask", "axis": "radial", "start": -1, "end": 1.1, "feather_start": 0.01,
+            "feather_end": 0.9
+          },
+          {"id": "lines", "op": "math", "fn": "multiply", "a": "rays", "b": "fall"},
+          {"id": "flick", "op": "noise", "scale": [8, 8], "speed": [0.5, 0.3], "octaves": 2, "seed": 6},
+          {"id": "broken", "op": "remap", "in": "flick", "from": [0.25, 0.7], "to": [0.3, 1]},
+          {"id": "veins", "op": "math", "fn": "multiply", "a": "lines", "b": "broken"},
+          {
+            "id": "a", "op": "erode", "in": "veins",
+            "amount": {"curve": [[0, 0], [0.3, 0.1], [1, 0.85]], "ease": "in"}, "softness": 0.15
+          },
+          {
+            "id": "ramp", "op": "gradient_map", "in": "veins",
+            "gradient": [[0, "$secondary"], [0.7, "$primary"], [1, "$accent"]]
+          }
+        ],
+        "color": "ramp", "alpha": "a", "emission": {"curve": [[0, 3.5], [0.5, 2.2], [1, 1.4]]}
+      }
+    },
+    {
+      "id": "ground_glow", "type": "decal", "role": "ground", "start": 0.045, "life": 0.7,
+      "comment": "The ground under the blast glows white-orange and cools to embers.",
+      "position": [0, 0, 0], "size": [2.6, 1, 2.6],
+      "opacity": {"curve": [[0, 1], [0.3, 0.6], [1, 0]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "pool", "op": "shape", "shape": "glow", "radius": 0.85, "thickness": 0.5},
+          {"id": "mottle", "op": "noise", "scale": [6, 6], "octaves": 2, "seed": 2},
+          {"id": "coals", "op": "remap", "in": "mottle", "from": [0.3, 0.8], "to": [0.3, 1]},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "pool", "b": "coals"},
+          {"id": "cool", "op": "remap", "in": "life", "from": [0, 1], "to": [1, 0.35]},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "heat", "b": "cool"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "hot",
+            "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.7, "$primary"], [1, "$core"]]
+          }
+        ],
+        "color": "ramp", "alpha": "heat", "emission": {"curve": [[0, 2.5], [1, 1.2]]}
+      }
+    },
+    {
+      "id": "pinch", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.045,
+      "comment": "Anticipation: a small white point swelling for 3 frames before the blast.",
+      "position": [0, 0.5, 0], "size": {"curve": [[0, 0.15], [1, 0.7]], "ease": "in"},
+      "material": {
+        "nodes": [{"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.8}],
+        "color": "$core", "alpha": "g", "emission": {"curve": [[0, 2], [1, 5]]}
+      }
+    },
+    {
+      "id": "flash", "type": "screen_flash", "role": "flash", "start": 0.045, "life": 0.03, "mode": "flash",
+      "comment": "Two frames of warm white over the screen, ending before the hit-stop so the hold shows the fireball.",
+      "color": "$accent", "amount": {"curve": [[0, 0.55], [1, 0.2]]}
+    },
+    {
+      "id": "smoke", "type": "burst", "role": "smoke", "start": 0.4, "life": 0.3, "count": 16, "seed": 42,
+      "comment": "Tertiary: the smoke the fireball leaves, drawn behind it so the fire stays in front while it burns; dark soot that grays as it rises, spreads and fades to the end.",
+      "position": [0, 1.9, 0], "emit_shape": "sphere", "emit_size": [0.8, 0, 0], "direction": [0, 1, 0],
+      "spread": 0.5, "speed": [0.4, 1.1], "drag": 1.2, "gravity": 0.5, "turbulence": 0.3, "spin": [-25, 25],
+      "lifetime": [1.25, 1.6], "size": [1.5, 2.4], "size_over_life": [[0, 0.7], [1, 1.6]],
+      "alpha_over_life": [[0, 0], [0.18, 0.8], [0.6, 0.55], [1, 0]], "shape": "texture", "texture": "kit:smoke",
+      "blend": "mix", "emission": 1, "color": [[0, "#3a302b"], [0.5, "#4a4440"], [1, "#58524e"]]
+    },
+    {
+      "id": "core", "type": "sprite", "role": "core", "start": 0.045, "life": 0.45,
+      "comment": "Primary, its hot heart: one big flipbook puff whose density picks a fire ramp, white-hot in the middle, cooling with the layer's life so it sinks into the fireball's orange.",
+      "position": [0, 0.75, 0],
+      "size": {"curve": [[0, 0.9], [0.15, 2.6], [1, 3.4]], "ease": "expo_out"},
+      "opacity": {"curve": [[0, 1], [0.6, 0.8], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "f", "op": "flipbook", "texture": "puff", "tiles": [8, 8], "fps": 0},
+          {"id": "dense", "op": "remap", "in": "f", "from": [0.05, 0.7]},
+          {
+            "id": "frame", "op": "shape", "shape": "circle", "radius": 0.97, "softness": 0.08,
+            "comment": "Zero at the quad's edge: works around the flipbook edge line on a sprite whose size is a curve."
+          },
+          {"id": "soft", "op": "depth_fade", "distance": 0.5},
+          {"id": "m1", "op": "math", "fn": "multiply", "a": "dense", "b": "frame"},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "m1", "b": "soft"},
+          {"id": "cool", "op": "remap", "in": "life", "from": [0, 1], "to": [0.95, 0.4]},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "dense", "b": "cool"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "hot",
+            "gradient": [[0, "$secondary"], [0.4, "$primary"], [0.75, "$accent"], [1, "$core"]]
+          }
+        ],
+        "color": "ramp", "alpha": "a", "emission": {"curve": [[0, 3.2], [0.3, 2.4], [1, 1.4]]}
+      }
+    },
+    {
+      "id": "fireball", "type": "burst", "role": "core", "start": 0.045, "count": 12, "seed": 5,
+      "comment": "Primary: the rolling fireball, flipbook puffs thrown up and out from a small sphere that hang on drag and rise. Each plays the puff once over its life (it grows, then breaks up) and its color runs white, orange, red, then soot, drawn mix so the soot darkens. Bursts cannot fade against the ground (no depth_fade on particles), so the cone points up and the emitter sits above the ground to keep the big cards from cutting into it.",
+      "position": [0, 1.05, 0], "emit_shape": "sphere", "emit_size": [0.35, 0, 0], "radial": 0.35, "speed": [3, 7.5],
+      "drag": 5, "gravity": 1.2, "spin": [-40, 40], "lifetime": [1.15, 1.55], "size": [2.4, 3.3],
+      "size_over_life": [[0, 0.6], [0.15, 1], [1, 1.4]], "alpha_over_life": [[0, 1], [0.7, 1], [1, 0]],
+      "shape": "texture", "texture": "puff", "tiles": [8, 8], "fps": 0, "blend": "mix",
+      "color": [
+        [0, "$core"], [0.07, "$accent"], [0.2, "$primary"], [0.36, "$secondary"], [0.52, "#5a2618"],
+        [0.72, "#3c2c26"], [1, "#302a28"]
+      ],
+      "emission": {"curve": [[0, 3.4], [0.2, 2.6], [0.45, 1.3], [1, 1]]}, "direction": [0, 1, 0], "spread": 0.62
+    },
+    {
+      "id": "shock_ring", "type": "mesh_shell", "role": "ground", "start": 0.05, "life": 0.35,
+      "comment": "A bright ring racing out along the ground from the blast, breaking up as it goes.",
+      "position": [0, 0.04, 0], "mesh": {"shape": "ring", "inner": 0.86, "outer": 1.0, "segments": 96},
+      "scale": {"curve": [[0, 0.4], [1, 3.4]], "ease": "expo_out"},
+      "opacity": {"curve": [[0, 1], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.85, "feather_end": 0.08},
+          {"id": "breakup", "op": "noise", "scale": [20, 2], "octaves": 3, "seed": 4},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "band", "b": "breakup"},
+          {"id": "alpha", "op": "erode", "in": "field", "amount": {"curve": [[0, 0.15], [1, 0.85]]}, "softness": 0.15}
+        ],
+        "color": {"curve": [[0, "$core"], [0.4, "$primary"], [1, "$secondary"]]},
+        "alpha": "alpha", "emission": 3
+      }
+    },
+    {
+      "id": "shock_bend", "type": "distortion", "role": "distortion", "start": 0.05, "life": 0.4,
+      "position": [0, 0.8, 0], "size": {"curve": [[0, 1], [1, 7]], "ease": "expo_out"},
+      "amount": {"curve": [[0, 0.05], [1, 0]]},
+      "material": {
+        "nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.8, "thickness": 0.22, "softness": 0.15}],
+        "depth_test": false
+      },
+      "comment": "The blast bends the scene behind it. depth_test off: a camera-facing distortion this close to the ground is otherwise cut where its quad goes under the floor, leaving a visible step in the bent ground."
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.045, "count": 50, "seed": 21,
+      "comment": "Secondary: fast streaks leaving the blast, hanging on drag and falling.",
+      "position": [0, 0.7, 0], "emit_shape": "sphere", "emit_size": [0.2, 0, 0], "radial": 1, "speed": [10, 22],
+      "drag": 4.5, "gravity": -9, "lifetime": [0.3, 0.7], "size": [0.04, 0.07], "stretch": 0.045, "shape": "spark",
+      "color": [[0, "$core"], [0.3, "$accent"], [0.65, "$primary"], [1, "$secondary"]],
+      "emission": 5
+    },
+    {
+      "id": "embers", "type": "burst", "role": "debris", "start": 0.05, "count": 16, "seed": 33,
+      "comment": "Secondary: burning chunks thrown high, trailing a ribbon, that bounce where they land and burn out.",
+      "position": [0, 0.5, 0], "direction": [0, 1, 0], "spread": 0.42, "speed": [6, 10.5], "drag": 0, "gravity": -12,
+      "ground": 0, "on_ground": "bounce", "bounce": 0.3, "friction": 0.5, "lifetime": [1.0, 1.45],
+      "size": [0.05, 0.08], "size_over_life": [[0, 1], [0.8, 0.8], [1, 0]], "ribbon": 0.1, "ribbon_segments": 10,
+      "shape": "dot",
+      "color": [[0, "$core"], [0.2, "$accent"], [0.6, "$primary"], [1, "$secondary"]],
+      "emission": 4
+    },
+    {
+      "id": "rocks", "type": "burst", "role": "debris", "start": 0.05, "count": 16, "seed": 34,
+      "comment": "Secondary: dark low-poly rocks (a 4-segment sphere mesh) tumbling out, bouncing and settling on the ground, then shrinking away.",
+      "position": [0, 0.25, 0], "emit_shape": "sphere", "emit_size": [0.25, 0, 0], "direction": [0, 1, 0],
+      "spread": 0.38, "speed": [4, 8.5], "drag": 0, "gravity": -12, "ground": 0, "on_ground": "bounce",
+      "bounce": 0.35, "friction": 0.55, "lifetime": [1.5, 1.8], "size": [0.08, 0.16],
+      "size_over_life": [[0, 1], [0.88, 1], [1, 0]], "alpha_over_life": [[0, 1], [1, 1]],
+      "mesh": {"shape": "sphere", "radius": 1, "segments": 4}, "orient": "tumble", "spin": [200, 700], "shade": 0.6,
+      "color": [[0, "#c8663a"], [0.15, "#6e5a4a"], [1, "#5e4c40"]], "blend": "mix", "emission": 1
+    },
+    {
+      "id": "dust", "type": "burst", "role": "smoke", "start": 0.06, "life": 0.05, "count": 16, "seed": 41,
+      "comment": "Tertiary: a ring of dust kicked out along the ground by the shockwave (hex grays, so no style turns it neon).",
+      "position": [0, 0.2, 0], "emit_shape": "ring", "emit_size": [0.5, 0, 0], "radial": 1, "speed": [3, 5.5],
+      "drag": 3, "gravity": 0.3, "lifetime": [0.8, 1.2], "size": [0.6, 1.0], "size_over_life": [[0, 0.5], [1, 1.5]],
+      "alpha_over_life": [[0, 0], [0.12, 0.55], [0.5, 0.35], [1, 0]], "shape": "smoke", "blend": "mix",
+      "emission": 1, "color": [[0, "#8a7c70"], [1, "#4a443e"]]
+    }
+  ]
+}

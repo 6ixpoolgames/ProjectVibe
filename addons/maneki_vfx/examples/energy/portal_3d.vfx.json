@@ -1,0 +1,145 @@
+{
+  "format": "maneki-vfx/0", "name": "portal_3d", "space": "3d", "duration": 4.0, "loop": true,
+  "comment": "A standing portal: a dark void with spiral arms turning inward (polar UVs, twisted, scrolling noise), a crackling bright rim, streaks drawn into it, haze bending the world behind it, a rune circle turning on the ground under it and a violet light tinting the ground. The rune circle turns a whole 360 degrees a loop, and the other curves start and end on the same value, so the loop has no seam.",
+  "palette": {"core": "#fbefff", "primary": "#c77dff", "secondary": "#7b2cff", "accent": "#ffb8f0", "dark": "#14052e"},
+  "glow": {"intensity": 0.9, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 1.4, "ground": 0, "center": [0, 0.95, 0]},
+  "layers": [
+    {
+      "id": "light", "type": "light", "role": "light",
+      "comment": "Violet light spilling onto the ground in front of the portal, breathing slowly.",
+      "position": [0, 1.0, 0.35], "color": "$primary", "range": 3.2, "attenuation": 2.5, "flicker": 0.1, "flicker_rate": 3, "seed": 5,
+      "energy": {"curve": [[0, 2.2], [0.5, 2.8], [1, 2.2]], "ease": "in_out"}
+    },
+    {
+      "id": "runes", "type": "decal", "role": "ground",
+      "comment": "The rune circle on the ground: two rings, a band of blocky glyphs between them and a six-pointed star inside, turning once a loop.",
+      "position": [0, 0, 0], "size": [2.8, 0.5, 2.8],
+      "material": {
+        "nodes": [
+          {"id": "turn", "op": "uv_transform", "rotate": {"curve": [[0, 0], [1, 360]]}},
+          {"id": "outer", "op": "shape", "uv": "turn", "shape": "ring", "radius": 0.9, "thickness": 0.025, "softness": 0.02},
+          {"id": "inner", "op": "shape", "uv": "turn", "shape": "ring", "radius": 0.72, "thickness": 0.015, "softness": 0.02},
+          {"id": "p", "op": "polar", "uv": "turn"},
+          {"id": "glyph_noise", "op": "noise", "uv": "p", "scale": [32, 2], "octaves": 1, "seed": 7},
+          {"id": "glyphs", "op": "posterize", "in": "glyph_noise", "steps": 3},
+          {"id": "glyph_band", "op": "mask", "uv": "p", "axis": "v", "start": 0.75, "end": 0.86, "feather_start": 0.01, "feather_end": 0.01},
+          {"id": "marks", "op": "math", "fn": "multiply", "a": "glyphs", "b": "glyph_band"},
+          {"id": "star_out", "op": "shape", "uv": "turn", "shape": "star", "points": 6, "radius": 0.68, "thickness": 0.58, "softness": 0.01},
+          {"id": "star_in", "op": "shape", "uv": "turn", "shape": "star", "points": 6, "radius": 0.645, "thickness": 0.58, "softness": 0.01},
+          {"id": "star_line", "op": "math", "fn": "subtract", "a": "star_out", "b": "star_in"},
+          {"id": "star_dim", "op": "math", "fn": "multiply", "a": "star_line", "b": 0.7},
+          {"id": "rings", "op": "math", "fn": "max", "a": "outer", "b": "inner"},
+          {"id": "lines", "op": "math", "fn": "max", "a": "rings", "b": "marks"},
+          {"id": "all", "op": "math", "fn": "max", "a": "lines", "b": "star_dim"},
+          {"id": "ramp", "op": "gradient_map", "in": "all", "gradient": [[0, "$secondary"], [0.6, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "ramp", "alpha": "all", "emission": 2.2
+      },
+      "opacity": {"curve": [[0, 0.75], [0.25, 1.0], [0.5, 0.75], [0.75, 1.0], [1, 0.75]], "ease": "in_out"}
+    },
+    {
+      "id": "void", "type": "sprite", "role": "core",
+      "comment": "The dark inside of the portal: darkens what is behind it (mix), so the arms glow against a void.",
+      "billboard": false, "position": [0, 1.1, -0.02], "size": 1.9,
+      "material": {
+        "nodes": [
+          {"id": "disc", "op": "shape", "shape": "circle", "radius": 0.86, "softness": 0.12},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "disc", "b": 0.85}
+        ],
+        "color": "$dark", "alpha": "a", "blend": "mix", "emission": 1
+      }
+    },
+    {
+      "id": "haze", "type": "distortion", "role": "distortion",
+      "comment": "The world seen through the portal wobbles.",
+      "billboard": false, "position": [0, 1.1, -0.01], "size": 2.0, "mode": "wobble", "amount": 0.012,
+      "material": {
+        "nodes": [
+          {"id": "p", "op": "polar"},
+          {"id": "swirl", "op": "noise", "uv": "p", "scale": [4, 3], "speed": [0.1, -0.5], "octaves": 2},
+          {"id": "disc", "op": "shape", "shape": "circle", "radius": 0.85, "softness": 0.3},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "swirl", "b": "disc"}
+        ]
+      }
+    },
+    {
+      "id": "swirl", "type": "sprite", "role": "core",
+      "comment": "Primary: spiral arms. polar gives (angle, radius); adding part of the radius to the angle twists the noise into a spiral; its speed turns it and pulls it inward. Brightest toward the rim, fading into the void at the center. A twisted noise does not meet itself where the angle wraps (a straight seam on the left), so two copies are drawn, the second from UVs turned half a turn (its seam on the right), and each is faded out around its own seam.",
+      "billboard": false, "position": [0, 1.1, 0], "size": 1.9,
+      "material": {
+        "nodes": [
+          {"id": "p", "op": "polar"},
+          {"id": "bend", "op": "math", "fn": "multiply", "a": "p.y", "b": 0.7},
+          {"id": "twist", "op": "math", "fn": "add", "a": "p.x", "b": "bend"},
+          {"id": "spiral_uv", "op": "combine", "x": "twist", "y": "p.y"},
+          {"id": "arms_a", "op": "noise", "uv": "spiral_uv", "scale": [4, 3], "speed": [0.15, -0.45], "octaves": 3, "seed": 2},
+          {"id": "turned", "op": "uv_transform", "rotate": 180},
+          {"id": "q", "op": "polar", "uv": "turned"},
+          {"id": "twist_b", "op": "math", "fn": "add", "a": "q.x", "b": "bend"},
+          {"id": "spiral_b", "op": "combine", "x": "twist_b", "y": "p.y"},
+          {"id": "arms_b", "op": "noise", "uv": "spiral_b", "scale": [4, 3], "speed": [0.15, -0.45], "octaves": 3, "seed": 2},
+          {"id": "two_x", "op": "math", "fn": "multiply", "a": "p.x", "b": 2, "comment": "w = 1 - |2 angle - 1|: 0 on the first copy's seam (angle 0 and 1), 1 on the second's (angle 0.5)."},
+          {"id": "centered", "op": "math", "fn": "subtract", "a": "two_x", "b": 1},
+          {"id": "flipped", "op": "math", "fn": "subtract", "a": 0, "b": "centered"},
+          {"id": "dist", "op": "math", "fn": "max", "a": "centered", "b": "flipped"},
+          {"id": "w", "op": "math", "fn": "subtract", "a": 1, "b": "dist"},
+          {"id": "pick", "op": "remap", "in": "w", "from": [0.3, 0.7], "to": [0, 1]},
+          {"id": "arms", "op": "mix", "a": "arms_b", "b": "arms_a", "t": "pick"},
+          {"id": "arms_sharp", "op": "remap", "in": "arms", "from": [0.3, 0.68], "to": [0, 1], "power": 1.4, "comment": "Mixing two noises narrows their spread, so the window is narrower than for one."},
+          {"id": "disc", "op": "shape", "shape": "circle", "radius": 0.84, "softness": 0.08},
+          {"id": "depth", "op": "remap", "in": "p.y", "from": [0.1, 0.84], "to": [0.15, 1.0], "power": 1.5},
+          {"id": "inside", "op": "math", "fn": "multiply", "a": "disc", "b": "depth"},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "arms_sharp", "b": "inside"},
+          {"id": "ramp", "op": "gradient_map", "in": "heat", "gradient": [[0, "$dark"], [0.35, "$secondary"], [0.75, "$primary"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "heat", "emission": 2.4
+      }
+    },
+    {
+      "id": "rim_glow", "type": "sprite", "role": "glow",
+      "comment": "A soft halo just outside the rim.",
+      "billboard": false, "position": [0, 1.1, -0.03], "size": 2.4,
+      "material": {
+        "nodes": [
+          {"id": "halo", "op": "shape", "shape": "ring", "radius": 0.74, "thickness": 0.12, "softness": 0.2}
+        ],
+        "color": "$secondary", "alpha": "halo", "emission": 1.6
+      },
+      "opacity": {"curve": [[0, 0.5], [0.5, 0.7], [1, 0.5]], "ease": "in_out"}
+    },
+    {
+      "id": "rim", "type": "mesh_shell", "role": "core",
+      "comment": "The bright rim, standing up to face the front: crackling noise running around it, hottest at its inner edge.",
+      "position": [0, 1.1, 0], "rotation": [90, 0, 0],
+      "mesh": {"shape": "ring", "inner": 0.78, "outer": 0.9, "segments": 96},
+      "material": {
+        "nodes": [
+          {"id": "crackle", "op": "noise", "scale": [32, 2], "speed": [-0.6, 0], "octaves": 2, "seed": 4, "comment": "Wrapping scales here are powers of two (this 32, the glyphs' 32, the haze's 4): a polar noise at scale 5 showed a seam where the angle wraps, and at 4 it did not."},
+          {"id": "band", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.25, "feather_end": 0.6},
+          {"id": "edge", "op": "remap", "in": "crackle", "from": [0.2, 0.9], "to": [0.45, 1.0]},
+          {"id": "heat", "op": "math", "fn": "multiply", "a": "band", "b": "edge"},
+          {"id": "ramp", "op": "gradient_map", "in": "heat", "gradient": [[0, "$secondary"], [0.5, "$primary"], [0.85, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "heat", "emission": 3.0
+      }
+    },
+    {
+      "id": "inflow", "type": "burst", "role": "sparks", "rate": 30, "prewarm": true,
+      "comment": "Secondary: streaks drawn in from all around the portal (a ring emitter stood up like the rim, launched toward its center).",
+      "position": [0, 1.1, 0], "rotation": [90, 0, 0], "emit_shape": "ring", "emit_size": [1.5, 0, 0], "radial": 1,
+      "speed": [-1.5, -0.9], "spread": 0.05, "lifetime": [0.5, 0.75],
+      "size": [0.015, 0.03], "stretch": 0.06, "shape": "spark",
+      "size_over_life": [[0, 0.5], [0.4, 1], [1, 0.3]], "alpha_over_life": [[0, 0], [0.3, 1], [0.8, 0.8], [1, 0]],
+      "emission": 4, "color": [[0, "$secondary"], [0.5, "$primary"], [1, "$accent"]], "seed": 71
+    },
+    {
+      "id": "motes", "type": "burst", "role": "ambient", "rate": 8, "prewarm": true,
+      "comment": "Tertiary: a few motes rising off the rune circle.",
+      "position": [0, 0.05, 0], "emit_shape": "ring", "emit_size": [1.15, 0, 0], "direction": [0, 1, 0], "spread": 0.1,
+      "speed": [0.15, 0.35], "gravity": 0.15, "lifetime": [1.2, 2.0], "turbulence": 0.15, "flicker": 0.4,
+      "size": [0.015, 0.03], "size_over_life": [[0, 0.5], [0.3, 1], [1, 0]], "alpha_over_life": [[0, 0], [0.25, 1], [1, 0]],
+      "shape": "dot", "emission": 4, "color": [[0, "$accent"], [0.5, "$primary"], [1, "$secondary"]], "seed": 72
+    }
+  ]
+}

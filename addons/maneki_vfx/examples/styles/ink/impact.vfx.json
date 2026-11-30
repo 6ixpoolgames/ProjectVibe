@@ -1,0 +1,132 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "ink_impact",
+  "comment": "A heavy hit drawn as a manga panel in sumi ink, for the ink style. Two frames of negative (the screen two-toned in ink and paper, swapped), then the hit-stop holds one drawing: a paper starburst with a thick dry-brush ink line, a black sumi splash in its center and focus lines around it. After the hold, on twos: a screentone halo prints around it and dissolves dot by dot, a vermilion enso (brush circle) is drawn in two drawings, heavy where the brush lands and thin and dry where it lifts, brush dabs fly out and ink blots land outside the circle, the starburst shrinks and erodes, and the splash and the enso dry out into broken strokes to the end. The style draws the line: shapes get soft falloffs (softness 0.12-0.25, or a straight remap ramp) so the alpha band from 0.2 to 0.45 is the ink line, and every color is used at emission 2.5 (x0.4 = 1.0, the palette's own value).",
+  "space": "2d",
+  "style": "ink",
+  "duration": 0.5,
+  "palette": {"core": "#f4ecda", "primary": "#e9dfc8", "secondary": "#c8102e", "accent": "#c8102e", "dark": "#141114"},
+  "preview": {"extent": 300, "background": "#ece4d0"},
+  "events": [
+    {"type": "cue", "at": 0.0, "name": "hit"},
+    {"type": "hit_stop", "at": 0.066, "duration": 0.08},
+    {"type": "shake", "at": 0.066, "duration": 0.28, "amplitude": 12, "frequency": 24}
+  ],
+  "layers": [
+    {
+      "id": "lines", "type": "sprite", "role": "flash", "start": 0.0, "life": 0.16, "rotation": 5,
+      "comment": "Manga focus lines (shuchu-sen): many thin rays with their inner ends cut away by a radial mask, ink on paper. They frame the held drawing and thin out after it.",
+      "size": {"curve": [[0, 820], [1, 980]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "rays", "op": "shape", "shape": "rays", "points": 36, "radius": 1.0, "thickness": 0.22, "softness": 0.12, "seed": 4},
+          {"id": "hollow", "op": "mask", "axis": "radial", "start": {"curve": [[0, 0.5], [1, 0.75]]}, "end": 1.1, "feather_start": 0.25, "feather_end": 0.01},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "rays", "b": "hollow"}
+        ],
+        "color": "$dark", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "tone", "type": "sprite", "role": "glow", "start": 0.067, "life": 0.3,
+      "comment": "Where another style would glow: role glow, which the ink style prints as halftone dots, a ring of tone around the splash that is darkest just outside the starburst and fades outward. Its opacity falls fast, and fading alpha shrinks the dots, so the tone dissolves dot by dot. Listed before the starburst so its dots sit behind it.",
+      "size": {"curve": [[0, 380], [1, 560]], "ease": "out"}, "opacity": {"curve": [[0, 1], [0.3, 0.8], [0.75, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "halo", "op": "mask", "axis": "radial", "start": 0.3, "end": 1.0, "feather_start": 0.2, "feather_end": 0.65},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "halo", "b": 0.6}
+        ],
+        "color": "$dark", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "burst", "type": "sprite", "role": "core", "start": 0.0, "life": 0.26, "rotation": 8,
+      "comment": "The manga impact balloon: an 11-point star warped by noise, filled with paper. Its softness 0.25 is what gives it the thick ink line. After the hold it shrinks, then noise erosion breaks the fill.",
+      "size": {"curve": [[0, 340], [0.3, 400], [1, 160]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {"id": "wob", "op": "noise", "scale": [3, 3], "octaves": 2, "seed": 2},
+          {"id": "jag", "op": "distort", "by": "wob", "amount": 0.1},
+          {"id": "star", "op": "shape", "uv": "jag", "shape": "star", "points": 11, "radius": 0.92, "thickness": 0.5, "softness": 0.25},
+          {"id": "grit", "op": "noise", "scale": [6, 6], "octaves": 2, "seed": 8},
+          {"id": "brk", "op": "erode", "in": "grit", "amount": {"curve": [[0, 0], [0.6, 0], [1, 1]], "ease": "in"}, "softness": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "star", "b": "brk"}
+        ],
+        "color": "$core", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "splash", "type": "sprite", "role": "core", "start": 0.0, "life": 0.42, "rotation": -15,
+      "comment": "The sumi splash at the point of contact: a warped drop with eleven thin spikes of uneven length around it, solid ink. It spreads a little, holds, then dries out into holes (erode on noise) until the end.",
+      "size": {"curve": [[0, 220], [0.2, 290], [1, 310]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "wob", "op": "noise", "scale": [3, 3], "octaves": 3, "seed": 5},
+          {"id": "warp", "op": "distort", "by": "wob", "amount": 0.22},
+          {"id": "blob", "op": "shape", "uv": "warp", "shape": "circle", "radius": 0.36, "softness": 0.15},
+          {"id": "spikes", "op": "shape", "uv": "warp", "shape": "rays", "points": 11, "radius": 0.95, "thickness": 0.22, "softness": 0.15, "seed": 7},
+          {"id": "core", "op": "mask", "axis": "radial", "start": -1, "end": 0.75, "feather_start": 0.1, "feather_end": 0.35},
+          {"id": "spk", "op": "math", "fn": "multiply", "a": "spikes", "b": "core"},
+          {"id": "ink", "op": "math", "fn": "max", "a": "blob", "b": "spk"},
+          {"id": "dry", "op": "noise", "scale": [5, 5], "octaves": 3, "seed": 11},
+          {"id": "brk", "op": "erode", "in": "dry", "amount": {"curve": [[0, 0], [0.3, 0], [1, 0.9]]}, "softness": 0.15},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "ink", "b": "brk"}
+        ],
+        "color": "$dark", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "enso", "type": "mesh_shell", "role": "core", "start": 0.067, "life": 0.433, "rotation": -60,
+      "comment": "The accent: a vermilion enso, one brush circle drawn after the hold. Its half-width h swells over the first few percent of the stroke (the brush pressed down) and then shrinks along it (u), so it starts heavy and round at the lower left and ends thin; inside is the distance to the nearer edge of that tapering band, and bristle streaks (noise stretched along u) added to it, minus a thirst that grows toward the end, split the thin end into dry strands. A straight ramp on that distance is the soft edge the style draws the ink line on. The sweep draws it clockwise over two drawings and stops short (0.92) so the circle stays open; then the whole stroke dries out along its bristles (the dry term) to the end of the effect.",
+      "mesh": {"shape": "ring", "inner": 140, "outer": 204, "segments": 128},
+      "scale": {"curve": [[0, 0.92], [1, 1.08]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "press", "op": "remap", "in": "uv.x", "from": [0, 0.05], "to": [0.18, 0.46], "power": 0.5},
+          {"id": "taper", "op": "remap", "in": "uv.x", "from": [0.05, 0.92], "to": [0.46, 0.1]},
+          {"id": "h", "op": "math", "fn": "min", "a": "press", "b": "taper"},
+          {"id": "lo_raw", "op": "math", "fn": "add", "a": "uv.y", "b": "h"},
+          {"id": "lo", "op": "math", "fn": "subtract", "a": "lo_raw", "b": 0.5},
+          {"id": "hi_raw", "op": "math", "fn": "add", "a": "h", "b": 0.5},
+          {"id": "hi", "op": "math", "fn": "subtract", "a": "hi_raw", "b": "uv.y"},
+          {"id": "inside", "op": "math", "fn": "min", "a": "lo", "b": "hi"},
+          {"id": "fib", "op": "noise", "scale": [6, 14], "octaves": 1, "seed": 3},
+          {"id": "split", "op": "remap", "in": "fib", "from": [0.3, 0.8], "to": [0, 0.18]},
+          {"id": "thirst", "op": "remap", "in": "uv.x", "from": [0.4, 0.92], "to": [0, 0.14]},
+          {"id": "wet", "op": "math", "fn": "add", "a": "inside", "b": "split"},
+          {"id": "dens", "op": "math", "fn": "subtract", "a": "wet", "b": "thirst"},
+          {"id": "dry", "op": "math", "fn": "subtract", "a": "dens", "b": {"curve": [[0, 0], [0.3, 0], [1, 0.42]]}},
+          {"id": "body", "op": "remap", "in": "dry", "from": [0.0, 0.1], "to": [0, 1]},
+          {"id": "sweep", "op": "mask", "axis": "u", "start": -0.02, "end": {"curve": [[0, 0.05], [0.35, 0.92]], "ease": "out"}, "feather_start": 0.03, "feather_end": 0.04},
+          {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "sweep"}
+        ],
+        "color": "$secondary", "alpha": "a", "emission": 2.5, "blend": "mix"
+      }
+    },
+    {
+      "id": "dabs", "type": "burst", "role": "sparks", "start": 0.067, "count": 30, "seed": 3,
+      "comment": "Ink thrown off the hit, born on the splash's edge. Role sparks: brush dabs under ink (kit:spark, 2.2x size, no stretch, 0.6x count).",
+      "emit_shape": "ring", "emit_size": [80, 0, 0], "radial": 1, "speed": [700, 1600], "drag": 5, "gravity": 600,
+      "lifetime": [0.2, 0.4], "size": [6, 11], "size_over_life": [[0, 1], [1, 0.6]],
+      "alpha_over_life": [[0, 1], [0.75, 1], [1, 0]], "color": "$dark", "emission": 2.5, "blend": "mix"
+    },
+    {
+      "id": "red_dabs", "type": "burst", "role": "sparks", "start": 0.067, "count": 10, "seed": 13,
+      "comment": "A few vermilion dabs among the black ones.",
+      "emit_shape": "ring", "emit_size": [80, 0, 0], "radial": 1, "speed": [600, 1400], "drag": 5, "gravity": 600,
+      "lifetime": [0.2, 0.35], "size": [7, 12], "size_over_life": [[0, 1], [1, 0.6]],
+      "alpha_over_life": [[0, 1], [0.75, 1], [1, 0]], "color": "$secondary", "emission": 2.5, "blend": "mix"
+    },
+    {
+      "id": "blots", "type": "burst", "role": "smoke", "start": 0.067, "count": 5, "seed": 21,
+      "comment": "Big ink splats landing around the outside of the enso and creeping outward. Role smoke: kit:smoke is an ink blot under ink; fading alpha shrinks each blot inward through the outline, like ink soaking in.",
+      "emit_shape": "ring", "emit_size": [235, 0, 0], "radial": 1, "speed": [60, 200], "drag": 3, "lifetime": [0.3, 0.42],
+      "size": [26, 50], "size_over_life": [[0, 0.5], [0.25, 1], [1, 1.05]], "alpha_over_life": [[0, 1], [0.65, 1], [1, 0]],
+      "shape": "texture", "texture": "kit:smoke", "color": "$dark", "emission": 2.5, "blend": "mix"
+    },
+    {
+      "id": "flash_neg", "type": "screen_flash", "role": "flash", "start": 0.0, "life": 0.033,
+      "comment": "The negative frame, in the palette: an impact flash with its tones swapped turns the paper ink-black and the ink paper, for two frames before the hold (an invert would turn the paper navy).",
+      "mode": "impact", "color": "$dark", "color_dark": "$core", "threshold": 0.5
+    }
+  ]
+}

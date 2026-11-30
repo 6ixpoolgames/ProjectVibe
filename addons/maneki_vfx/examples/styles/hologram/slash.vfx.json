@@ -1,0 +1,147 @@
+{
+  "format": "maneki-vfx/0", "name": "hologram_slash", "space": "3d", "duration": 0.45, "style": "hologram",
+  "comment": "An energy blade's projected arc: a hollow arc with bright inner and outer rims, a faint wire grid across a faint body, an echo made of slices that jumps sideways, data motes that float instead of falling, a chroma glitch as the swing ends, two whole-projection flickers (blade, edge and echo dip together for a frame at 0.19-0.21 s and 0.27-0.29 s; the keys are placed for the style's exaggeration 1.2, which warps curve time as 1-(1-u)^1.2), and a de-rez that leaves the rims last.",
+  "palette": {"core": "#e6fffb", "primary": "#3ff2ff", "secondary": "#1a8cff", "accent": "#9ffcff", "dark": "#001522"},
+  "glow": {"intensity": 0.9, "bloom": 0.04, "threshold": 1.0},
+  "preview": {"extent": 1.8, "ground": -1.3, "center": [0, 0.2, 0]},
+  "layers": [
+    {
+      "id": "lock", "type": "sprite", "role": "flash", "start": 0.0, "life": 0.06,
+      "comment": "Anticipation: a targeting reticle (a thin ring and a four-point cross) locks onto the blade's start, collapsing and stuttering on.",
+      "position": [-1.15, 0.62, 0.74],
+      "size": {"curve": [[0, 0.8], [1, 0.25]], "ease": "in"},
+      "opacity": {"curve": [[0, 0.5, "hold"], [0.3, 1, "hold"], [0.55, 0.4, "hold"], [0.75, 1]]},
+      "material": {
+        "nodes": [
+          {"id": "ring", "op": "shape", "shape": "ring", "radius": 0.7, "thickness": 0.06, "softness": 0.08},
+          {"id": "cross", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.06, "softness": 0.05},
+          {"id": "dim", "op": "math", "fn": "multiply", "a": "cross", "b": 0.7},
+          {"id": "mark", "op": "math", "fn": "max", "a": "ring", "b": "dim"}
+        ],
+        "color": "$accent", "alpha": "mark", "emission": 2.5
+      }
+    },
+    {
+      "id": "blade", "type": "mesh_shell", "role": "core", "start": 0.02, "life": 0.42,
+      "comment": "The primary shape, hollow: rims on both edges of the band (the outer one hottest), thin rims only (the top 12% and bottom 10% of v), a wire grid of contour lines and ticks at 0.5, a body at 0.04 so the band reads see-through. Segments blink out in steps (a noise re-picked 7 times over the life). The erode takes the faint body first and the rims last.",
+      "mesh": {"shape": "arc", "angle": 180, "inner": 0.65, "outer": 1.6, "taper": 0.9, "bow": 0.12},
+      "rotation": [50, 0, -40],
+      "opacity": {"curve": [[0, 1, "hold"], [0.45, 0.12, "hold"], [0.527, 1, "hold"], [0.662, 0.15, "hold"], [0.709, 0.9], [1, 0]]},
+      "material": {
+        "nodes": [
+          {
+            "id": "sweep", "op": "mask", "axis": "u",
+            "start": {"curve": [[0, -0.9], [0.3, -0.45], [1, 0.4]]},
+            "end": {"curve": [[0, 0.03], [0.3, 1.04]], "ease": "out"},
+            "feather_start": 0.7, "feather_end": 0.03
+          },
+          {"id": "rim_out", "op": "remap", "in": "uv.y", "from": [0.88, 1.0], "power": 2},
+          {"id": "rim_in", "op": "remap", "in": "uv.y", "from": [0.1, 0.0], "to": [0, 0.8], "power": 2},
+          {"id": "rims", "op": "math", "fn": "max", "a": "rim_out", "b": "rim_in"},
+          {"id": "v_uv", "op": "combine", "x": 0.5, "y": "uv.y"},
+          {"id": "v_cells", "op": "voronoi", "uv": "v_uv", "scale": [1, 5], "jitter": 0},
+          {"id": "contours", "op": "remap", "in": "v_cells", "from": [0.36, 0.5], "power": 2},
+          {"id": "u_uv", "op": "combine", "x": "uv.x", "y": 0.5},
+          {"id": "u_cells", "op": "voronoi", "uv": "u_uv", "scale": [26, 1], "speed": [-6, 0], "jitter": 0},
+          {"id": "ticks", "op": "remap", "in": "u_cells", "from": [0.38, 0.5], "power": 2},
+          {"id": "wire", "op": "math", "fn": "max", "a": "contours", "b": "ticks"},
+          {"id": "wire_dim", "op": "math", "fn": "multiply", "a": "wire", "b": 0.55},
+          {"id": "hull", "op": "math", "fn": "max", "a": "rims", "b": "wire_dim"},
+          {"id": "body", "op": "math", "fn": "max", "a": "hull", "b": 0.04},
+          {"id": "jump", "op": "posterize", "in": "life", "steps": 7},
+          {"id": "jump_x", "op": "math", "fn": "multiply", "a": "jump", "b": 5.3},
+          {"id": "seg_x", "op": "math", "fn": "add", "a": "uv.x", "b": "jump_x"},
+          {"id": "seg_uv", "op": "combine", "x": "seg_x", "y": 0.5},
+          {"id": "seg_n", "op": "noise", "uv": "seg_uv", "scale": [9, 1], "octaves": 1, "seed": 4},
+          {"id": "keep", "op": "remap", "in": "seg_n", "from": [0.3, 0.36], "to": [0.15, 1]},
+          {"id": "lit", "op": "math", "fn": "multiply", "a": "sweep", "b": "keep"},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "lit", "b": "body"},
+          {
+            "id": "derez", "op": "erode", "in": "body",
+            "amount": {"curve": [[0, 0.0], [0.45, 0.02], [1, 1.0]], "ease": "in"},
+            "softness": 0.12
+          },
+          {"id": "cut", "op": "math", "fn": "multiply", "a": "field", "b": "derez"},
+          {
+            "id": "tone", "op": "gradient_map", "in": "body",
+            "gradient": [[0.0, "$secondary"], [0.45, "$primary"], [0.85, "$accent"], [1.0, "$core"]]
+          }
+        ],
+        "color": "tone", "alpha": "cut",
+        "emission": {"curve": [[0, 1.6], [0.3, 1.5], [1, 1.0]]}
+      }
+    },
+    {
+      "id": "edge", "type": "mesh_shell", "role": "core", "start": 0.02, "life": 0.24,
+      "comment": "The leading edge: a thin hot line on the blade's outer rim with a short tail, slightly ahead of the body, so one frame shows which way it swings.",
+      "mesh": {"shape": "arc", "angle": 180, "inner": 1.585, "outer": 1.625, "bow": 0.12},
+      "rotation": [50, 0, -40],
+      "opacity": {"curve": [[0, 1, "hold"], [0.752, 0.12, "hold"], [0.866, 1]]},
+      "material": {
+        "nodes": [
+          {
+            "id": "sweep", "op": "mask", "axis": "u",
+            "start": {"curve": [[0, -0.35], [0.6, 0.6], [1, 1.05]]},
+            "end": {"curve": [[0, 0.05], [0.55, 1.04]], "ease": "out"},
+            "feather_start": 0.35, "feather_end": 0.02
+          },
+          {"id": "line", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.5, "feather_end": 0.45},
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "sweep", "b": "line"}
+        ],
+        "color": "$core", "alpha": "alpha", "emission": 1.5
+      }
+    },
+    {
+      "id": "echo", "type": "mesh_shell", "role": "core", "start": 0.05, "life": 0.34,
+      "comment": "Secondary: a cyan-blue ghost of the arc cut into eight thin slices. Each slice is pushed along the arc by its own amount, re-picked six times over the life (posterize on v gives the slice, posterize on life the jump), and a few slices drop out. The whole ghost also jumps sideways on hold keys, like a bad signal.",
+      "mesh": {"shape": "arc", "angle": 180, "inner": 0.72, "outer": 1.74, "taper": 0.8, "bow": 0.12},
+      "rotation": [50, 0, -36],
+      "position": {"curve": [[0, [0, 0, 0], "hold"], [0.22, [0.12, 0.0, 0.0], "hold"], [0.4, [-0.06, 0.03, 0.0], "hold"], [0.58, [0.14, -0.02, 0.0], "hold"], [0.78, [0.0, 0.0, 0.0]]]},
+      "opacity": {"curve": [[0, 0.0], [0.1, 0.9, "hold"], [0.455, 0.1, "hold"], [0.549, 0.85, "hold"], [0.713, 0.1, "hold"], [0.77, 0.7], [1, 0.0]]},
+      "material": {
+        "nodes": [
+          {"id": "row", "op": "posterize", "in": "uv.y", "steps": 8},
+          {"id": "jump", "op": "posterize", "in": "life", "steps": 6},
+          {"id": "jump_y", "op": "math", "fn": "multiply", "a": "jump", "b": 3.7},
+          {"id": "row_key", "op": "math", "fn": "add", "a": "row", "b": "jump_y"},
+          {"id": "row_uv", "op": "combine", "x": 0.5, "y": "row_key"},
+          {"id": "row_n", "op": "noise", "uv": "row_uv", "scale": [1, 7], "octaves": 1, "seed": 9},
+          {"id": "shift", "op": "remap", "in": "row_n", "from": [0, 1], "to": [-0.2, 0.2]},
+          {"id": "shift_x", "op": "math", "fn": "add", "a": "uv.x", "b": "shift"},
+          {"id": "shifted", "op": "combine", "x": "shift_x", "y": "uv.y"},
+          {
+            "id": "sweep", "op": "mask", "uv": "shifted", "axis": "u",
+            "start": {"curve": [[0, -0.9], [1, 0.7]]},
+            "end": {"curve": [[0, 0.0], [0.3, 1.02]], "ease": "out"},
+            "feather_start": 0.8, "feather_end": 0.06
+          },
+          {"id": "drop_n", "op": "noise", "uv": "row_uv", "scale": [1, 7], "octaves": 1, "seed": 21},
+          {"id": "rows", "op": "remap", "in": "drop_n", "from": [0.25, 0.32]},
+          {"id": "v_uv", "op": "combine", "x": 0.5, "y": "uv.y"},
+          {"id": "v_cells", "op": "voronoi", "uv": "v_uv", "scale": [1, 8], "jitter": 0},
+          {"id": "slices", "op": "remap", "in": "v_cells", "from": [0.26, 0.14]},
+          {"id": "s1", "op": "math", "fn": "multiply", "a": "slices", "b": "rows"},
+          {"id": "s2", "op": "math", "fn": "multiply", "a": "s1", "b": "sweep"},
+          {"id": "alpha", "op": "math", "fn": "multiply", "a": "s2", "b": 0.28},
+          {"id": "tone", "op": "gradient_map", "in": "slices", "gradient": [[0.0, "$dark"], [0.6, "$secondary"], [1.0, "$primary"]]}
+        ],
+        "color": "tone", "alpha": "alpha", "emission": 1.8
+      }
+    },
+    {
+      "id": "glitch_beat", "type": "screen_flash", "role": "flash", "start": 0.15, "life": 0.034, "mode": "chroma",
+      "comment": "As the swing completes, the signal splits for two frames (the style halves the amount).",
+      "amount": 1.0, "offset": 0.016
+    },
+    {
+      "id": "motes", "type": "burst", "role": "sparks", "start": 0.02, "life": 0.12, "count": 48,
+      "comment": "Data motes shed along the blade as it passes (a sweeping ring emitter laid like the arc). They hang on drag and drift up a little instead of falling, and flicker. The style draws them as small dots with no stretch.",
+      "rotation": [50, 0, -40], "emit_shape": "ring", "emit_size": [1.5, 0, 0], "emit_angle": 180, "emit_sweep": true,
+      "direction": [0, 1, 0], "spread": 0.5, "radial": 0.6, "speed": [0.6, 3.0], "drag": 5, "gravity": 0.6,
+      "lifetime": [0.18, 0.3], "size": [0.07, 0.12], "shape": "dot", "flicker": 0.8,
+      "alpha_over_life": [[0, 1], [0.6, 1], [1, 0]],
+      "color": [[0, "$core"], [0.4, "$primary"], [1, "$secondary"]], "emission": 4,
+      "seed": 11
+    }
+  ]
+}

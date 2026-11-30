@@ -1,0 +1,87 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "pixel_impact",
+  "comment": "A hit drawn as pixel art. Two real frames of a two-tone flash, then the hit drawing (a chunky 8-point star in three flat colors) frozen by a one-drawing hit-stop, so it holds for two drawings. Then at 12 drawings a second: the star shrinks in two steps, a thick ring jumps out and breaks into segments while it cools from pale to red, pixel-cross sparks and square chips fly and fall, and pixel puffs (the style's smoke, on 8 a second) dither away. Hold keys sit between the drawings' midpoints as exaggeration 1.6 reads them: a layer of n drawings shows drawing k at u = 1 - (1 - (k + 0.5) / n)^1.6. Shapes stay a block or more inside their quads, so every edge is the style's 4-pixel grid. Emission 1 and blend mix everywhere, so each pixel shows one palette color.",
+  "space": "2d",
+  "style": "pixel_art",
+  "duration": 0.5,
+  "palette": { "core": "#fff1e8", "primary": "#ffa300", "secondary": "#ff004d", "accent": "#ffec27", "dark": "#1d2b53" },
+  "preview": { "extent": 240, "center": [0, 10] },
+  "events": [
+    { "type": "cue", "at": 0.0, "name": "hit" },
+    { "type": "hit_stop", "at": 0.034, "duration": 0.083 },
+    { "type": "shake", "at": 0.034, "duration": 0.25, "amplitude": 6, "frequency": 18 }
+  ],
+  "layers": [
+    {
+      "id": "ring", "type": "sprite", "role": "core", "start": 0.0834, "life": 0.3333,
+      "comment": "Four drawings (midpoints at u 0.192, 0.529, 0.792, 0.964; keys at 0, 0.36, 0.66, 0.88). The size jumps out and slows; thickness is keyed with it so the band stays 18 to 28 px wide, never under two blocks. Angular noise in whole cells (no seam) cuts it into segments as it cools.",
+      "size": { "curve": [[0, 230], [0.36, 330], [0.66, 400], [0.88, 440]], "ease": "hold" },
+      "material": {
+        "nodes": [
+          { "id": "band", "op": "shape", "shape": "ring", "radius": 0.78, "thickness": { "curve": [[0, 0.22], [0.36, 0.15], [0.66, 0.11], [0.88, 0.09]], "ease": "hold" }, "softness": 0.0 },
+          { "id": "p", "op": "polar" },
+          { "id": "cells", "op": "noise", "uv": "p", "scale": [12, 1], "octaves": 1, "seed": 7 },
+          { "id": "dens", "op": "math", "fn": "multiply", "a": "band", "b": "cells" },
+          { "id": "shape", "op": "erode", "in": "dens", "amount": { "curve": [[0, 0.0], [0.36, 0.3], [0.66, 0.45], [0.88, 0.58]], "ease": "hold" }, "softness": 0.0 }
+        ],
+        "color": { "curve": [[0, "$core"], [0.36, "$accent"], [0.66, "$primary"], [0.88, "$secondary"]], "ease": "hold" },
+        "alpha": "shape",
+        "emission": 1.0,
+        "blend": "mix"
+      }
+    },
+    {
+      "id": "chips", "type": "burst", "role": "debris", "start": 0.0834, "count": 8, "seed": 13,
+      "comment": "The style draws debris as its puff at 1.5x: at 21 to 27 px that is a chunky chip five to seven blocks across. Thrown up, they fall hard.",
+      "direction": [0, -1, 0], "spread": 0.55, "speed": [350, 650], "drag": 1.5, "gravity": 1500,
+      "lifetime": [0.3, 0.42], "size": [14, 18], "shape": "diamond",
+      "size_over_life": [[0, 1], [1, 0.7]], "alpha_over_life": [[0, 1], [0.9, 1], [1, 0]],
+      "color": [[0, "$primary"], [0.5, "$primary"], [0.5, "$secondary"], [1, "$secondary"]],
+      "emission": 1.0, "blend": "mix"
+    },
+    {
+      "id": "puffs", "type": "burst", "role": "smoke", "start": 0.2, "count": 4, "seed": 2, "life": 0.0,
+      "comment": "The after-smoke, once the star is gone, drawn over the chips: four puffs (seed 2 puts them on different sides of the center) that the style draws as its pixel puff at 1.2x on 8 drawings a second. They drift out and up and swell; their fading alpha becomes the style's dither, so each breaks into a checker before it goes.",
+      "emit_shape": "ring", "emit_size": [58, 0, 0], "radial": 1, "speed": [90, 140], "drag": 3, "gravity": -90,
+      "lifetime": [0.3, 0.38], "size": [56, 66], "shape": "smoke",
+      "size_over_life": [[0, 0.8], [0.5, 1], [1, 1.1]], "alpha_over_life": [[0, 1], [0.4, 1], [1, 0]],
+      "color": "$core", "emission": 1.0, "blend": "mix"
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.0834, "count": 20, "seed": 5,
+      "comment": "Launched when the hold ends, so the frozen drawing shows only the star. Born on a ring outside the star and fast enough to stay ahead of the ring, so the crosses never pile up on the center or hide in the band; the style keeps half of them and draws each as its pixel cross at 2.5x (65 to 80 px, arms one to two blocks wide), which drops to a smaller cross halfway through its life.",
+      "emit_shape": "ring", "emit_size": [76, 0, 0], "radial": 1, "speed": [1200, 1700], "drag": 6, "gravity": 900,
+      "lifetime": [0.24, 0.38], "size": [26, 32], "stretch": 0.0, "shape": "spark",
+      "size_over_life": [[0, 1], [0.5, 1], [0.5, 0.65], [1, 0.65]], "alpha_over_life": [[0, 1], [0.85, 1], [1, 0]],
+      "color": [[0, "$core"], [0.35, "$core"], [0.35, "$accent"], [1, "$accent"]],
+      "emission": 1.0, "blend": "mix"
+    },
+    {
+      "id": "star", "type": "sprite", "role": "core", "start": 0.0, "life": 0.25, "rotation": 0,
+      "comment": "The hit drawing: a long 4-point star over a short one turned 45 degrees, colored by distance from the center in three flat steps (pale, yellow, orange). Three drawings (midpoints at u 0.253, 0.67, 0.943; keys at 0, 0.45, 0.8): full, two thirds, a small twinkle.",
+      "size": { "curve": [[0, 250], [0.45, 160], [0.8, 80]], "ease": "hold" },
+      "material": {
+        "nodes": [
+          { "id": "long", "op": "shape", "shape": "star", "points": 4, "radius": 0.9, "thickness": 0.3, "softness": 0.0 },
+          { "id": "turn", "op": "uv_transform", "rotate": 45 },
+          { "id": "short", "op": "shape", "uv": "turn", "shape": "star", "points": 4, "radius": 0.55, "thickness": 0.45, "softness": 0.0 },
+          { "id": "body", "op": "math", "fn": "max", "a": "long", "b": "short" },
+          { "id": "p", "op": "polar" },
+          { "id": "r01", "op": "remap", "in": "p.y", "from": [0.0, 0.9], "to": [0, 1] },
+          { "id": "steps", "op": "posterize", "in": "r01", "steps": 3 },
+          { "id": "ramp", "op": "gradient_map", "in": "steps", "gradient": [[0, "$core"], [0.5, "$accent"], [1, "$primary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "body",
+        "emission": 1.0,
+        "blend": "mix"
+      }
+    },
+    {
+      "id": "flash", "type": "screen_flash", "role": "flash", "start": 0.0, "life": 0.033, "mode": "impact",
+      "comment": "Two real frames of the screen in two palette tones (flashes keep the smooth clock under the style's 12 drawings). No speed lines: they would be drawn at screen resolution, off the pixel grid. It ends before the hit_stop, so the hold shows the star itself.",
+      "color": "$core", "color_dark": "$dark", "threshold": 0.3, "lines": 0.0
+    }
+  ]
+}

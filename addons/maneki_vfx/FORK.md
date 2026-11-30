@@ -1,0 +1,17 @@
+<!-- Written by Claude (claude-opus-5-5), 2026-12-01: what this fork of maneki-vfx keeps and changes. History: docs/vfx/CHANGELOG.md. -->
+
+# maneki-vfx: this project's fork
+
+Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; its licence is [LICENSE](LICENSE)), as agreed in [docs/vfx/VFX_PROPOSAL.md](../../docs/vfx/VFX_PROPOSAL.md). Fixes from upstream are picked over by hand; note each one in `docs/vfx/CHANGELOG.md` with the upstream version it came from.
+
+**Kept unchanged:** the runtime (`maneki_vfx.gd`, `runtime/`), the catalog, the built-in styles, the textures and the examples.
+
+**Left out:**
+- the editor plugin (`plugin.gd`, `plugin.cfg`),
+- the installer and its `ManekiVfx` autoload. The project keeps autoloads to a minimum, so code preloads `maneki_vfx.gd` and calls its static API.
+- the authoring tools (`tools/`), replaced by the project's own `tools/vfx/` (validate, preview),
+- the agent skill, replaced by `docs/vfx/VFX_STANDARDS.md` and the `vfx-authoring` skill.
+
+**Changes to the runtime:** none yet. The fork work list is in the proposal, §8.
+
+The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

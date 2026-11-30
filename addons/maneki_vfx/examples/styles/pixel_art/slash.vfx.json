@@ -1,0 +1,72 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "pixel_slash",
+  "comment": "A sword slash drawn as pixel art: five drawings at 12 a second (lead, smear, hold, thin, dither out), a fat crescent in four flat bands with a pale cutting edge, a 4-point twinkle at the tip and pixel-cross sparks. Hold keys sit between the drawings' midpoints as the style's exaggeration 1.6 reads them: a layer of n drawings shows drawing k at u = 1 - (1 - (k + 0.5) / n)^1.6 (five drawings: 0.155, 0.435, 0.67, 0.854, 0.975), so the keys are at 0, 0.3, 0.55, 0.76, 0.92. Every shape stays a block or more inside its mesh or quad, so its edge is the style's 4-pixel grid, not the mesh's anti-aliased outline. Emission 1 and blend mix everywhere: above 1 a color clips before the style's color steps, and add would sum overlapping layers into colors outside the palette.",
+  "space": "2d",
+  "style": "pixel_art",
+  "duration": 0.42,
+  "palette": { "core": "#fff1e8", "primary": "#ffa300", "secondary": "#ff004d", "accent": "#ffec27", "dark": "#1d2b53" },
+  "preview": { "extent": 195, "center": [50, -5] },
+  "events": [ { "type": "cue", "at": 0.0, "name": "swing" } ],
+  "layers": [
+    {
+      "id": "smear", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.4167, "rotation": -30,
+      "comment": "u runs tail (0) to head (1) along the arc, v inner (0) to outer (1). The visible band hangs from v 0.9 inward by w = (u - tail)^1.6 * (head - u) * thickness: a hump that is thin at the tail, fattest about 60% of the way and pointed at the head, so the shape is a crescent. Each drawing moves the tail, the head and the thickness on hold keys. past_inner starts at 0.905, not 0.9, so a band thinner than about half a pixel never shows (a zero-width band left one stray block at the head on the first drawing). Bands are the depth in from the cutting edge, stepped by posterize into four flat colors. Noise along and across the band (scale [10, 2]) with a rising erode eats it from the inside on the last two drawings, so it thins to its pale cutting edge with a few nicks, and the last drawing is at half opacity, which the style's alpha dither turns into a pixel checker.",
+      "mesh": { "shape": "arc", "angle": 170, "inner": 40, "outer": 180, "segments": 64 },
+      "opacity": { "curve": [[0, 1], [0.92, 0.5]], "ease": "hold" },
+      "material": {
+        "nodes": [
+          { "id": "from_tail", "op": "math", "fn": "subtract", "a": "uv.x", "b": { "curve": [[0, 0.04], [0.3, 0.04], [0.55, 0.2], [0.76, 0.38], [0.92, 0.56]], "ease": "hold" } },
+          { "id": "after_tail", "op": "math", "fn": "max", "a": "from_tail", "b": 0.0 },
+          { "id": "tail_rise", "op": "math", "fn": "pow", "a": "after_tail", "b": 1.6 },
+          { "id": "to_head", "op": "math", "fn": "subtract", "a": { "curve": [[0, 0.5], [0.3, 0.96]], "ease": "hold" }, "b": "uv.x" },
+          { "id": "before_head", "op": "math", "fn": "max", "a": "to_head", "b": 0.0 },
+          { "id": "hump", "op": "math", "fn": "multiply", "a": "tail_rise", "b": "before_head" },
+          { "id": "w", "op": "math", "fn": "multiply", "a": "hump", "b": { "curve": [[0, 14], [0.3, 4.6], [0.55, 6.0], [0.76, 9.5], [0.92, 17]], "ease": "hold" } },
+          { "id": "reach", "op": "math", "fn": "add", "a": "uv.y", "b": "w" },
+          { "id": "past_inner", "op": "remap", "in": "reach", "from": [0.905, 0.9051], "to": [0, 1] },
+          { "id": "below_edge", "op": "remap", "in": "uv.y", "from": [0.9, 0.9001], "to": [1, 0] },
+          { "id": "band", "op": "math", "fn": "multiply", "a": "past_inner", "b": "below_edge" },
+          { "id": "segments", "op": "noise", "scale": [10, 2], "octaves": 1, "seed": 3 },
+          { "id": "dens", "op": "math", "fn": "multiply", "a": "band", "b": "segments" },
+          { "id": "shape", "op": "erode", "in": "dens", "amount": { "curve": [[0, 0.0], [0.76, 0.42], [0.92, 0.5]], "ease": "hold" }, "softness": 0.0 },
+          { "id": "depth", "op": "math", "fn": "subtract", "a": 0.9, "b": "uv.y" },
+          { "id": "depth01", "op": "remap", "in": "depth", "from": [0.0, 0.42], "to": [0, 1] },
+          { "id": "bands", "op": "posterize", "in": "depth01", "steps": 4 },
+          { "id": "ramp", "op": "gradient_map", "in": "bands", "gradient": [[0, "$core"], [0.333, "$accent"], [0.667, "$primary"], [1, "$secondary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "shape",
+        "emission": 1.0,
+        "blend": "mix"
+      }
+    },
+    {
+      "id": "gleam", "type": "sprite", "role": "flash", "start": 0.0834, "life": 0.1666, "position": [110, 122],
+      "comment": "A 4-point twinkle where the blade stops: big on the smear drawing, small on the hold, then gone. Two drawings: midpoints at u 0.369 and 0.891, so the key is at 0.6. A pale center inside a yellow star, two flat colors.",
+      "size": { "curve": [[0, 120], [0.6, 64]], "ease": "hold" },
+      "material": {
+        "nodes": [
+          { "id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 0.9, "thickness": 0.34, "softness": 0.0 },
+          { "id": "center", "op": "shape", "shape": "diamond", "radius": 0.34, "thickness": 1.0, "softness": 0.0 },
+          { "id": "ramp", "op": "gradient_map", "in": "center", "gradient": [[0, "$accent"], [1, "$core"]] }
+        ],
+        "color": "ramp",
+        "alpha": "star",
+        "emission": 1.0,
+        "blend": "mix"
+      }
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.0, "life": 0.16, "count": 14, "seed": 5, "rotation": -30,
+      "comment": "Shed along the arc as the blade passes (emit_sweep over the first two drawings) and flung outward. Fast enough to clear the cutting edge, so they read apart from it. The style draws them as its pixel cross at 2.5x: 65 to 80 px, arms about two blocks wide; halfway through its life each drops to a smaller cross.",
+      "emit_shape": "ring", "emit_size": [166, 0, 0], "emit_angle": 150, "emit_sweep": true, "radial": 0.85,
+      "direction": [0, 1, 0], "spread": 0.3, "speed": [450, 900], "drag": 4, "gravity": 700,
+      "lifetime": [0.22, 0.34], "size": [26, 32], "stretch": 0.0, "shape": "spark",
+      "size_over_life": [[0, 1], [0.5, 1], [0.5, 0.65], [1, 0.65]],
+      "alpha_over_life": [[0, 1], [0.85, 1], [1, 0]],
+      "color": [[0, "$core"], [0.4, "$core"], [0.4, "$accent"], [1, "$accent"]],
+      "emission": 1.0, "blend": "mix"
+    }
+  ]
+}

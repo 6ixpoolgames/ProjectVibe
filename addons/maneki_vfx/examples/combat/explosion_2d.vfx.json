@@ -1,0 +1,225 @@
+{
+  "format": "maneki-vfx/0", "name": "explosion_2d",
+  "comment": "A cartoon explosion for a 2D game: few big shapes, flat color bands, hard edges. Beats: a 3-frame suck-in (a ring closing on a hot dot, 0-0.05 s); the pop at 0.05 (two frames of two-tone impact frame with speed lines, then a hit-stop on the spiky star and the lumpy fire cloud popped past full size); the cloud rebounds, swells and cools in bands from white-yellow to red while chunks and round puffs fly out; a dark smoke cloud takes over behind it, rises and breaks into puffs by 0.9 s.",
+  "space": "2d", "duration": 0.9,
+  "palette": {
+    "core": "#fffbe6", "primary": "#ffd23f", "secondary": "#ff6b1a", "accent": "#e0301e", "dark": "#2b0f1e",
+    "smoke": "#5e4a5e", "soot": "#2e2230"
+  },
+  "glow": {"intensity": 0.8, "strength": 1.0, "bloom": 0.02, "threshold": 1.0},
+  "preview": {"extent": 360, "center": [0, -40]},
+  "events": [
+    {"type": "cue", "at": 0.05, "name": "boom"},
+    {"type": "hit_stop", "at": 0.085, "duration": 0.07},
+    {"type": "shake", "at": 0.085, "amplitude": 16, "duration": 0.35, "frequency": 26}
+  ],
+  "layers": [
+    {
+      "id": "suck", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.05,
+      "comment": "Anticipation: a ring closes on the spot for 3 frames.",
+      "size": {"curve": [[0, 260], [1, 60]], "ease": "in"},
+      "material": {
+        "nodes": [{"id": "r", "op": "shape", "shape": "ring", "radius": 0.85, "thickness": 0.12, "softness": 0.02}],
+        "color": "$primary", "alpha": "r", "emission": 1.6
+      }
+    },
+    {
+      "id": "spark_dot", "type": "sprite", "role": "core", "start": 0.0, "life": 0.05,
+      "size": {"curve": [[0, 20], [1, 70]], "ease": "in"},
+      "material": {
+        "nodes": [{"id": "d", "op": "shape", "shape": "circle", "radius": 0.8, "softness": 0.02}],
+        "color": "$core", "alpha": "d", "emission": 2
+      }
+    },
+    {
+      "id": "smoke_shadow", "type": "sprite", "role": "smoke", "start": 0.2, "life": 0.7,
+      "comment": "Tertiary, drawn first so the fire stays on top: a dark lumpy cloud that rises behind the fire as it dies and tears into ragged puffs. This is its sooty underside; smoke_lit, the same cloud a little smaller and higher, is its lit top: two flat values.",
+      "position": {"curve": [[0, [0, -30]], [1, [0, -150]]], "ease": "out"},
+      "scale": {"curve": [[0, 0.6], [0.25, 1.0], [1, 1.25]], "ease": "out"}, "size": 440,
+      "material": {
+        "nodes": [
+          {"id": "c0", "op": "shape", "shape": "circle", "radius": 0.336, "softness": 0.35},
+          {"id": "o1", "op": "uv_transform", "offset": [0.176, -0.096]},
+          {"id": "c1", "op": "shape", "uv": "o1", "shape": "circle", "radius": 0.272, "softness": 0.35},
+          {"id": "o2", "op": "uv_transform", "offset": [-0.192, -0.048]},
+          {"id": "c2", "op": "shape", "uv": "o2", "shape": "circle", "radius": 0.256, "softness": 0.35},
+          {"id": "o3", "op": "uv_transform", "offset": [0.016, -0.224]},
+          {"id": "c3", "op": "shape", "uv": "o3", "shape": "circle", "radius": 0.24, "softness": 0.35},
+          {"id": "o4", "op": "uv_transform", "offset": [0.16, 0.128]},
+          {"id": "c4", "op": "shape", "uv": "o4", "shape": "circle", "radius": 0.208, "softness": 0.35},
+          {"id": "o5", "op": "uv_transform", "offset": [-0.16, 0.136]},
+          {"id": "c5", "op": "shape", "uv": "o5", "shape": "circle", "radius": 0.216, "softness": 0.35},
+          {"id": "m1", "op": "math", "fn": "max", "a": "c0", "b": "c1"},
+          {"id": "m2", "op": "math", "fn": "max", "a": "m1", "b": "c2"},
+          {"id": "m3", "op": "math", "fn": "max", "a": "m2", "b": "c3"},
+          {"id": "m4", "op": "math", "fn": "max", "a": "m3", "b": "c4"},
+          {"id": "cloud", "op": "math", "fn": "max", "a": "m4", "b": "c5"},
+          {"id": "grain", "op": "noise", "scale": [5, 5], "octaves": 2, "seed": 4},
+          {"id": "lumpy", "op": "remap", "in": "grain", "from": [0, 1], "to": [0.55, 1]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "cloud", "b": "lumpy"},
+          {
+            "id": "sil", "op": "erode", "in": "body",
+            "amount": {"curve": [[0, 0.08], [0.5, 0.15], [1, 0.75]], "ease": "in"}, "softness": 0.02
+          }
+        ],
+        "color": "$soot", "alpha": "sil", "blend": "mix", "emission": 1
+      }
+    },
+    {
+      "id": "smoke_lit", "type": "sprite", "role": "smoke", "start": 0.2, "life": 0.7,
+      "position": {"curve": [[0, [-8, -44]], [1, [-8, -166]]], "ease": "out"},
+      "scale": {"curve": [[0, 0.52], [0.25, 0.88], [1, 1.1]], "ease": "out"}, "size": 440,
+      "material": {
+        "nodes": [
+          {"id": "c0", "op": "shape", "shape": "circle", "radius": 0.336, "softness": 0.35},
+          {"id": "o1", "op": "uv_transform", "offset": [0.176, -0.096]},
+          {"id": "c1", "op": "shape", "uv": "o1", "shape": "circle", "radius": 0.272, "softness": 0.35},
+          {"id": "o2", "op": "uv_transform", "offset": [-0.192, -0.048]},
+          {"id": "c2", "op": "shape", "uv": "o2", "shape": "circle", "radius": 0.256, "softness": 0.35},
+          {"id": "o3", "op": "uv_transform", "offset": [0.016, -0.224]},
+          {"id": "c3", "op": "shape", "uv": "o3", "shape": "circle", "radius": 0.24, "softness": 0.35},
+          {"id": "o4", "op": "uv_transform", "offset": [0.16, 0.128]},
+          {"id": "c4", "op": "shape", "uv": "o4", "shape": "circle", "radius": 0.208, "softness": 0.35},
+          {"id": "o5", "op": "uv_transform", "offset": [-0.16, 0.136]},
+          {"id": "c5", "op": "shape", "uv": "o5", "shape": "circle", "radius": 0.216, "softness": 0.35},
+          {"id": "m1", "op": "math", "fn": "max", "a": "c0", "b": "c1"},
+          {"id": "m2", "op": "math", "fn": "max", "a": "m1", "b": "c2"},
+          {"id": "m3", "op": "math", "fn": "max", "a": "m2", "b": "c3"},
+          {"id": "m4", "op": "math", "fn": "max", "a": "m3", "b": "c4"},
+          {"id": "cloud", "op": "math", "fn": "max", "a": "m4", "b": "c5"},
+          {"id": "grain", "op": "noise", "scale": [5, 5], "octaves": 2, "seed": 4},
+          {"id": "lumpy", "op": "remap", "in": "grain", "from": [0, 1], "to": [0.55, 1]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "cloud", "b": "lumpy"},
+          {
+            "id": "sil", "op": "erode", "in": "body",
+            "amount": {"curve": [[0, 0.08], [0.5, 0.15], [1, 0.75]], "ease": "in"}, "softness": 0.02
+          }
+        ],
+        "color": "$smoke", "alpha": "sil", "blend": "mix", "emission": 1
+      }
+    },
+    {
+      "id": "impact_frame", "type": "screen_flash", "role": "flash", "start": 0.05, "life": 0.034, "mode": "impact",
+      "comment": "Two frames of two-tone impact with speed lines at the pop; it ends before the hit-stop, so the hold shows the drawing.",
+      "color": "$core", "color_dark": "$dark", "threshold": 0.2, "lines": 0.85
+    },
+    {
+      "id": "rays", "type": "sprite", "role": "glow", "start": 0.05, "life": 0.16,
+      "comment": "Long thin rays behind everything at the pop: speed lines that read in one frame.",
+      "size": {"curve": [[0, 480], [1, 680]], "ease": "out"}, "rotation": 9,
+      "opacity": {"curve": [[0, 1], [0.6, 1], [1, 0]], "ease": "in"},
+      "material": {
+        "nodes": [
+          {
+            "id": "rays", "op": "shape", "shape": "rays", "points": 16, "radius": 1.0, "thickness": 0.07,
+            "softness": 0.01, "seed": 3
+          },
+          {
+            "id": "hollow", "op": "mask", "axis": "radial", "start": {"curve": [[0, 0.25], [1, 0.7]], "ease": "out"},
+            "end": 1.2, "feather_start": 0.05, "feather_end": 0.01
+          },
+          {"id": "a", "op": "math", "fn": "multiply", "a": "rays", "b": "hollow"}
+        ],
+        "color": "$primary", "alpha": "a", "emission": 1.15
+      }
+    },
+    {
+      "id": "star", "type": "sprite", "role": "core", "start": 0.05, "life": 0.17,
+      "comment": "Secondary: a fat spiky star behind the cloud, white in the middle; it shrinks away in held steps after the hit-stop.",
+      "rotation": -6,
+      "size": {"curve": [[0, 360, "out"], [0.2, 520, "hold"], [0.55, 430, "hold"], [0.7, 320, "hold"], [0.85, 200]]},
+      "material": {
+        "nodes": [
+          {"id": "s", "op": "shape", "shape": "star", "points": 9, "radius": 1.0, "thickness": 0.48, "softness": 0.01},
+          {"id": "p", "op": "polar"},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "p.y",
+            "gradient": [[0, "$core"], [0.3, "$core"], [0.3, "$primary"], [1, "$primary"]]
+          }
+        ],
+        "color": "ramp", "alpha": "s", "emission": 1.1
+      }
+    },
+    {
+      "id": "ring", "type": "mesh_shell", "role": "core", "start": 0.06, "life": 0.2,
+      "comment": "A thick ring thrown out from the pop, thinning to nothing.",
+      "mesh": {"shape": "ring", "inner": 88, "outer": 100, "segments": 96},
+      "scale": {"curve": [[0, 0.9], [1, 3.0]], "ease": "expo_out"},
+      "material": {
+        "nodes": [
+          {
+            "id": "band", "op": "mask", "axis": "v", "start": {"curve": [[0, 0.0], [1, 1.0]], "ease": "out"},
+            "end": 1.01, "feather_start": 0.02, "feather_end": 0.02
+          }
+        ],
+        "color": {"curve": [[0, "$core"], [0.3, "$primary"], [1, "$secondary"]]},
+        "alpha": "band", "emission": 1.2
+      }
+    },
+    {
+      "id": "chunks", "type": "burst", "role": "debris", "start": 0.06, "count": 7, "seed": 12,
+      "comment": "Secondary: a few big hot chunks flung up and out, spinning, falling, cooling to red.",
+      "direction": [0, -1, 0], "spread": 0.6, "speed": [600, 1000], "drag": 1, "gravity": 1500,
+      "lifetime": [0.55, 0.75], "size": [26, 38], "aspect": [1.3, 1.8], "shape": "diamond", "spin": [-600, 600],
+      "size_over_life": [[0, 1], [0.8, 1], [1, 0]], "alpha_over_life": [[0, 1], [1, 1]],
+      "color": [[0, "$primary"], [0.25, "$secondary"], [1, "$accent"]], "blend": "mix", "emission": 1
+    },
+    {
+      "id": "puffs", "type": "burst", "role": "smoke", "start": 0.06, "count": 7, "seed": 7,
+      "comment": "Round puffs thrown out from under the cloud's rim: hot at first, cooling to soot; they pop to full size and shrink away, never fade.",
+      "emit_shape": "ring", "emit_size": [70, 0, 0], "radial": 1, "speed": [700, 950], "drag": 5, "gravity": -120,
+      "spin": [-90, 90], "lifetime": [0.45, 0.6], "size": [100, 140],
+      "size_over_life": [[0, 0.4], [0.2, 1.1], [0.5, 1.0], [1, 0]], "alpha_over_life": [[0, 1], [1, 1]],
+      "shape": "texture", "texture": "kit:puff",
+      "color": [[0, "$primary"], [0.25, "$secondary"], [0.55, "$smoke"], [1, "$soot"]],
+      "blend": "mix", "emission": {"curve": [[0, 1.6], [0.3, 1.2], [1, 1]]}
+    },
+    {
+      "id": "fire_cloud", "type": "sprite", "role": "core", "start": 0.05, "life": 0.42,
+      "comment": "Primary: the lumpy fire cloud, six soft circles joined with max; a hard erode on that falloff (times a coarse noise) is the silhouette, which shrinks and tears from the rim as it dies. Its heat is a central glow times the same noise, cooled by its life and posterized into flat bands: white-yellow in the middle, orange, red at the rim. It pops past full size on the held frame, rebounds and swells.",
+      "scale": {"curve": [[0, 0.3], [0.08, 1.15, "out"], [0.2, 0.95, "in_out"], [1, 1.2]], "ease": "back_out"},
+      "size": 460,
+      "material": {
+        "nodes": [
+          {"id": "c0", "op": "shape", "shape": "circle", "radius": 0.36, "softness": 0.35},
+          {"id": "o1", "op": "uv_transform", "offset": [0.16, -0.112]},
+          {"id": "c1", "op": "shape", "uv": "o1", "shape": "circle", "radius": 0.288, "softness": 0.35},
+          {"id": "o2", "op": "uv_transform", "offset": [-0.176, -0.08]},
+          {"id": "c2", "op": "shape", "uv": "o2", "shape": "circle", "radius": 0.272, "softness": 0.35},
+          {"id": "o3", "op": "uv_transform", "offset": [0.0, -0.208]},
+          {"id": "c3", "op": "shape", "uv": "o3", "shape": "circle", "radius": 0.24, "softness": 0.35},
+          {"id": "o4", "op": "uv_transform", "offset": [0.192, 0.096]},
+          {"id": "c4", "op": "shape", "uv": "o4", "shape": "circle", "radius": 0.224, "softness": 0.35},
+          {"id": "o5", "op": "uv_transform", "offset": [-0.184, 0.112]},
+          {"id": "c5", "op": "shape", "uv": "o5", "shape": "circle", "radius": 0.24, "softness": 0.35},
+          {"id": "m1", "op": "math", "fn": "max", "a": "c0", "b": "c1"},
+          {"id": "m2", "op": "math", "fn": "max", "a": "m1", "b": "c2"},
+          {"id": "m3", "op": "math", "fn": "max", "a": "m2", "b": "c3"},
+          {"id": "m4", "op": "math", "fn": "max", "a": "m3", "b": "c4"},
+          {"id": "cloud", "op": "math", "fn": "max", "a": "m4", "b": "c5"},
+          {"id": "grain", "op": "noise", "scale": [4, 4], "octaves": 2, "seed": 9},
+          {"id": "lumpy", "op": "remap", "in": "grain", "from": [0, 1], "to": [0.6, 1]},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "cloud", "b": "lumpy"},
+          {
+            "id": "sil", "op": "erode", "in": "body",
+            "amount": {"curve": [[0, 0.06], [0.4, 0.12], [1, 0.85]], "ease": "in"}, "softness": 0.02
+          },
+          {"id": "wob", "op": "noise", "scale": [3, 3], "octaves": 2, "seed": 5},
+          {"id": "warp", "op": "distort", "by": "wob", "amount": 0.16},
+          {"id": "center", "op": "shape", "shape": "glow", "radius": 0.95, "thickness": 0.2, "uv": "warp"},
+          {
+            "id": "heat", "op": "math", "fn": "multiply", "a": "center",
+            "b": {"curve": [[0, 1.5], [0.22, 1.05], [1, 0.5]], "ease": "out"}
+          },
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "heat", "b": "lumpy"},
+          {"id": "bands", "op": "posterize", "in": "hot", "steps": 4},
+          {
+            "id": "ramp", "op": "gradient_map", "in": "bands",
+            "gradient": [[0, "$accent"], [0.34, "$secondary"], [0.67, "$primary"], [1, "$core"]]
+          }
+        ],
+        "color": "ramp", "alpha": "sil", "emission": {"curve": [[0, 1.25], [0.4, 1.1], [1, 1.0]]}, "blend": "mix"
+      }
+    }
+  ]
+}

@@ -1,0 +1,373 @@
+{
+ "format": "maneki-vfx/0",
+ "space": "3d",
+ "palette": {
+  "core": "#ffffff",
+  "primary": "#9fd8ff",
+  "secondary": "#4a5cff",
+  "accent": "#ffd27a",
+  "dark": "#0a0a2a"
+ },
+ "glow": {
+  "intensity": 0.9,
+  "bloom": 0.05,
+  "threshold": 1.0
+ },
+ "name": "courier_missile_cast",
+ "duration": 0.55,
+ "comment": "Magic missile, part 1 of 3: the cast, on the point 'palm_r' (the game binds her right palm). Spawned as the cast clip starts; a charge gathers, then a release flash. Cue 'launch' at 0.37 s is when the flash peaks, timed to the cast clip's 'release' marker: the game sends the darts out on that marker (courier_missile_dart), each ending in courier_missile_hit.",
+ "preview": {
+  "extent": 1.2,
+  "ground": 0,
+  "center": [
+   0,
+   1.3,
+   0
+  ]
+ },
+ "points": {
+  "palm_r": [
+   0,
+   1.35,
+   0
+  ]
+ },
+ "events": [
+  {
+   "type": "cue",
+   "at": 0.0,
+   "name": "charge"
+  },
+  {
+   "type": "cue",
+   "at": 0.37,
+   "name": "launch"
+  }
+ ],
+ "layers": [
+  {
+   "id": "charge_light",
+   "type": "light",
+   "role": "light",
+   "follow": "palm_r",
+   "start": 0.0,
+   "life": 0.5,
+   "color": "$primary",
+   "range": 2.2,
+   "attenuation": 1.5,
+   "energy": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.6,
+      1.2
+     ],
+     [
+      0.74,
+      2.6
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "flicker": 0.2,
+   "flicker_rate": 18
+  },
+  {
+   "id": "charge",
+   "type": "sprite",
+   "role": "glow",
+   "follow": "palm_r",
+   "start": 0.0,
+   "life": 0.37,
+   "comment": "Anticipation: a point of light in her palm that swells until the release.",
+   "size": {
+    "curve": [
+     [
+      0,
+      0.08
+     ],
+     [
+      0.7,
+      0.34
+     ],
+     [
+      1,
+      0.5
+     ]
+    ],
+    "ease": "in"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.2,
+      0.9
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   "rotation": {
+    "curve": [
+     [
+      0,
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     [
+      1,
+      [
+       0,
+       0,
+       180
+      ]
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 0.8,
+      "thickness": 0.8
+     },
+     {
+      "id": "star",
+      "op": "shape",
+      "shape": "star",
+      "points": 4,
+      "radius": 1.0,
+      "thickness": 0.08,
+      "softness": 0.03
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "g",
+      "b": "star"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.9,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "body",
+    "emission": {
+     "curve": [
+      [
+       0,
+       1.5
+      ],
+      [
+       1,
+       4.0
+      ]
+     ],
+     "ease": "in"
+    }
+   }
+  },
+  {
+   "id": "gather",
+   "type": "burst",
+   "role": "sparks",
+   "follow": "palm_r",
+   "start": 0.02,
+   "life": 0.3,
+   "rate": 70,
+   "seed": 5,
+   "comment": "Motes streak in to the palm.",
+   "emit_shape": "sphere",
+   "emit_size": [
+    0.55,
+    0,
+    0
+   ],
+   "radial": 1,
+   "speed": [
+    -5.0,
+    -4.0
+   ],
+   "lifetime": [
+    0.1,
+    0.13
+   ],
+   "size": [
+    0.015,
+    0.03
+   ],
+   "stretch": 0.03,
+   "shape": "spark",
+   "size_over_life": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "alpha_over_life": [
+    [
+     0,
+     0
+    ],
+    [
+     0.3,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "color": [
+    [
+     0,
+     "$accent"
+    ],
+    [
+     1,
+     "$core"
+    ]
+   ],
+   "emission": 3
+  },
+  {
+   "id": "launch_flash",
+   "type": "sprite",
+   "role": "glow",
+   "follow": "palm_r",
+   "start": 0.37,
+   "life": 0.14,
+   "size": {
+    "curve": [
+     [
+      0,
+      0.5
+     ],
+     [
+      0.35,
+      1.0
+     ],
+     [
+      1,
+      0.4
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.5,
+      0.8
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 1,
+      "thickness": 0.6
+     },
+     {
+      "id": "star",
+      "op": "shape",
+      "shape": "star",
+      "points": 4,
+      "radius": 0.9,
+      "thickness": 0.08,
+      "softness": 0.03
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "g",
+      "b": "star"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "body",
+    "emission": {
+     "curve": [
+      [
+       0,
+       4
+      ],
+      [
+       1,
+       1.5
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}

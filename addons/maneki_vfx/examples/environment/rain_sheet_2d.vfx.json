@@ -1,0 +1,541 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "rain_sheet_2d",
+  "comment": "Rain over the whole screen, a 2 s loop. A cool darkening first, then three sheets of slanted streaks (far: thin, dim, slow; near: long, bright, fast), a low mist and splashes along the bottom. Everything moves by scrolling or a prewarmed stream, so nothing is keyed on the loop's life and the wrap has no seam.",
+  "space": "2d",
+  "duration": 2.0,
+  "loop": true,
+  "palette": {
+    "core": "#eef6ff",
+    "primary": "#a9c6e8",
+    "secondary": "#6f8fb8",
+    "accent": "#d6e8ff",
+    "dark": "#0b1424"
+  },
+  "glow": {
+    "intensity": 0.6,
+    "strength": 1.0,
+    "bloom": 0.0,
+    "threshold": 1.0
+  },
+  "preview": {
+    "extent": 300
+  },
+  "layers": [
+    {
+      "id": "tint",
+      "type": "screen", "role": "ambient",
+      "comment": "A cool darkening, heavier at the top of the screen.",
+      "material": {
+        "nodes": [
+          {
+            "id": "top",
+            "op": "remap",
+            "in": "uv.y",
+            "from": [
+              0,
+              1
+            ],
+            "to": [
+              0.42,
+              0.2
+            ]
+          }
+        ],
+        "color": "$dark",
+        "alpha": "top",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "far",
+      "type": "screen", "role": "ambient",
+      "comment": "Far rain: thin, short, dim and slow. Voronoi cells squeezed across (x 200) and stretched along (y 5) turn each cell's point into a thin streak of even width; a noise on the same grid and clock gives each streak its own brightness and drops some. Rotating the UVs slants them; they scroll along their own length.",
+      "opacity": 0.5,
+      "material": {
+        "nodes": [
+          {
+            "id": "tilt",
+            "op": "uv_transform",
+            "rotate": 10
+          },
+          {
+            "id": "cells",
+            "op": "voronoi",
+            "uv": "tilt",
+            "scale": [
+              200,
+              5
+            ],
+            "speed": [
+              0,
+              -10
+            ],
+            "seed": 11
+          },
+          {
+            "id": "drop",
+            "op": "remap",
+            "in": "cells",
+            "from": [
+              0.14,
+              0.021
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "pick",
+            "op": "noise",
+            "uv": "tilt",
+            "scale": [
+              200,
+              5
+            ],
+            "speed": [
+              0,
+              -10
+            ],
+            "octaves": 1,
+            "seed": 61
+          },
+          {
+            "id": "keep",
+            "op": "remap",
+            "in": "pick",
+            "from": [
+              0.35,
+              0.7
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "drop",
+            "b": "keep"
+          }
+        ],
+        "color": "$secondary",
+        "alpha": "a",
+        "emission": 1
+      }
+    },
+    {
+      "id": "mid",
+      "type": "screen", "role": "ambient",
+      "opacity": 0.7,
+      "material": {
+        "nodes": [
+          {
+            "id": "tilt",
+            "op": "uv_transform",
+            "rotate": 11
+          },
+          {
+            "id": "cells",
+            "op": "voronoi",
+            "uv": "tilt",
+            "scale": [
+              120,
+              3
+            ],
+            "speed": [
+              0,
+              -9
+            ],
+            "seed": 23
+          },
+          {
+            "id": "drop",
+            "op": "remap",
+            "in": "cells",
+            "from": [
+              0.16,
+              0.024
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "pick",
+            "op": "noise",
+            "uv": "tilt",
+            "scale": [
+              120,
+              3
+            ],
+            "speed": [
+              0,
+              -9
+            ],
+            "octaves": 1,
+            "seed": 73
+          },
+          {
+            "id": "keep",
+            "op": "remap",
+            "in": "pick",
+            "from": [
+              0.4,
+              0.7
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "drop",
+            "b": "keep"
+          }
+        ],
+        "color": "$primary",
+        "alpha": "a",
+        "emission": 1
+      }
+    },
+    {
+      "id": "near",
+      "type": "screen", "role": "ambient",
+      "comment": "Near rain: few, long, bright and fast.",
+      "opacity": 0.85,
+      "material": {
+        "nodes": [
+          {
+            "id": "tilt",
+            "op": "uv_transform",
+            "rotate": 12
+          },
+          {
+            "id": "cells",
+            "op": "voronoi",
+            "uv": "tilt",
+            "scale": [
+              64,
+              2
+            ],
+            "speed": [
+              0,
+              -9
+            ],
+            "seed": 37
+          },
+          {
+            "id": "drop",
+            "op": "remap",
+            "in": "cells",
+            "from": [
+              0.17,
+              0.025500000000000002
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "pick",
+            "op": "noise",
+            "uv": "tilt",
+            "scale": [
+              64,
+              2
+            ],
+            "speed": [
+              0,
+              -9
+            ],
+            "octaves": 1,
+            "seed": 87
+          },
+          {
+            "id": "keep",
+            "op": "remap",
+            "in": "pick",
+            "from": [
+              0.5,
+              0.75
+            ],
+            "to": [
+              0,
+              1
+            ]
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "drop",
+            "b": "keep"
+          }
+        ],
+        "color": "$core",
+        "alpha": "a",
+        "emission": 1.15
+      }
+    },
+    {
+      "id": "mist",
+      "type": "screen", "role": "ambient",
+      "comment": "Spray hanging low: slow sideways noise, fading in toward the bottom. The fade is a power curve on v: the screen blends in linear light, so a plain linear ramp shows a hard line where it begins.",
+      "opacity": 0.22,
+      "material": {
+        "nodes": [
+          {
+            "id": "n",
+            "op": "noise",
+            "scale": [
+              5,
+              2
+            ],
+            "speed": [
+              0.5,
+              0
+            ],
+            "octaves": 3,
+            "seed": 5
+          },
+          {
+            "id": "patches",
+            "op": "remap",
+            "in": "n",
+            "from": [
+              0.3,
+              0.8
+            ],
+            "to": [
+              0.2,
+              1
+            ]
+          },
+          {
+            "id": "low",
+            "op": "remap",
+            "in": "uv.y",
+            "from": [
+              0.4,
+              1.0
+            ],
+            "to": [
+              0,
+              1
+            ],
+            "power": 3
+          },
+          {
+            "id": "a",
+            "op": "math",
+            "fn": "multiply",
+            "a": "patches",
+            "b": "low"
+          }
+        ],
+        "color": "$accent",
+        "alpha": "a",
+        "blend": "mix",
+        "emission": 1
+      }
+    },
+    {
+      "id": "ripples_far",
+      "type": "burst", "role": "ground",
+      "rate": 40,
+      "prewarm": true,
+      "seed": 19,
+      "comment": "Farther up the wet ground: smaller, dimmer rings, squashed a little flatter, so the ground recedes.",
+      "position": [
+        0,
+        252
+      ],
+      "scale": [
+        1,
+        0.28
+      ],
+      "emit_shape": "box",
+      "emit_size": [
+        600,
+        22,
+        0
+      ],
+      "speed": [
+        0,
+        0
+      ],
+      "lifetime": [
+        0.25,
+        0.4
+      ],
+      "size": [
+        18,
+        34
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.15
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0.75
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "shape": "ring",
+      "color": "$accent",
+      "emission": 1.0
+    },
+    {
+      "id": "ripples",
+      "type": "burst", "role": "ground",
+      "rate": 35,
+      "prewarm": true,
+      "seed": 17,
+      "comment": "Splash rings on the wet ground near the camera: ring particles that grow and fade, the layer squashed to a third of its height so they lie flat. A second, farther row (ripples_far) is smaller and dimmer.",
+      "position": [
+        0,
+        294
+      ],
+      "scale": [
+        1,
+        0.32
+      ],
+      "emit_shape": "box",
+      "emit_size": [
+        600,
+        22,
+        0
+      ],
+      "speed": [
+        0,
+        0
+      ],
+      "lifetime": [
+        0.25,
+        0.4
+      ],
+      "size": [
+        30,
+        62
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.15
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0.9
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "shape": "ring",
+      "color": "$accent",
+      "emission": 1.1
+    },
+    {
+      "id": "splashes",
+      "type": "burst", "role": "sparks",
+      "rate": 90,
+      "prewarm": true,
+      "seed": 9,
+      "comment": "Droplets kicked up where the rain lands, along the bottom of the frame.",
+      "position": [
+        0,
+        286
+      ],
+      "emit_shape": "box",
+      "emit_size": [
+        560,
+        6,
+        0
+      ],
+      "direction": [
+        0,
+        -1,
+        0
+      ],
+      "spread": 0.35,
+      "speed": [
+        150,
+        300
+      ],
+      "gravity": 1400,
+      "lifetime": [
+        0.14,
+        0.26
+      ],
+      "size": [
+        6,
+        10
+      ],
+      "stretch": 0.03,
+      "shape": "spark",
+      "size_over_life": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0.6
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          1
+        ],
+        [
+          0.6,
+          0.8
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "color": [
+        [
+          0,
+          "$core"
+        ],
+        [
+          1,
+          "$primary"
+        ]
+      ],
+      "emission": 1.2
+    }
+  ]
+}

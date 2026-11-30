@@ -1,0 +1,168 @@
+{
+  "format": "maneki-vfx/0", "name": "charge_up_3d", "space": "3d", "duration": 1.42,
+  "comment": "Energy gathering into a point, then a release. The origin is the gather point: spawn it at the hand or the weapon tip (about 1.2 m up, so the preview's ground is 1.2 m below). Beats: a long build from 0 to 1.0 s (sparks streaking in from a 1.1 m sphere and speeding up as they arrive, a core that swells and heats, three contracting rings closer and closer together, the scene dimming), then a sharp release at 1.0 s: a 2-frame flash, a starburst of sparks, a shock ring, a hit_stop just after the flash so the hold shows the burst, and a shake. Every phase is its own layer, so a style's exaggeration warps each one alone.",
+  "palette": { "core": "#f4fbff", "primary": "#79c8ff", "secondary": "#3d5cff", "accent": "#c8ecff", "dark": "#070a26" },
+  "glow": {"intensity": 0.9, "bloom": 0.05, "threshold": 1.0},
+  "preview": {"extent": 1.5, "ground": -1.2, "center": [0, 0, 0]},
+  "events": [
+    {"type": "cue", "at": 1.0, "name": "release"},
+    {"type": "shake", "at": 1.0, "amplitude": 0.18, "duration": 0.3},
+    {"type": "hit_stop", "at": 1.04, "duration": 0.06}
+  ],
+  "layers": [
+    {
+      "id": "dim", "type": "screen_flash", "role": "flash", "mode": "dim", "start": 0.2, "life": 0.85,
+      "comment": "The world darkens as the charge builds and comes back with the release (a dim sits behind the effect).",
+      "amount": {"curve": [[0, 0], [0.88, 0.5], [1, 0]]}, "color_dark": "$dark"
+    },
+    {
+      "id": "gather", "type": "burst", "role": "sparks", "start": 0.0, "life": 0.5, "rate": 130, "seed": 51,
+      "comment": "Primary build: sparks born through a 1.1 m sphere with no speed, pulled to the center (attract 1 arrives exactly as each dies, power 2.5 is slow then fast) while circling (orbit). stretch draws each as long as the distance it covers in 0.04 s, so they streak as they speed in. Births end at 0.5 s and the longest lifetime is 0.5 s, so the last spark arrives at the release. Emission climbs over the window: intensity builds.",
+      "emit_shape": "sphere", "emit_size": [1.1, 0, 0], "speed": 0,
+      "attract": 1, "attract_power": 2.5, "orbit": [120, 200],
+      "lifetime": [0.42, 0.5], "stretch": 0.06, "shape": "spark",
+      "size": [0.03, 0.05], "size_over_life": [[0, 0.6], [0.5, 1], [1, 0.6]],
+      "alpha_over_life": [[0, 0], [0.1, 1], [1, 1]],
+      "color": [[0, "$secondary"], [0.5, "$primary"], [1, "$core"]],
+      "emission": {"curve": [[0, 2], [1, 3.5]]}
+    },
+    {
+      "id": "gather_fast", "type": "burst", "role": "sparks", "start": 0.47, "life": 0.26, "rate": 160, "seed": 52,
+      "comment": "The second half of the build: denser and twice as fast (0.25 s lifetimes over the same 1.1 m), so the streaks get longer and brighter toward the release.",
+      "emit_shape": "sphere", "emit_size": [1.1, 0, 0], "speed": 0,
+      "attract": 1, "attract_power": 2.5, "orbit": [150, 220],
+      "lifetime": [0.24, 0.27], "stretch": 0.035, "shape": "spark",
+      "size": [0.035, 0.055], "size_over_life": [[0, 0.6], [0.5, 1], [1, 0.6]],
+      "alpha_over_life": [[0, 0], [0.15, 1], [1, 1]],
+      "color": [[0, "$primary"], [0.5, "$accent"], [1, "$core"]], "emission": 4
+    },
+    {
+      "id": "gather_final", "type": "burst", "role": "sparks", "start": 0.72, "life": 0.16, "rate": 200, "seed": 55,
+      "comment": "The last gulp: births from 0.72 to 0.88 s with 0.12 s lifetimes, so these cross the whole 1.1 m in an eighth of a second and draw the longest streaks right before the release.",
+      "emit_shape": "sphere", "emit_size": [1.1, 0, 0], "speed": 0,
+      "attract": 1, "attract_power": 2.5, "orbit": [200, 260],
+      "lifetime": [0.115, 0.12], "stretch": 0.03, "shape": "spark",
+      "size": [0.035, 0.055], "size_over_life": [[0, 0.6], [0.5, 1], [1, 0.7]],
+      "alpha_over_life": [[0, 0], [0.15, 1], [1, 1]],
+      "color": [[0, "$accent"], [1, "$core"]], "emission": 4.5
+    },
+    {
+      "id": "wisps", "type": "burst", "role": "trail", "start": 0.3, "life": 0.42, "rate": 26, "seed": 53,
+      "comment": "Tertiary: thin ribbons whipping around the core on a tilted axis and spiraling in, so the core looks wound up.",
+      "emit_shape": "sphere", "emit_size": [0.5, 0, 0], "speed": 0,
+      "orbit": [380, 520], "orbit_axis": [0.35, 1, 0.2], "attract": 1, "attract_power": 1.5,
+      "lifetime": [0.25, 0.28], "ribbon": 0.12, "ribbon_segments": 12,
+      "size": [0.02, 0.035], "size_over_life": [[0, 0.3], [0.4, 1], [1, 0.5]],
+      "alpha_over_life": [[0, 0], [0.3, 1], [1, 1]],
+      "color": [[0, "$primary"], [1, "$core"]], "emission": 3
+    },
+    {
+      "id": "core", "type": "sprite", "role": "core", "start": 0.0, "life": 1.0,
+      "comment": "The gathering core: small and cool at first, swelling and heating toward the release (ease in: most of the growth is late), then squeezed for the last 0.1 s, the wind-up before the burst.",
+      "size": {"curve": [[0, 0.25], [0.9, 1.0], [1, 0.55, "out"]], "ease": "in"},
+      "opacity": {"curve": [[0, 0.4], [0.2, 1], [1, 1]]},
+      "material": {
+        "nodes": [
+          {"id": "glow", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.6},
+          {"id": "heat", "op": "remap", "in": "life", "from": [0, 1], "to": [0.55, 1.0]},
+          {"id": "hot", "op": "math", "fn": "multiply", "a": "glow", "b": "heat"},
+          {"id": "ramp", "op": "gradient_map", "in": "hot", "gradient": [[0, "$secondary"], [0.45, "$primary"], [0.75, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "glow", "emission": {"curve": [[0, 2], [1, 5]], "ease": "in"}
+      }
+    },
+    {
+      "id": "ring_1", "type": "sprite", "role": "glow", "start": 0.22, "life": 0.3,
+      "comment": "Three rings contract onto the core, each shorter and closer to the next: the rhythm speeds up into the release.",
+      "size": {"curve": [[0, 2.0], [1, 0.25]], "ease": "in"},
+      "opacity": {"curve": [[0, 0], [0.3, 0.6], [1, 0.9]]},
+      "material": {
+        "nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.85, "thickness": 0.05, "softness": 0.04}],
+        "color": "$primary", "alpha": "ring", "emission": 2.2
+      }
+    },
+    {
+      "id": "ring_2", "type": "sprite", "role": "glow", "start": 0.56, "life": 0.22,
+      "size": {"curve": [[0, 1.8], [1, 0.25]], "ease": "in"},
+      "opacity": {"curve": [[0, 0], [0.3, 0.7], [1, 1]]},
+      "material": {
+        "nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.85, "thickness": 0.05, "softness": 0.04}],
+        "color": "$accent", "alpha": "ring", "emission": 2.6
+      }
+    },
+    {
+      "id": "ring_3", "type": "sprite", "role": "glow", "start": 0.82, "life": 0.17,
+      "size": {"curve": [[0, 1.6], [1, 0.3]], "ease": "in"},
+      "opacity": {"curve": [[0, 0], [0.3, 0.8], [1, 1]]},
+      "material": {
+        "nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.85, "thickness": 0.06, "softness": 0.04}],
+        "color": "$core", "alpha": "ring", "emission": 3
+      }
+    },
+    {
+      "id": "release_flash", "type": "screen_flash", "role": "flash", "mode": "flash", "start": 1.0, "life": 0.034,
+      "comment": "Two frames of light at the release. It ends before the hit_stop at 1.04 s, so the hold shows the burst, not a white screen.",
+      "amount": {"curve": [[0, 0.45], [1, 0.1]]}, "color": "$accent"
+    },
+    {
+      "id": "burst_core", "type": "sprite", "role": "core", "start": 1.0, "life": 0.26,
+      "comment": "The release: the core blows up to its biggest in 2 frames (0.08 of its life), then collapses.",
+      "size": {"curve": [[0, 0.6], [0.08, 1.7, "out"], [1, 0.3]], "ease": "in"},
+      "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "glow", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.9},
+          {"id": "ramp", "op": "gradient_map", "in": "glow", "gradient": [[0, "$secondary"], [0.4, "$primary"], [0.7, "$accent"], [1, "$core"]]}
+        ],
+        "color": "ramp", "alpha": "glow", "emission": {"curve": [[0, 4.5], [0.3, 2.5], [1, 1.2]]}
+      }
+    },
+    {
+      "id": "flare", "type": "sprite", "role": "glow", "start": 1.0, "life": 0.18, "rotation": [0, 0, 10],
+      "size": {"curve": [[0, 3.0], [1, 0.9]], "ease": "out"},
+      "opacity": {"curve": [[0, 1], [0.5, 0.85], [1, 0]]},
+      "material": {
+        "nodes": [{"id": "star", "op": "shape", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.07, "softness": 0.03}],
+        "color": "$core", "alpha": "star", "emission": 4
+      }
+    },
+    {
+      "id": "shock", "type": "sprite", "role": "core", "start": 1.0, "life": 0.34,
+      "comment": "A shock ring with a hard front and a broken edge (polar noise, eroded), as in impact_3d.",
+      "size": {"curve": [[0, 0.4], [1, 3.2]], "ease": "expo_out"},
+      "opacity": {"curve": [[0, 1], [0.4, 0.75], [1, 0]]},
+      "material": {
+        "nodes": [
+          {"id": "pol", "op": "polar"},
+          {"id": "front", "op": "mask", "uv": "pol", "axis": "v", "start": {"curve": [[0, 0.55], [1, 0.84]], "ease": "out"}, "end": 0.9, "feather_start": 0.2, "feather_end": 0.03},
+          {"id": "breakup", "op": "noise", "uv": "pol", "scale": [24, 3], "octaves": 3, "seed": 7},
+          {"id": "field", "op": "math", "fn": "multiply", "a": "front", "b": "breakup"},
+          {"id": "alpha", "op": "erode", "in": "field", "amount": {"curve": [[0, 0.1], [1, 0.75]]}, "softness": 0.12},
+          {"id": "heat", "op": "gradient_map", "in": "front", "gradient": [[0, "$secondary"], [0.6, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "heat", "alpha": "alpha", "emission": {"curve": [[0, 3.5], [1, 1.4]]}
+      }
+    },
+    {
+      "id": "bend", "type": "distortion", "role": "distortion", "start": 1.0, "life": 0.35,
+      "size": {"curve": [[0, 0.5], [1, 3.6]], "ease": "expo_out"},
+      "amount": {"curve": [[0, 0.05], [1, 0]]},
+      "material": {"nodes": [{"id": "ring", "op": "shape", "shape": "ring", "radius": 0.8, "thickness": 0.25, "softness": 0.15}]}
+    },
+    {
+      "id": "release_sparks", "type": "burst", "role": "sparks", "start": 1.0, "count": 50, "seed": 54,
+      "comment": "Secondary: the starburst. Fast radial sparks that hang on drag; already 0.04 s out when the hit_stop freezes them.",
+      "emit_shape": "sphere", "emit_size": [0.08, 0, 0], "radial": 1, "speed": [7, 16], "drag": 5, "gravity": -3,
+      "lifetime": [0.2, 0.42], "stretch": 0.04, "shape": "spark", "size": [0.03, 0.06],
+      "color": [[0, "$core"], [0.3, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 4
+    },
+    {
+      "id": "afterglow", "type": "burst", "role": "sparks", "start": 1.0, "count": 18, "seed": 56,
+      "comment": "Tertiary: slow flickering embers that drift off after the starburst, so the decay outlasts the attack.",
+      "emit_shape": "sphere", "emit_size": [0.15, 0, 0], "speed": [1, 3], "drag": 3, "gravity": -1,
+      "lifetime": [0.36, 0.42], "size": [0.04, 0.06], "shape": "dot", "flicker": 0.5,
+      "size_over_life": [[0, 1], [0.75, 0.8], [1, 0]], "alpha_over_life": [[0, 1], [0.8, 1], [1, 0]],
+      "color": [[0, "$accent"], [0.5, "$primary"], [1, "$secondary"]], "emission": 3
+    }
+  ]
+}
