@@ -1,0 +1,4 @@
+{
+  "comment": "Preview only (tools/vfx/preview.sh): the courier raises her shield, holds it for the preview's two loops, and lowers it at release (0.35 s intro + 2 x 1.0 s loop).",
+  "clips": [[0.0, "ShieldRaise"], [0.4, "ShieldHold"], [2.35, "ShieldLower"], [2.85, "Idle"]]
+}

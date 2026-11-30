@@ -60,6 +60,7 @@
   "effect": {
     "format": { "type": "string", "doc": "\"maneki-vfx/0\"." },
     "name": { "type": "string", "doc": "A short name for the effect." },
+    "scale": { "type": "number", "default": 1, "min": 0.01, "max": 100, "doc": "3D: a uniform size for the whole effect, applied to its root node, so an effect authored at another size fits the reference character without rewriting every length. Gravity, being in world space, is not scaled. A game's own spawn scale multiplies it. (A ProjectBase fork field.)" },
     "space": { "type": "enum", "options": ["2d", "3d"], "required": true, "doc": "2D effects use pixels and canvas shaders; 3D effects use meters and spatial shaders." },
     "duration": { "type": "number", "required": true, "min": 0.01, "max": 60, "doc": "Seconds on the effect's clock, not counting hit-stop holds. Particles born before the end live out their lifetime: a one-shot effect plays until the last one is gone." },
     "loop": { "type": "bool", "default": false, "doc": "Ambient effects loop. Curves wrap; scrolling and continuous particles keep running. For a loop that fades in and out (a campfire that is lit and put out), use sustain instead." },

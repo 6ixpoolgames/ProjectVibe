@@ -106,13 +106,13 @@ Each time lives in exactly one place:
 - the length, the frame rate (30) and the frame count, so markers can be checked against frames,
 - whether the clip loops,
 - the named markers, in seconds,
-- the ground speed, for locomotion clips only (walk 1.26 m/s, run 3.65 m/s).
+- the ground speed, for locomotion clips only.
 
 Clips play in place, with no root motion; the game moves the pawn at the ground speed. A Godot import script (an `EditorScenePostImport`) turns those into animation markers, like Unreal's anim notifies, so nothing is typed twice. Art prefers this to glTF extras, which don't export reliably on animations.
 
 **Sockets:** named attach points defined once on the shared paper-doll rig: `palm_l`, `palm_r`, `foot_l`, `foot_r`, `chest`, `head_top`, `weapon`. They're named bones or empties in the Blender rig, so they arrive inside the `.glb` and every outfit on the shared base inherits them. They're not `BoneAttachment3D` nodes added per scene, as `courier_proto` does today. A cue definition names a socket, never a bone. The rig has a second author, the art hub (`art/PRIMER.md`, the paper-doll hub's `BC_RIG.md`), and the owner hasn't yet chosen which paper-doll file is primary. So the names are a four-way agreement: Antigravity (which keeps the art hub), Codex, the art and animation session, and VFX. The owner then gave VFX the naming call (2026-12-01): the names are declared in the hub's `BC_RIG.md`, added to the rig without renaming any `J_Bip_*` bone.
 
-**Characters differ in size:** each has a proportion profile (the courier is about 1.95 units tall, Nightshade about 2.25). Effects are sized to the courier. A `VfxCueDefinition` says whether its effect wraps the body, and if so the manager scales it to the character at spawn.
+**Characters differ in size:** they're at gameplay scale, 1 unit = 1 metre, and each has a proportion profile whose `height` is in metres (the courier 1.60 m, Nightshade 1.72 m). Effects are sized to the 1.60 m courier. A `VfxCueDefinition` says whether its effect wraps the body, and if so the manager scales it at spawn by the character's height over 1.60 m.
 
 **Ownership:**
 - Art/animation owns the sidecar, the sockets, the house style and palettes, the textures, flipbooks and glyph sheets, and reviewing looks against the house style. The owner approves looks.

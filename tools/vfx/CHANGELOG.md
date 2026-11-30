@@ -2,6 +2,38 @@
 
 Newest first.
 
+## 2026-12-01: the rune generator grows up
+
+- **`make_rune_strip.py` is now `make_runes.py`,** with three modes: `strip` (as before), `atlas` (a grid of single glyphs) and `seal` (a whole magic circle). All glyphs are built from one stroke model, ordered polylines.
+- **New scripts:** `celestial` (constellations) and `eldritch` (hooks and spirals), beside `carved` and `sigil`. `mixed` picks among `--styles`.
+- **Write-on channels:** g holds the stroke order and b the glyph order. After shrinking, both are un-premultiplied by the ink's coverage and padded 6 px past each stroke. Without that, texture filtering and mipmaps blended the order with the black background, and every stroke's outline appeared before the stroke itself.
+- **`--line`** for line weight, and **`--canvas`** to centre a seal in a wider cell.
+- **The preview:**
+  - `VFX_PREVIEW_STILLS` writes exact-time stills.
+  - The sidecar's `"view"` sets the camera direction.
+
+## 2026-12-01: the courier as the figure; rune strips
+
+- **The figure is the courier:**
+  - Her model is loaded at run time from outside the repository, per `reference_figure.json`: fitted to 1.60 m, turned by its `front`, and playing a clip.
+  - Socket points bind to her bones each frame, so a palm effect follows her hand as in the game.
+  - The sidecar's `"clips"` schedules clips over time (raise, hold, lower).
+  - The mannequin remains as the fallback.
+  - Known limit: with an animated figure the empty-stage trim can't find the end, so held effects' GIFs keep about a second of tail.
+- **`make_runes.py`:** seeded strips of invented runes (carved, sigil or mixed, with optional rails), 1024×64 to keep within the texture limit.
+
+## 2026-12-01: reference figure, moving points, comparisons, measure
+
+- **The preview:**
+  - A 1.60 m reference mannequin, facing −Z with a visor on its front, appears when an effect stands on the ground.
+  - A sidecar (`<name>.preview.json`) moves points along paths, makes points trail others, and sets the length and framing. The dart now flies in its preview.
+- **`preview.sh --compare`** writes the last preview beside the new one as `<name>_compare.gif`. Each side is at three quarters, to stay light on a phone. Pillow merges identical frames when it saves a GIF, so the old GIF's frames are expanded by their durations to stay in step.
+- **`measure.sh` and `vfx_measure`** report the first-spawn cost, plus frame and GPU time per effect with many copies on screen. Frame time is wall-clock, from the frame count: Godot's `TIME_PROCESS` monitor doesn't follow single frames when the frame rate is uncapped (it read 2.6 ms on an empty stage at 2,700 fps).
+
+## 2026-12-01: scaled effects
+
+- `vfx_preview.gd` frames an effect by its `preview` block times its `scale`, since the block is written in the effect's own units.
+
 ## 2026-12-01: validate and preview
 
 - `validate.sh` and `vfx_validate.gd` run the addon's check, then the house rules:

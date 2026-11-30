@@ -1,0 +1,72 @@
+{
+  "comment": "Preview only (tools/vfx/preview.sh): one dart leaving the courier's raised right palm, wandering up and out, then homing in on a target 3.4 m ahead. 'tail' and 'tail_far' trail the head as the game sets them (0.06 s and 0.16 s behind).",
+  "seconds": 0.9,
+  "preview": {
+    "extent": 2.0,
+    "center": [
+      0,
+      1.2,
+      -1.7
+    ],
+    "ground": 0
+  },
+  "points": {
+    "head": [
+      [
+        0.0,
+        [
+          0.25,
+          1.1,
+          -0.35
+        ]
+      ],
+      [
+        0.15,
+        [
+          0.7,
+          1.6,
+          -0.9
+        ]
+      ],
+      [
+        0.35,
+        [
+          0.25,
+          1.9,
+          -1.8
+        ]
+      ],
+      [
+        0.55,
+        [
+          -0.2,
+          1.35,
+          -2.8
+        ]
+      ],
+      [
+        0.7,
+        [
+          0.0,
+          1.0,
+          -3.4
+        ]
+      ]
+    ],
+    "tail": {
+      "of": "head",
+      "lag": 0.06
+    },
+    "tail_far": {
+      "of": "head",
+      "lag": 0.16
+    }
+  },
+  "clips": [
+    [
+      0.0,
+      "CastMissile"
+    ]
+  ],
+  "clip_at": 0.37
+}

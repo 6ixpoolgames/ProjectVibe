@@ -65,7 +65,8 @@ func apply(u: float, time: float, abs_time: float) -> void:
 		var l: OmniLight3D = node
 		l.light_energy = energy
 		l.light_color = shown
-		l.omni_range = reach
+		# A light's range ignores its node's scale, so a scaled effect (its "scale", or the game's spawn scale) scales it here.
+		l.omni_range = reach * (l.global_basis.get_scale().x if l.is_inside_tree() else 1.0)
 	else:
 		var l2: PointLight2D = node
 		l2.energy = energy

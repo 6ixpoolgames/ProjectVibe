@@ -1,0 +1,15 @@
+{
+  "comment": "The reference character the preview stands in effects (VFX_STANDARDS.md section 3). The model is loaded at run time from outside the repository (it's art's file, not committed); without it the preview shows a mannequin. 'front' is the way the model faces as exported; the preview turns it to face -z. 'height' fits it to the reference height whatever its export scale. 'clip' plays when an effect's sidecar names none. 'sockets' maps each socket name (VFX_STANDARDS.md section 4) to the bone the preview binds it to; the palms use the middle-finger bones as stand-ins until the rig has palm sockets.",
+  "model": "../courier_proto/courier/courier.glb",
+  "front": "-z",
+  "height": 1.6,
+  "clip": "Idle",
+  "sockets": {
+    "palm_l": "J_Bip_L_Middle1",
+    "palm_r": "J_Bip_R_Middle1",
+    "foot_l": "J_Bip_L_Foot",
+    "foot_r": "J_Bip_R_Foot",
+    "chest": "J_Bip_C_UpperChest",
+    "head_top": "J_Bip_C_Head"
+  }
+}

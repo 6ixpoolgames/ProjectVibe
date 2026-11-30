@@ -41,6 +41,8 @@ func setup(checked_spec: Dictionary, style: Dictionary, shared = null) -> void:
 
 
 func _ready() -> void:
+	# The spec's "scale" (a fork field) sizes the whole effect through the root node; a spawn scale the game set multiplies it.
+	scale *= float(core.spec.get("scale", 1.0))
 	core.build()
 
 

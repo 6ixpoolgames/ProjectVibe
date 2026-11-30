@@ -12,6 +12,9 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 - the authoring tools (`tools/`), replaced by the project's own `tools/vfx/` (validate, preview),
 - the agent skill, replaced by `docs/vfx/VFX_STANDARDS.md` and the `vfx-authoring` skill.
 
-**Changes to the runtime:** none yet. The fork work list is in the proposal, §8.
+**Changes to the runtime:**
+- **`"scale"`,** a top-level effect field (3D, default 1). It sizes the whole effect through the root node, so an effect made at another size fits without rewriting its lengths. A game's spawn scale multiplies it. Lights scale their range by their node's scale, since Godot doesn't (`runtime/light.gd`). Changed: `catalog/catalog.json`, `runtime/player_3d.gd`, `runtime/light.gd`.
+
+The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

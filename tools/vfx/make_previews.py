@@ -3,6 +3,8 @@
 
     python tools/vfx/make_previews.py build/vfx_previews            # every effect rendered there
     python tools/vfx/make_previews.py build/vfx_previews --keep-raw  # keep the .rgb frames
+    python tools/vfx/make_previews.py build/vfx_previews --compare   # also <name>_compare.gif: the last GIF beside this one
+    python tools/vfx/make_previews.py build/vfx_previews --stills 0.1,0.2,0.5   # also <name>_stills.png at those seconds
 
 Writes <name>.gif (loops, at the render's frame rate) and <name>_sheet.png (eight frames spread over the effect, each
 labelled with its time). The .rgb files are deleted afterwards unless --keep-raw is given: they're large.
@@ -12,7 +14,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageSequence
 
 SHEET_FRAMES = 8
 # Frames kept after the effect stops drawing anything: a player can outlast what it draws (late particles that have faded).
@@ -52,6 +54,48 @@ def write_gif(frames: list, fps: int, path: Path) -> None:
                     optimize=False, disposal=1)
 
 
+def read_gif(path: Path, fps: int) -> list:
+    """A GIF's frames, one per frame period: Pillow merges identical frames into one longer one when it saves."""
+    frames = []
+    with Image.open(path) as gif:
+        for frame in ImageSequence.Iterator(gif):
+            repeat = max(1, round(frame.info.get("duration", 1000 / fps) * fps / 1000))
+            frames.extend([frame.convert("RGB")] * repeat)
+    return frames
+
+
+def write_compare(before: list, after: list, fps: int, path: Path) -> None:
+    """The previous preview and this one side by side, labelled, played in step; the shorter one holds its last frame."""
+    # Each side at three quarters, so the pair stays light enough to open on a phone.
+    width, height = after[0].size[0] * 3 // 4, after[0].size[1] * 3 // 4
+    count = max(len(before), len(after))
+    frames = []
+    for i in range(count):
+        pair = Image.new("RGB", (width * 2 + 4, height), (60, 60, 60))
+        pair.paste(before[min(i, len(before) - 1)].resize((width, height), Image.Resampling.LANCZOS), (0, 0))
+        pair.paste(after[min(i, len(after) - 1)].resize((width, height), Image.Resampling.LANCZOS), (width + 4, 0))
+        draw = ImageDraw.Draw(pair)
+        draw.text((8, height - 16), "before", fill=(230, 230, 230))
+        draw.text((width + 12, height - 16), "after", fill=(230, 230, 230))
+        frames.append(pair)
+    write_gif(frames, fps, path)
+
+
+def write_stills(frames: list, fps: int, times: list, path: Path) -> None:
+    """Frames at exact times, full size, side by side and labelled: for judging a moment the GIF passes too fast."""
+    width, height = frames[0].size
+    picks = [min(len(frames) - 1, max(0, round(t * fps) - 1)) for t in times]
+    columns = min(len(picks), 3)
+    rows = (len(picks) + columns - 1) // columns
+    sheet = Image.new("RGB", (width * columns, height * rows))
+    draw = ImageDraw.Draw(sheet)
+    for slot, (t, index) in enumerate(zip(times, picks)):
+        x, y = (slot % columns) * width, (slot // columns) * height
+        sheet.paste(frames[index], (x, y))
+        draw.text((x + 6, y + 4), "%.2f s" % t, fill=(230, 230, 230))
+    sheet.save(path)
+
+
 def write_sheet(frames: list, fps: int, path: Path) -> None:
     count = min(SHEET_FRAMES, len(frames))
     picks = [round(i * (len(frames) - 1) / max(count - 1, 1)) for i in range(count)]
@@ -72,6 +116,10 @@ def main() -> int:
         return 2
     folder = Path(sys.argv[1])
     keep_raw = "--keep-raw" in sys.argv
+    compare = "--compare" in sys.argv
+    stills = []
+    if "--stills" in sys.argv and sys.argv.index("--stills") + 1 < len(sys.argv):
+        stills = [float(t) for t in sys.argv[sys.argv.index("--stills") + 1].split(",") if t.strip()]
     made = 0
     for meta_path in sorted(folder.glob("*.json")):
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -84,8 +132,15 @@ def main() -> int:
         if not frames:
             print("make_previews: %s has no frames" % meta["name"])
             continue
-        write_gif(frames, meta["fps"], folder / (meta["name"] + ".gif"))
+        gif_path = folder / (meta["name"] + ".gif")
+        before = read_gif(gif_path, meta["fps"]) if compare and gif_path.exists() else None
+        write_gif(frames, meta["fps"], gif_path)
+        if before:
+            write_compare(before, frames, meta["fps"], folder / (meta["name"] + "_compare.gif"))
+            print("make_previews: %s: compared with the last preview -> %s_compare.gif" % (meta["name"], meta["name"]))
         write_sheet(frames, meta["fps"], folder / (meta["name"] + "_sheet.png"))
+        if stills:
+            write_stills(frames, meta["fps"], stills, folder / (meta["name"] + "_stills.png"))
         if not keep_raw:
             raw.unlink()
         print("make_previews: %s: %d frames -> %s.gif, %s_sheet.png" % (meta["name"], len(frames), meta["name"], meta["name"]))

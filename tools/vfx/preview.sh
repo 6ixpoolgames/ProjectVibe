@@ -4,12 +4,16 @@
 # Opens a small window for the run: rendering needs a GPU, so it can't be headless.
 #   bash tools/vfx/preview.sh assets/vfx/courier/courier_shield.vfx.json [more effects...]
 #   bash tools/vfx/preview.sh assets/vfx/courier/*.vfx.json
+#   bash tools/vfx/preview.sh --compare assets/vfx/courier/courier_shield.vfx.json   # also <name>_compare.gif: last preview | this one
 #   VFX_PREVIEW_OUT=../art/wip/vfx/ember_burst/renders bash tools/vfx/preview.sh ../art/wip/vfx/ember_burst/ember_burst.vfx.json
-# Effect paths and VFX_PREVIEW_OUT may be anywhere (relative to where you run it). VFX_PREVIEW_SIZE (480x360), VFX_PREVIEW_FPS (25).
+# Effect paths and VFX_PREVIEW_OUT may be anywhere (relative to where you run it). VFX_PREVIEW_SIZE (480x360), VFX_PREVIEW_FPS (25),
+# VFX_PREVIEW_STILLS="0.1,0.2,0.5" (also <name>_stills.png: full-size frames at those seconds).
 # Output: <out>/<name>.gif and <out>/<name>_sheet.png (default out: build/vfx_previews). Same seed every run.
 here="$(pwd)"
 cd "$(dirname "$0")/../.." || exit 2
 [ $# -gt 0 ] || { sed -n '3,10p' "$0"; exit 2; }
+compare=""
+if [ "$1" = "--compare" ]; then compare="--compare"; shift; fi
 # Godot wants Windows paths for files outside the project (drafts in art/wip/vfx/, say); inside it, res:// paths.
 to_godot() {
   local full; full="$(cd "$here" && realpath -m "$1")"
@@ -25,6 +29,8 @@ effects=()
 for effect in "$@"; do effects+=("$(to_godot "$effect")"); done
 bash tools/godot_run.sh --shared --path . --resolution "$size" --fixed-fps "$fps"   res://tools/vfx/vfx_preview.tscn -- "${effects[@]}" --out "$(to_godot "$out_full")" --fps "$fps"
 code=$?
-python tools/vfx/make_previews.py "$out_full" || code=1
+stills=()
+[ -n "$VFX_PREVIEW_STILLS" ] && stills=(--stills "$VFX_PREVIEW_STILLS")
+python tools/vfx/make_previews.py "$out_full" $compare "${stills[@]}" || code=1
 echo "preview: $out_full"
 exit $code

@@ -7,6 +7,42 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: runes that write themselves; the ground seal
+
+- **The shield:**
+  - Each circle's runes write themselves during the raise, glyph after glyph, stroke by stroke (`write_on()` in `make_shield.py`).
+  - The ward and the front ward carry six small generated seals on the hexagram's points (`seal_ring()`). The seals ride the hexagram's turn and draw themselves too.
+- **`rune_seal_ground`** (`assets/vfx/common/`, made by `make_rune_seal.py`): a reusable seal on the ground that writes itself in the order its generator drew it, with a white-hot pen at the writing edge. It's held while the game wants it (a telegraph, a summoning, a ward), its runes gold with a chant sweeping round; on release it flares and fades. Cues: `written`, `released`.
+- **Textures** (`assets/vfx/textures/runes/`): `seal_ward.png`, `seal_front.png` (512×128) and `seal_ground.png` (1024×1024).
+
+## 2026-12-01: the shield's runes
+
+- **Real runes:** the shield's glyphs were voronoi arcs, which read as curls. Now they're runes drawn by `tools/vfx/make_runes.py` and wrapped round each circle (`rune_band()` in `make_shield.py`):
+  - carved runes in the wide outer band, the strip twice around,
+  - a new band of fine sigils inside the hexagram, crawling the other way, bounded by a new ring at 0.465,
+  - mixed script on the chest band, three times around,
+  - on the small front ward, the scripts swapped, so it doesn't read as a copy.
+
+  Each circle starts its strips at a different place.
+- **The chant:** a soft highlight travels round the rune bands three times a turn, so runes flare as it passes (`chant_sweep.png`).
+- **Gold:** the runes are picked out in gold at half their brightness, so thin strokes still read as gold under the bubble's blue.
+- **Textures:** `assets/vfx/textures/runes/`, all 1024×64 or smaller, written by `make_shield.py` (CC0, our own).
+
+## 2026-12-01: preview and measure tooling; the shield's gold
+
+- **Shield:** the gold is `#ffae3c` (was `#ffd98a`, nearly white), so the glyphs and stars stay gold under glow. This was the trial's "gold turns white" finding, fixed by colour alone: `keep_hue` would have cost the circles their bloom. The look awaits the owner's approval.
+- **The dart's preview flies:** `courier_missile_dart.preview.json` moves its points from the mannequin's palm to a target 3.4 m ahead.
+- **First measurements** (in the standards, §7): 0.06–0.18 ms of frame time per effect, nearly all CPU; first spawns 40–160 ms.
+
+## 2026-12-01: gameplay scale
+
+- **Characters are at gameplay scale,** 1 unit = 1 metre, as the owner instructed art. The courier is now 1.60 m (she was 1.95 units) and Nightshade 1.72 m. The reference character for effects is the 1.60 m courier.
+- **Fork: a top-level `"scale"` field** sizes a whole effect through its root node, and lights scale their range to match (see `addons/maneki_vfx/FORK.md`). The courier's four effects take `"scale": 0.8155` (1.60 / 1.95) rather than having every length rewritten; `make_shield.py` writes it.
+- **Standards:**
+  - Effects face −Z in the pawn's frame; models are exported facing +Z (glTF's front) and turned to the pawn's forward when attached.
+  - Body-wrapping effects scale by the profile's `height` over 1.60 m.
+  - The walk and run speeds were dropped from the proposal: they change when art re-bakes the clips.
+
 ## 2026-12-01: step 1, the fork and the standards
 
 - **From art's review of the standards:**

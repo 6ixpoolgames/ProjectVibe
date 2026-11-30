@@ -3,6 +3,7 @@
  "name": "courier_shield",
  "space": "3d",
  "duration": 1.7,
+ "scale": 0.8155,
  "sustain": {
   "start": 0.35,
   "end": 1.35
@@ -12,7 +13,7 @@
   "core": "#ffffff",
   "primary": "#8fc8ff",
   "secondary": "#4a4cff",
-  "accent": "#ffd98a",
+  "accent": "#ffae3c",
   "dark": "#080a30"
  },
  "glow": {
@@ -36,6 +37,14 @@
    1.4,
    -0.45
   ]
+ },
+ "assets": {
+  "runes_carved": "../textures/runes/carved_a.png",
+  "runes_sigil": "../textures/runes/sigil_a.png",
+  "runes_mixed": "../textures/runes/mixed_a.png",
+  "seal_ward": "../textures/runes/seal_ward.png",
+  "seal_front": "../textures/runes/seal_front.png",
+  "chant_sweep": "../textures/runes/chant_sweep.png"
  },
  "events": [
   {
@@ -284,6 +293,14 @@
       "softness": 0.008
      },
      {
+      "id": "ring_e",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.465,
+      "thickness": 0.008,
+      "softness": 0.006
+     },
+     {
       "id": "r1",
       "op": "math",
       "fn": "max",
@@ -298,11 +315,18 @@
       "b": "ring_d"
      },
      {
-      "id": "rings",
+      "id": "r12",
       "op": "math",
       "fn": "max",
       "a": "r1",
       "b": "r2"
+     },
+     {
+      "id": "rings",
+      "op": "math",
+      "fn": "max",
+      "a": "r12",
+      "b": "ring_e"
      },
      {
       "id": "rays",
@@ -331,45 +355,37 @@
       "b": "tick_band"
      },
      {
-      "id": "crawl",
-      "op": "scroll",
+      "id": "pol_s",
+      "op": "uv_transform",
       "uv": "pol",
+      "offset": [
+       0.41100000000000003,
+       0
+      ]
+     },
+     {
+      "id": "outer_runes_crawl",
+      "op": "scroll",
+      "uv": "pol_s",
       "speed": [
        0.03,
        0
       ]
      },
      {
-      "id": "cells",
-      "op": "voronoi",
-      "uv": "crawl",
-      "scale": [
-       30,
-       9
-      ],
-      "jitter": 1,
-      "seed": 3
+      "id": "outer_runes_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_crawl.x",
+      "b": 2
      },
      {
-      "id": "g_up",
+      "id": "outer_runes_v",
       "op": "remap",
-      "in": "cells",
+      "in": "pol_s.y",
       "from": [
-       0.26,
-       0.31
-      ],
-      "to": [
-       0,
-       1
-      ]
-     },
-     {
-      "id": "g_down",
-      "op": "remap",
-      "in": "cells",
-      "from": [
-       0.33,
-       0.38
+       0.695,
+       0.82
       ],
       "to": [
        1,
@@ -377,28 +393,268 @@
       ]
      },
      {
-      "id": "g_arcs",
-      "op": "math",
-      "fn": "min",
-      "a": "g_up",
-      "b": "g_down"
+      "id": "outer_runes_uv",
+      "op": "combine",
+      "x": "outer_runes_u",
+      "y": "outer_runes_v"
      },
      {
-      "id": "g_band",
+      "id": "outer_runes_tex",
+      "op": "texture",
+      "uv": "outer_runes_uv",
+      "texture": "runes_carved",
+      "channel": "rgba"
+     },
+     {
+      "id": "outer_runes_mask",
       "op": "mask",
-      "uv": "pol",
+      "uv": "pol_s",
       "axis": "v",
-      "start": 0.69,
-      "end": 0.825,
-      "feather_start": 0.01,
-      "feather_end": 0.01
+      "start": 0.695,
+      "end": 0.82,
+      "feather_start": 0.004,
+      "feather_end": 0.004
+     },
+     {
+      "id": "outer_runes_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.g",
+      "b": 0.35
+     },
+     {
+      "id": "outer_runes_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.b",
+      "b": 0.65
+     },
+     {
+      "id": "outer_runes_order",
+      "op": "math",
+      "fn": "add",
+      "a": "outer_runes_og",
+      "b": "outer_runes_ob"
+     },
+     {
+      "id": "outer_runes_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.02,
+         0
+        ],
+        [
+         0.17509999999999998,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "outer_runes_order"
+     },
+     {
+      "id": "outer_runes_reveal",
+      "op": "remap",
+      "in": "outer_runes_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "outer_runes_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.r",
+      "b": "outer_runes_reveal"
+     },
+     {
+      "id": "outer_runes",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_shown",
+      "b": "outer_runes_mask"
+     },
+     {
+      "id": "inner_runes_crawl",
+      "op": "scroll",
+      "uv": "pol_s",
+      "speed": [
+       -0.048,
+       0
+      ]
+     },
+     {
+      "id": "inner_runes_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_crawl.x",
+      "b": 1
+     },
+     {
+      "id": "inner_runes_v",
+      "op": "remap",
+      "in": "pol_s.y",
+      "from": [
+       0.33,
+       0.45
+      ],
+      "to": [
+       1,
+       0
+      ]
+     },
+     {
+      "id": "inner_runes_uv",
+      "op": "combine",
+      "x": "inner_runes_u",
+      "y": "inner_runes_v"
+     },
+     {
+      "id": "inner_runes_tex",
+      "op": "texture",
+      "uv": "inner_runes_uv",
+      "texture": "runes_sigil",
+      "channel": "rgba"
+     },
+     {
+      "id": "inner_runes_mask",
+      "op": "mask",
+      "uv": "pol_s",
+      "axis": "v",
+      "start": 0.33,
+      "end": 0.45,
+      "feather_start": 0.004,
+      "feather_end": 0.004
+     },
+     {
+      "id": "inner_runes_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.g",
+      "b": 0.35
+     },
+     {
+      "id": "inner_runes_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.b",
+      "b": 0.65
+     },
+     {
+      "id": "inner_runes_order",
+      "op": "math",
+      "fn": "add",
+      "a": "inner_runes_og",
+      "b": "inner_runes_ob"
+     },
+     {
+      "id": "inner_runes_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.06,
+         0
+        ],
+        [
+         0.206,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "inner_runes_order"
+     },
+     {
+      "id": "inner_runes_reveal",
+      "op": "remap",
+      "in": "inner_runes_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "inner_runes_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.r",
+      "b": "inner_runes_reveal"
+     },
+     {
+      "id": "inner_runes",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_shown",
+      "b": "inner_runes_mask"
+     },
+     {
+      "id": "runes",
+      "op": "math",
+      "fn": "max",
+      "a": "outer_runes",
+      "b": "inner_runes"
+     },
+     {
+      "id": "chant",
+      "op": "scroll",
+      "uv": "pol_s",
+      "texture": "chant_sweep",
+      "speed": [
+       0.22,
+       0
+      ],
+      "scale": [
+       3,
+       1
+      ]
+     },
+     {
+      "id": "chant_gain",
+      "op": "remap",
+      "in": "chant",
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       0.55,
+       1.6
+      ]
      },
      {
       "id": "glyphs",
       "op": "math",
       "fn": "multiply",
-      "a": "g_arcs",
-      "b": "g_band"
+      "a": "runes",
+      "b": "chant_gain"
      },
      {
       "id": "turn",
@@ -544,11 +800,18 @@
       "b": "l2"
      },
      {
-      "id": "lines",
+      "id": "lines0",
       "op": "math",
       "fn": "max",
       "a": "l3",
       "b": "core_dim"
+     },
+     {
+      "id": "lines",
+      "op": "math",
+      "fn": "max",
+      "a": "lines0",
+      "b": 0
      },
      {
       "id": "all",
@@ -624,10 +887,23 @@
       ]
      },
      {
+      "id": "rune_gold",
+      "op": "remap",
+      "in": "runes",
+      "from": [
+       0,
+       0.5
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
       "id": "gold_where",
       "op": "math",
       "fn": "max",
-      "a": "glyphs",
+      "a": "rune_gold",
       "b": "core_star"
      },
      {
@@ -720,6 +996,14 @@
       "softness": 0.008
      },
      {
+      "id": "ring_e",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.465,
+      "thickness": 0.008,
+      "softness": 0.006
+     },
+     {
       "id": "r1",
       "op": "math",
       "fn": "max",
@@ -734,11 +1018,18 @@
       "b": "ring_d"
      },
      {
-      "id": "rings",
+      "id": "r12",
       "op": "math",
       "fn": "max",
       "a": "r1",
       "b": "r2"
+     },
+     {
+      "id": "rings",
+      "op": "math",
+      "fn": "max",
+      "a": "r12",
+      "b": "ring_e"
      },
      {
       "id": "rays",
@@ -767,45 +1058,37 @@
       "b": "tick_band"
      },
      {
-      "id": "crawl",
-      "op": "scroll",
+      "id": "pol_s",
+      "op": "uv_transform",
       "uv": "pol",
+      "offset": [
+       1.5070000000000001,
+       0
+      ]
+     },
+     {
+      "id": "outer_runes_crawl",
+      "op": "scroll",
+      "uv": "pol_s",
       "speed": [
        -0.04,
        0
       ]
      },
      {
-      "id": "cells",
-      "op": "voronoi",
-      "uv": "crawl",
-      "scale": [
-       30,
-       9
-      ],
-      "jitter": 1,
-      "seed": 11
+      "id": "outer_runes_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_crawl.x",
+      "b": 2
      },
      {
-      "id": "g_up",
+      "id": "outer_runes_v",
       "op": "remap",
-      "in": "cells",
+      "in": "pol_s.y",
       "from": [
-       0.26,
-       0.31
-      ],
-      "to": [
-       0,
-       1
-      ]
-     },
-     {
-      "id": "g_down",
-      "op": "remap",
-      "in": "cells",
-      "from": [
-       0.33,
-       0.38
+       0.695,
+       0.82
       ],
       "to": [
        1,
@@ -813,28 +1096,268 @@
       ]
      },
      {
-      "id": "g_arcs",
-      "op": "math",
-      "fn": "min",
-      "a": "g_up",
-      "b": "g_down"
+      "id": "outer_runes_uv",
+      "op": "combine",
+      "x": "outer_runes_u",
+      "y": "outer_runes_v"
      },
      {
-      "id": "g_band",
+      "id": "outer_runes_tex",
+      "op": "texture",
+      "uv": "outer_runes_uv",
+      "texture": "runes_carved",
+      "channel": "rgba"
+     },
+     {
+      "id": "outer_runes_mask",
       "op": "mask",
-      "uv": "pol",
+      "uv": "pol_s",
       "axis": "v",
-      "start": 0.69,
-      "end": 0.825,
-      "feather_start": 0.01,
-      "feather_end": 0.01
+      "start": 0.695,
+      "end": 0.82,
+      "feather_start": 0.004,
+      "feather_end": 0.004
+     },
+     {
+      "id": "outer_runes_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.g",
+      "b": 0.35
+     },
+     {
+      "id": "outer_runes_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.b",
+      "b": 0.65
+     },
+     {
+      "id": "outer_runes_order",
+      "op": "math",
+      "fn": "add",
+      "a": "outer_runes_og",
+      "b": "outer_runes_ob"
+     },
+     {
+      "id": "outer_runes_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.02,
+         0
+        ],
+        [
+         0.17509999999999998,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "outer_runes_order"
+     },
+     {
+      "id": "outer_runes_reveal",
+      "op": "remap",
+      "in": "outer_runes_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "outer_runes_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.r",
+      "b": "outer_runes_reveal"
+     },
+     {
+      "id": "outer_runes",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_shown",
+      "b": "outer_runes_mask"
+     },
+     {
+      "id": "inner_runes_crawl",
+      "op": "scroll",
+      "uv": "pol_s",
+      "speed": [
+       0.064,
+       0
+      ]
+     },
+     {
+      "id": "inner_runes_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_crawl.x",
+      "b": 1
+     },
+     {
+      "id": "inner_runes_v",
+      "op": "remap",
+      "in": "pol_s.y",
+      "from": [
+       0.33,
+       0.45
+      ],
+      "to": [
+       1,
+       0
+      ]
+     },
+     {
+      "id": "inner_runes_uv",
+      "op": "combine",
+      "x": "inner_runes_u",
+      "y": "inner_runes_v"
+     },
+     {
+      "id": "inner_runes_tex",
+      "op": "texture",
+      "uv": "inner_runes_uv",
+      "texture": "runes_sigil",
+      "channel": "rgba"
+     },
+     {
+      "id": "inner_runes_mask",
+      "op": "mask",
+      "uv": "pol_s",
+      "axis": "v",
+      "start": 0.33,
+      "end": 0.45,
+      "feather_start": 0.004,
+      "feather_end": 0.004
+     },
+     {
+      "id": "inner_runes_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.g",
+      "b": 0.35
+     },
+     {
+      "id": "inner_runes_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.b",
+      "b": 0.65
+     },
+     {
+      "id": "inner_runes_order",
+      "op": "math",
+      "fn": "add",
+      "a": "inner_runes_og",
+      "b": "inner_runes_ob"
+     },
+     {
+      "id": "inner_runes_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.06,
+         0
+        ],
+        [
+         0.206,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "inner_runes_order"
+     },
+     {
+      "id": "inner_runes_reveal",
+      "op": "remap",
+      "in": "inner_runes_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "inner_runes_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.r",
+      "b": "inner_runes_reveal"
+     },
+     {
+      "id": "inner_runes",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_shown",
+      "b": "inner_runes_mask"
+     },
+     {
+      "id": "runes",
+      "op": "math",
+      "fn": "max",
+      "a": "outer_runes",
+      "b": "inner_runes"
+     },
+     {
+      "id": "chant",
+      "op": "scroll",
+      "uv": "pol_s",
+      "texture": "chant_sweep",
+      "speed": [
+       -0.22,
+       0
+      ],
+      "scale": [
+       3,
+       1
+      ]
+     },
+     {
+      "id": "chant_gain",
+      "op": "remap",
+      "in": "chant",
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       0.55,
+       1.6
+      ]
      },
      {
       "id": "glyphs",
       "op": "math",
       "fn": "multiply",
-      "a": "g_arcs",
-      "b": "g_band"
+      "a": "runes",
+      "b": "chant_gain"
      },
      {
       "id": "turn",
@@ -980,11 +1503,147 @@
       "b": "l2"
      },
      {
-      "id": "lines",
+      "id": "lines0",
       "op": "math",
       "fn": "max",
       "a": "l3",
       "b": "core_dim"
+     },
+     {
+      "id": "seal_pol",
+      "op": "polar",
+      "uv": "turn"
+     },
+     {
+      "id": "seal_ux",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_pol.x",
+      "b": 6
+     },
+     {
+      "id": "seal_u",
+      "op": "math",
+      "fn": "add",
+      "a": "seal_ux",
+      "b": 0.0
+     },
+     {
+      "id": "seal_v",
+      "op": "remap",
+      "in": "seal_pol.y",
+      "from": [
+       0.555,
+       0.725
+      ],
+      "to": [
+       1,
+       0
+      ]
+     },
+     {
+      "id": "seal_uv",
+      "op": "combine",
+      "x": "seal_u",
+      "y": "seal_v"
+     },
+     {
+      "id": "seal_tex",
+      "op": "texture",
+      "uv": "seal_uv",
+      "texture": "seal_ward",
+      "channel": "rgba"
+     },
+     {
+      "id": "seal_mask",
+      "op": "mask",
+      "uv": "seal_pol",
+      "axis": "v",
+      "start": 0.555,
+      "end": 0.725,
+      "feather_start": 0.003,
+      "feather_end": 0.003
+     },
+     {
+      "id": "seal_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_tex.g",
+      "b": 1.0
+     },
+     {
+      "id": "seal_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_tex.b",
+      "b": 0.0
+     },
+     {
+      "id": "seal_order",
+      "op": "math",
+      "fn": "add",
+      "a": "seal_og",
+      "b": "seal_ob"
+     },
+     {
+      "id": "seal_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.08,
+         0
+        ],
+        [
+         0.206,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "seal_order"
+     },
+     {
+      "id": "seal_reveal",
+      "op": "remap",
+      "in": "seal_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "seal_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_tex.r",
+      "b": "seal_reveal"
+     },
+     {
+      "id": "seals",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_shown",
+      "b": "seal_mask"
+     },
+     {
+      "id": "lines",
+      "op": "math",
+      "fn": "max",
+      "a": "lines0",
+      "b": "seals"
      },
      {
       "id": "all",
@@ -1060,10 +1719,23 @@
       ]
      },
      {
+      "id": "rune_gold",
+      "op": "remap",
+      "in": "runes",
+      "from": [
+       0,
+       0.5
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
       "id": "gold_where",
       "op": "math",
       "fn": "max",
-      "a": "glyphs",
+      "a": "rune_gold",
       "b": "core_star"
      },
      {
@@ -1156,6 +1828,14 @@
       "softness": 0.008
      },
      {
+      "id": "ring_e",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.465,
+      "thickness": 0.008,
+      "softness": 0.006
+     },
+     {
       "id": "r1",
       "op": "math",
       "fn": "max",
@@ -1170,11 +1850,18 @@
       "b": "ring_d"
      },
      {
-      "id": "rings",
+      "id": "r12",
       "op": "math",
       "fn": "max",
       "a": "r1",
       "b": "r2"
+     },
+     {
+      "id": "rings",
+      "op": "math",
+      "fn": "max",
+      "a": "r12",
+      "b": "ring_e"
      },
      {
       "id": "rays",
@@ -1203,45 +1890,37 @@
       "b": "tick_band"
      },
      {
-      "id": "crawl",
-      "op": "scroll",
+      "id": "pol_s",
+      "op": "uv_transform",
       "uv": "pol",
+      "offset": [
+       3.1510000000000002,
+       0
+      ]
+     },
+     {
+      "id": "outer_runes_crawl",
+      "op": "scroll",
+      "uv": "pol_s",
       "speed": [
        0.08,
        0
       ]
      },
      {
-      "id": "cells",
-      "op": "voronoi",
-      "uv": "crawl",
-      "scale": [
-       30,
-       9
-      ],
-      "jitter": 1,
-      "seed": 23
+      "id": "outer_runes_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_crawl.x",
+      "b": 2
      },
      {
-      "id": "g_up",
+      "id": "outer_runes_v",
       "op": "remap",
-      "in": "cells",
+      "in": "pol_s.y",
       "from": [
-       0.26,
-       0.31
-      ],
-      "to": [
-       0,
-       1
-      ]
-     },
-     {
-      "id": "g_down",
-      "op": "remap",
-      "in": "cells",
-      "from": [
-       0.33,
-       0.38
+       0.695,
+       0.82
       ],
       "to": [
        1,
@@ -1249,28 +1928,268 @@
       ]
      },
      {
-      "id": "g_arcs",
-      "op": "math",
-      "fn": "min",
-      "a": "g_up",
-      "b": "g_down"
+      "id": "outer_runes_uv",
+      "op": "combine",
+      "x": "outer_runes_u",
+      "y": "outer_runes_v"
      },
      {
-      "id": "g_band",
+      "id": "outer_runes_tex",
+      "op": "texture",
+      "uv": "outer_runes_uv",
+      "texture": "runes_mixed",
+      "channel": "rgba"
+     },
+     {
+      "id": "outer_runes_mask",
       "op": "mask",
-      "uv": "pol",
+      "uv": "pol_s",
       "axis": "v",
-      "start": 0.69,
-      "end": 0.825,
-      "feather_start": 0.01,
-      "feather_end": 0.01
+      "start": 0.695,
+      "end": 0.82,
+      "feather_start": 0.004,
+      "feather_end": 0.004
+     },
+     {
+      "id": "outer_runes_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.g",
+      "b": 0.35
+     },
+     {
+      "id": "outer_runes_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.b",
+      "b": 0.65
+     },
+     {
+      "id": "outer_runes_order",
+      "op": "math",
+      "fn": "add",
+      "a": "outer_runes_og",
+      "b": "outer_runes_ob"
+     },
+     {
+      "id": "outer_runes_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.02,
+         0
+        ],
+        [
+         0.17509999999999998,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "outer_runes_order"
+     },
+     {
+      "id": "outer_runes_reveal",
+      "op": "remap",
+      "in": "outer_runes_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "outer_runes_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_tex.r",
+      "b": "outer_runes_reveal"
+     },
+     {
+      "id": "outer_runes",
+      "op": "math",
+      "fn": "multiply",
+      "a": "outer_runes_shown",
+      "b": "outer_runes_mask"
+     },
+     {
+      "id": "inner_runes_crawl",
+      "op": "scroll",
+      "uv": "pol_s",
+      "speed": [
+       -0.128,
+       0
+      ]
+     },
+     {
+      "id": "inner_runes_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_crawl.x",
+      "b": 1
+     },
+     {
+      "id": "inner_runes_v",
+      "op": "remap",
+      "in": "pol_s.y",
+      "from": [
+       0.33,
+       0.45
+      ],
+      "to": [
+       1,
+       0
+      ]
+     },
+     {
+      "id": "inner_runes_uv",
+      "op": "combine",
+      "x": "inner_runes_u",
+      "y": "inner_runes_v"
+     },
+     {
+      "id": "inner_runes_tex",
+      "op": "texture",
+      "uv": "inner_runes_uv",
+      "texture": "runes_carved",
+      "channel": "rgba"
+     },
+     {
+      "id": "inner_runes_mask",
+      "op": "mask",
+      "uv": "pol_s",
+      "axis": "v",
+      "start": 0.33,
+      "end": 0.45,
+      "feather_start": 0.004,
+      "feather_end": 0.004
+     },
+     {
+      "id": "inner_runes_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.g",
+      "b": 0.35
+     },
+     {
+      "id": "inner_runes_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.b",
+      "b": 0.65
+     },
+     {
+      "id": "inner_runes_order",
+      "op": "math",
+      "fn": "add",
+      "a": "inner_runes_og",
+      "b": "inner_runes_ob"
+     },
+     {
+      "id": "inner_runes_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.06,
+         0
+        ],
+        [
+         0.206,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "inner_runes_order"
+     },
+     {
+      "id": "inner_runes_reveal",
+      "op": "remap",
+      "in": "inner_runes_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "inner_runes_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_tex.r",
+      "b": "inner_runes_reveal"
+     },
+     {
+      "id": "inner_runes",
+      "op": "math",
+      "fn": "multiply",
+      "a": "inner_runes_shown",
+      "b": "inner_runes_mask"
+     },
+     {
+      "id": "runes",
+      "op": "math",
+      "fn": "max",
+      "a": "outer_runes",
+      "b": "inner_runes"
+     },
+     {
+      "id": "chant",
+      "op": "scroll",
+      "uv": "pol_s",
+      "texture": "chant_sweep",
+      "speed": [
+       0.22,
+       0
+      ],
+      "scale": [
+       3,
+       1
+      ]
+     },
+     {
+      "id": "chant_gain",
+      "op": "remap",
+      "in": "chant",
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       0.55,
+       1.6
+      ]
      },
      {
       "id": "glyphs",
       "op": "math",
       "fn": "multiply",
-      "a": "g_arcs",
-      "b": "g_band"
+      "a": "runes",
+      "b": "chant_gain"
      },
      {
       "id": "turn",
@@ -1416,11 +2335,147 @@
       "b": "l2"
      },
      {
-      "id": "lines",
+      "id": "lines0",
       "op": "math",
       "fn": "max",
       "a": "l3",
       "b": "core_dim"
+     },
+     {
+      "id": "seal_pol",
+      "op": "polar",
+      "uv": "turn"
+     },
+     {
+      "id": "seal_ux",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_pol.x",
+      "b": 6
+     },
+     {
+      "id": "seal_u",
+      "op": "math",
+      "fn": "add",
+      "a": "seal_ux",
+      "b": 0.0
+     },
+     {
+      "id": "seal_v",
+      "op": "remap",
+      "in": "seal_pol.y",
+      "from": [
+       0.555,
+       0.725
+      ],
+      "to": [
+       1,
+       0
+      ]
+     },
+     {
+      "id": "seal_uv",
+      "op": "combine",
+      "x": "seal_u",
+      "y": "seal_v"
+     },
+     {
+      "id": "seal_tex",
+      "op": "texture",
+      "uv": "seal_uv",
+      "texture": "seal_front",
+      "channel": "rgba"
+     },
+     {
+      "id": "seal_mask",
+      "op": "mask",
+      "uv": "seal_pol",
+      "axis": "v",
+      "start": 0.555,
+      "end": 0.725,
+      "feather_start": 0.003,
+      "feather_end": 0.003
+     },
+     {
+      "id": "seal_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_tex.g",
+      "b": 1.0
+     },
+     {
+      "id": "seal_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_tex.b",
+      "b": 0.0
+     },
+     {
+      "id": "seal_order",
+      "op": "math",
+      "fn": "add",
+      "a": "seal_og",
+      "b": "seal_ob"
+     },
+     {
+      "id": "seal_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.08,
+         0
+        ],
+        [
+         0.206,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "seal_order"
+     },
+     {
+      "id": "seal_reveal",
+      "op": "remap",
+      "in": "seal_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "seal_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_tex.r",
+      "b": "seal_reveal"
+     },
+     {
+      "id": "seals",
+      "op": "math",
+      "fn": "multiply",
+      "a": "seal_shown",
+      "b": "seal_mask"
+     },
+     {
+      "id": "lines",
+      "op": "math",
+      "fn": "max",
+      "a": "lines0",
+      "b": "seals"
      },
      {
       "id": "all",
@@ -1496,10 +2551,23 @@
       ]
      },
      {
+      "id": "rune_gold",
+      "op": "remap",
+      "in": "runes",
+      "from": [
+       0,
+       0.5
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
       "id": "gold_where",
       "op": "math",
       "fn": "max",
-      "a": "glyphs",
+      "a": "rune_gold",
       "b": "core_star"
      },
      {
@@ -1580,44 +2648,36 @@
    "material": {
     "nodes": [
      {
-      "id": "crawl",
-      "op": "scroll",
-      "speed": [
-       0.06,
-       0
-      ]
-     },
-     {
-      "id": "cells",
-      "op": "voronoi",
-      "uv": "crawl",
+      "id": "uv0",
+      "op": "uv_transform",
       "scale": [
-       44,
-       2
-      ],
-      "jitter": 1,
-      "seed": 7
-     },
-     {
-      "id": "g_up",
-      "op": "remap",
-      "in": "cells",
-      "from": [
-       0.26,
-       0.31
-      ],
-      "to": [
-       0,
+       1,
        1
       ]
      },
      {
-      "id": "g_down",
+      "id": "glyphs_crawl",
+      "op": "scroll",
+      "uv": "uv0",
+      "speed": [
+       0.03,
+       0
+      ]
+     },
+     {
+      "id": "glyphs_u",
+      "op": "math",
+      "fn": "multiply",
+      "a": "glyphs_crawl.x",
+      "b": 3
+     },
+     {
+      "id": "glyphs_v",
       "op": "remap",
-      "in": "cells",
+      "in": "uv0.y",
       "from": [
-       0.33,
-       0.38
+       0.16,
+       0.84
       ],
       "to": [
        1,
@@ -1625,27 +2685,34 @@
       ]
      },
      {
-      "id": "arcs",
-      "op": "math",
-      "fn": "min",
-      "a": "g_up",
-      "b": "g_down"
+      "id": "glyphs_uv",
+      "op": "combine",
+      "x": "glyphs_u",
+      "y": "glyphs_v"
      },
      {
-      "id": "inside",
+      "id": "glyphs_tex",
+      "op": "texture",
+      "uv": "glyphs_uv",
+      "texture": "runes_mixed",
+      "channel": "rgba"
+     },
+     {
+      "id": "glyphs_mask",
       "op": "mask",
+      "uv": "uv0",
       "axis": "v",
-      "start": 0.14,
-      "end": 0.86,
-      "feather_start": 0.04,
-      "feather_end": 0.04
+      "start": 0.16,
+      "end": 0.84,
+      "feather_start": 0.004,
+      "feather_end": 0.004
      },
      {
       "id": "glyphs",
       "op": "math",
       "fn": "multiply",
-      "a": "arcs",
-      "b": "inside"
+      "a": "glyphs_tex.r",
+      "b": "glyphs_mask"
      },
      {
       "id": "lo",
@@ -1699,11 +2766,24 @@
       ]
      },
      {
+      "id": "rune_gold",
+      "op": "remap",
+      "in": "glyphs",
+      "from": [
+       0,
+       0.5
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
       "id": "tint",
       "op": "mix",
       "a": "ramp",
       "b": "$accent",
-      "t": "glyphs"
+      "t": "rune_gold"
      }
     ],
     "color": "tint",

@@ -14,6 +14,7 @@
   "threshold": 1.0
  },
  "name": "courier_missile_hit",
+ "scale": 0.8155,
  "duration": 0.6,
  "comment": "Magic missile, part 3 of 3: one dart's impact, at the effect's origin (spawn it where the dart ended). Sized for several landing close together.",
  "preview": {

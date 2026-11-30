@@ -24,22 +24,23 @@ Nobody outside the VFX lead edits `ProjectBase/addons/maneki_vfx/`, `ProjectBase
 - **Drafts:** `art/wip/vfx/<name>/`, holding `<name>.vfx.json`, `renders/` (the previews), any textures it needs, and a `BC_STATUS.md` (the art hub's convention, `art/CONVENTIONS.md`: stage, last agent and date, next step, blockers, 15 lines at most).
 - **Ready for review:** the same folder under `art/ready/vfx/<name>/`, once it validates clean and has previews.
 - **In the game:** `ProjectBase/assets/vfx/<group>/<name>.vfx.json`, put there by the VFX lead. Textures go in `ProjectBase/assets/vfx/textures/<set>/`, and house styles in `ProjectBase/assets/vfx/styles/`.
-- **Textures:** PNG, power-of-two sizes, at most 1024 px on a side (flipbook sheets included). Licence CC0 or our own; note the source in `BC_STATUS.md`.
+- **Textures:** PNG, power-of-two sizes, at most 1024 px on a side (flipbook sheets included). Runes, glyph atlases and whole seals come from `tools/vfx/make_runes.py` (see `tools/vfx/README.md`); keep the command that made a texture in the effect's make script, so it can be made again. Licence CC0 or our own; note the source in `BC_STATUS.md`.
 - **No local paths** (anything under a user folder), keys, emails or other private details in anything that goes into `ProjectBase/`. The repository is public.
 
 ## 3. Space, scale and facing
 
 - **3D only** (`"space": "3d"`). This framework makes no 2D games.
-- **Units:** metres and seconds. **+Y is up.**
-- **Characters face −Z,** the framework's forward. An effect that has a front (a shield's ward, a slash, a cone) puts its front toward −Z. The preview camera looks from the front of a character facing −Z.
+- **Units:** metres and seconds; characters are at gameplay scale, 1 unit = 1 metre. **+Y is up.**
+- **Effects face −Z,** the pawn's forward (Godot's node forward, `Vector3.FORWARD`). An effect that has a front (a shield's ward, a slash, a cone) puts its front toward −Z, and the game spawns it in the pawn's frame. Character models are exported facing +Z (the glTF front, Godot's `MODEL_FRONT`) and turned to face the pawn's forward when attached, so a model's own facing never matters to an effect. The preview camera looks from the front of a pawn facing −Z.
 - **Origins:**
   - An effect on a character puts its origin at the character's feet. Set `preview.ground` to 0.
   - An impact puts its origin at the point of impact.
   - A projectile's parts use named points, below.
-- **Characters differ in size.** Each has its own proportion profile, so heights and limb lengths vary: the courier is about 1.95 units tall and Nightshade about 2.25, before export scale. So:
-  - **Size effects to the courier,** the reference character, and say so in the comment.
+- **Characters differ in size.** Each has its own proportion profile, whose `height` key is metres from the floor to the top of the skull, barefoot: the courier is 1.60 m and Nightshade 1.72 m (art's picks; the owner may change them). So:
+  - **Size effects to the courier at 1.60 m,** the reference character, in metres, and say so in the comment.
+  - **The `scale` field** (a fork addition) sizes a whole effect without rewriting its lengths. Use it only for an effect authored at another size, and say why in the comment, as the courier's first effects do (`0.8155`, made for an older 1.95-unit courier). New effects leave it at 1.
   - **Don't rely on default point positions.** They only place the effect in the preview; in the game, points are bound to sockets on the actual character.
-  - **An effect that wraps a body** (a shield bubble, an aura, a ground circle) says in its comment that it does. The game scales it to the character at spawn, so don't make one copy per character.
+  - **An effect that wraps a body** (a shield bubble, an aura, a ground circle) says in its comment that it does. The game scales it at spawn by the character's height over 1.60 m, so don't make one copy per character.
 
 ## 4. Points and sockets
 
@@ -83,7 +84,14 @@ All three are gameplay settings, with the player's intensity sliders and photose
 
 ## 7. Budgets (provisional)
 
-These are provisional numbers, until the VFX measure gives real ones:
+**What effects cost, measured** (`tools/vfx/measure.sh`, 2026-12-01, the owner's PC):
+- The courier's effects cost **0.06–0.18 ms of frame time each** with 20 to 100 on screen (the hit 0.06, the cast 0.07, the dart 0.11, the shield 0.18). The cost grows in step with the count, and nearly all of it is CPU, in the runtime's GDScript; the GPU cost is a few hundredths of a millisecond.
+- So **a dozen big effects cost about 2 ms.**
+- A **first spawn costs 40–160 ms** while shaders compile, a visible hitch. Effects are warmed up while a match loads, so author nothing that relies on spawning unseen effects mid-fight.
+
+Measure a new effect with `measure.sh` when it's bigger than the courier's shield.
+
+Until the budget dials are set:
 - **Layers:** 12 or fewer per effect.
 - **One-shots:** 3 s or shorter. Impacts and hits about 0.3–0.8 s; casts as long as their clip.
 - **Bursts:** as few particles as read well. Many hits may land at once, so an impact should still read with five on screen.
@@ -102,7 +110,7 @@ VFX_PREVIEW_OUT=../art/wip/vfx/<name>/renders bash tools/vfx/preview.sh ../art/w
 1. **Plan in words first:** what it is, where it's spawned, its points and cues, held or one-shot, how long. Start from the closest effect in `ProjectBase/assets/vfx/` (this project's) or `ProjectBase/addons/maneki_vfx/examples/` (upstream's, minus their screen flashes and shakes).
 2. **Write the JSON** with a `comment` that says what the effect is, where it's spawned, its points and cues, and anything it wants from gameplay (shake, hit stop). Also add a `preview` block (`extent`, `center`, `ground`; `loops` for held effects).
 3. **Validate:** `validate.sh`. Fix every error. Explain every warning in `BC_STATUS.md`.
-4. **Preview:** `preview.sh` writes `<name>.gif` and `<name>_sheet.png`. Look at the contact sheet before calling it done, and revise. Several effects in one call share one Godot launch.
+4. **Preview:** `preview.sh` writes `<name>.gif` and `<name>_sheet.png`. Look at the contact sheet before calling it done, and revise. Several effects in one call share one Godot launch. The courier stands in for the character when the effect stands on the ground, playing the clip the effect's sidecar names, with socket points bound to her bones as in the game. For a projectile or beam, add a preview sidecar (`<name>.preview.json`) that moves its points, so it's seen in flight (`tools/vfx/README.md`). For a revision, `preview.sh --compare` writes the old and new side by side.
 5. **Hand off:**
    - Move the folder to `art/ready/vfx/<name>/`.
    - Update its `BC_STATUS.md`.
