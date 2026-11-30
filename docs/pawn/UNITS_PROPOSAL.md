@@ -113,4 +113,5 @@ Order: 10a, then 10b and 10c (independent), then 10d, then 10e.
 - **10c, behaviours:** `BehaviourSet`; `AIBehaviourManager.grant_set`/`revoke_set`, applied at the pawn's next AI step.
 - **10d, factions:** `Faction`, `SpawnList`, `TeamRegistry.bring_into_play`; memory's `hostility` and `disposition` apart.
 - **10e, spawning:** `SpawnManager.spawn_unit`, `PawnSpawner.spawn_list`/`faction`, the spawn packet carries the definition's and faction's UIDs. The scene cache: 2.7 ms a pawn built from the body against 1.85 ms from the cached scene (`units_selftest`), so it's kept.
-- **Not measured yet:** the cache inside the mass battle (it spawns by type name until step 11 moves it to definitions).
+- **Step 11, content (2026-11-30):** the swordsman and the archer (`assets/scripts/resources/units/`) on one body (`unit_body.tscn`), four factions, the mass battle spawning from them with each faction's look put on by the sample, and the eight role scenes gone.
+- **Not measured yet:** the cache inside the mass battle (it spawns from definitions now, so it can be).

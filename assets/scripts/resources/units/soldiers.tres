@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="Faction" format=3 uid="uid://bawowwkp0r5r7"]
+
+[ext_resource type="Script" path="res://assets/scripts/units/Faction.gd" id="1_faction"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/swordsmen.tres" id="2_list"]
+
+[resource]
+script = ExtResource("1_faction")
+display_name = "Soldiers"
+team = 0
+spawn_list = ExtResource("2_list")

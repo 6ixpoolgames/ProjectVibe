@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="BehaviourSet" format=3 uid="uid://b1sv3glcjf42x"]
+
+[ext_resource type="Script" path="res://assets/scripts/ai/BehaviourSet.gd" id="1_set"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/ai_behaviours/shoot.tres" id="2_shoot"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/ai_behaviours/keep_distance.tres" id="3_keep"]
+
+[resource]
+script = ExtResource("1_set")
+behaviours = Array[Resource]([ExtResource("2_shoot"), ExtResource("3_keep")])

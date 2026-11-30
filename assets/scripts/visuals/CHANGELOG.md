@@ -14,6 +14,9 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | A shared base for per-frame pawn visuals | `_find_pawn()` and `_bind()` in `ToyWaddle` and `FloatingSword` | The same pawn search and first-frame binding written twice | S |
 | Abilities report a pose, instead of being found by class | `FloatingSword._bind()`, `_running_swing()`, `_running_parry()` | It knows MeleeAttackAbility and ParryAbility by class, so a new attack or guard needs code here. Fits the modular animation work on the roadmap | M |
 
+## 2026-11-30
+
+- **`ToyWaddle.set_toy(scene, colour)`** (step 11): another model and stand colour, built at once, so one body scene can be dressed by its faction (the mass battle).
 ## 2026-11-23
 
 - **Documentation pass:** `FloatingSword`'s and `ToyWaddle`'s paired settings documented one per line.

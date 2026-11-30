@@ -41,9 +41,10 @@ func _ready() -> void:
 
 func _watch_new_archers() -> void:
 	for pawn: Pawn in get_tree().get_nodes_in_group(Pawn.GROUP):
-		if _watched.has(pawn) or not pawn.scene_file_path.contains("archer") or pawn.ai == null:
+		# Claude 2026-11-30 (step 11): archers are the archer definition now, its magazine an ability its set grants.
+		if _watched.has(pawn) or pawn.definition == null or not pawn.definition.resource_path.ends_with("/archer.tres") or pawn.ai == null:
 			continue
-		var bolts: AbilityBase = pawn.ability_manager.get_node_or_null(^"RangedAttack")
+		var bolts: AbilityBase = pawn.ability_manager.get_node_or_null(^"ArcherBoltAttack")
 		if bolts == null or not bolts.uses_charges():
 			continue
 		_watched[pawn] = true

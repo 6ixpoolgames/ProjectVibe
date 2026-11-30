@@ -9,8 +9,10 @@
 ##     setting for every pawn that keeps the world loaded, PawnDefaultsRes.world_load_distance, set while this level runs).
 ##   - Claude 2026-11-23 (the owner's request: a harder scenario for testing determinism with orders only): four factions, 90 degrees
 ##     apart, spawning close (spawn_distance 40 m; 300 is the old march): red, blue and green goblins (teams 1 to 3) and the players'
-##     soldiers (team 0). Each faction has two spawners side by side: melee fighters (faction_*_melee.tscn: no shooting) and archers
-##     (faction_*_archer.tscn), ranged_share of team_size (a quarter) archers. Archers shoot until their magazine is empty
+##     soldiers (team 0). Each faction has two spawners side by side: swordsmen and archers, ranged_share of team_size (a quarter)
+##     archers. Claude 2026-11-30 (step 11): both are unit definitions on one body (resources/units/swordsman.tres and archer.tres, on
+##     unit_body.tscn), the factions are Faction resources (red_goblins.tres and the rest), and the look is put on here by team
+##     (FACTION_LOOKS), since the base gives a faction no look (UNITS_PROPOSAL decision 5). The eight role scenes are gone. Archers shoot until their magazine is empty
 ##     (archer_bolt_attack.tres: 6 bolts, all back 10 s after the first is spent), then fight in melee until it's full again: Keep
 ##     Distance needs the status.has_ammo.ranged tag (Claude 2026-11-23, the owner's test of behaviour switching). The melee fighters'
 ##     Shoot and Keep Distance are switched off (enabled = false), and every role still carries every ability (a player who takes a
@@ -95,17 +97,14 @@ var hero_sources_on: bool:
 
 ## Claude 2026-11-16: the distance the scene's spawners are laid out at.
 const LAID_OUT_SPAWN_DISTANCE := 300.0
-## Claude 2026-11-23: each faction's melee and archer scenes, by the type name its spawners ask for.
-const ROLE_SCENES := {
-	"goblin_melee": preload("res://assets/scenes/samples/faction_goblin_melee.tscn"),
-	"goblin_archer": preload("res://assets/scenes/samples/faction_goblin_archer.tscn"),
-	"goblin_blue_melee": preload("res://assets/scenes/samples/faction_goblin_blue_melee.tscn"),
-	"goblin_blue_archer": preload("res://assets/scenes/samples/faction_goblin_blue_archer.tscn"),
-	"goblin_green_melee": preload("res://assets/scenes/samples/faction_goblin_green_melee.tscn"),
-	"goblin_green_archer": preload("res://assets/scenes/samples/faction_goblin_green_archer.tscn"),
-	"ally_melee": preload("res://assets/scenes/samples/faction_ally_melee.tscn"),
-	"ally_archer": preload("res://assets/scenes/samples/faction_ally_archer.tscn"),
+## Claude 2026-11-30 (step 11): each faction's look by team, put on its units as they spawn: [model, stand colour]. Team 1 (red)
+## keeps the body's own.
+const FACTION_LOOKS := {
+	2: [preload("res://assets/3d/miniCharacters/Models/GLB format/character-zombie.glb"), Color(0.2, 0.4, 0.9, 1)],
+	3: [null, Color(0.3, 0.8, 0.35, 1)],
+	0: [preload("res://assets/3d/miniCharacters/Models/GLB format/character-soldier.glb"), Color(0.98, 0.9, 0.6, 1)],
 }
+const UNIT_BODY_PATH := "res://assets/scenes/samples/unit_body.tscn"
 ## Claude 2026-11-23: the factions' spawner pairs, by the name their spawner nodes start with.
 const FACTIONS := ["Red", "Blue", "Green", "Ally"]
 
@@ -132,8 +131,6 @@ func _ready() -> void:
 			TickDriver.load_step_override = 1
 		elif argument.begins_with("--ranged-share="): # Claude 2026-11-23
 			ranged_share = float(argument.trim_prefix("--ranged-share="))
-	for type_name: String in ROLE_SCENES: # Claude 2026-11-23: before super() starts the spawners
-		NetworkSession.register_type(type_name, ROLE_SCENES[type_name])
 	if quit_after_ticks > 0:
 		var last_tick := TickDriver.tick + quit_after_ticks
 		TickDriver.after_tick.connect(func(_dt: float, tick: int) -> void:
@@ -184,6 +181,7 @@ func _on_entity_spawned(entity: NetworkEntity) -> void:
 	var pawn := entity.get_parent() as Pawn
 	if pawn == null:
 		return
+	_dress(pawn)
 	if pawn.scene_file_path == FACTION_PLAYER_SCENE.resource_path:
 		if _near_middle: # Claude 2026-11-16: diagnostics
 			pawn.global_position = $RallyPoint.global_position + Vector3(0, 3, 30)
@@ -194,6 +192,17 @@ func _on_entity_spawned(entity: NetworkEntity) -> void:
 		_heroes.append(pawn)
 		if not _hero_sources_on:
 			pawn.streaming_source.keeps_world_loaded = false # Claude 2026-11-16 (pawn M2): was ai_loads_chunks
+
+
+# Claude 2026-11-30 (step 11): a unit on the shared body takes its faction's look (FACTION_LOOKS), on every machine.
+func _dress(pawn: Pawn) -> void:
+	if pawn.definition == null or pawn.definition.body_scene() == null or pawn.definition.body_scene().resource_path != UNIT_BODY_PATH:
+		return
+	var look: Array = FACTION_LOOKS.get(pawn.team, [])
+	var waddle := pawn.get_node_or_null(^"Visual/Model/Waddle") as ToyWaddle
+	if look.is_empty() or waddle == null:
+		return
+	waddle.set_toy(look[0] if look[0] else waddle.toy_scene, look[1])
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

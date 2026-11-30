@@ -1,4 +1,4 @@
-[gd_scene load_steps=14 format=3]
+[gd_scene format=3]
 
 [ext_resource type="PackedScene" path="res://assets/scenes/samples/faction_arena_sample.tscn" id="1_arena"]
 [ext_resource type="Script" path="res://assets/scripts/samples/MassBattleSample.gd" id="2_sample"]
@@ -7,6 +7,11 @@
 [ext_resource type="Script" path="res://assets/scripts/world/BodyNavFeeder.gd" id="5_nav_feeder"]
 [ext_resource type="Script" path="res://assets/scripts/navigation/NavMarkerNode.gd" id="6_marker_node"]
 [ext_resource type="Script" path="res://assets/scripts/navigation/markers/NavPoint.gd" id="7_nav_point"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/red_goblins.tres" id="u_red"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/blue_goblins.tres" id="u_blue"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/green_goblins.tres" id="u_green"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/soldiers.tres" id="u_ally"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/archers.tres" id="u_archers"]
 
 [sub_resource type="Resource" id="Point_cover"]
 script = ExtResource("7_nav_point")
@@ -48,7 +53,8 @@ transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 285, 0, 0)
 
 [node name="RedSpawner" parent="Spawning" index="1"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 300)
-pawn_type = "goblin_melee"
+pawn_type = ""
+faction = ExtResource("u_red")
 keep_alive = 50
 scatter_radius = 10.0
 
@@ -59,7 +65,8 @@ nav_distance = 160.0
 
 [node name="BlueSpawner" parent="Spawning" index="2"]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -300, 0, 0)
-pawn_type = "goblin_blue_melee"
+pawn_type = ""
+faction = ExtResource("u_blue")
 keep_alive = 50
 scatter_radius = 10.0
 
@@ -70,7 +77,8 @@ nav_distance = 160.0
 
 [node name="AllySpawner" parent="Spawning" index="3"]
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 300, 0, 0)
-pawn_type = "ally_melee"
+pawn_type = ""
+faction = ExtResource("u_ally")
 keep_alive = 49
 scatter_radius = 10.0
 
@@ -83,7 +91,8 @@ nav_distance = 160.0
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -300)
 script = ExtResource("4_spawner")
 active = false
-pawn_type = "goblin_green_melee"
+pawn_type = ""
+faction = ExtResource("u_green")
 keep_alive = 50
 scatter_radius = 10.0
 
@@ -96,7 +105,8 @@ nav_distance = 160.0
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 300)
 script = ExtResource("4_spawner")
 active = false
-pawn_type = "goblin_archer"
+spawn_list = ExtResource("u_archers")
+faction = ExtResource("u_red")
 keep_alive = 0
 scatter_radius = 10.0
 
@@ -104,7 +114,8 @@ scatter_radius = 10.0
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -300, 0, 0)
 script = ExtResource("4_spawner")
 active = false
-pawn_type = "goblin_blue_archer"
+spawn_list = ExtResource("u_archers")
+faction = ExtResource("u_blue")
 keep_alive = 0
 scatter_radius = 10.0
 
@@ -112,7 +123,8 @@ scatter_radius = 10.0
 transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 300, 0, 0)
 script = ExtResource("4_spawner")
 active = false
-pawn_type = "ally_archer"
+spawn_list = ExtResource("u_archers")
+faction = ExtResource("u_ally")
 keep_alive = 0
 scatter_radius = 10.0
 
@@ -120,7 +132,8 @@ scatter_radius = 10.0
 transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -300)
 script = ExtResource("4_spawner")
 active = false
-pawn_type = "goblin_green_archer"
+spawn_list = ExtResource("u_archers")
+faction = ExtResource("u_green")
 keep_alive = 0
 scatter_radius = 10.0
 

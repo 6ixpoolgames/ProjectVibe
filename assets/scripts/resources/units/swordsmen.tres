@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="SpawnList" format=3 uid="uid://cfr55rh23spbp"]
+
+[ext_resource type="Script" path="res://assets/scripts/units/SpawnList.gd" id="1_list"]
+[ext_resource type="Script" path="res://assets/scripts/units/PawnDefinition.gd" id="3_def"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/swordsman.tres" id="2_unit"]
+
+[resource]
+script = ExtResource("1_list")
+units = Array[ExtResource("3_def")]([ExtResource("2_unit")])
+weights = Array[float]([1.0])

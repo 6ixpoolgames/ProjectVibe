@@ -1,0 +1,8 @@
+[gd_resource type="Resource" script_class="AbilitySet" format=3 uid="uid://4roi2ltxor1u"]
+
+[ext_resource type="Script" path="res://assets/scripts/abilities/AbilitySet.gd" id="1_set"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/archer_bolt_attack.tres" id="2_a"]
+
+[resource]
+script = ExtResource("1_set")
+abilities = Array[Resource]([ExtResource("2_a")])

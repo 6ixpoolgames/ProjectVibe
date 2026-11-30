@@ -1,0 +1,41 @@
+[gd_scene format=3 uid="uid://j1wnipipauvh"]
+
+[ext_resource type="PackedScene" path="res://assets/scenes/samples/arena_goblin.tscn" id="1_goblin"]
+[ext_resource type="PackedScene" path="res://assets/scenes/samples/unit_abilities.tscn" id="2_abilities"]
+[ext_resource type="Script" path="res://assets/scripts/ai/behaviours/AIAttackBehaviour.gd" id="3_attack"]
+[ext_resource type="Script" path="res://assets/scripts/visuals/ToyWaddle.gd" id="4_waddle"]
+[ext_resource type="PackedScene" path="res://assets/3d/miniDungeon/Models/GLB format/character-orc.glb" id="5_orc"]
+[ext_resource type="Script" path="res://assets/scripts/visuals/FloatingSword.gd" id="6_sword"]
+[ext_resource type="PackedScene" path="res://assets/3d/miniCharacters/Models/GLB format/weapon-sword.glb" id="7_sword_model"]
+[ext_resource type="Script" path="res://assets/scripts/ai/behaviours/AIParryBehaviour.gd" id="8_parry"]
+[ext_resource type="Script" path="res://assets/scripts/ai/behaviours/AIGoToPointBehaviour.gd" id="9_go_to_point"]
+[ext_resource type="Resource" uid="uid://ckc6kwvj14rk5" path="res://assets/scripts/resources/ai_behaviours/heavy_attack.tres" id="b_heavy_attack"]
+
+[node name="UnitBody" instance=ExtResource("1_goblin")]
+
+[node name="AbilityManager" parent="." instance=ExtResource("2_abilities")]
+
+[node name="HeavyAttack" type="Node" parent="AIManager/AIBehaviourManager"]
+script = ExtResource("3_attack")
+definition = ExtResource("b_heavy_attack")
+
+[node name="Parry" type="Node" parent="AIManager/AIBehaviourManager"]
+script = ExtResource("8_parry")
+
+[node name="GoToPoint" type="Node" parent="AIManager/AIBehaviourManager"]
+script = ExtResource("9_go_to_point")
+
+[node name="Body" parent="Visual/Model" index="0"]
+visible = false
+
+[node name="FacingMarker" parent="Visual/Model" index="1"]
+visible = false
+
+[node name="Waddle" type="Node3D" parent="Visual/Model"]
+script = ExtResource("4_waddle")
+toy_scene = ExtResource("5_orc")
+stand_color = Color(0.82, 0.2, 0.17, 1)
+
+[node name="FloatingSword" type="Node3D" parent="Visual"]
+script = ExtResource("6_sword")
+sword_scene = ExtResource("7_sword_model")

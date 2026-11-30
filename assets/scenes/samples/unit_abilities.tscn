@@ -1,0 +1,36 @@
+[gd_scene format=3 uid="uid://d3rwlb5eqh8ik"]
+
+[ext_resource type="PackedScene" path="res://assets/scenes/pawn/parts/AbilityManager.tscn" id="1_abilities"]
+[ext_resource type="Script" path="res://assets/scripts/abilities/MeleeAttackAbility.gd" id="3_melee"]
+[ext_resource type="Script" path="res://assets/scripts/abilities/ParryAbility.gd" id="11_parry"]
+[ext_resource type="Resource" uid="uid://1ibyyurl76b5" path="res://assets/scripts/resources/abilities/faction_parry.tres" id="d_faction_parry"]
+[ext_resource type="Resource" uid="uid://csr3r2mkgmypj" path="res://assets/scripts/resources/abilities/faction_swing.tres" id="d_faction_swing"]
+[ext_resource type="Resource" uid="uid://cidtw0r5blp1f" path="res://assets/scripts/resources/abilities/second_swing.tres" id="d_second_swing"]
+[ext_resource type="Resource" uid="uid://c01fre6xqoh38" path="res://assets/scripts/resources/abilities/finisher_swing.tres" id="d_finisher_swing"]
+[ext_resource type="Resource" uid="uid://4jhc8ah8jq1k" path="res://assets/scripts/resources/abilities/heavy_attack.tres" id="d_heavy_attack"]
+[ext_resource type="Resource" uid="uid://dbete4eghdf1r" path="res://assets/scripts/resources/abilities/heavy_smash.tres" id="d_heavy_smash"]
+
+[node name="AbilityManager" instance=ExtResource("1_abilities")]
+
+[node name="MeleeAttack" parent="." index="4"]
+definition = ExtResource("d_faction_swing")
+
+[node name="SecondSwing" type="Node" parent="."]
+script = ExtResource("3_melee")
+definition = ExtResource("d_second_swing")
+
+[node name="FinisherSwing" type="Node" parent="."]
+script = ExtResource("3_melee")
+definition = ExtResource("d_finisher_swing")
+
+[node name="HeavyAttack" type="Node" parent="."]
+script = ExtResource("3_melee")
+definition = ExtResource("d_heavy_attack")
+
+[node name="HeavySmash" type="Node" parent="."]
+script = ExtResource("3_melee")
+definition = ExtResource("d_heavy_smash")
+
+[node name="Parry" type="Node" parent="."]
+script = ExtResource("11_parry")
+definition = ExtResource("d_faction_parry")

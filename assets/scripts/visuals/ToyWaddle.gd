@@ -77,6 +77,26 @@ func _ready() -> void:
 		set_process(false)
 		return
 	_pawn = _find_pawn()
+	_build()
+
+
+## Another model and stand colour, built now: for a game that dresses one body scene by its faction (the mass battle sample).
+func set_toy(scene: PackedScene, color: Color) -> void:
+	toy_scene = scene
+	stand_color = color
+	if not is_node_ready() or not RunEnvironment.runs_visuals():
+		return # _ready builds it
+	if _toy:
+		_toy.queue_free()
+		_toy = null
+	var stand := get_node_or_null(^"Stand")
+	if stand:
+		remove_child(stand)
+		stand.queue_free()
+	_build()
+
+
+func _build() -> void:
 	if toy_scene:
 		_toy = toy_scene.instantiate() as Node3D
 		if _toy:

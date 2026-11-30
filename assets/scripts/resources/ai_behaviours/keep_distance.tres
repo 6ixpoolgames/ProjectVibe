@@ -1,0 +1,7 @@
+[gd_resource type="Resource" script_class="AIKeepDistanceDefinition" format=3 uid="uid://bk7dba55hatpq"]
+
+[ext_resource type="Script" path="res://assets/scripts/ai/definitions/AIKeepDistanceDefinition.gd" id="1_keep"]
+
+[resource]
+resource_name = "KeepDistance"
+script = ExtResource("1_keep")

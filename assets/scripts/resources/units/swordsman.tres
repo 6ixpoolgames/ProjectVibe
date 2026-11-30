@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="PawnDefinition" format=3 uid="uid://esscj2eb3ost"]
+
+[ext_resource type="Script" path="res://assets/scripts/units/PawnDefinition.gd" id="1_def"]
+[ext_resource type="Script" path="res://assets/scripts/abilities/AbilitySet.gd" id="5_ability_set"]
+[ext_resource type="PackedScene" path="res://assets/scenes/samples/unit_body.tscn" id="2_body"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/units/swordsman_abilities.tres" id="3_abilities"]
+
+[resource]
+script = ExtResource("1_def")
+body = ExtResource("2_body")
+ability_sets = Array[ExtResource("5_ability_set")]([ExtResource("3_abilities")])
