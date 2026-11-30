@@ -12,6 +12,7 @@
 using namespace godot;
 
 void AIPawnGrid::set_table(const Ref<EntityTable> &table) {
+	_change_guard.before_change(); // no job may be reading the grid or its table while they change
 	_table = table;
 	_built_version = -1;
 }
@@ -21,6 +22,7 @@ Ref<EntityTable> AIPawnGrid::get_table() const {
 }
 
 void AIPawnGrid::set_cell_size(double size) {
+	_change_guard.before_change();
 	_cell_size = std::max(size, 0.5);
 	_built_version = -1;
 }
@@ -32,8 +34,14 @@ double AIPawnGrid::get_cell_size() const {
 // From the table's rows, in slot order: live pawns only (the table holds every kind of entity).
 void AIPawnGrid::rebuild() {
 	_change_guard.before_change(); // no job may be reading the cells while they change
-	for (auto &cell : _cells) {
-		cell.second.clear(); // keep the vectors' memory for the next tick
+	// Cells left empty by the last build go, so a crowd roaming a big map doesn't grow the map for ever; the rest keep their memory.
+	for (auto cell = _cells.begin(); cell != _cells.end();) {
+		if (cell->second.empty()) {
+			cell = _cells.erase(cell);
+		} else {
+			cell->second.clear();
+			++cell;
+		}
 	}
 	const int64_t count = _table->slot_count();
 	for (int64_t slot = 0; slot < count; ++slot) {

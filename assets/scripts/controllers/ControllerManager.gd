@@ -241,21 +241,40 @@ func set_has_player(value: bool) -> void:
 ## pawn's TickState lists them ("ControllerManager:move_input"); plain names work too.
 func sanitize_network_input(values: Dictionary) -> Dictionary:
 	var clean := values.duplicate()
-	var key := func(field: String) -> String:
-		var full := "%s:%s" % [name, field]
-		return full if values.has(full) or not values.has(field) else field
-	var wanted: Variant = values.get(key.call("move_input"), Vector3.ZERO)
-	clean[key.call("move_input")] = wanted.limit_length(1.0) if wanted is Vector3 and wanted.is_finite() else Vector3.ZERO
+	var key := _input_key(values, "move_input")
+	var wanted: Variant = values.get(key, Vector3.ZERO)
+	clean[key] = wanted.limit_length(1.0) if wanted is Vector3 and wanted.is_finite() else Vector3.ZERO
 	# Bits for actions that aren't listed are thrown away.
-	var held: Variant = values.get(key.call("held_actions"), 0)
-	clean[key.call("held_actions")] = held & InputActions.all_listed_mask() if held is int else 0
+	key = _input_key(values, "held_actions")
+	var held: Variant = values.get(key, 0)
+	clean[key] = held & InputActions.all_listed_mask() if held is int else 0
 	# A number of ticks, never negative. LagCompensation limits how far back it really goes.
-	var behind: Variant = values.get(key.call("view_ticks_behind"), 0.0)
-	clean[key.call("view_ticks_behind")] = maxf(behind, 0.0) if behind is float and is_finite(behind) else 0.0
-	for angle: String in ["look_yaw", "look_pitch"]:
-		var value: Variant = values.get(key.call(angle), 0.0)
-		clean[key.call(angle)] = value if value is float and is_finite(value) else 0.0
+	key = _input_key(values, "view_ticks_behind")
+	var behind: Variant = values.get(key, 0.0)
+	clean[key] = maxf(behind, 0.0) if behind is float and is_finite(behind) else 0.0
+	for angle: String in _ANGLE_FIELDS:
+		key = _input_key(values, angle)
+		var value: Variant = values.get(key, 0.0)
+		clean[key] = value if value is float and is_finite(value) else 0.0
 	return clean
+
+
+const _ANGLE_FIELDS: Array[String] = ["look_yaw", "look_pitch"]
+var _full_keys := {} # field -> "<this node's name>:<field>", made once per name
+var _full_keys_name: StringName = &"" # the name _full_keys was made for
+
+
+# The key an input field has in values: as the pawn's TickState lists it ("ControllerManager:move_input"), or the plain name when only
+# that is there.
+func _input_key(values: Dictionary, field: String) -> String:
+	if _full_keys_name != name:
+		_full_keys_name = name
+		_full_keys.clear()
+	var full: String = _full_keys.get(field, "")
+	if full == "":
+		full = "%s:%s" % [name, field]
+		_full_keys[field] = full
+	return full if values.has(full) or not values.has(field) else field
 
 
 ## On the server: this tick's input never arrived, so the last one repeats (a held direction repeats; a press doesn't). After

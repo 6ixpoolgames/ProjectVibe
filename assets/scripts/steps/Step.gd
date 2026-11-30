@@ -44,6 +44,8 @@ var timeline: StepTimeline = null
 ## The pawn its owner belongs to.
 var pawn: Pawn = null
 
+var _object_settings := {} # the settings that hold an object, for read_selected_values; worked out on first use
+
 
 func _init() -> void:
 	# Steps do nothing on their own; their timeline runs them on the pawn's tick.
@@ -110,6 +112,19 @@ func read_selected_values() -> void:
 	if selected_values.is_empty() or pawn == null or pawn.ai == null or pawn.ai.inputs == null:
 		return
 	for setting: Variant in selected_values:
+		var setting_name := StringName(str(setting))
 		var value: Variant = pawn.ai.inputs.selector_value(StringName(str(selected_values[setting])))
-		if value != null:
-			set(StringName(str(setting)), value)
+		if value != null and _fits(setting_name, value):
+			set(setting_name, value)
+
+
+# False for a value an object setting can't take: an entity column's number, when memory doesn't know the entity's node.
+func _fits(setting: StringName, value: Variant) -> bool:
+	if value is Object:
+		return true
+	if _object_settings.is_empty():
+		_object_settings[&""] = true # worked out: never again, even with none
+		for property in get_property_list():
+			if property["type"] == TYPE_OBJECT:
+				_object_settings[StringName(property["name"])] = true
+	return not _object_settings.has(setting)

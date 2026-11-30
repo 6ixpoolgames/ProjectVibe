@@ -16,6 +16,7 @@ None at the moment.
 
 ## 2026-11-30
 
+- **The project's gravity read once** (code review, 2026-11-30), M26: `Pawn._gravity_strength` no longer asks ProjectSettings every tick an airborne pawn falls.
 - **A correction fades by its size, and a teleport drops what's left of one** (netcode spec to do 28): `VisualPlacement`/`VisualPlacementGD.set_correction_fade` (a 2 m correction takes about three times as long to fade as a small one, which fades as quickly as before) and `clear_correction`; `VisualSmoother.snap(clear_correction)`, true from `Pawn.teleport`. A rollback's snap keeps a fading correction, so frequent rollbacks don't make the Visual pop.
 - **Entries sent only to clients that simulate the pawn** (`owner_only`, netcode changelog 2026-11-30): `velocity` and `ControllerManager:previous_held_actions` in `pawn.tscn`, `_last_run_tick` and `_last_run_slept` in `Pawn._ready`. A client that only draws the pawn works out its velocity from positions.
 - **`Pawn.definition` and `Pawn.faction`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): the unit it was built from and its side. The definition's eye height is set as it enters the tree, before its parts read it.

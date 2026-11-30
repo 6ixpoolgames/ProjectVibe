@@ -240,6 +240,24 @@ func get_running_behaviour() -> AIBehaviourBase:
 	return _running
 
 
+## The next tick after tick this manager needs to run (for [method AIManager.next_deadline]): the next tick while the running
+## behaviour's steps run or an event woke it; else the soonest of its next tick_interval tick, its wake_at tick and a modifier's
+## deadline. A large number when none is due.
+func next_deadline(tick: int) -> int:
+	var soonest := AbilityBase.NEVER
+	if _next_modifier_change >= 0:
+		soonest = maxi(_next_modifier_change, tick + 1)
+	if _running == null:
+		return soonest
+	if _running.woken or _running.has_running_steps() or _running.next_tick_due < 0 \
+			or _running.next_tick_interval != _running.settings.tick_interval_ticks:
+		return tick + 1 # acting every tick, or its interval not worked out yet
+	soonest = mini(soonest, maxi(_running.next_tick_due, tick + 1))
+	if _running.wake_tick >= 0:
+		soonest = mini(soonest, maxi(_running.wake_tick, tick + 1))
+	return soonest
+
+
 ## Every behaviour, in the fixed order.
 func get_behaviours() -> Array[AIBehaviourBase]:
 	return _behaviours.duplicate()

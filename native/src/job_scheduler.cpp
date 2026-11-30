@@ -121,7 +121,7 @@ int JobScheduler::kind(const char *name, double first_guess_usec) {
 }
 
 int64_t JobScheduler::start(int kind_index, int32_t item_count, BatchFunction function) {
-	if (item_count <= 0 || kind_index < 0) {
+	if (item_count <= 0 || kind_index < 0 || kind_index >= int(_kinds.size())) {
 		return 0;
 	}
 	bool need_threads = false;
@@ -245,6 +245,7 @@ void JobScheduler::run_batch(const std::shared_ptr<Run> &run, int32_t begin, int
 	const double started = now_usec();
 	run->function(begin, end);
 	const double took = now_usec() - started;
+	bool last = false;
 	{
 		std::lock_guard<std::mutex> lock(_mutex);
 		run->busy_usec += took;
@@ -254,9 +255,12 @@ void JobScheduler::run_batch(const std::shared_ptr<Run> &run, int32_t begin, int
 		}
 		if (run->batches_done >= run->batch_count) {
 			retire(run);
+			last = true;
 		}
 	}
-	_batch_done.notify_all();
+	if (last) {
+		_batch_done.notify_all(); // finish() waits only for a run's last batch
+	}
 }
 
 void JobScheduler::retire(const std::shared_ptr<Run> &run) {

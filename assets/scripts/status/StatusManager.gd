@@ -367,6 +367,8 @@ func can_sleep() -> bool:
 
 ## The next tick an effect needs its pawn to run (it ends, or a period comes round), or -1 with none. A sleeping pawn wakes for it.
 func next_deadline() -> int:
+	if _dirty:
+		_refresh() # the soonest is worked out with the rest
 	return _soonest if not _entries.is_empty() else -1
 
 
@@ -403,19 +405,18 @@ func get_active_effects() -> Array[Dictionary]:
 
 ## Removes an over-time effect, if it's on the pawn.
 func remove_effect(effect: Effect) -> void:
-	var at := _find(effect.get_id()) if effect else -1
-	if at >= 0:
-		_remove_at(at)
-		_refresh()
-		effect_ended.emit(effect)
+	if effect:
+		_remove_effects([effect])
 
 
 ## Removes every active effect with this effect tag, or a tag inside it: remove_with_tag(Tags.EFFECT.DEBUFF) is a cleanse.
 func remove_with_tag(tag: StringName) -> void:
+	var matching: Array[Effect] = []
 	for entry in get_active_effects():
 		var effect: Effect = entry["effect"]
 		if effect and effect.has_tag(tag):
-			remove_effect(effect)
+			matching.append(effect)
+	_remove_effects(matching)
 
 
 ## Removes every active effect that grants this tag, or a tag inside it: remove_granting(Tags.STATUS.COMBO) closes every combo
@@ -423,6 +424,7 @@ func remove_with_tag(tag: StringName) -> void:
 func remove_granting(tag: StringName) -> void:
 	var t := TagRegistry.normalize(tag)
 	var inside := String(t) + "."
+	var matching: Array[Effect] = []
 	for entry in get_active_effects():
 		var effect: Effect = entry["effect"]
 		if effect == null:
@@ -430,8 +432,9 @@ func remove_granting(tag: StringName) -> void:
 		for granted in effect.granted_tags:
 			var g := TagRegistry.normalize(granted)
 			if g == t or String(g).begins_with(inside):
-				remove_effect(effect)
+				matching.append(effect)
 				break
+	_remove_effects(matching)
 
 
 ## Removes everything. Done when the pawn dies (it listens for the AbilityManager's died).
@@ -443,8 +446,33 @@ func remove_all() -> void:
 	if not _entries.is_empty():
 		_entries = PackedInt64Array()
 		_refresh()
+		_mark_removed()
 	for effect in ended:
 		effect_ended.emit(effect)
+
+
+# Removes these effects (those still on), refreshes once, then tells each one's listeners.
+func _remove_effects(effects: Array[Effect]) -> void:
+	var removed: Array[Effect] = []
+	for effect in effects:
+		var at := _find(effect.get_id())
+		if at >= 0:
+			_remove_at(at)
+			removed.append(effect)
+	if removed.is_empty():
+		return
+	_refresh()
+	_mark_removed()
+	for effect in removed:
+		effect_ended.emit(effect)
+
+
+# A removal can land between the pawn's own runs (a hit, a cleanse, an ability ending), as an apply can: the state store must read it
+# this tick or a rollback would bring the effect back, and a sleeping pawn's next deadline may have moved.
+func _mark_removed() -> void:
+	if pawn:
+		pawn.wake()
+		pawn.mark_state_changed()
 
 
 ## This pawn's resistance to an effect (see [member resistances]), not capped: 1 or more means immune.

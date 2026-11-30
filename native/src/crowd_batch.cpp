@@ -108,8 +108,14 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 		_widest = std::max(_widest, _other_radii[j]);
 	}
 	// The grid for separation, on this thread before the workers start: movers where they'd go, the others where they stand.
-	for (auto &cell : _grid) {
-		cell.second.clear(); // keep the memory for the next tick
+	// Cells left empty last tick go (a crowd roaming far would grow the map for ever); the rest keep their memory.
+	for (auto cell = _grid.begin(); cell != _grid.end();) {
+		if (cell->second.empty()) {
+			cell = _grid.erase(cell);
+		} else {
+			cell->second.clear();
+			++cell;
+		}
 	}
 	auto add = [&](const Vector3 &at, int32_t index) {
 		const int64_t x = int64_t(std::floor(at.x / _cell_size));

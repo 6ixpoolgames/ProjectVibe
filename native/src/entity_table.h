@@ -115,7 +115,9 @@ public:
 	bool is_live(int64_t slot) const { return _ids[size_t(slot)] != 0; }
 	// Goes up whenever slots or rows change (an add, a remove, a refresh that read), so a reader knows to rebuild what it made.
 	int64_t version() const { return _version; }
-	Object *node_at(int64_t slot) const { return _nodes[size_t(slot)]; }
+	// Found by its instance id each time (thread-safe, null once freed), not the pointer the last refresh saw: an entity freed
+	// mid-tick without leaving the table would leave that pointer dangling.
+	Object *node_at(int64_t slot) const { return _ids[size_t(slot)] != 0 ? ObjectDB::get_instance(_ids[size_t(slot)]) : nullptr; }
 	uint64_t id_at(int64_t slot) const { return _ids[size_t(slot)]; } // the entity's instance id, 0 for an empty slot
 	int64_t key_at(int64_t slot) const { return _keys[size_t(slot)]; }
 	int64_t kind_at(int64_t slot) const { return _kinds[size_t(slot)]; }

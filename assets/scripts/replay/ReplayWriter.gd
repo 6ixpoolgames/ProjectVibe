@@ -48,11 +48,11 @@ func open(path: String, header: PackedByteArray) -> Error:
 
 ## Queues a finished block and returns at once. False if refused: not open, a write already failed, or [member max_queued_blocks] waiting.
 func push_block(raw: PackedByteArray) -> bool:
-	if _file == null or _error != OK:
+	if _file == null or get_error() != OK:
 		return false
 	if not use_thread:
 		_write_block(raw)
-		return _error == OK
+		return get_error() == OK
 	_mutex.lock()
 	var full := _queue.size() >= max_queued_blocks
 	if not full:
@@ -86,17 +86,26 @@ func is_open() -> bool:
 
 ## The first error writing hit, or OK.
 func get_error() -> Error:
-	return _error
+	_mutex.lock()
+	var error := _error
+	_mutex.unlock()
+	return error
 
 
 ## Blocks written so far. Read from the main thread while the writer runs, so it may be a block behind.
 func get_blocks_written() -> int:
-	return _blocks_written
+	_mutex.lock()
+	var blocks := _blocks_written
+	_mutex.unlock()
+	return blocks
 
 
 ## The file's size so far, header included (may be a block behind).
 func get_bytes_written() -> int:
-	return _bytes_written
+	_mutex.lock()
+	var written := _bytes_written
+	_mutex.unlock()
+	return written
 
 
 # --- The writing thread ---
@@ -117,14 +126,18 @@ func _run() -> void:
 
 # One block: raw size (u32), compressed size (u32), the compressed bytes (replay spec 2). Flushed, so a crash keeps every earlier block.
 func _write_block(raw: PackedByteArray) -> void:
-	if _error != OK:
+	if get_error() != OK:
 		return # after a failed write nothing more is written, so a broken file isn't made worse
 	var packed := raw.compress(FileAccess.COMPRESSION_ZSTD)
 	_file.store_32(raw.size())
 	_file.store_32(packed.size())
 	_file.store_buffer(packed)
 	_file.flush()
-	if _file.get_error() != OK and _error == OK:
-		_error = _file.get_error()
+	var file_error := _file.get_error()
+	# The counters are read on the main thread while this runs on the writer's, so they change under the lock.
+	_mutex.lock()
+	if file_error != OK and _error == OK:
+		_error = file_error
 	_blocks_written += 1
 	_bytes_written += 8 + packed.size()
+	_mutex.unlock()

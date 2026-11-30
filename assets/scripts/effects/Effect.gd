@@ -44,6 +44,7 @@ enum Stacking {
 static var _by_id := {}
 var _id := 0
 var _mask := -1 # its tags as one mask, parents included; -1 until first worked out
+var _mask_generation := -1 # the TagRegistry.generation _mask was worked out for: tags added since can change a parent's bits
 
 
 ## True if it's instant: its effectors fire once and it isn't kept.
@@ -53,8 +54,9 @@ func is_instant() -> bool:
 
 ## Its tags as one mask, parents included ([method TagRegistry.full_mask_of_list]), worked out once.
 func get_tag_mask() -> int:
-	if _mask < 0:
+	if _mask < 0 or _mask_generation != TagRegistry.generation:
 		_mask = TagRegistry.full_mask_of_list(tags)
+		_mask_generation = TagRegistry.generation
 	return _mask
 
 
@@ -141,7 +143,11 @@ static func make_invulnerable(ticks: int) -> Effect:
 ## default (120 degrees, no reply). Effects made in code are recognised by name, so make one per front and reply, and keep it.
 static func make_parrying(front_degrees := 120.0, reply: Array[Effect] = []) -> Effect:
 	var effect := Effect.new()
-	effect.effect_name = StringName("parrying_%d" % roundi(front_degrees))
+	# Named by everything that makes it differ, so two different parries never share a name (and so an id).
+	var reply_names := PackedStringArray()
+	for replied in reply:
+		reply_names.append(String(replied.effect_name) if replied else "")
+	effect.effect_name = StringName("parrying_%d_%s" % [roundi(front_degrees), ",".join(reply_names)] if not reply.is_empty() else "parrying_%d" % roundi(front_degrees))
 	effect.is_harmful = false
 	effect.lasts_until_removed = true
 	effect.granted_tags = [Tags.STATUS.PARRYING]
@@ -155,7 +161,7 @@ static func make_parrying(front_degrees := 120.0, reply: Array[Effect] = []) -> 
 ## A held effect that guards (status.guarding, a [GuardModifier]): for a guard made in code, or a Parry with no effects of its own.
 static func make_guarding(front_degrees := 120.0, threshold := 50, damage_reduction := 0.7) -> Effect:
 	var effect := Effect.new()
-	effect.effect_name = StringName("guarding_%d_%d" % [roundi(front_degrees), threshold])
+	effect.effect_name = StringName("guarding_%d_%d_%d" % [roundi(front_degrees), threshold, roundi(damage_reduction * 100.0)])
 	effect.is_harmful = false
 	effect.lasts_until_removed = true
 	effect.granted_tags = [Tags.STATUS.GUARDING]

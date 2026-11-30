@@ -67,7 +67,7 @@ protected:
 
 private:
 	void rebuild();
-	int64_t cell_key(int64_t x, int64_t z) const { return (x << 32) ^ (z & 0xFFFFFFFF); }
+	int64_t cell_key(int64_t x, int64_t z) const { return int64_t((uint64_t(x) << 32) ^ (uint64_t(z) & 0xFFFFFFFFull)); } // unsigned: a negative x shifted is undefined
 
 	Ref<EntityTable> _table;
 	std::unordered_map<int64_t, std::vector<uint32_t>> _cells; // cell -> table slots

@@ -175,7 +175,9 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
-	# A Resource export can't have a .new() default in the inspector, so the defaults are made here when empty.
+	# A Resource export can't have a .new() default in the inspector, so the defaults are made here when empty, then the columns
+	# configured once for them all (each setter would do it again).
+	_configure_held = true
 	if uncertain_fade == null:
 		uncertain_fade = _straight_line(300)
 	if certain_fade == null:
@@ -184,6 +186,8 @@ func _ready() -> void:
 		certainty_fade = _straight_line(300)
 	if hostility_fade == null:
 		hostility_fade = _straight_line(900)
+	_configure_held = false
+	_configure()
 	if pawn:
 		pawn.gameplay_event_received.connect(_on_gameplay_event)
 
@@ -328,13 +332,16 @@ func apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, 
 
 
 ## Hearing's full pass in C++ ([code]AIMemoryWriter.apply_hearing[/code]): footsteps of the candidates, then the noises (sources
-## already checked: foes that can be heard). False if memory's C++ half isn't there, so the pass runs in GDScript.
+## already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node).
+## False if memory's C++ half isn't there, so the pass runs in GDScript.
 func apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array,
+		noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray,
 		hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool:
 	if not writes_natively() or pawn == null or pawn.ai == null:
 		return false
 	_follow_tick_rate()
-	var result: Array = _writer.apply_hearing(candidates, noise_ids, noise_positions, noise_loudness, hearing, notices, from_tick, tick,
+	var result: Array = _writer.apply_hearing(candidates, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams,
+		noise_team_known, hearing, notices, from_tick, tick,
 		salt, pawn.ai.effective_seed(), pawn.entity_number(), TickDriver.get_tick_rate(), TickDriver.ticks_at_rate(continuous_sighting_ticks),
 		pawn.team)
 	_after_apply(result[0], result[1])
@@ -443,9 +450,12 @@ func _tick_or_now(tick: int) -> int:
 	return pawn.ai.current_tick if pawn and pawn.ai else TickDriver.tick
 
 
+var _configure_held := false # setting several settings at once: configured once at the end
+
+
 # Puts the fade settings on the columns. Runs whenever one changes, so the inspector or code can tune them while the game runs.
 func _configure() -> void:
-	if _awareness_column == null:
+	if _awareness_column == null or _configure_held:
 		return
 	_awareness_column.fade = uncertain_fade if uncertain_fade else _straight_line(300)
 	_awareness_column.fade_delay_ticks = uncertain_fade_delay_ticks

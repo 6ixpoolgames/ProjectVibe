@@ -134,6 +134,20 @@ void AISensingJob::start(int64_t tick) {
 	// Read the table now, at the end of tick T, even if it was read earlier this tick: the job must see where this tick left every
 	// pawn. Then the grid, from it. Both on the main thread, before any worker starts.
 	Ref<EntityTable> table = _grid->get_table();
+	if (table.is_null()) {
+		return;
+	}
+	// The grid was given another table since: guard that one instead, and find its detectability column again.
+	if (table != _guarded_table) {
+		if (_guarded_table.is_valid()) {
+			_guarded_table->change_guard().remove(this);
+		}
+		_guarded_table = table;
+		Ref<JobScheduler> held = _scheduler;
+		table->change_guard().add(this, [held]() { held->finish_all(); });
+		table->require_column("detectability");
+		_detectability = table->column_index("detectability");
+	}
 	table->mark_stale();
 	_grid->prepare(tick);
 	_table = table.ptr(); // for the workers, which mustn't touch Godot's reference counts
@@ -202,6 +216,7 @@ const AISensingJob::Candidate *AISensingJob::take(Object *observer, int64_t tick
 	}
 	if (_handle != 0) {
 		_scheduler->finish(_handle); // usually already done: the workers had the time between ticks
+		_handle = 0; // finished: not asked again for every observer
 	}
 	const Request &r = _requests[size_t(i)];
 	count = r.found;
@@ -253,6 +268,7 @@ Array AISensingJob::get_candidates(Object *observer, int64_t tick) {
 	}
 	if (_handle != 0) {
 		_scheduler->finish(_handle);
+		_handle = 0;
 	}
 	const Request &r = _requests[size_t(i)];
 	for (int64_t c = 0; c < r.found; ++c) {

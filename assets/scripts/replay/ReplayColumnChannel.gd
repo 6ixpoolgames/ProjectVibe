@@ -107,6 +107,10 @@ func end() -> void:
 
 
 func write_tick(tick: int, out: StreamPeerBuffer, keyframe: bool) -> void:
+	if not keyframe and _every_tick == 0 and _dirty.is_empty() and _new_names.is_empty():
+		out.put_u16(0) # no new field names
+		out.put_u16(0) # no pawns: nothing changed, so no buffer made
+		return
 	# Pawns first, into a buffer of their own, since writing them can name new fields, which go before them in the file.
 	var body := StreamPeerBuffer.new()
 	body.put_u16(0)

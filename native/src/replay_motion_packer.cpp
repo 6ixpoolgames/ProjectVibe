@@ -52,7 +52,7 @@ PackedByteArray ReplayMotionPacker::pack(const PackedInt64Array &ids, const Pack
 	// Four numbers per written pawn: its x, y and z changes (or whole position), then -1 if the position is whole, else 0.
 	std::vector<int64_t> changes;
 	written.reserve(size_t(given));
-	changes.reserve(size_t(given) * 3);
+	changes.reserve(size_t(given) * 4); // four numbers per pawn
 	for (int64_t i = 0; i < given; ++i) {
 		const int64_t id = ids[i];
 		const Vector3 at = positions[i];

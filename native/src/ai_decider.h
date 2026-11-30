@@ -165,6 +165,7 @@ protected:
 	static void _bind_methods();
 
 private:
+	StringName _dead_name{"dead"}; // Pawn.dead, read for an incoming attack; built with the decider (not a static: see below)
 	struct PawnRow;
 	// A pawn's inputs for one decision, each worked out when first read (scaling spec 6.2, as AIInputs.value()).
 	struct LazyInputs {

@@ -192,10 +192,14 @@ var grant_source: StringName = &""
 ## False once revoked: switched off and left out of everything, kept until the rollback history has moved past it (a rollback can bring
 ## it back), then freed.
 var granted := true
+## The tick it was last revoked on, so the drop booked then is for that revoke only; -1 if never.
+var revoked_at := -1
 # Its rolled-back state, as fields of its record in the manager's ability section (pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md):
 # "property" or "StepName/property", in a fixed order, with the encoding each is rounded by. Worked out by prepare_record.
 var _record_fields := PackedStringArray()
 var _record_encodings: Array[StringName] = []
+var _record_targets: Array[Object] = [] # per field: the ability or the step that holds it
+var _record_properties: Array[StringName] = [] # per field: the property's name on that object
 var _loading_record := false # applying a loaded record: its setters don't mark it changed again
 
 
@@ -365,7 +369,8 @@ func apply_charge_deadlines(now: int) -> void:
 	while next_restore_tick >= 0 and now >= next_restore_tick:
 		var back := charges_spent if settings.restore_all_charges else settings.charges_restored
 		charges_spent = maxi(charges_spent - back, 0)
-		next_restore_tick = next_restore_tick + TickDriver.ticks_at_rate(settings.charge_restore_ticks) if charges_spent > 0 and settings.recharges else -1
+		# At least a tick apart: a restore time of 0 would otherwise never move the deadline past now.
+		next_restore_tick = next_restore_tick + maxi(TickDriver.ticks_at_rate(settings.charge_restore_ticks), 1) if charges_spent > 0 and settings.recharges else -1
 	var ended := false
 	for change: Array in max_charges_changes.values():
 		ended = ended or (change[1] >= 0 and now >= change[1])
@@ -424,15 +429,26 @@ func push_state(_property: StringName, _value: Variant) -> void:
 func prepare_record() -> void:
 	_record_fields.clear()
 	_record_encodings.clear()
+	_record_targets.clear()
+	_record_properties.clear()
 	var listed: Array[String] = get_pushed_properties()
-	listed.append_array(get_rollback_properties())
+	var targets: Array[Object] = []
+	for i in listed.size():
+		targets.append(self)
+	for property in get_rollback_properties():
+		listed.append(property)
+		targets.append(self)
 	for step in steps:
 		for property in step.get_rollback_properties():
 			listed.append("%s/%s" % [step.name, property])
-	for entry in listed:
-		var parts := entry.split("@", false, 1)
-		_record_fields.append(parts[0].strip_edges())
+			targets.append(step)
+	for i in listed.size():
+		var parts := listed[i].split("@", false, 1)
+		var field := parts[0].strip_edges()
+		_record_fields.append(field)
 		_record_encodings.append(StringName(parts[1].strip_edges()) if parts.size() > 1 else StateEncoding.AUTO)
+		_record_targets.append(targets[i])
+		_record_properties.append(StringName(field.substr(field.find("/") + 1)) if targets[i] != self else StringName(field))
 
 
 ## Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its
@@ -462,23 +478,14 @@ func apply_record(record: Array) -> void:
 
 
 func _read_field(i: int) -> Variant:
-	var field := _record_fields[i]
-	var slash := field.find("/")
-	if slash < 0:
-		return get(field)
-	var step := get_node_or_null(NodePath(field.substr(0, slash)))
-	return step.get(field.substr(slash + 1)) if step else null
+	var target := _record_targets[i]
+	return target.get(_record_properties[i]) if is_instance_valid(target) else null
 
 
 func _write_field(i: int, value: Variant) -> void:
-	var field := _record_fields[i]
-	var slash := field.find("/")
-	if slash < 0:
-		set(field, value)
-		return
-	var step := get_node_or_null(NodePath(field.substr(0, slash)))
-	if step:
-		step.set(field.substr(slash + 1), value)
+	var target := _record_targets[i]
+	if is_instance_valid(target):
+		target.set(_record_properties[i], value)
 
 
 ## How many ticks a timed run lasts at the match's rate: duration_ticks, or max_steps_ticks when stepped. Dash and Knockback

@@ -94,7 +94,7 @@ Vector3 rounded_vector3(double x, double y, double z, double step) {
 } // namespace
 
 NetCodec::NetCodec() :
-		m_missing("__tick_state_missing__") {}
+		m_missing("__tick_state_missing__"), m_patch_mark("~p"), m_raw("raw") {}
 
 int64_t NetCodec::get_protocol_version() const {
 	return PROTOCOL_VERSION;
@@ -186,7 +186,8 @@ void NetCodec::write_plain(const Variant &value) {
 			break;
 		case Variant::VECTOR3I: {
 			const Vector3i v = value;
-			const int32_t biggest = std::max(std::max(std::abs(v.x), std::abs(v.y)), std::abs(v.z));
+			// In 64 bits: the absolute value of the smallest 32-bit int doesn't fit in 32.
+			const int64_t biggest = std::max(std::max(std::llabs(int64_t(v.x)), std::llabs(int64_t(v.y))), std::llabs(int64_t(v.z)));
 			if (biggest <= 127) {
 				put_u8(TAG_VECTOR3I_8);
 				put_u8((uint8_t)(int8_t)v.x);
@@ -539,9 +540,17 @@ bool NetCodec::read_value(Variant &out) {
 			return true;
 		}
 		case TAG_RECORDS:
-			return read_records(out);
-		case TAG_RECORD_PATCH:
-			return read_record_patch(out);
+		case TAG_RECORD_PATCH: {
+			// Never one inside another: their fields are read with read_value, so a packet nesting them over and over would recurse
+			// until the stack ran out (a client could crash the server with one input packet). The same as NetPackets._read_nested.
+			if (m_reading_records) {
+				return false;
+			}
+			m_reading_records = true;
+			const bool read = tag == TAG_RECORDS ? read_records(out) : read_record_patch(out);
+			m_reading_records = false;
+			return read;
+		}
 		case TAG_OTHER: {
 			if (get_available_bytes() < 4) {
 				return false;
@@ -667,7 +676,7 @@ bool NetCodec::read_record_patch(Variant &out) {
 	}
 	m_read_at += removed_count;
 	Array patch;
-	patch.push_back(StringName("~p"));
+	patch.push_back(m_patch_mark);
 	patch.push_back(changed);
 	patch.push_back(added);
 	patch.push_back(removed);
@@ -703,7 +712,7 @@ Variant NetCodec::read_list() {
 Variant NetCodec::read_world(const PackedByteArray &bytes, int64_t start, int64_t count) {
 	begin_read(bytes);
 	// An entity takes at least 8 bytes, so a forged count can't ask for a huge list here.
-	if (start < 0 || start > m_read_size || count < 0 || m_read_size - start < count * 8) {
+	if (start < 0 || start > m_read_size || count < 0 || count > (m_read_size - start) / 8) {
 		return Variant();
 	}
 	m_read_at = start;
@@ -915,7 +924,7 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 	if (total > MAX_LIST_SIZE) {
 		return result;
 	}
-	const StringName raw("raw");
+	const StringName &raw = m_raw;
 	Array values;
 	Array codes;
 	values.resize(total);

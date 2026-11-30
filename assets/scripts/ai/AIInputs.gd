@@ -327,14 +327,25 @@ func _selector_value(slot: int, tick: int) -> float:
 		return FAR if distance else 0.0
 	var nothing := FAR if distance or table.get_column(column).type == AIFactColumn.Type.TICKS else 0.0
 	if selects == Selects.COUNT:
-		var count := 0
-		for row in table.row_count():
-			var read := _read(table, row, column, distance, tick)
-			if read > 0.0 and read < FAR:
-				count += 1
-		return float(count)
+		return float(_count_rows(table, column, distance, tick))
 	var row := _pick_row(selects, table, column, distance, tick)
 	return _read(table, row, column, distance, tick) if row >= 0 else nothing
+
+
+# The rows a count/ selector counts: for a distance, every one known (any distance, 0 included); for a ticks column, every one with a
+# tick written (one written this very tick reads 0 ticks since); otherwise every one above 0.
+func _count_rows(table: Object, column: int, distance: bool, tick: int) -> int:
+	var ticks: bool = not distance and table.get_column(column).type == AIFactColumn.Type.TICKS
+	var count := 0
+	for row in table.row_count():
+		if ticks:
+			if table.ticks_at(row, column) >= 0:
+				count += 1
+			continue
+		var read := _read(table, row, column, distance, tick)
+		if (read < FAR) if distance else (read > 0.0):
+			count += 1
+	return count
 
 
 ## A selector's value in its column's own type, for a step's setting ([member Step.selected_values]): a position as a Vector3
@@ -352,8 +363,10 @@ func selector_value(selector_name: StringName, tick := -1) -> Variant:
 	var table := _table_for(selects, parsed[0])
 	var distance := column_name == DISTANCE
 	var column: int = table.column_index(AIMemory.LAST_KNOWN if distance else column_name) if table else -1
-	if column < 0 or selects == Selects.COUNT:
-		return value_of(selector_name) if column >= 0 else null
+	if column < 0:
+		return null
+	if selects == Selects.COUNT:
+		return float(_count_rows(table, column, distance, tick))
 	var row := _pick_row(selects, table, column, distance, tick)
 	if row < 0:
 		return null

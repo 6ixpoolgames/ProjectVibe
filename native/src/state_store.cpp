@@ -148,6 +148,12 @@ int64_t StateStore::add_entity(int64_t layout_index, Object *owner) {
 	entity.owner_id = owner ? owner->get_instance_id() : 0;
 	entity.depth = m_depth;
 	entity.newest = -1;
+	// A reused slot starts clean: nothing of its last occupant's carries over.
+	entity.carry_forward = false;
+	entity.changed = true;
+	entity.written_tick = -1;
+	entity.written.clear();
+	entity.written_mask.clear();
 	entity.accessors.clear();
 	entity.pushed.assign(size_t(layout.width), Variant());
 	// With only pushed columns there's nothing to bind: it commits from the start.
@@ -230,15 +236,27 @@ bool StateStore::bind(int64_t handle, const Array &nodes, const Array &propertie
 	entity.round_values = round_values;
 	entity.bound = true;
 	entity.changed = true;
-	// A pushed column bound to a node starts from the node's value, rounded.
+	// A pushed column bound to a node starts from the node's value, rounded, and the node takes the rounded value too, so the two agree
+	// from the start (a commit reads no node for a pushed column).
 	for (int64_t c = 0; c < layout->width; c++) {
 		const Accessor &accessor = accessors[c];
 		if (!layout->pushed[c] || accessor.node_id == 0) {
 			continue;
 		}
 		Object *node = ObjectDB::get_instance(accessor.node_id);
+		if (node == nullptr) {
+			continue;
+		}
 		const Variant value = accessor.indexed ? node->get_indexed(accessor.path) : node->get(accessor.name);
-		entity.pushed[c] = copy_value(round_values ? quantize_by_id(value, accessor.encoding) : value);
+		const Variant start = round_values ? quantize_by_id(value, accessor.encoding) : value;
+		if (round_values && start != value) {
+			if (accessor.indexed) {
+				node->set_indexed(accessor.path, copy_value(start));
+			} else {
+				node->set(accessor.name, copy_value(start));
+			}
+		}
+		entity.pushed[c] = copy_value(start);
 	}
 	return true;
 }
@@ -435,6 +453,8 @@ bool StateStore::commit_one(Layout &layout, int64_t slot, int64_t tick, bool may
 		entity.newest = tick;
 	}
 	entity.changed = false;
+	// Used: a re-run of this tick (a rollback) writes its own, and must not find this run's left over.
+	entity.written_tick = -1;
 	m_rows_read++;
 	return true;
 }
@@ -530,6 +550,7 @@ bool StateStore::load_row(int64_t handle, int64_t tick) {
 	}
 	Entity &entity = layout->slots[slot];
 	entity.changed = true;
+	entity.written_tick = -1; // written through before the load: stale now
 	const Variant *cells = layout->cells.data() + size_t((slot * m_depth + frame_of(tick)) * layout->width);
 	for (int64_t c = 0; c < layout->width; c++) {
 		if (layout->pushed[c]) {
@@ -788,6 +809,11 @@ Variant StateStore::copy_value(const Variant &value) {
 	return value;
 }
 
+// An angle rounded up to +PI is -PI, the same direction, as over the wire (NetCodec wraps the steps); StateEncoding._angle_end.
+static double angle_end(double angle) {
+	return angle >= PI_VALUE ? -PI_VALUE : angle;
+}
+
 // StateEncoding.quantize, case by case. A value whose type doesn't fit its encoding comes back unchanged.
 Variant StateStore::quantize_by_id(const Variant &value, int encoding) const {
 	const Variant::Type type = value.get_type();
@@ -809,12 +835,12 @@ Variant StateStore::quantize_by_id(const Variant &value, int encoding) const {
 			break;
 		case ENC_ANGLE_U16:
 			if (type == Variant::FLOAT) {
-				return as_float32(UtilityFunctions::snappedf(UtilityFunctions::wrapf((double)value, -PI_VALUE, PI_VALUE), U16_STEP));
+				return as_float32(angle_end(UtilityFunctions::snappedf(UtilityFunctions::wrapf((double)value, -PI_VALUE, PI_VALUE), U16_STEP)));
 			}
 			break;
 		case ENC_ANGLE_BYTE:
 			if (type == Variant::FLOAT) {
-				return as_float32(UtilityFunctions::snappedf(UtilityFunctions::wrapf((double)value, -PI_VALUE, PI_VALUE), BYTE_STEP));
+				return as_float32(angle_end(UtilityFunctions::snappedf(UtilityFunctions::wrapf((double)value, -PI_VALUE, PI_VALUE), BYTE_STEP)));
 			}
 			break;
 		case ENC_FLOAT:

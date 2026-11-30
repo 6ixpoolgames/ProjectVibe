@@ -244,6 +244,7 @@ class PeerRecord:
 	var acknowledged_snapshot := -1   # the newest snapshot tick it says it read, for lag compensation
 	var baselines: Dictionary = {}    # entity id -> the tick it last acknowledged that entity at (delta snapshots)
 	var sent_parts: Dictionary = {}   # tick -> each part's entity ids, for the snapshots it may still acknowledge
+	var dropping := false             # disconnected for flooding: its packets are ignored until ENet says it's gone
 	var limit_second := -1            # the second its packet counts below are for
 	var limit_packets := 0
 	var limit_bytes := 0
@@ -867,7 +868,8 @@ func _send(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 func send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 	if not is_connected_to_session():
 		return
-	if _mode == Mode.SERVER and not multiplayer.get_peers().has(peer):
+	# The server's own record of who's connected (a dictionary lookup), not the peer list built for every packet.
+	if _mode == Mode.SERVER and (not _peers.has(peer) or (_peers[peer] as PeerRecord).dropping):
 		return
 	var mode := MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
 	(multiplayer as SceneMultiplayer).send_bytes(bytes, peer, mode)
@@ -900,10 +902,11 @@ func _within_limits(peer: int, bytes: PackedByteArray) -> bool:
 	if not _peers.has(peer):
 		return false
 	var info: PeerRecord = _peers[peer]
+	if info.dropping:
+		return false
 	if not info.welcomed and int(bytes[0]) != NetPackets.Type.HELLO:
 		return false
-	if max_packet_bytes > 0 and bytes.size() > max_packet_bytes:
-		return false
+	var oversized := max_packet_bytes > 0 and bytes.size() > max_packet_bytes
 	@warning_ignore("integer_division") # whole numbers on purpose
 	var second := Time.get_ticks_msec() / 1000
 	if int(info.limit_second) != second:
@@ -916,7 +919,7 @@ func _within_limits(peer: int, bytes: PackedByteArray) -> bool:
 		info.limit_bytes = 0
 	info.limit_packets += 1
 	info.limit_bytes += bytes.size()
-	var within := (max_packets_per_second <= 0 or int(info.limit_packets) <= max_packets_per_second) \
+	var within := not oversized and (max_packets_per_second <= 0 or int(info.limit_packets) <= max_packets_per_second) \
 		and (max_bytes_per_second <= 0 or int(info.limit_bytes) <= max_bytes_per_second)
 	if not within:
 		info.over_limit_this_second = true
@@ -925,10 +928,11 @@ func _within_limits(peer: int, bytes: PackedByteArray) -> bool:
 	return within
 
 
-# A client over the packet limits for flood_disconnect_seconds in a row: dropped, as one that missed the handshake is.
+# A client over the packet limits for flood_disconnect_seconds in a row: disconnected. Its record stays until ENet reports it gone, so
+# _on_peer_disconnected cleans up as for anyone (its leave signals, its entities despawned); meanwhile its packets are ignored.
 func _disconnect_flooding(peer: int) -> void:
 	stats["flood_disconnects"] = int(stats.get("flood_disconnects", 0)) + 1
-	_peers.erase(peer)
+	(_peers[peer] as PeerRecord).dropping = true
 	if _links.has(peer):
 		_links[peer]["reason"] = "dropped: over the packet limits for %d s" % flood_disconnect_seconds
 	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
@@ -1011,8 +1015,8 @@ func _on_peer_disconnected(peer: int) -> void:
 	if welcomed:
 		player_leaving.emit(peer)
 	for entity_id: int in _entities.keys():
-		var entity: NetworkEntity = _entities[entity_id]
-		if entity.owner_peer == peer:
+		var entity: NetworkEntity = _entities.get(entity_id)
+		if entity and entity.owner_peer == peer: # one despawned along with an earlier one is gone by now
 			despawn(entity_id)
 	if welcomed:
 		player_left.emit(peer)
@@ -1575,7 +1579,7 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 		var values: Variant = NetPackets.read_list(buffer)
 		# After the first, each is the changes from the one before it in the packet (a newer tick).
 		if i > 0 and values is Array and not (values as Array).is_empty():
-			values = apply_changes(lists[i - 1], values, encodings)
+			values = apply_changes(lists[i - 1], values, encodings, false)
 		if values == null or (values as Array).size() != field_count:
 			if i > 0:
 				count = i # an older input that can't be read: the newer ones still count
@@ -1942,8 +1946,19 @@ static func _record_patch(now: Array, then: Array) -> Array:
 ## A record section rebuilt from the baseline's and a patch ([method _record_patch]), sorted by name as AbilityManager keeps it. Null if
 ## the patch doesn't fit the baseline.
 static func _apply_record_patch(base: Variant, patch: Array) -> Variant:
+	# Everything checked before it's trusted: a patch comes off the wire.
 	if typeof(base) != TYPE_ARRAY or patch.size() != 4:
 		return null
+	for k in range(1, 4):
+		if typeof(patch[k]) != TYPE_ARRAY:
+			return null
+	for entry: Variant in patch[1]:
+		if typeof(entry) != TYPE_ARRAY or (entry as Array).size() < 2 or typeof(entry[0]) != TYPE_INT or typeof(entry[1]) != TYPE_INT \
+				or entry[1] < 0:
+			return null
+	for record: Variant in patch[2]:
+		if typeof(record) != TYPE_ARRAY or (record as Array).is_empty() or typeof(record[0]) != TYPE_STRING:
+			return null
 	var by_name := {}
 	var listed: Array = base
 	for record: Variant in listed:
@@ -2117,7 +2132,7 @@ func _rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Vari
 ## A list rebuilt from base and changes laid out as delta_state_lists gives them ([ticks back, masks..., changed values]), with a
 ## vector's change from base applied in steps of its encoding. Null if they don't fit. Static: the server rebuilds a client's
 ## redundant inputs with it too.
-static func apply_changes(base: Array, delta: Array, encodings: Array) -> Variant:
+static func apply_changes(base: Array, delta: Array, encodings: Array, allow_patches := true) -> Variant:
 	var size := base.size()
 	var masks_needed := ceili(size / float(DELTA_MASK_BITS))
 	if size == 0 or delta.size() < 1 + masks_needed:
@@ -2148,6 +2163,8 @@ static func apply_changes(base: Array, delta: Array, encodings: Array) -> Varian
 					value = StateEncoding.quantize(rebuilt[i] + Vector3(value) * step, StateEncoding.VECTOR3_CM if encoding == StateEncoding.VECTOR3_CM else StateEncoding.VECTOR3_MM)
 				# A record section's patch: applied to the baseline's section.
 				if typeof(value) == TYPE_ARRAY and (value as Array).size() == 4 and typeof(value[0]) == TYPE_STRING_NAME and value[0] == &"~p":
+					if not allow_patches:
+						return null # a client's input never holds a record section, so a patch in one is refused
 					value = _apply_record_patch(rebuilt[i], value)
 					if value == null:
 						return null
@@ -2210,7 +2227,10 @@ func _reconcile() -> void:
 	_reconcile_tick = -1
 	var corrected := false
 	var before: Dictionary = {}
-	for entity_id: int in _reconcile_values:
+	# In entity order, not the order the snapshot listed them: the result never depends on how a packet was put together.
+	var reconciled: Array = _reconcile_values.keys()
+	reconciled.sort()
+	for entity_id: int in reconciled:
 		var entity: NetworkEntity = get_entity(entity_id)
 		if entity == null:
 			continue

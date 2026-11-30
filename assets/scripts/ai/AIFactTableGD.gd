@@ -156,6 +156,8 @@ func add_column(column: AIFactColumn) -> int:
 ## Adds a number column whose value is worked out when read, [code]getter.call(row, tick)[/code], from other columns or the world
 ## (memory's hostility: what it gained, raised to the team attitude's floor). Writes to it change nothing. Returns its index.
 func add_computed_column(column_name: StringName, getter: Callable) -> int:
+	if _taken_for_computed(column_name):
+		return -1
 	var index := add_column(AIFactColumn.number(column_name))
 	if index >= 0:
 		_is_computed[index] = 1
@@ -176,6 +178,8 @@ func add_floored_column(column_name: StringName, source: StringName, gate: Strin
 			push_warning("AIFactTable: floored column %s needs number columns %s, %s, %s and %s; it isn't added." % [column_name, source,
 				gate, floor_column, cap_column])
 			return -1
+	if _taken_for_computed(column_name):
+		return -1
 	var index := add_column(AIFactColumn.number(column_name))
 	if index >= 0:
 		_is_computed[index] = 2
@@ -185,8 +189,17 @@ func add_floored_column(column_name: StringName, source: StringName, gate: Strin
 
 ## Changes a floored column's gate_at_least (a designer setting that can change while the game runs).
 func set_floored_threshold(column: int, gate_at_least: float) -> void:
-	if _floored.has(column):
+	if _floored.has(column) and _floored[column][2] != gate_at_least:
 		_floored[column][2] = gate_at_least
+		version += 1
+
+
+# True, with a warning, if a column of this name is already there: a computed one would take over its values.
+func _taken_for_computed(column_name: StringName) -> bool:
+	if not _column_index.has(column_name):
+		return false
+	push_warning("AIFactTable: a column %s is already there, so the computed one isn't added." % column_name)
+	return true
 
 
 ## True if the column is worked out when read.
@@ -331,6 +344,8 @@ func forget(tick: int) -> PackedInt64Array:
 
 ## Writes a number with the column's rule. A fading column's fade starts again from the value written.
 func write_number(row: int, column: int, value: float, tick: int) -> void:
+	if _is_computed[column] != 0:
+		return # worked out when read: a write would land in a store nothing reads
 	var settings := _columns[column]
 	var values := _numbers[_slot[column]]
 	match settings.write_rule if settings.rule_suits_type() else AIFactColumn.WriteRule.OVERWRITE:
@@ -438,9 +453,11 @@ func number_at(row: int, column: int, tick: int) -> float:
 	var settings := _columns[column]
 	var profile := settings.fade
 	var delay := settings.fade_delay_ticks
-	if _picked_alternative[written_slot][row] != 0:
+	if _picked_alternative[written_slot][row] != 0 and settings.alternative_fade:
 		profile = settings.alternative_fade
 		delay = settings.alternative_fade_delay_ticks
+	if profile == null:
+		return value # its fade was taken off while the game ran
 	# value_at of a negative tick count is full, so the delay needs no special case.
 	return value * profile.value_at(tick - written - TickDriver.ticks_at_rate(delay))
 

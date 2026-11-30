@@ -15,6 +15,7 @@ This folder holds the status manager (pawn spec 16.8). Overview: [README.md](REA
 
 ## 2026-11-30
 
+- **Removals are state changes** (code review, 2026-11-30), C3: `remove_effect`, `remove_with_tag`, `remove_granting` and `remove_all` wake the pawn and mark its state changed, as applying does, so the state store reads a removal that lands between the pawn's runs and a rollback doesn't bring the effect back. The tag removals refresh once for all they remove (`_remove_effects`). `next_deadline` works the list out first when it changed.
 - **Guards:** `get_guards()` (held `GuardModifier`s, for the hit ability), and a hit a guard took (`HitInfo.damage_reduction`) loses that share of its damage effects on top of resistances.
 - **`remove_granting(tag)`** (step 10 of docs/pawn/UNITS_PROPOSAL.md): removes every effect granting a tag or one inside it; how an ability uses up a combo window. **Starting values:** a unit's `PawnDefinition.starting_values` set its stats' bases at ready, before the first value is taken.
 

@@ -163,6 +163,12 @@ func add_entity(layout_index: int, owner: Object) -> int:
 	entity.owner_id = owner.get_instance_id() if owner else 0
 	entity.depth = _depth
 	entity.newest = -1
+	# A reused slot starts clean: nothing of its last occupant's carries over.
+	entity.carry_forward = false
+	entity.changed = true
+	entity.written_tick = -1
+	entity.written = []
+	entity.written_mask = PackedByteArray()
 	entity.node_ids = PackedInt64Array()
 	entity.paths = []
 	entity.pushed = []
@@ -248,12 +254,17 @@ func bind(handle: int, nodes: Array, properties: Array, encodings: Array, round_
 	entity.round_values = round_values
 	entity.bound = true
 	entity.changed = true
-	# A pushed column bound to a node starts from the node's value, rounded.
+	# A pushed column bound to a node starts from the node's value, rounded, and the node takes the rounded value too, so the two agree
+	# from the start (a commit reads no node for a pushed column).
 	for c in layout.width:
 		if not layout.pushed[c] or ids[c] == 0:
 			continue
-		var value: Variant = instance_from_id(ids[c]).get_indexed(paths[c])
-		entity.pushed[c] = StateEncoding.copy_value(StateEncoding.quantize(value, settled[c]) if round_values else value)
+		var node := instance_from_id(ids[c])
+		var value: Variant = node.get_indexed(paths[c])
+		var start: Variant = StateEncoding.quantize(value, settled[c]) if round_values else value
+		if round_values and start != value:
+			node.set_indexed(paths[c], StateEncoding.copy_value(start))
+		entity.pushed[c] = StateEncoding.copy_value(start)
 	return true
 
 
@@ -436,6 +447,7 @@ func load_row(handle: int, tick: int) -> bool:
 		return false
 	var entity := layout.slots[handle & _SLOT_MASK]
 	entity.changed = true
+	entity.written_tick = -1 # written through before the load: stale now
 	var base := ((handle & _SLOT_MASK) * _depth + _frame_of(tick)) * layout.width
 	for c in layout.width:
 		var value: Variant = layout.cells[base + c]
@@ -660,6 +672,8 @@ func _commit_one(layout: _Layout, slot: int, tick: int, may_carry: bool) -> bool
 	layout.row_generation[row] = entity.generation
 	entity.newest = maxi(entity.newest, tick)
 	entity.changed = false
+	# Used: a re-run of this tick (a rollback) writes its own, and must not find this run's left over.
+	entity.written_tick = -1
 	_rows_read += 1
 	return true
 

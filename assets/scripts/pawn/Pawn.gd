@@ -708,11 +708,16 @@ func _on_network_corrected(jump: Variant) -> void:
 # --- Helpers ---
 
 
+static var _project_gravity := -1.0 # the project's gravity, read the first time it's needed
+
+
 ## Gravity in metres per second per second, from the gravity setting or else the project's.
 func _gravity_strength() -> float:
 	if gravity >= 0.0:
 		return gravity
-	return ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)
+	if _project_gravity < 0.0:
+		_project_gravity = float(ProjectSettings.get_setting("physics/3d/default_gravity", 9.8)) # read once: a project setting
+	return _project_gravity
 
 
 ## False for a pawn on a client that belongs to someone else. Whose input this is, is the ControllerManager's question

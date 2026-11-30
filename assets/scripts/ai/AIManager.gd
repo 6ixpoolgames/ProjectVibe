@@ -456,19 +456,21 @@ static func _source_key(source: Variant) -> Variant:
 
 
 ## True on this pawn's regular decision ticks, every [member decision_interval_ticks], offset by its own number.
-## The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: its next sensing pass or decision while
-## it's idle; the next tick while a behaviour runs, a decision waits, or a request is in (they act every tick). -1: no AI runs here.
+## The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: the soonest of its next sensing pass, its
+## next decision, and the running behaviour's next tick (its tick_interval, its wake_at tick, a modifier's deadline). The next tick
+## while a decision waits, a request is in, or the running behaviour's steps run or an event woke it (they act every tick). -1: no AI
+## runs here.
 func next_deadline(tick: int) -> int:
 	if pawn == null or not pawn.runs_ai_here() or pawn.is_dead():
 		return -1
 	if has_decision_waiting() or not _requests.is_empty():
 		return tick + 1
-	if behaviour_manager and behaviour_manager.get_running_behaviour() != null:
-		return tick + 1
 	var offset := pawn.entity_number()
 	var soonest := Pawn.next_fire_after(tick, offset, TickDriver.ticks_at_rate(decision_interval_ticks))
 	if sensing_manager:
 		soonest = mini(soonest, sensing_manager.next_pass_after(tick))
+	if behaviour_manager:
+		soonest = mini(soonest, behaviour_manager.next_deadline(tick))
 	return soonest
 
 

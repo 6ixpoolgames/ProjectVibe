@@ -141,6 +141,10 @@ protected:
 	static void _bind_methods();
 
 private:
+	// Built with the table, not a function-local static (destroyed after Godot's StringName pool at unload).
+	StringName _is_dead_name{"is_dead"};
+	bool taken_for_computed(const StringName &column_name) const; // a column of this name is there already (with a warning)
+
 	enum Computed { NOT_COMPUTED = 0, BY_CALLABLE = 1, FLOORED = 2 };
 
 	struct Column {

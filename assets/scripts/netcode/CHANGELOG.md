@@ -25,6 +25,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-11-30
 
+- **Hostile packets** (code review, 2026-11-30): a record section or patch is never read inside another, in `NetPackets` and `NetCodec` alike, so a packet nesting them can't recurse until the stack runs out (H11). A client's input never holds a record patch (`apply_changes(..., allow_patches := false)`), and a patch is type-checked before it's used (H12). `NetCodec`'s int64 array size check can't overflow (H13), and a `Vector3i` holding the smallest int is measured in 64 bits (M4). An angle rounded up to +PI is -PI in `StateEncoding.quantize` and the store's C++ twin, as the packets carry it, so a rollback's comparison sees no change that isn't one (M3).
 - **The C++ netcode group** (`PROTOCOL_VERSION` 6, both twins):
   - **Hidden entries skipped inside the change check:** `NetCodec.delta_state(..., hidden)` and `delta_state_lists(..., hidden)` treat owner_only and server_only entries as unchanged, so the server no longer copies each row in GDScript for a delta (a full entry still does).
   - **Vectors as their change from the baseline:** a vector kept in steps (mm, cm, or auto) goes in a delta as its change in whole steps, a `Vector3i` written in 1 or 2 bytes an axis (`TAG_VECTOR3I_8`, `TAG_VECTOR3I_16`) instead of 3; only finite vectors within 24 bits of steps, so the twins can't overflow apart. `NetworkSession.apply_changes` rebuilds it exactly (quantized again). 3000 random lists: twins identical in lists and bytes, rebuilt exactly.

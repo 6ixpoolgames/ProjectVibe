@@ -77,6 +77,9 @@ def stop_tree(process):
 
 
 def main():
+    # Godot's output can hold any character (a test printing raw bytes as text); Windows' console encoding can't take them all, and a
+    # crash here would fail the suite.
+    sys.stdout.reconfigure(errors='replace')
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--limit', type=float, default=600.0, help='seconds it may run in all')
     parser.add_argument('--idle', type=float, default=180.0, help='seconds it may print nothing (0: no limit)')

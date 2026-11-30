@@ -48,6 +48,7 @@ func _ready() -> void:
 	_check_delta_state(5000) # Claude 2026-11-17 (C++ bundle stage 3)
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
+	_check_hostile_records() # Claude 2026-11-30 (code review H11, H12)
 	print("")
 	if _failed == 0:
 		_print_timings()
@@ -300,6 +301,33 @@ func _check_vector_deltas(count: int) -> void:
 		if back == null or not _same_lists(back, older):
 			input_wrong += 1
 	_check(input_wrong == 0, "redundant inputs: each rebuilt exactly from the newer one and its changes (%d wrong)" % input_wrong)
+
+
+## Claude 2026-11-30 (code review H11, H12): a record section nested in a record's field is refused by both readers (a packet nesting
+## them over and over would recurse until the stack ran out); a patch in a client's input is refused; a malformed patch is refused.
+func _check_hostile_records() -> void:
+	var inner: Array = [["Inner", 0, &"", 1, 2]]
+	var outer: Array = [["Outer", 0, &"", inner]]
+	var buffer := NetPackets.new_buffer()
+	NetPackets.write_value(buffer, outer, StateEncoding.RAW)
+	var bytes := buffer.data_array
+	var read: Variant = NetPackets.read_value(NetPackets.reader(bytes))
+	_codec.begin_write()
+	_codec.write_list([outer], [StateEncoding.RAW])
+	var native_bytes: PackedByteArray = _codec.get_written()
+	_codec.begin_read(native_bytes)
+	var native: Variant = _codec.read_list()
+	_check(is_same(read, NetPackets.BAD) and native == null, "a record section inside a record is refused by both readers")
+	var deep := [["Ok", 0, &"", 5]]
+	var fine := NetPackets.new_buffer()
+	NetPackets.write_value(fine, deep, StateEncoding.RAW)
+	_check(NetPackets.read_value(NetPackets.reader(fine.data_array)) == deep, "and a section with plain fields still reads (and the flag resets after a refusal)")
+	var patch: Array = [&"~p", [[0, 1, 9]], [], []]
+	var base: Array = [["A", 0, &"", 1]]
+	var delta := NetworkSessionSingleton.delta_state_lists([patch], [base], [StateEncoding.RAW], 0)
+	_check(NetworkSessionSingleton.apply_changes([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
+	_check(NetworkSessionSingleton._apply_record_patch(base, [&"~p", "x", [], []]) == null and NetworkSessionSingleton._apply_record_patch(base, [&"~p", [["no"]], [], []]) == null
+		and NetworkSessionSingleton._apply_record_patch(base, [&"~p", [], [[7]], []]) == null, "a malformed patch is refused, not trusted")
 
 
 func _check_record_patches(count: int) -> void:

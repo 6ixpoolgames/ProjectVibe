@@ -73,10 +73,10 @@ static func quantize(value: Variant, encoding: StringName) -> Variant:
 				return value.snapped(Vector3(CM, CM, CM))
 		ANGLE_U16:
 			if value is float:
-				return as_float32(snappedf(wrapf(value, -PI, PI), U16_STEP))
+				return as_float32(_angle_end(snappedf(wrapf(value, -PI, PI), U16_STEP)))
 		ANGLE_BYTE:
 			if value is float:
-				return as_float32(snappedf(wrapf(value, -PI, PI), BYTE_STEP))
+				return as_float32(_angle_end(snappedf(wrapf(value, -PI, PI), BYTE_STEP)))
 		FLOAT:
 			if value is float:
 				return as_float32(value)
@@ -128,3 +128,9 @@ static func nearly_equal(a: Variant, b: Variant, encoding: StringName) -> bool:
 		FLOAT:
 			return absf(a - b) <= FLOAT_TOLERANCE
 	return a == b
+
+
+# An angle rounded up to +PI is -PI, the same direction: the packets carry the range's low end (NetPackets wraps the steps), and a
+# value must round the same here as over the wire, or a rollback's comparison sees a change that isn't one.
+static func _angle_end(angle: float) -> float:
+	return -PI if angle >= PI else angle

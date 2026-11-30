@@ -66,7 +66,8 @@ public:
 	// precision]. seed and observer_entity: AIManager.effective_seed() and the pawn's entity number, for the random numbers; salt: the
 	// sense's. rate: the match's tick rate, for the step schedules. Returns what apply() returns ([false, []] if it heard nothing).
 	Array apply_hearing(const Array &candidates, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
-			const PackedFloat64Array &noise_loudness, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
+			const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams,
+			const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
 			int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks, int64_t observer_team);
 
 	// The team attitude table (TeamRegistry): for each listed pair (teams[2i] toward teams[2i+1]) its hostility floor and cap; pairs not
@@ -82,6 +83,16 @@ protected:
 	static void _bind_methods();
 
 private:
+	// The names it reads by, built with the writer. Not function-local statics: those are destroyed as the library unloads, after
+	// Godot has torn down its StringName pool (a crash or a leak at exit; ai_decider.h says the same).
+	struct Names {
+		StringName dead{"dead"}, team{"team"}, entity_number{"entity_number"}, seen{"seen"}, heard{"heard"}, footsteps{"footsteps"};
+		StringName moving_speed{"moving_speed"}, sprint_speed{"sprint_speed"}, sprint_step{"sprint_step_ticks"};
+		StringName sprint_loudness{"sprint_loudness"}, walk_step{"walk_step_ticks"}, walk_loudness{"walk_loudness"}, loudness{"loudness"};
+		NodePath source_path{"AIStimulusSource"};
+	};
+	Names _names;
+
 	struct Stimulus {
 		int64_t entity = 0;
 		int64_t instance_id = 0;
@@ -98,7 +109,7 @@ private:
 	Array apply_stimuli(int64_t tick, int64_t continuous_ticks, int64_t observer_team, bool has_observer_team);
 	int64_t label_column(const StringName &label);
 	// HearingSense._hear: one sound at `at`, from this source, into _stimuli if it reaches.
-	void hear(Node3D *observer, Object *source, int64_t entity, int64_t team, const Vector3 &at, double loudness, const PackedFloat64Array &hearing,
+	void hear(Node3D *observer, Object *source, int64_t entity, bool has_team, int64_t team, const Vector3 &at, double loudness, const PackedFloat64Array &hearing,
 			int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity);
 	bool clear_line(Node3D *observer, Node3D *target, const Vector3 &eye, const Vector3 &aim, uint32_t mask, Object *geometry,
 			PhysicsDirectSpaceState3D *&space);

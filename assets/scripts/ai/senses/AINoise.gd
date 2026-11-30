@@ -12,8 +12,9 @@
 class_name AINoise
 extends RefCounted
 
-## How many ticks a noise is kept, longer than any pawn's step between runs.
-const KEPT_TICKS := 8
+## How many ticks a noise is kept, written for 60 a second: longer than any listener's gap between full passes (its sensing
+## interval, 10 by default, times the largest load step, 4), so every listener hears it once.
+const KEPT_TICKS := 120
 
 # Noises, oldest first: parallel arrays.
 static var _ticks := PackedInt64Array()
@@ -27,7 +28,9 @@ static func report(source: Node, position: Vector3, loudness := 1.0) -> void:
 	if source == null:
 		return
 	var tick := TickDriver.tick
-	_forget_before(tick - KEPT_TICKS)
+	if not _ticks.is_empty() and tick < _ticks[_ticks.size() - 1]:
+		clear() # the tick went back (a new match, a rollback): the noises noted for later ticks never happened
+	_forget_before(tick - TickDriver.ticks_at_rate(KEPT_TICKS))
 	_ticks.append(tick)
 	_sources.append(source)
 	_positions.append(position)
@@ -43,7 +46,7 @@ static func between(from_tick: int, to_tick: int) -> Array:
 	return out
 
 
-## Forgets every noise. For tests.
+## Forgets every noise. For tests, and when the tick goes back.
 static func clear() -> void:
 	_ticks.clear()
 	_sources.clear()

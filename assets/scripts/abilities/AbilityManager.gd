@@ -87,7 +87,9 @@ var _dirty := {} # ability -> true: its record is built again at the next flush
 var _record_of := {} # ability name -> its last record
 var _records_pushed := false # the store has the section (the pawn's tick state took the entry)
 static var _waiting_managers: Array[AbilityManager] = [] # managers with a change since the last flush, flushed after simulate
-static var _flush_hooked := false
+var _waiting_for_flush := false # in _waiting_managers
+var _granted_changed := true # an ability was granted, revoked or freed since the last flush: the section's names are worked out again
+var _sorted_names: Array = [] # the section's ability names, sorted, as of the last time they were worked out
 ## Goes up by one whenever what [method can_start] answers may change (a run or step starting or ending, a deadline passing, effects
 ## changing, the owned tags changing while an ability has start requirements); the AI keeps its last answer until it moves (scaling
 ## spec 6.2). A passed deadline or a tag change moves it when next read, so the AI sees a cooldown end on its tick.
@@ -461,7 +463,7 @@ func _run_actions(dt: float) -> void:
 			if not _started_later.is_empty() and _started_later.has(ability):
 				continue
 			ability.tick(dt)
-			if ability.is_stepped():
+			if ability.is_stepped() and ability.is_running_timed(): # its tick may have cancelled it
 				ability.run_steps(dt) # may end it (end_run)
 			if ability.is_run_over():
 				_finish(ability)
@@ -701,6 +703,8 @@ func _start(ability: AbilityBase) -> void:
 		ability.ends_at = TickDriver.tick + length
 	if ability.kind == AbilityBase.Kind.ACTION and ability.is_running_timed():
 		_locked_mask |= ability.locks_out_mask # later abilities this tick respect it at once
+	# Asked now, not after start(): an ability that cancels itself in start() (or its start effects do) was finished then already.
+	var no_duration := not ability.is_running_timed()
 	ability.prepare_start()
 	ability.start()
 	# Start effects go on its own pawn on every machine that runs it, replays too, so an over-time one (a combo boost) is predicted;
@@ -716,7 +720,7 @@ func _start(ability: AbilityBase) -> void:
 	ability_started.emit(ability)
 	if ability.is_stepped() and ability.is_running_timed():
 		ability.begin_steps() # after ability_started, so a replay lists the ability before its steps
-	if ability.kind == AbilityBase.Kind.ACTION and not ability.is_running_timed():
+	if ability.kind == AbilityBase.Kind.ACTION and no_duration:
 		_finish(ability) # an action with no duration is done as soon as it starts
 
 
@@ -802,6 +806,7 @@ var _settings_changed_in_batch := false
 
 
 func _collect_abilities() -> void:
+	_granted_changed = true
 	_abilities.clear()
 	_add_default_hit_ability()
 	for child in get_children():
@@ -1005,10 +1010,10 @@ func revoke_set(source: StringName) -> void:
 ## An ability's rolled-back state changed ([method AbilityBase.push_state]): its record is built again before the commit.
 func ability_state_changed(ability: AbilityBase) -> void:
 	_dirty[ability] = true
-	if not _waiting_managers.has(self):
+	if not _waiting_for_flush:
+		_waiting_for_flush = true
 		_waiting_managers.append(self)
-	if not _flush_hooked and _driver:
-		_flush_hooked = true
+	if _driver and not _driver.after_simulate.is_connected(AbilityManager._flush_waiting):
 		_driver.after_simulate.connect(AbilityManager._flush_waiting)
 
 
@@ -1017,6 +1022,7 @@ func ability_state_changed(ability: AbilityBase) -> void:
 static func _flush_waiting(_dt: float, _tick: int) -> void:
 	for manager in _waiting_managers:
 		if is_instance_valid(manager):
+			manager._waiting_for_flush = false
 			manager._flush_records()
 	_waiting_managers.clear()
 
@@ -1026,22 +1032,32 @@ func _flush_records() -> void:
 	if _dirty.is_empty() and _records_pushed:
 		return
 	var changed := false
+	var names_changed := _granted_changed
 	for ability: Variant in _dirty.keys():
 		if is_instance_valid(ability) and ability.granted:
-			_record_of[String(ability.name)] = ability.make_record()
+			var record_name := String(ability.name)
+			names_changed = names_changed or not _record_of.has(record_name)
+			_record_of[record_name] = ability.make_record()
 			changed = true
 	_dirty.clear()
-	# Records of abilities no longer granted (revoked, or freed) leave the section.
-	for record_name: String in _record_of.keys():
-		var ability := get_node_or_null(NodePath(record_name)) as AbilityBase
-		if ability == null or not ability.granted:
-			_record_of.erase(record_name)
-			changed = true
+	if names_changed:
+		# Records of abilities no longer granted (revoked, or freed) leave the section. Only after a grant or revoke: a flush that only
+		# built records again (every tick an ability runs) keeps the names it had.
+		_granted_changed = false
+		for record_name: String in _record_of.keys():
+			var ability := get_node_or_null(NodePath(record_name)) as AbilityBase
+			if ability == null or not ability.granted:
+				_record_of.erase(record_name)
+				changed = true
+		_sorted_names = _record_of.keys()
+		_sorted_names.sort()
 	if not changed and _records_pushed:
 		return
-	var names: Array = _record_of.keys()
-	names.sort()
-	_records = names.map(func(record_name: String) -> Array: return _record_of[record_name])
+	var records: Array = []
+	records.resize(_sorted_names.size())
+	for i in _sorted_names.size():
+		records[i] = _record_of[_sorted_names[i]]
+	_records = records
 	if _tick_state:
 		var key: Variant = _pushed_keys.get(StringName(RECORDS_KEY))
 		if key != null:
@@ -1075,7 +1091,7 @@ func _load_records(section: Array) -> void:
 	for child in get_children():
 		var ability := child as AbilityBase
 		if ability and ability.granted and not listed.has(String(ability.name)):
-			_switch_off(ability)
+			_switch_off(ability, true)
 			gathered = true
 	if gathered:
 		_collect_abilities()
@@ -1087,6 +1103,7 @@ func _load_records(section: Array) -> void:
 				_record_of[String(record[0])] = StateEncoding.copy_value(record)
 	_records = StateEncoding.copy_value(section)
 	_dirty.clear()
+	_granted_changed = true # the loaded names may differ from those the last flush sorted
 
 
 # An ability from a definition or a premade scene, not yet in the tree: named, with its origin noted.
@@ -1116,16 +1133,24 @@ static func _origin(uid: int) -> Resource:
 	return load(ResourceUID.get_id_path(uid))
 
 
-# Switched off: stops if it's running, leaves every list, keeps its node until the history has moved past it, then it's freed.
-func _switch_off(ability: AbilityBase) -> void:
+# Switched off: stops if it's running, leaves every list, keeps its node until the history has moved past it, then it's freed. From a
+# load (loading, on): a run is dropped without finishing, so nothing hears of an end that the loaded state never had (no signals,
+# no step exits, no cooldown); the load sets the rest.
+func _switch_off(ability: AbilityBase, loading := false) -> void:
 	if ability.is_running_timed():
-		_finish(ability)
+		if loading:
+			ability.step_runner.drop_run()
+			ability.ends_at = -1
+		else:
+			_finish(ability)
 	ability.granted = false
 	var driver := _driver
 	var tick: int = driver.tick if driver else 0
+	ability.revoked_at = tick
 	if driver and driver.scheduler:
+		# Only for this revoke: one undone by a rollback and done again later books its own drop, so this one mustn't free it early.
 		driver.scheduler.book(tick + REVOKED_KEPT_TICKS, func() -> void:
-			if is_instance_valid(ability) and not ability.granted:
+			if is_instance_valid(ability) and not ability.granted and ability.revoked_at == tick:
 				_drop_revoked(ability))
 
 

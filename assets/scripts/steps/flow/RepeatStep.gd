@@ -38,6 +38,11 @@ func tick(_dt: float) -> Status:
 	return Status.RUNNING
 
 
+# The runs so far are state: a rollback mid-repeat must not start the count over.
+func get_rollback_properties() -> Array[String]:
+	return ["_runs"]
+
+
 func exit(_reason: String) -> void:
 	if _repeated and _repeated.running:
 		timeline.stop_step(_repeated)

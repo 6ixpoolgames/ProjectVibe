@@ -178,6 +178,9 @@ Ref<Resource> AIFactTable::make_column(const StringName &column_name, int64_t co
 }
 
 int64_t AIFactTable::add_computed_column(const StringName &column_name, const Callable &getter) {
+	if (taken_for_computed(column_name)) {
+		return -1;
+	}
 	const int64_t index = add_column(make_column(column_name, NUMBER));
 	if (index >= 0) {
 		_columns[size_t(index)].computed = BY_CALLABLE;
@@ -200,6 +203,9 @@ int64_t AIFactTable::add_floored_column(const StringName &column_name, const Str
 			return -1;
 		}
 	}
+	if (taken_for_computed(column_name)) {
+		return -1;
+	}
 	const int64_t index = add_column(make_column(column_name, NUMBER));
 	if (index >= 0) {
 		Column &column = _columns[size_t(index)];
@@ -220,9 +226,18 @@ int64_t AIFactTable::ensure_column(const StringName &column_name, int64_t column
 
 void AIFactTable::set_floored_threshold(int64_t column, double gate_at_least) {
 	ERR_FAIL_INDEX(column, int64_t(_columns.size()));
-	if (_columns[size_t(column)].computed == FLOORED) {
+	if (_columns[size_t(column)].computed == FLOORED && _columns[size_t(column)].gate_at_least != gate_at_least) {
 		_columns[size_t(column)].gate_at_least = gate_at_least;
+		_version += 1; // what the column reads changed
 	}
+}
+
+bool AIFactTable::taken_for_computed(const StringName &column_name) const {
+	if (column_index(column_name) < 0) {
+		return false;
+	}
+	UtilityFunctions::push_warning(vformat("AIFactTable: a column %s is already there, so the computed one isn't added.", column_name));
+	return true;
 }
 
 bool AIFactTable::is_computed(int64_t column) const {
@@ -348,7 +363,7 @@ void AIFactTable::clear() {
 }
 
 PackedInt64Array AIFactTable::forget(int64_t tick) {
-	static const StringName is_dead_name("is_dead");
+	const StringName &is_dead_name = _is_dead_name;
 	PackedInt64Array removed;
 	for (int64_t row = int64_t(_entities.size()) - 1; row >= 0; --row) { // backwards, so removing one doesn't move the ones still to check
 		const int64_t id = _instance_ids[size_t(row)];
@@ -379,6 +394,9 @@ void AIFactTable::write_number(int64_t row, int64_t column, double value, int64_
 	ERR_FAIL_COND(!valid_cell(row, column));
 	const Column &settings = _columns[size_t(column)];
 	ERR_FAIL_COND(settings.type != NUMBER);
+	if (settings.computed != NOT_COMPUTED) {
+		return; // worked out when read: a write would land in a store nothing reads
+	}
 	if (settings.rule == ADD) {
 		value = number_at(row, column, tick) + value;
 	} else if (settings.rule == KEEP_LARGER) {
@@ -484,6 +502,7 @@ double AIFactTable::number_at(int64_t row, int64_t column, int64_t tick) const {
 		const double floor_value = number_at(row, settings.gate, tick) >= settings.gate_at_least ? number_at(row, settings.floor_column, tick) : 0.0;
 		return clamp_like_godot(std::max(gained, floor_value), 0.0, number_at(row, settings.cap_column, tick));
 	}
+	ERR_FAIL_COND_V(settings.type != NUMBER || settings.slot < 0, 0.0); // a number column's own store only
 	const double value = _numbers[size_t(settings.slot)][size_t(row)];
 	if (settings.written_slot < 0) {
 		return value;
@@ -495,13 +514,18 @@ double AIFactTable::number_at(int64_t row, int64_t column, int64_t tick) const {
 	if (settings.held >= 0 && tick <= _ints[size_t(_columns[size_t(settings.held)].slot)][size_t(row)]) {
 		return value;
 	}
-	const fade_math::Fade &fade = _picked_alternative[size_t(settings.written_slot)][size_t(row)] != 0 ? settings.alternative_fade : settings.fade;
+	if (!settings.fades) {
+		return value; // its fade was taken off while the game ran
+	}
+	const bool alternative = _picked_alternative[size_t(settings.written_slot)][size_t(row)] != 0 && settings.has_alternative_fade;
+	const fade_math::Fade &fade = alternative ? settings.alternative_fade : settings.fade;
 	// value_at of a negative tick count is full, so the delay needs no special case.
 	return value * fade_math::value_at(fade, double(tick - written - fade.delay));
 }
 
 double AIFactTable::written_number_at(int64_t row, int64_t column) const {
 	ERR_FAIL_COND_V(!valid_cell(row, column), 0.0);
+	ERR_FAIL_COND_V(_columns[size_t(column)].type != NUMBER || _columns[size_t(column)].slot < 0, 0.0); // a computed one has no store
 	return _numbers[size_t(_columns[size_t(column)].slot)][size_t(row)];
 }
 
@@ -513,6 +537,7 @@ int64_t AIFactTable::written_tick_at(int64_t row, int64_t column) const {
 
 int64_t AIFactTable::ticks_at(int64_t row, int64_t column) const {
 	ERR_FAIL_COND_V(!valid_cell(row, column), -1);
+	ERR_FAIL_COND_V(_columns[size_t(column)].type != TICKS && _columns[size_t(column)].type != ENTITY, -1);
 	return _ints[size_t(_columns[size_t(column)].slot)][size_t(row)];
 }
 
@@ -636,7 +661,7 @@ int64_t AIFactTable::run_query(const PackedInt32Array &filter_columns, const Pac
 					value = distance;
 					break;
 				case TERM_NEARNESS:
-					value = 1.0 - clamp_like_godot(distance / term_ranges[i], 0.0, 1.0);
+					value = term_ranges[i] > 0.0 ? 1.0 - clamp_like_godot(distance / term_ranges[i], 0.0, 1.0) : (distance <= 0.0 ? 1.0 : 0.0);
 					break;
 				default:
 					value = read_as_number(row, column, tick);

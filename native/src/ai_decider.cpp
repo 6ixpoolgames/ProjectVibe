@@ -604,6 +604,9 @@ AIDecider::RowResult AIDecider::decide_row(const Brain &brain, const RowInput &i
 		const double multiply = in.score_multiply ? in.score_multiply[slot] : 1.0;
 		const double add = in.score_add ? in.score_add[slot] : 0.0;
 		c.key = behaviour.scripted_score ? POS_INF : behaviour.base[SCORE] * multiply + add + c.jitter;
+		if (std::isnan(c.key)) {
+			c.key = NEG_INF; // a NaN score (a NaN modifier) sorts last instead of breaking the sort's order
+		}
 		_candidates.push_back(c);
 	}
 	// 4. The walk, highest result first. Whether its action could start and whether it's available are asked only on the way.
@@ -720,6 +723,7 @@ void AIDecider::set_pawn_state(int row, int running, int64_t running_started, co
 	PawnRow &p = _pawns[row];
 	const int64_t count = int64_t(p.ended.size());
 	ERR_FAIL_COND_MSG(ended_ticks.size() != count, "AIDecider.set_pawn_state: wrong length for the brain.");
+	ERR_FAIL_COND_MSG(running < -1 || running >= count, "AIDecider.set_pawn_state: no such behaviour in the brain.");
 	p.running = running;
 	p.running_started = running_started;
 	for (int64_t i = 0; i < count; ++i) {
@@ -744,10 +748,10 @@ Dictionary AIDecider::get_pawn_state(int row) const {
 void AIDecider::stop_running(int row, int64_t tick) {
 	ERR_FAIL_COND(!row_ok(row));
 	PawnRow &p = _pawns[row];
-	if (p.running >= 0) {
+	if (p.running >= 0 && p.running < int(p.ended.size())) {
 		p.ended[p.running] = tick;
-		p.running = -1;
 	}
+	p.running = -1;
 }
 
 // AIBehaviourBase.work_out_change and the current_ numbers, for every behaviour: the fixed part (an override is a multiply of 0 and
@@ -885,7 +889,7 @@ double AIDecider::work_out_input(const PawnRow &p, LazyInputs &lazy, int slot) {
 		case INCOMING_ATTACK: {
 			// AIManager.has_incoming_attack: not hit yet, and the attacker still there and alive.
 			Object *attacker = alive(p.incoming_attacker_id);
-			return (p.incoming_hit_tick >= lazy.tick && attacker != nullptr && !bool(attacker->get("dead"))) ? 1.0 : 0.0;
+			return (p.incoming_hit_tick >= lazy.tick && attacker != nullptr && !bool(attacker->get(_dead_name))) ? 1.0 : 0.0;
 		}
 		case INCOMING_ATTACK_TICK:
 			return double(p.incoming_start_tick);
@@ -1048,11 +1052,16 @@ int AIDecider::decide_pawn(int row, int64_t tick, int64_t event_priority, bool e
 	in.jitter = live ? _jitter.data() : p.jitter.data();
 	in.interrupt_threshold = live ? _interrupt_threshold.data() : p.interrupt_threshold.data();
 	in.min_run = live ? _min_run.data() : p.min_run.data();
+	// The askers are GDScript: should one add a pawn or a brain while this decides, the rows and brain held here would move.
+	const PawnRow *rows_before = _pawns.data();
+	const Brain *brains_before = shared().brains.data();
 	const RowResult out = decide_row(brain, in);
+	ERR_FAIL_COND_V_MSG(_pawns.data() != rows_before || shared().brains.data() != brains_before, -1,
+			"AIDecider.decide_pawn: a pawn or brain was added while it decided; no decision this time.");
 	_last_kept = out.kept;
 	// The switch, as AIBehaviourManager._start and _stop_running apply it: the old one's end, the new one's start.
 	if (out.chosen != p.running) {
-		if (p.running >= 0) {
+		if (p.running >= 0 && p.running < int(p.ended.size())) {
 			p.ended[p.running] = tick;
 		}
 		p.running = out.chosen;

@@ -50,17 +50,22 @@ func run(context: AIManager, tick: int, current: int, score := Callable()) -> in
 	var table := table_for(context)
 	if table == null or context.pawn == null:
 		return -1
-	var filter_columns := PackedInt32Array()
-	var or_columns := PackedInt32Array()
-	for each in filters:
-		filter_columns.append(table.column_index(each.column) if each else -1)
-		or_columns.append(table.column_index(each.or_column) if each and each.or_column != &"" else -1)
+	var filter_columns := _filter_columns
+	var or_columns := _or_columns
+	filter_columns.resize(filters.size())
+	or_columns.resize(filters.size())
+	for i in filters.size():
+		var each := filters[i]
+		filter_columns[i] = table.column_index(each.column) if each else -1
+		or_columns[i] = table.column_index(each.or_column) if each and each.or_column != &"" else -1
 	var where: int = table.column_index(AIMemory.LAST_KNOWN)
 	var from := context.pawn.global_position
-	var columns := PackedInt32Array()
-	for term in terms:
+	var columns := _term_columns
+	columns.resize(terms.size())
+	for i in terms.size():
+		var term := terms[i]
 		var name := AIMemory.LAST_KNOWN if term and (term.column == AIQueryTerm.DISTANCE or term.column == AIQueryTerm.NEARNESS) else (term.column if term else &"")
-		columns.append(table.column_index(name) if term else -1)
+		columns[i] = table.column_index(name) if term else -1
 	if use_native and not score.is_valid() and AIFactTables.is_native(table):
 		return _run_native(table, filter_columns, or_columns, columns, where, from, current, tick)
 	var best := -1
@@ -106,22 +111,37 @@ func write_result(context: AIManager, row: int, _tick: int) -> void:
 ## On, a query on a C++ table runs its loop in C++. Off, always here: for comparison tests.
 static var use_native := true
 
+# Each run's settings as arrays, kept and refilled. A query is shared by every pawn that uses it; runs never overlap (one at a time,
+# on the main thread), and each run fills them before reading.
+var _filter_columns := PackedInt32Array()
+var _or_columns := PackedInt32Array()
+var _term_columns := PackedInt32Array()
+var _at_least := PackedFloat64Array()
+var _kinds := PackedInt32Array()
+var _weights := PackedFloat64Array()
+var _ranges := PackedFloat64Array()
+
 
 # The same loop in C++: the filters' and terms' settings as arrays (an empty filter as column -2, skipped).
 func _run_native(table: Object, filter_columns: PackedInt32Array, or_columns: PackedInt32Array, columns: PackedInt32Array, where: int,
 		from: Vector3, current: int, tick: int) -> int:
-	var at_least := PackedFloat64Array()
+	var at_least := _at_least
+	at_least.resize(filters.size())
 	for i in filters.size():
 		if filters[i] == null:
 			filter_columns[i] = -2
-		at_least.append(filters[i].at_least if filters[i] else 0.0)
-	var kinds := PackedInt32Array()
-	var weights := PackedFloat64Array()
-	var ranges := PackedFloat64Array()
-	for term in terms:
-		kinds.append(0 if term == null or (term.column != AIQueryTerm.DISTANCE and term.column != AIQueryTerm.NEARNESS) else (1 if term.column == AIQueryTerm.DISTANCE else 2))
-		weights.append(term.weight if term else 0.0)
-		ranges.append(term.nearness_range if term else 1.0)
+		at_least[i] = filters[i].at_least if filters[i] else 0.0
+	var kinds := _kinds
+	var weights := _weights
+	var ranges := _ranges
+	kinds.resize(terms.size())
+	weights.resize(terms.size())
+	ranges.resize(terms.size())
+	for i in terms.size():
+		var term := terms[i]
+		kinds[i] = 0 if term == null or (term.column != AIQueryTerm.DISTANCE and term.column != AIQueryTerm.NEARNESS) else (1 if term.column == AIQueryTerm.DISTANCE else 2)
+		weights[i] = term.weight if term else 0.0
+		ranges[i] = term.nearness_range if term else 1.0
 	return table.run_query(filter_columns, at_least, or_columns, columns, kinds, weights, ranges, where, from, current, switch_margin, tick)
 
 
@@ -149,7 +169,8 @@ func _score(table: Object, row: int, columns: PackedInt32Array, distance: float,
 			AIQueryTerm.DISTANCE:
 				value = distance
 			AIQueryTerm.NEARNESS:
-				value = 1.0 - clampf(distance / term.nearness_range, 0.0, 1.0)
+				# A range of 0 (set in code): 1 at the pawn, 0 anywhere else, never NaN.
+				value = 1.0 - clampf(distance / term.nearness_range, 0.0, 1.0) if term.nearness_range > 0.0 else (1.0 if distance <= 0.0 else 0.0)
 			_:
 				value = table.read_as_number(row, columns[i], tick)
 		total += term.weight * value

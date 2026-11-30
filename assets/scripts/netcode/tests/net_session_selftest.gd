@@ -492,7 +492,9 @@ func _test_flood_disconnects() -> void:
 	var disconnects: int = session.stats["flood_disconnects"]
 	session._within_limits(peer, packet)
 	session._within_limits(peer, packet)
-	_check(not session._peers.has(peer) and session.stats["flood_disconnects"] == disconnects + 1, "flood: over for two seconds in a row, it's disconnected")
+	# Claude 2026-11-30 (code review H14): its record stays until ENet reports it gone, so it's cleaned up as anyone; its packets are ignored.
+	_check(info.dropping and session.stats["flood_disconnects"] == disconnects + 1 and not session._within_limits(peer, packet),
+		"flood: over for two seconds in a row, it's disconnected, and its packets are ignored until it's gone")
 	session._peers.erase(peer)
 	session.max_packets_per_second = limit
 	session.flood_disconnect_seconds = seconds

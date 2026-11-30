@@ -11,6 +11,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 None at the moment.
 
+## 2026-11-30
+
+- **Input checks without allocations** (code review, 2026-11-30), M26: `sanitize_network_input` finds each field's key with `_input_key` and keys made once per name, not a closure and a formatted string per field per packet.
+
 ## 2026-11-29
 
 - **Input wakes a sleeping pawn** (9h, step 9 of docs/pawn/ENTITIES_PROPOSAL.md): `ControllerManager.move_input` and `held_actions` call `Pawn.wake()` when they change, and so do `AIController`'s writers (`move_to`, `move_in_direction`, `stop`, `look_at_point`, `stop_looking`, `press`, `hold`, `release_all`), whoever writes them.

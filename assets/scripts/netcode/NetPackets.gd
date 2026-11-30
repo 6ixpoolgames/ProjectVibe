@@ -155,9 +155,9 @@ static func read_value(buffer: StreamPeerBuffer) -> Variant:
 				return BAD
 			return Vector3i(buffer.get_16(), buffer.get_16(), buffer.get_16())
 		Tag.RECORDS:
-			return _read_records(buffer)
+			return _read_nested(buffer, false)
 		Tag.RECORD_PATCH:
-			return _read_patch(buffer)
+			return _read_nested(buffer, true)
 		Tag.OTHER:
 			# get_var refuses to build objects when allow_objects is false, so this can't run anything. It does allocate
 			# whatever length the packet claims, so that's checked first: a forged length could ask for gigabytes.
@@ -391,6 +391,20 @@ static func _write_patch(buffer: StreamPeerBuffer, patch: Array) -> void:
 	buffer.put_u8((patch[3] as Array).size())
 	for index: int in patch[3]:
 		buffer.put_u8(index)
+
+
+# A record section or patch, never inside another: their fields are read with read_value, so a packet nesting them over and over
+# would recurse until the stack ran out (a client could crash the server with one input packet). Inside one, both are refused.
+static var _reading_records := false
+
+
+static func _read_nested(buffer: StreamPeerBuffer, patch: bool) -> Variant:
+	if _reading_records:
+		return BAD
+	_reading_records = true
+	var value: Variant = _read_patch(buffer) if patch else _read_records(buffer)
+	_reading_records = false
+	return value
 
 
 static func _read_records(buffer: StreamPeerBuffer) -> Variant:

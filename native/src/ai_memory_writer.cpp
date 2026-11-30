@@ -39,8 +39,7 @@ std::map<std::pair<int64_t, int64_t>, std::pair<double, double>> &attitudes() {
 }
 
 // Pawn.dead, which the Death ability keeps equal to Pawn.is_dead(): a property read, cheaper than calling is_dead().
-bool is_dead(Object *entity) {
-	static const StringName dead_name("dead");
+bool is_dead(Object *entity, const StringName &dead_name) {
 	return bool(entity->get(dead_name));
 }
 
@@ -119,7 +118,12 @@ Array AIMemoryWriter::apply(Object *batch, int64_t tick, int64_t continuous_tick
 		const PackedInt64Array teams = batch->get("teams");
 		const PackedByteArray team_known = batch->get("team_known");
 		const PackedInt64Array missed = batch->get("missed");
-		for (int64_t i = 0; i < entities.size(); ++i) {
+		// The batch's lists go together, one entry per entity: a short one is a broken batch, not one to read past.
+		const int64_t count = entities.size();
+		ERR_FAIL_COND_V_MSG(ids.size() < count || awareness.size() < count || certainty.size() < count || positions.size() < count ||
+						seen.size() < count || hostility.size() < count || labels.size() < count,
+				Array(), "AIMemoryWriter.apply: the batch's lists are shorter than its entities.");
+		for (int64_t i = 0; i < count; ++i) {
 			Stimulus stimulus;
 			stimulus.entity = entities[i];
 			stimulus.instance_id = ids[i];
@@ -142,10 +146,10 @@ Array AIMemoryWriter::apply(Object *batch, int64_t tick, int64_t continuous_tick
 
 Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &settings, int64_t notices, Object *geometry, int64_t tick,
 		int64_t continuous_ticks, int64_t observer_team) {
-	static const StringName team_name("team");
-	static const StringName entity_number_name("entity_number");
-	static const StringName seen_name("seen");
-	static const NodePath source_path("AIStimulusSource");
+	const StringName &team_name = _names.team;
+	const StringName &entity_number_name = _names.entity_number;
+	const StringName &seen_name = _names.seen;
+	const NodePath &source_path = _names.source_path;
 	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
 	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
 	sight_rules::Settings sight;
@@ -165,7 +169,7 @@ Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &
 		const AISensingJob::Candidate &candidate = candidates[c];
 		// The checks SightSense makes before visibility: the job only knew the table, not whether a pawn has died or left.
 		Node3D *target = Object::cast_to<Node3D>(ObjectDB::get_instance(candidate.id));
-		if (target == nullptr || target == observer || !target->is_inside_tree() || is_dead(target)) {
+		if (target == nullptr || target == observer || !target->is_inside_tree() || is_dead(target, _names.dead)) {
 			continue;
 		}
 		const int64_t team = int64_t(target->get(team_name));
@@ -209,14 +213,15 @@ Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &
 }
 
 Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
-		const PackedFloat64Array &noise_loudness, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
+		const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams,
+		const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
 		int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks, int64_t observer_team) {
-	static const StringName team_name("team");
-	static const StringName entity_number_name("entity_number");
-	static const StringName heard_name("heard"), footsteps_name("footsteps"), moving_speed_name("moving_speed");
-	static const StringName sprint_speed_name("sprint_speed"), sprint_step_name("sprint_step_ticks"), sprint_loudness_name("sprint_loudness");
-	static const StringName walk_step_name("walk_step_ticks"), walk_loudness_name("walk_loudness"), loudness_name("loudness");
-	static const NodePath source_path("AIStimulusSource");
+	const StringName &team_name = _names.team;
+	const StringName &entity_number_name = _names.entity_number;
+	const StringName &heard_name = _names.heard, &footsteps_name = _names.footsteps, &moving_speed_name = _names.moving_speed;
+	const StringName &sprint_speed_name = _names.sprint_speed, &sprint_step_name = _names.sprint_step, &sprint_loudness_name = _names.sprint_loudness;
+	const StringName &walk_step_name = _names.walk_step, &walk_loudness_name = _names.walk_loudness, &loudness_name = _names.loudness;
+	const NodePath &source_path = _names.source_path;
 	// AIStimulusSource's defaults, for a pawn without one.
 	constexpr int64_t WALK_STEP_TICKS = 30, SPRINT_STEP_TICKS = 20;
 	constexpr double WALK_LOUDNESS = 1.0, SPRINT_LOUDNESS = 1.5, MOVING_SPEED = 0.5, SPRINT_SPEED = 7.0;
@@ -237,7 +242,7 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 		}
 		const int64_t team = int64_t(candidate->get(team_name));
 		const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
-		if (!foe || is_dead(candidate)) {
+		if (!foe || is_dead(candidate, _names.dead)) {
 			continue;
 		}
 		Node *own = candidate->get_node_or_null(source_path);
@@ -271,16 +276,20 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 		}
 		const double loudness = step_loudness * (own ? double(own->get(loudness_name)) : 1.0);
 		if (loudness > 0.0) {
-			hear(observer, candidate, entity, team, candidate->get_global_position(), loudness, hearing, tick, salt, seed, observer_entity);
+			hear(observer, candidate, entity, true, team, candidate->get_global_position(), loudness, hearing, tick, salt, seed, observer_entity);
 		}
 	}
-	for (int64_t n = 0; n < noise_ids.size() && n < noise_positions.size() && n < noise_loudness.size(); ++n) {
+	// A noise's source may be any node, so its entity number and team (a pawn's only) come with it, worked out in GDScript as
+	// HearingSense's own pass does (EntityNumber.of, AIStimulusBatch.add).
+	const int64_t noises = std::min({ noise_ids.size(), noise_positions.size(), noise_loudness.size(), noise_numbers.size(), noise_teams.size(),
+			noise_team_known.size() });
+	for (int64_t n = 0; n < noises; ++n) {
 		Object *source = ObjectDB::get_instance(uint64_t(noise_ids[n]));
 		if (source == nullptr) {
 			continue;
 		}
-		hear(observer, source, int64_t(source->call(entity_number_name)), int64_t(source->get(team_name)), noise_positions[n],
-				noise_loudness[n], hearing, tick, salt, seed, observer_entity);
+		hear(observer, source, noise_numbers[n], noise_team_known[n] != 0, noise_teams[n], noise_positions[n], noise_loudness[n], hearing,
+				tick, salt, seed, observer_entity);
 	}
 	if (_stimuli.empty()) {
 		return nothing; // HearingSense applies nothing when it heard nothing
@@ -288,7 +297,7 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 	return apply_stimuli(tick, continuous_ticks, observer_team, true);
 }
 
-void AIMemoryWriter::hear(Node3D *observer, Object *source, int64_t entity, int64_t team, const Vector3 &at, double loudness,
+void AIMemoryWriter::hear(Node3D *observer, Object *source, int64_t entity, bool has_team, int64_t team, const Vector3 &at, double loudness,
 		const PackedFloat64Array &hearing, int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity) {
 	const double reach = hearing[0] * loudness;
 	const double distance = double(observer->get_global_position().distance_to(at));
@@ -312,8 +321,8 @@ void AIMemoryWriter::hear(Node3D *observer, Object *source, int64_t entity, int6
 	stimulus.certainty = float(hearing[2] * strength);
 	stimulus.position = position;
 	stimulus.seen = false;
-	stimulus.has_team = true;
-	stimulus.team = team;
+	stimulus.has_team = has_team;
+	stimulus.team = has_team ? team : 0;
 	_stimuli.push_back(stimulus);
 }
 
@@ -327,16 +336,25 @@ bool AIMemoryWriter::clear_line(Node3D *observer, Node3D *target, const Vector3 
 		return !lines->blocked(eye, aim, mask);
 	}
 	if (space == nullptr) {
-		space = observer->get_world_3d()->get_direct_space_state();
+		const Ref<World3D> world = observer->get_world_3d();
+		if (world.is_null()) {
+			return false; // out of a world: nothing to see through
+		}
+		space = world->get_direct_space_state();
 	}
 	_ray->set_from(eye);
 	_ray->set_to(aim);
 	_ray->set_collision_mask(mask);
+	// Either may be a plain Node3D (no body): each body that the ray could hit is left out on its own, so the ray never stops on the
+	// observer or the target themselves.
 	TypedArray<RID> exclude;
-	CollisionObject3D *target_body = Object::cast_to<CollisionObject3D>(target);
-	if ((mask & layers) && target_body) {
-		exclude.push_back(Object::cast_to<CollisionObject3D>(observer)->get_rid());
-		exclude.push_back(target_body->get_rid());
+	if (mask & layers) {
+		if (CollisionObject3D *observer_body = Object::cast_to<CollisionObject3D>(observer)) {
+			exclude.push_back(observer_body->get_rid());
+		}
+		if (CollisionObject3D *target_body = Object::cast_to<CollisionObject3D>(target)) {
+			exclude.push_back(target_body->get_rid());
+		}
 	}
 	_ray->set_exclude(exclude);
 	return space != nullptr && space->intersect_ray(_ray).is_empty();
@@ -420,7 +438,8 @@ void AIMemoryWriter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("apply", "batch", "tick", "continuous_ticks", "observer_team", "has_team"), &AIMemoryWriter::apply);
 	ClassDB::bind_method(D_METHOD("apply_sight", "job", "sight_settings", "notices", "geometry", "tick", "continuous_ticks", "observer_team"),
 			&AIMemoryWriter::apply_sight);
-	ClassDB::bind_method(D_METHOD("apply_hearing", "candidates", "noise_ids", "noise_positions", "noise_loudness", "hearing", "notices",
+	ClassDB::bind_method(D_METHOD("apply_hearing", "candidates", "noise_ids", "noise_positions", "noise_loudness", "noise_numbers",
+			"noise_teams", "noise_team_known", "hearing", "notices",
 			"from_tick", "tick", "salt", "seed", "observer_entity", "rate", "continuous_ticks", "observer_team"), &AIMemoryWriter::apply_hearing);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("set_team_attitudes", "teams", "floors", "caps"), &AIMemoryWriter::set_team_attitudes);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_floor", "team", "other_team"), &AIMemoryWriter::hostility_floor);

@@ -26,6 +26,9 @@ var _salt := 0
 var _noise_ids := PackedInt64Array() # reused for memory's C++ half
 var _noise_positions := PackedVector3Array()
 var _noise_loudness := PackedFloat64Array()
+var _noise_numbers := PackedInt64Array() # each noise source's entity number (EntityNumber.of)
+var _noise_teams := PackedInt64Array() # its team when it's a pawn
+var _noise_team_known := PackedByteArray() # 1 for a pawn, which has a team
 var _hearing := PackedFloat64Array([0.0, 0.0, 0.0, 0.0]) # range, awareness gain, certainty gain, precision
 
 
@@ -68,6 +71,9 @@ func _hear_natively(memory: AIMemory, candidates: Array[Pawn], from: int, tick: 
 	_noise_ids.clear()
 	_noise_positions.clear()
 	_noise_loudness.clear()
+	_noise_numbers.clear()
+	_noise_teams.clear()
+	_noise_team_known.clear()
 	for noise: Array in AINoise.between(from, tick):
 		var source: Variant = noise[1]
 		if not is_instance_valid(source) or not is_foe(source) or not AIStimulusSource.can_be_heard(source):
@@ -75,11 +81,15 @@ func _hear_natively(memory: AIMemory, candidates: Array[Pawn], from: int, tick: 
 		_noise_ids.append(source.get_instance_id())
 		_noise_positions.append(noise[2])
 		_noise_loudness.append(noise[3])
+		_noise_numbers.append(EntityNumber.of(source))
+		_noise_teams.append(source.team if source is Pawn else 0)
+		_noise_team_known.append(1 if source is Pawn else 0)
 	_hearing[0] = hearing_range
 	_hearing[1] = awareness_gain
 	_hearing[2] = certainty_gain
 	_hearing[3] = precision
-	return memory.apply_hearing(candidates, _noise_ids, _noise_positions, _noise_loudness, _hearing, notices, from, tick, _salt)
+	return memory.apply_hearing(candidates, _noise_ids, _noise_positions, _noise_loudness, _noise_numbers, _noise_teams, _noise_team_known,
+		_hearing, notices, from, tick, _salt)
 
 
 func _hear(source: Node, at: Vector3, loudness: float, tick: int) -> void:

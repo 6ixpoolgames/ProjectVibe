@@ -69,6 +69,7 @@ func tick(_dt: float) -> void:
 	if before == 0 and push_velocity.y > 0.0 and pawn.grounded:
 		pawn.velocity.y = push_velocity.y
 		pawn.grounded = false
-	var left := float(push_ticks - before) / maxf(float(push_ticks), 1.0) # 1 at the start, falling toward 0
+	# 1 at the start, falling toward 0; never below (a run that outlasted its push, after a freeze, would turn the push round).
+	var left := clampf(float(push_ticks - before) / maxf(float(push_ticks), 1.0), 0.0, 1.0)
 	pawn.velocity.x = push_velocity.x * left
 	pawn.velocity.z = push_velocity.z * left

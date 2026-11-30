@@ -16,6 +16,8 @@
 class_name ReplayReader
 extends RefCounted
 
+## The largest block a file may claim once decompressed: past it the file counts as cut short (a corrupt one could claim 4 GB).
+const MAX_BLOCK_BYTES := 64 * 1024 * 1024
 ## How many decoded blocks are kept, so stepping back and forth doesn't decode one twice.
 var blocks_cached := 4
 
@@ -81,7 +83,8 @@ func open(path: String) -> Error:
 		data.seek(at)
 		var raw_size := data.get_u32()
 		var packed_size := data.get_u32()
-		if at + 8 + packed_size > _bytes.size():
+		# A corrupt or hostile file could claim gigabytes; no real block comes near the cap.
+		if at + 8 + packed_size > _bytes.size() or raw_size > MAX_BLOCK_BYTES:
 			_cut_short = true
 			break
 		var raw := _bytes.slice(at + 8, at + 8 + packed_size).decompress(raw_size, FileAccess.COMPRESSION_ZSTD)
@@ -138,6 +141,8 @@ func get_frame(tick: int) -> Dictionary:
 	var index := _block_index(tick)
 	var block: Dictionary = _decoded(index)
 	var ticks: Array[int] = block.ticks
+	if ticks.is_empty(): # a block with no channels this build knows
+		return {"tick": -1, "pawns": {}, "terrains": {}, "sources": {}, "events": [], "diagnostics": []}
 	var at := ticks.bsearch(tick, false) - 1 # the last recorded tick at or before the one asked for
 	at = clampi(at, 0, ticks.size() - 1)
 	var states: Dictionary = block.states[at] # channel id -> that channel's state at this tick
@@ -273,7 +278,11 @@ static func _last_tick_of(raw: PackedByteArray, first: int) -> int:
 	data.get_u32() # its byte count
 	var last := first
 	for i in tick_count:
+		if data.get_available_bytes() < 8:
+			break # cut short: the ticks read so far
 		last = data.get_u32()
 		var size := data.get_u32()
+		if size > data.get_available_bytes():
+			break
 		data.seek(data.get_position() + size)
 	return last

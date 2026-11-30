@@ -59,6 +59,7 @@ var _value_keys := {} # step -> the properties any entry changes on it
 var _base_values := {} # step -> {property: its own value}, captured as a run begins
 var _step_before_count: Step = null # the step whose tick is in progress, so its step_ticks leave this tick out
 var _elapsed := 1 # the ticks the current run() covers
+var _end_count := 0 # ends so far, so run() sees a step's tick end the whole timeline
 var _running := PackedInt32Array() # the entries running now, in entry order: kept by _write_entry, so run() needn't scan them all
 var _starts_tick := -1 # the tick _starts_this_tick counts for
 var _starts_this_tick := 0
@@ -144,7 +145,8 @@ func build(new_steps: Array[Step], source: Array[TimelineEntry]) -> void:
 		_has_rules = _has_rules or not entry.manual
 	for e in count:
 		if _follows_round(e):
-			push_warning("%s: timeline entry '%s' follows entries that lead back to it, so they can't start by their \"after\" rules." % [owner_name, entries[e].get_label()])
+			push_warning("%s: timeline entry '%s' follows entries that lead back to it, so it doesn't start by its \"after\" rule." % [owner_name, entries[e].get_label()])
+			_entry_after[e] = -1 # the round is broken here, or asking whether one is due would go round it for ever
 	state = _cleared()
 	_running.clear()
 	for step in steps:
@@ -186,11 +188,18 @@ func run(dt: float, elapsed: int) -> Result:
 			stop_entry(e, "released")
 			continue
 		var tick_started := PerfScopes.begin_detailed() if timed else 0
+		var ends_before := _end_count
 		var status := step.tick(dt)
 		if tick_started != 0:
 			PerfScopes.end(_entry_scope_names[e], tick_started)
-		var counts := step.counts_this_tick()
 		_step_before_count = null
+		if _end_count != ends_before:
+			# The step ended the whole timeline (its owner was cancelled, and may have started again): nothing more runs this tick,
+			# and RUNNING, since the owner has dealt with that end already and must not end its run a second time.
+			return Result.RUNNING
+		if not _entry_running(e):
+			continue # it stopped its own entry: not written again below, which would start it again
+		var counts := step.counts_this_tick()
 		if not counts:
 			# This tick didn't count: its count starts later. A deadline, moved on only while it waits.
 			_write_entry(e, state[base + _STARTED], -1, 0, state[base + _ORIGIN] + elapsed)
@@ -219,10 +228,25 @@ func run(dt: float, elapsed: int) -> Result:
 
 ## Stops every running step with this reason, and puts back the step values its entries changed.
 func end(reason := "cancelled") -> void:
+	_end_count += 1
 	for e in entries.size():
 		if _entry_running(e):
 			stop_entry(e, reason)
 	_restore_base_values()
+
+
+## Drops the current run without ending it: no step exits, nothing hears of it. For a rollback that loads a state where the owner
+## never ran (the load sets the rest); otherwise use [method end].
+func drop_run() -> void:
+	state = _cleared()
+	_running.clear()
+	_restore_base_values()
+	_state_written()
+
+
+## The ticks the current [method run] covers: 1, or more for a pawn on a load step. A step that counts its own ticks adds this.
+func ticks_this_run() -> int:
+	return _elapsed
 
 
 ## After a rollback set [member state]: the running entries' values go back onto their steps.
@@ -230,6 +254,7 @@ func loaded() -> void:
 	if state.size() != entries.size() * _SLOTS:
 		return
 	_rebuild_running()
+	_restore_base_values() # first, so a value set by an entry running before the load, but not in the loaded state, goes
 	for e in entries.size():
 		if _entry_running(e):
 			_apply_values(e)

@@ -15,6 +15,7 @@ None at the moment.
 
 ## 2026-11-30
 
+- **Code review fixes** (code review, 2026-11-30), M25: an effect's tag mask is worked out again when `TagRegistry.generation` moves (tags added since can change a parent's bits). `make_parrying` names its effect by its reply effects too, and `make_guarding` by its damage reduction, so two different ones never share a name and an id.
 - **`GuardModifier`** (a `ParryModifier`'s front with a guard's `threshold` and `damage_reduction`, collected apart, `StatusManager.get_guards`), `ParryModifier.max_interrupt_priority` and `deflects()`, `KnockbackEffector.interrupt_priority` (and it skips a push a guard held), `Effect.make_guarding()`. `StatusManager.apply_effect` takes a guard's share off damage effects on top of resistances. Pawn spec 8.20, abilities changelog 2026-11-30.
 
 ## 2026-11-25

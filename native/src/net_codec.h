@@ -95,6 +95,9 @@ private:
 
 	// Godot's interned names, made once here because they can't exist before the engine has started.
 	StringName m_missing;
+	StringName m_patch_mark; // "~p", the first value of a record patch
+	StringName m_raw; // "raw"
+	bool m_reading_records = false; // reading a record section or patch: another inside it is refused
 	// The encoding names, shared with StateStore (state_encoding.h).
 	state_encoding::EncodingNames m_encoding_names;
 };

@@ -17,7 +17,9 @@ extends RefCounted
 
 ## Points in a tick, in the order they come.
 enum Point {
-	BEFORE_TICK, ## Before the tick's phases, between ticks.
+	## Before the tick's phases, between ticks. [member TickDriver.tick] is still the tick before: the one starting is
+	## [code]TickDriver.tick + 1[/code], the tick the action was booked for.
+	BEFORE_TICK,
 	AFTER_SIMULATE, ## After every participant has simulated, before record.
 }
 

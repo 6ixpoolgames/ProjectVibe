@@ -10,6 +10,9 @@ This folder holds the step core (pawn spec 16.7). Overview: [README.md](README.m
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-11-30
+
+- **Code review fixes** (code review, 2026-11-30): `StepTimeline.run` notices a step's tick that stopped its own entry (it isn't written again, which started it again) or ended the whole timeline (nothing more runs, and it answers RUNNING so its owner doesn't end the run twice) (H8). New `drop_run()` (a rollback's quiet end) and `ticks_this_run()`. `WaitUntilStep` times out counting every tick the run covers, so a pawn on a load step fails it rather than finishing it as done (H10). `build` breaks a round of `after` rules where it warns, so asking whether an entry is due never recurses for ever (M21). `RepeatStep._runs` rolls back (M22). `loaded()` puts the steps' own values back first, so a value from an entry not running in the loaded state goes. `Step.read_selected_values` leaves out a value an object setting can't take (an entity memory doesn't know, as a number) (M19).
 ## 2026-11-29
 
 - **Steps that use memory** (step 8i of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md). `Step.selected_values` (setting name -> selector), read by `read_selected_values()`: the timeline calls it as a step starts, after its entry's values, and `MoveStep` again before each new path, so a goal from `target/last_known` follows a moving target. A selector with nothing to read leaves the setting. **`RunQueryStep`** (`memory/`): runs an `AIQuery` as it starts, writes the winner and its position to the blackboard (the last answer counts as the current one, for the switch margin), done on its first tick or, with `fails_when_none`, failed on none. **`GrantTagStep`** (`tags/`): the pawn owns its tags (an `OwnedTags` source) while it runs; it only goes along by default. Test: `memory_steps_selftest` (new).

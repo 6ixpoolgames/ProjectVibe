@@ -14,6 +14,7 @@ func tick(_dt: float) -> Status:
 	if condition == null or condition.holds(timeline):
 		return Status.DONE
 	var total := length()
-	if total > 0 and step_ticks + 1 >= total:
+	# step_ticks leaves out this run, which covers more than one tick on a load step.
+	if total > 0 and step_ticks + (timeline.ticks_this_run() if timeline else 1) >= total:
 		return Status.FAILED if fails_on_timeout else Status.DONE
 	return Status.RUNNING
