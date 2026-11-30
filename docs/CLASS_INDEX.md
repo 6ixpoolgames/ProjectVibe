@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 304 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 305 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -229,6 +229,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [RichTooltip](../assets/scripts/ui/REFERENCE.md#richtooltip) | [ui](../assets/scripts/ui/README.md) | PanelContainer | The panel that shows a [UITooltipData]: [UIManagerSingleton] keeps one on the Popups layer and fills it as the pointer rests on a control that has one. Styled by the skin like Godot's own tooltips ([code]TooltipPanel[/code]). |
 | [RunEnvironment](../assets/scripts/platform/REFERENCE.md#runenvironment) | [platform](../assets/scripts/platform/README.md) | RefCounted | Facts about where this run of the game is, asked in one place. So far: whether it has a display. |
 | [RunQueryStep](../assets/scripts/steps/REFERENCE.md#runquerystep) | [steps](../assets/scripts/steps/README.md) | Step | Runs an AI query and writes the winner to the blackboard, for the steps after it: pick cover, then walk there. |
+| [SaveGame](../assets/scripts/save_load/REFERENCE.md#savegame) | [save_load](../assets/scripts/save_load/README.md) | RefCounted | Saves a running game to a file and loads it back, so it carries on as if nothing happened (Unreal's SaveGame). |
 | [ScreenRegions](../assets/scripts/ui/REFERENCE.md#screenregions) | [ui](../assets/scripts/ui/README.md) | Control | Nine regions of the screen (the corners, the edges' middles, the centre) where HUD panels stack instead of overlapping: a panel asks for a region rather than a position. Panels in a region stack in their order (top regions downward, bottom ones upward). [codeblock] UIManager.hud().regions.add(health_bar, ScreenRegions.Region.TOP_LEFT) [/codeblock] |
 | [ScriptOverrides](../assets/scripts/platform/REFERENCE.md#scriptoverrides) | [platform](../assets/scripts/platform/README.md) | RefCounted | Whether a script overrides a function of the script it extends: one place for a question several systems ask. |
 | [SharedEntityTable](../assets/scripts/entities/REFERENCE.md#sharedentitytable) | [entities](../assets/scripts/entities/README.md) | RefCounted | The one shared table of plain entity data and the grid of pawns built on it, for AI sensing and swing hits. |

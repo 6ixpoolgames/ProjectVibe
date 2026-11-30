@@ -490,6 +490,14 @@ func _load_for_rollback(from_tick: int) -> Array:
 	return joined + loaded
 
 
+## Records every entity's row for [param tick] now, outside a tick, as a tick's end does: for a load ([SaveGame]), so the history holds
+## the loaded state at the loaded tick. Not during a tick or a replay.
+func commit_now(tick: int) -> void:
+	if _in_tick or _resimulating or store == null:
+		return
+	_commit(tick)
+
+
 ## The commit: every active entity's row for this tick into the store, in one pass. Entities the store can't read by itself (still
 ## being matched, or a node gone) are handed to their owner's [code]_store_gather(handle, tick)[/code].
 func _commit(t: int) -> void:

@@ -1,0 +1,108 @@
+## Written by Claude (claude-opus-5-5), 2026-12-01: headless self-test for SaveGame (save/load proposal, step 1). A mass battle is saved
+## mid-fight, played on, then loaded: every entity comes back under its id with the same saved values, and saving again at the same
+## tick gives the same entities. Broken, cut-short, newer-format and other-content files are refused. Spawners are switched off for
+## the round trip: they're a world system, saved from step 2 on.
+##   godot --headless --path . "res://assets/scripts/save_load/tests/save_load_selftest.tscn"
+extends SelfTest
+
+const ARENA := "res://assets/scenes/samples/mass_battle_sample.tscn"
+const PATH := "user://save_load_selftest/round_trip.sav"
+
+var _arena: Node = null
+
+
+func _ready() -> void:
+	print("--- Save and load self-test ---")
+	_test_unsaved_word()
+	_arena = load(ARENA).instantiate()
+	_arena.team_size = 6
+	_arena.spawn_distance = 40.0 # they meet within seconds, so the save is mid-fight
+	add_child(_arena)
+	await get_tree().physics_frame
+	_arena._start_offline()
+	await _ticks(300)
+	await _test_round_trip()
+	_test_broken_files()
+	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
+	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _ticks(count: int) -> void:
+	var until := TickDriver.tick + count
+	while TickDriver.tick < until:
+		await get_tree().physics_frame
+
+
+func _test_unsaved_word() -> void:
+	var state := TickStateComponent.new()
+	var plain = state._parse_entry_text("velocity")
+	var left_out = state._parse_entry_text("_path_cache unsaved")
+	var both = state._parse_entry_text("team pushed unsaved recorded")
+	_check(plain.saved and not left_out.saved and left_out.key == "_path_cache", "an entry is saved unless it says unsaved")
+	_check(not both.saved and both.pushed and both.recorded and both.key == "team", "and the word goes with the others, in any order")
+	state.free()
+
+
+func _test_round_trip() -> void:
+	for spawner: PawnSpawner in _arena.get_spawners():
+		spawner.active = false
+	await get_tree().physics_frame # between ticks
+	var tick := TickDriver.tick
+	var before := SaveGame.gather(tick, "mid-fight")
+	_check_equal(SaveGame.save_now(PATH, "mid-fight"), OK, "a mid-fight save is written")
+	var header := SaveGame.read_header(PATH)
+	_check(int(header.get("tick", -1)) == tick and header.get("name") == "mid-fight" and int(header.get("entity_count", 0)) == (before.entities as Array).size(),
+		"its header says the tick, the name and how many entities (%d)" % (before.entities as Array).size())
+	var units := (before.entities as Array).filter(func(e: Dictionary) -> bool: return int(e.definition) != 0)
+	_check(units.size() >= 20, "units are saved by their definition (%d)" % units.size())
+	await _ticks(60)
+	_check_equal(SaveGame.load_now(PATH), OK, "and loads 60 ticks later")
+	_check_equal(TickDriver.tick, tick, "the tick is the save's again")
+	var after := SaveGame.gather(tick, "mid-fight")
+	var by_id := {}
+	for entry: Dictionary in after.entities:
+		by_id[int(entry.id)] = entry
+	var missing := 0
+	var differ: Array[String] = []
+	for entry: Dictionary in before.entities:
+		var again: Variant = by_id.get(int(entry.id))
+		if again == null:
+			missing += 1
+			continue
+		for field in ["type", "owner", "definition", "faction"]:
+			if entry[field] != again[field]:
+				differ.append("%d.%s" % [entry.id, field])
+		for key: String in entry.values:
+			if not (again.values as Dictionary).has(key) or not _same(entry.values[key], again.values[key]):
+				differ.append("%d.%s" % [entry.id, key])
+	_check(missing == 0 and by_id.size() == (before.entities as Array).size(), "every entity is back under its id (%d missing, %d now)" % [missing, by_id.size()])
+	_check(differ.is_empty(), "with the same saved values, saved again at the same tick (%d differ%s)" % [differ.size(), (": " + ", ".join(differ.slice(0, 6))) if not differ.is_empty() else ""])
+	_check(NetworkSession.get_next_entity_id() >= int(header.get("next_entity_id", 0)), "and new ids carry on after the saved ones")
+	await _ticks(60)
+	_check(TickDriver.tick == tick + 60, "the game plays on from there")
+
+
+# Saved values compared as the store compares them: the same type and value (floats exactly: both were rounded the same way).
+func _same(a: Variant, b: Variant) -> bool:
+	return typeof(a) == typeof(b) and a == b
+
+
+func _test_broken_files() -> void:
+	var good := FileAccess.get_file_as_bytes(PATH)
+	_check(not SaveGame.from_bytes(good).is_empty(), "(the saved file reads back)")
+	_check(SaveGame.from_bytes(PackedByteArray([1, 2, 3])).is_empty(), "a file that isn't a save is refused")
+	_check(SaveGame.from_bytes(good.slice(0, good.size() / 2)).is_empty(), "so is one cut short")
+	var newer := good.duplicate()
+	newer.encode_u16(4, SaveGame.FORMAT_VERSION + 1)
+	_check(SaveGame.from_bytes(newer).is_empty(), "and one from a newer format")
+	var huge := good.duplicate()
+	huge.encode_u32(6, SaveGame.MAX_BODY_BYTES + 1)
+	_check(SaveGame.from_bytes(huge).is_empty(), "and one claiming a body past the limit")
+	var other := SaveGame.gather(TickDriver.tick)
+	other.header.content_hash = int(other.header.content_hash) + 1
+	var other_path := "user://save_load_selftest/other_content.sav"
+	var file := FileAccess.open(other_path, FileAccess.WRITE)
+	file.store_buffer(SaveGame.to_bytes(other))
+	file.close()
+	var tick := TickDriver.tick
+	_check(SaveGame.load_now(other_path) == ERR_INVALID_DATA and TickDriver.tick == tick, "one made by other content isn't loaded, and nothing changes")

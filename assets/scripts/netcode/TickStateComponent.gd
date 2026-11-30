@@ -14,7 +14,9 @@
 ## "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 ## "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
 ## "_debug_counter server_only"       # rolled back and recorded, never sent
+## "_path_cache unsaved"              # rolled back, but not written to save files (derived; a load works it out again)
 ## [/codeblock]
+## Every state entry is saved by default ([method save_values], [SaveGame]); [code]unsaved[/code] leaves one out.
 ## Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an
 ## entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it
 ## isn't sent is worked out from the positions it draws between.
@@ -96,6 +98,7 @@ class Prop:
 	var declared: StringName     # the encoding as written ("auto" until a value settles encoding)
 	var pushed := false          # recorded from push_value(), not read every tick
 	var recorded := false        # also written to replays (ReplayColumnChannel)
+	var saved := true            # written to save files (SaveGame); "unsaved" leaves it out
 	var send_to := SendTo.EVERYONE # which clients get it in snapshots
 	var node = null              # untyped, because it can be freed while we hold it
 
@@ -118,6 +121,7 @@ class Prop:
 		copy.declared = declared
 		copy.pushed = pushed
 		copy.recorded = recorded
+		copy.saved = saved
 		return copy
 
 
@@ -672,6 +676,36 @@ func get_input_values(tick: int) -> Array:
 	return _input_values[slot]
 
 
+## What a save keeps of this entity ([SaveGame]), by entry name: each state entry not marked [code]unsaved[/code] as recorded at
+## [param tick] (rounded), and each sync entry as it is now, named [code]"sync:<entry>"[/code]. Values not there that tick are left out.
+func save_values(tick: int) -> Dictionary:
+	var out := {}
+	var row := get_state_values(tick)
+	for i in mini(_states.size(), row.size()):
+		if _states[i].saved and not is_same(row[i], MISSING):
+			out[_states[i].key] = StateEncoding.copy_value(row[i])
+	for p in _syncs:
+		if _bind(p):
+			out["sync:" + p.key] = StateEncoding.copy_value(p.read())
+	return out
+
+
+## Puts a save's values back on the entity's nodes by entry name, as a rollback load does ([method save_values] made them). An entry
+## the save hasn't got keeps its value (one added since the save); a saved name this entity doesn't list is skipped (one removed
+## since). Then it's marked changed, so the next commit reads it, and told it was loaded at [param tick].
+func load_saved_values(values: Dictionary, tick: int) -> void:
+	for p in _states:
+		if values.has(p.key) and _bind(p):
+			p.write(StateEncoding.copy_value(values[p.key]))
+	for p in _syncs:
+		var key := "sync:" + p.key
+		if values.has(key) and _bind(p):
+			p.write(StateEncoding.copy_value(values[key]))
+	_forget_follow()
+	mark_changed()
+	_notify_loaded(tick)
+
+
 ## The current server-only values, as a plain list.
 func get_sync_values() -> Array:
 	var values: Array = []
@@ -1135,12 +1169,16 @@ func _parse_entry(entry: String) -> Prop:
 
 func _parse_entry_text(entry: String) -> Prop:
 	var text := entry.strip_edges()
-	# Trailing words, in any order: "pushed", "recorded", and who it's sent to ("owner_only", "server_only").
+	# Trailing words, in any order: "pushed", "recorded", "unsaved", and who it's sent to ("owner_only", "server_only").
 	var pushed := false
 	var recorded := false
+	var saved := true
 	var send_to := SendTo.EVERYONE
 	while true:
-		if text.ends_with(" pushed"):
+		if text.ends_with(" unsaved"):
+			saved = false
+			text = text.trim_suffix(" unsaved").strip_edges()
+		elif text.ends_with(" pushed"):
 			pushed = true
 			text = text.trim_suffix(" pushed").strip_edges()
 		elif text.ends_with(" recorded"):
@@ -1165,6 +1203,7 @@ func _parse_entry_text(entry: String) -> Prop:
 	p.key = key
 	p.pushed = pushed
 	p.recorded = recorded
+	p.saved = saved
 	p.encoding = StateEncoding.AUTO
 	if parts.size() > 1:
 		var named := StringName(parts[1].strip_edges())

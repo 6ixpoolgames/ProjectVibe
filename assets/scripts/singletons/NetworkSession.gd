@@ -554,6 +554,11 @@ func is_client() -> bool:
 	return _mode == Mode.CLIENT
 
 
+## Server: true while at least one client has passed the handshake.
+func has_clients() -> bool:
+	return _mode == Mode.SERVER and _has_welcomed_peer()
+
+
 ## This machine's peer id. Offline, and on the server, it's 1.
 func get_local_peer() -> int:
 	return 1 if _mode != Mode.CLIENT else multiplayer.get_unique_id()
@@ -693,6 +698,47 @@ func spawn(type_name: String, owner_peer: int, at: Variant, definition: PawnDefi
 			if info.welcomed and _relevant_to(peer, info, entity, false):
 				info.waiting[entity_id] = true
 	return entity.get_parent() if entity else null
+
+
+## Server or offline: makes an entity under a given id, as a load puts a saved one back ([SaveGame]); otherwise as [method spawn].
+## Null if that id is taken or the type isn't known. Later spawns get ids after the highest restored.
+func restore_entity(entity_id: int, type_name: String, owner_peer: int, at: Variant, definition: PawnDefinition = null,
+		faction: Faction = null) -> NetworkEntity:
+	if _mode == Mode.CLIENT or entity_id <= 0 or _entities.has(entity_id):
+		return null
+	if definition == null and not _types.has(type_name):
+		push_warning("[NetworkSession] a saved entity's type '%s' isn't registered; it isn't restored" % type_name)
+		return null
+	var entity := _create_entity(entity_id, type_name, owner_peer, at, definition, faction)
+	_next_entity_id = maxi(_next_entity_id, entity_id + 1)
+	if entity and entity.is_replicated and _mode == Mode.SERVER:
+		for peer: int in _peers:
+			var info: PeerRecord = _peers[peer]
+			if info.welcomed and _relevant_to(peer, info, entity, false):
+				info.waiting[entity_id] = true
+	return entity
+
+
+## Server or offline: removes every entity at once, everywhere, as a load begins. Lingering ones go too.
+func remove_all_entities() -> void:
+	if _mode == Mode.CLIENT:
+		return
+	for entity_id: int in _entities.keys():
+		if _entities.has(entity_id):
+			_remove_and_tell(entity_id)
+
+
+## The id the next spawned entity gets. A save keeps it, so ids never repeat after a load.
+func get_next_entity_id() -> int:
+	return _next_entity_id
+
+
+## Sets the id the next spawned entity gets; never below one already used. For loading a save.
+func set_next_entity_id(value: int) -> void:
+	var highest := 0
+	for entity_id: int in _entities:
+		highest = maxi(highest, entity_id)
+	_next_entity_id = maxi(value, highest + 1)
 
 
 ## Server or offline: removes an entity everywhere. One with [member NetworkEntity.lingers] on lingers instead, switched off, until it

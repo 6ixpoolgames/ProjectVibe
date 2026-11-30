@@ -18,6 +18,9 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | The match seed reaches clients | `GameMode.match_seed` | Nothing sends it to clients yet, so a networked game that changes it must set the same value on every machine itself (pawn spec 16.10 step 1 left it for later) | S |
 
 
+## 2026-12-01
+
+- **For loading saves** (save/load step 1): `NetworkSession.restore_entity` (an entity under a given id), `remove_all_entities`, `get_next_entity_id` / `set_next_entity_id` and `has_clients`; `TickDriver.commit_now` records every entity's row for a tick outside a tick.
 ## 2026-11-30
 
 - **`TickDriver.ticks_run`:** ticks run since it started, which a jump (`set_tick`) doesn't move; diagnostics counts with it. The client's tick speed also follows the server's measured pace (the netcode changelog).

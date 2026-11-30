@@ -23,6 +23,9 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | A public way to sync a body's collision now | `NetworkEntity.rewind_to`, `restore_after_rewind` | They call `TickStateComponent._sync_collision`, a private function of another class | S |
 
 
+## 2026-12-01
+
+- **Saving** (save/load step 1): a state entry can say `unsaved` to stay out of save files (every other one is saved); `TickStateComponent.save_values(tick)` gives an entity's saved values by entry name, and `load_saved_values` puts them back as a rollback load does.
 ## 2026-11-30
 
 - **Relevancy** (the owner's call: pulled forward from a later tier, since spawns are paced and what a client sees should come first). Each client sends its view, its camera's position and facing, every 6 ticks (a new `VIEW` packet, unreliable; protocol 7, both twins). The server works out each client's relevant entities every `relevancy_interval_ticks` (6): those within `relevancy_distance` of its viewer (below 0, the default: the game's world load distance, so a client is told of what stands on ground it has loaded; 0: everything), its own and `NetworkEntity.always_relevant` ones always. Until its view arrives, its viewer is its own pawn. An entity leaves at 10% further than it enters (`relevancy_leave_margin`). A newly relevant entity waits to be told of; one no longer relevant is removed on that client's machine (a `DESPAWN`) and forgotten for it, so it comes back in full. Introductions are ranked by distance from the camera weighted by facing (in front as it is, to the side twice, behind three times, as Unreal's net priority does). The client builds its queued spawns its own first, then those inside its camera's view. `net_session_selftest` checks range, the margin, the order and broken views.
