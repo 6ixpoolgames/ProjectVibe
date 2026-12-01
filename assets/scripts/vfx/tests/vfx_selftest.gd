@@ -167,9 +167,17 @@ func _test_drawing(source: Node3D) -> void:
 	impact.follows_source = false
 	var placed := manager.play(impact, source, now, Vector3(3, 0, -2))
 	_check_equal(placed.player.global_position, Vector3(3, 0, -2), "one that stays in the world goes where it's put")
+	var shield_player := wrapped.player
 	manager.stop(wrapped, false)
 	_check(not wrapped.is_playing(), "a stopped cue ends")
+	# Pooling: a stopped effect goes back to its file's pool, and the next cue of that file reuses it, reset.
+	_check(not shield_player.is_inside_tree() and is_instance_valid(shield_player), "an ended effect leaves the tree and waits in the pool")
+	var again := manager.play(shield, source, now + 5)
+	_check(again != null and again.player == shield_player, "the next cue of the same effect reuses it")
+	_check_near(again.player.scale.x, 1.72 / 1.6, 0.001, "with its size worked out afresh")
+	_check(int(again.player.get_meta(&"mvfx_seed", 0)) == again.seed and again.player.core.passes == -1, "its seed is the new cue's, and it's held again")
 	GameMode.remove_module(manager)
+	_check(not is_instance_valid(shield_player), "removing the manager frees its pool")
 
 
 # A real pawn with the faction ability set, driven by its AI controller: the base cue set plays each ability's effects.

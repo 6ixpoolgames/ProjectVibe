@@ -11,6 +11,12 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: pooling
+
+- **`VfxManager.pool_per_effect`** (16): an effect that ends (finished, faded or cut) leaves the tree and waits in its file's pool. The next cue of that file reuses it instead of building one (0.4 to 2 ms saved). On reuse, its seed, frame steps, size, held state and GPU layers' placement are reset.
+- The pool is freed with the manager (`_exit_tree`, or when the module is removed).
+- Effects now go back to the pool rather than freeing themselves (`autofree` off; `finished` recycles them, deferred out of the update pass).
+
 ## 2026-12-02: shared materials; spawn measured cold and warm
 
 - Copies of a GPU-driven layer share one material; their clocks are per node (the fork, FORK.md).

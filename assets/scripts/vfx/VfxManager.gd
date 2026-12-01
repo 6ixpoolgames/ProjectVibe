@@ -60,6 +60,9 @@ signal cue_ended(instance: VfxInstance)
 ## Arcane), and an effect redraws only on its steps, which saves most of its CPU cost. Each effect's steps are offset by its
 ## seed, so effects don't all redraw on one frame. 0: every frame. An effect's own "frame_rate" wins.
 @export_range(0.0, 60.0, 1.0) var frame_rate := 12.0
+## How many finished effects of each file are kept for reuse. A cue that plays an effect again takes one from the pool
+## instead of building it (0.4 to 2 ms each). 0 builds every one.
+@export_range(0, 256, 1) var pool_per_effect := 16
 ## On: effects are made and drawn. Off (a run with no display): cues are still keyed, counted and sent, but nothing is drawn.
 var draws := DisplayServer.get_name() != "headless"
 
@@ -71,6 +74,7 @@ var _check_confirmations := false # a rollback happened: unconfirmed cues fade o
 var _last_tick := -1 # the tick last frame, to notice the clock going back (a load, a reset)
 var _next_prune_tick := 0
 var _durations := {} # effect path -> [seconds, loops], from its file
+var _pool := {} # effect path -> Array of finished players, out of the tree, ready to play again
 
 
 func _on_module_added(_game_mode: GameModeSingleton) -> void:
@@ -121,6 +125,7 @@ func _on_module_removed(_game_mode: GameModeSingleton) -> void:
 		TickDriver.after_rollback.disconnect(_on_rollback)
 	for key in _live.keys():
 		_end(_live[key], false)
+	_free_pool()
 
 
 # --- Playing ---------------------------------------------------------------------------------------------------------------------
@@ -344,12 +349,15 @@ func _on_cue_fired(tag: StringName, pawn: Pawn, data: Dictionary) -> void:
 func _spawn(instance: VfxInstance, at) -> bool:
 	var cue := instance.cue
 	var elapsed := _seconds_since(instance.start_tick, TickDriver.tick)
-	var player: Node3D = Vfx.create(cue.effect, {"seed": instance.seed, "frame_rate": frame_rate,
-		"frame_phase": float(instance.seed % 997) / 997.0})
+	var phase := float(instance.seed % 997) / 997.0
+	var player: Node3D = _take_pooled(cue.effect, instance.seed, phase)
+	if player == null:
+		player = Vfx.create(cue.effect, {"seed": instance.seed, "frame_rate": frame_rate, "frame_phase": phase})
 	if player == null:
 		return false
+	player.set_meta(&"mvfx_path", cue.effect)
 	if not cue.held and not player.spec().get("loop", false) and elapsed >= player.duration():
-		player.free()
+		_recycle(player)
 		return false # a one-shot that arrived after it would have ended
 	var source := instance.source
 	var anchor: Node3D = null
@@ -371,7 +379,10 @@ func _spawn(instance: VfxInstance, at) -> bool:
 		player.bind_point(String(cue.socket), anchor)
 	if cue.wraps_body and source != null:
 		player.scale *= float(source.get_meta(&"body_height", REFERENCE_HEIGHT)) / REFERENCE_HEIGHT
-	player.autofree = not player.spec().get("loop", false)
+	# It goes back to the pool when it ends, rather than freeing itself.
+	player.autofree = false
+	if not player.finished.is_connected(_on_player_finished):
+		player.finished.connect(_on_player_finished.bind(player))
 	player.play(elapsed)
 	player.tree_exited.connect(_on_player_gone.bind(instance), CONNECT_ONE_SHOT)
 	instance.player = player
@@ -478,10 +489,67 @@ func _end(instance: VfxInstance, fade: bool) -> void:
 		if fade and fade_seconds > 0.0 and player.is_inside_tree():
 			var tween := player.create_tween()
 			tween.tween_property(player, "scale", player.scale * 0.01, fade_seconds)
-			tween.tween_callback(player.queue_free)
+			tween.tween_callback(_recycle.bind(player))
 		else:
-			player.queue_free()
+			_recycle(player)
 	_forget(instance)
+
+
+# Pooled effects are out of the tree, so nothing else frees them: they go when the manager does (the game quits, a match ends).
+func _exit_tree() -> void:
+	_free_pool()
+
+
+func _free_pool() -> void:
+	for path in _pool:
+		for pooled in _pool[path]:
+			if is_instance_valid(pooled):
+				pooled.free()
+	_pool.clear()
+
+
+# --- The pool ----------------------------------------------------------------------------------------------------------------------
+
+# A finished effect of this file, made ready to play again as a new cue: its seed and frame steps, its size (a fade or a body's
+# height changed it), its held state and its layers' placement reset. Null if none is pooled.
+func _take_pooled(path: String, seed_value: int, phase: float) -> Node3D:
+	var pooled: Array = _pool.get(path, [])
+	while not pooled.is_empty():
+		var player: Node3D = pooled.pop_back()
+		if not is_instance_valid(player):
+			continue
+		player.set_meta(&"mvfx_seed", seed_value)
+		player.scale = Vector3.ONE * float(player.spec().get("scale", 1.0))
+		player.transform = Transform3D(Basis.IDENTITY.scaled(player.scale), Vector3.ZERO)
+		var core = player.core
+		core.passes = -1 # held again (Sustain.HELD)
+		core.set_frame_rate(frame_rate, phase)
+		for layer in core.layers:
+			layer.gpu_placed = false # placed again: its seed and anchors are new
+		return player
+	return null
+
+
+# An effect that has ended: out of the tree and into its file's pool, or freed when the pool is full. Leaving the tree tells
+# the manager it's gone (_on_player_gone), as freeing it did.
+func _recycle(player: Node3D) -> void:
+	if not is_instance_valid(player):
+		return
+	var path: String = player.get_meta(&"mvfx_path", "")
+	var pooled: Array = _pool.get(path, [])
+	if path == "" or pooled.size() >= pool_per_effect or not draws:
+		player.queue_free()
+		return
+	player.stop()
+	if player.is_inside_tree():
+		player.get_parent().remove_child(player)
+	pooled.append(player)
+	_pool[path] = pooled
+
+
+# Deferred: it finishes inside the effects' update pass, which shouldn't lose a player mid-pass.
+func _on_player_finished(player: Node3D) -> void:
+	_recycle.call_deferred(player)
 
 
 func _forget(instance: VfxInstance) -> void:
