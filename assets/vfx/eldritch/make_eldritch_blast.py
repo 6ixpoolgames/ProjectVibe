@@ -242,12 +242,11 @@ sidecar("eldritch_blast_bolt", {
     "clips": [[0.0, "CastMissile"]], "clip_at": RELEASE})
 
 def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=40,
-                      grow=0.3, delay=0.08, rate=48.0, hot=2.5):
+                      grow=0.3, delay=0.02, rate=48.0, hot=2.5):
     """A ring of runes that grows from size_from to size_to (the sprite's width, metres) over the first grow of its life, then
-    holds while runes are typed into the space it opened, typewriter fashion. The runes keep their size in the world (the
-    band is band metres tall), so the count round the ring follows its circumference. The runes it starts with are there at
-    once; after delay (a part of the life) the rest are stamped in one at a time round the ring, rate a second, never ahead
-    of the open space. Each snaps on white-hot and cools over the next hot runes. A rune is told apart by its strip repeat
+    holds, while runes are typed round it, typewriter fashion, from the first moment. The runes keep their size in the world (the
+    band is band metres tall), so the count round the ring follows its circumference. It starts empty; after delay (a part of the life)
+    runes are stamped in one at a time round the ring, rate a second, never ahead of the open space. Each snaps on white-hot and cools over the next hot runes. A rune is told apart by its strip repeat
     (floor of its strip u, through posterize) and its place in the strip (the texture's blue channel). Curves are sampled at
     keys points so the size, the band and the counts stay exactly in step."""
     def size(t):
@@ -260,11 +259,11 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
     across = {"curve": [[t, round(size(t) / 2 / band, 4)] for t in ts]}   # band heights per unit of polar radius
     ring_width = {"curve": [[t, round(band * 0.9 / (size(t) / 2), 4)] for t in ts]}
     count = lambda t: 2 * math.pi * radius(max(t, 0.0)) / (band * glyph_aspect)
-    typed = lambda t: min(count(t), count(0) + max(0.0, t - delay) * life * rate)
+    typed = lambda t: min(count(t), max(0.0, t - delay) * life * rate)
     typed_curve = {"curve": [[t, round(typed(t), 3)] for t in ts]}
     return {"id": id_, "type": "sprite", "role": "core", "life": life, "size": size_curve,
-            "comment": "The shock ring, written in runes: it opens, then runes are typed into the new space one at a time, each stamped white-hot.",
-            "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -25]]]}, "opacity": {"curve": [[0, 1], [0.86, 1], [1, 0]]},
+            "comment": "The shock ring, written in runes: from the start, runes are typed round it one at a time, each stamped white-hot.",
+            "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -25]]]}, "opacity": {"curve": [[0, 1], [0.88, 1], [1, 0]]},
             "material": {"nodes": [
                 {"id": "pol", "op": "polar"},
                 {"id": "ru", "op": "math", "fn": "multiply", "a": "pol.x", "b": per_strip},
@@ -302,7 +301,7 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
 # --- Part 3: the impact -------------------------------------------------------------------------------------------------------------
 
 arc_ends = [[0.7, 0.35, 0.2], [-0.6, 0.5, -0.3], [0.2, -0.4, 0.65], [-0.3, -0.2, -0.75], [0.1, 0.8, 0.1]]
-effect("eldritch_blast_hit", 1.25,
+effect("eldritch_blast_hit", 1.35,
        "Eldritch blast, part 3 of 3: the impact, at the effect's origin (spawn it where the bolt ended). A magenta flare and a "
        "shock ring that, once open, has runes typed into it one at a time, the infernal seal burning out where it struck, shards flung out, viscous tendrils lashing out for a moment and a wisp "
        "of void smoke. Written by make_eldritch_blast.py.",
@@ -317,7 +316,7 @@ effect("eldritch_blast_hit", 1.25,
                 {"id": "body", "op": "math", "fn": "max", "a": "g", "b": "star"},
                 {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$accent"], [1, "$core"]]},
             ], "color": "ramp", "alpha": "body", "emission": {"curve": [[0, 6], [1, 2]]}}},
-           growing_rune_ring("ring", 1.2, 0.5, 1.9, rate=40.0),
+           growing_rune_ring("ring", 1.3, 0.5, 1.9, rate=48.0),
            {"id": "seal", "type": "sprite", "role": "core", "start": 0.02, "life": 0.34,
             "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
             "comment": "The seal stamped where it struck, burning away from the edge in.",
