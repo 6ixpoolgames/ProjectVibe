@@ -421,12 +421,14 @@ static func _curve_function(fn_name: String, type: String, curve: Dictionary) ->
 # A layer driven on the GPU (a ProjectBase fork change; options.gpu): it works out its own time from the global effects clock
 # (clock.gd) and the start set once at play or seek, as core.apply would on the CPU: the effect's time (held on steps with a
 # frame rate), the layer's local time, its life 0..1, whether it's alive, and its opacity, size, scale and roll curves.
+# The clock values are instance uniforms: each copy of an effect keeps its own on its node, so all copies of a layer share one
+# material, set up once.
 const GPU_CLOCK := """global uniform float mvfx_clock;
-uniform float u_clock_origin = 0.0;
-uniform float u_clock_rate = 0.0;
-uniform float u_time_base = 0.0;
-uniform float u_clock_fps = 0.0;
-uniform float u_clock_phase = 0.0;
+instance uniform float u_clock_origin = 0.0;
+instance uniform float u_clock_rate = 0.0;
+instance uniform float u_time_base = 0.0;
+instance uniform float u_clock_fps = 0.0;
+instance uniform float u_clock_phase = 0.0;
 float mvfx_t() {
 	float t = u_time_base + (mvfx_clock - u_clock_origin) * u_clock_rate;
 	if (u_clock_fps > 0.0) t = max((floor(t * u_clock_fps + u_clock_phase) - u_clock_phase) / u_clock_fps, 0.0);
@@ -477,7 +479,7 @@ static func gpu_time_code(gpu: Dictionary) -> String:
 		var s0 := _lit(float(sustain.start))
 		var s1 := _lit(float(sustain.end))
 		var sl := _lit(maxf(float(sustain.length), 0.0001))
-		code += "uniform float u_sustain_passes = -1.0;\n"
+		code += "instance uniform float u_sustain_passes = -1.0;\n"
 		code += ("float mvfx_tw() {\n\tfloat t = mvfx_t();\n\tif (t < %s) return t;\n" % s0) + \
 			("\tfloat k = floor((t - %s) / %s);\n" % [s0, sl]) + \
 			("\tif (u_sustain_passes > 0.0 && k >= u_sustain_passes) return %s + (t - (%s + u_sustain_passes * %s));\n" % [s1, s0, sl]) + \

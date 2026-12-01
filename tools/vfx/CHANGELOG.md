@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-02: measure_cpu reports the first spawn apart
+
+- `measure_cpu.gd` spawns one copy first (it compiles the shaders), then measures warm spawns and updates. It had averaged the cold spawn into every copy.
+
 ## 2026-12-02: compare_gpu
 
 - `compare_gpu.sh` renders effects with GPU-driven layers and all on the CPU (`MVFX_GPU=0`), and compares the stills pixel by pixel. It fails if a still is off by more than 24 levels in more than 0.1% of its pixels.

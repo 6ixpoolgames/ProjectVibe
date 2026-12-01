@@ -6,7 +6,8 @@
 ## bash tools/godot_run.sh --path . --resolution 1280x720 -s res://tools/vfx/measure_cpu.gd     # every frame
 ## PROBE_RATE=12 bash tools/godot_run.sh --path . --resolution 1280x720 -s res://tools/vfx/measure_cpu.gd  # on twos
 ## [/codeblock]
-## Takes the run lock alone (no --shared), like every measure. Prints spawn ms and update us per copy per frame, 50 copies.
+## Takes the run lock alone (no --shared), like every measure. Prints the first spawn (cold: it compiles the shaders), the
+## spawn of a warm copy, and the update per copy per frame, 50 copies.
 extends SceneTree
 const Vfx = preload("res://addons/maneki_vfx/maneki_vfx.gd")
 const COPIES := 50
@@ -29,8 +30,18 @@ func _initialize() -> void:
 	var cam := Camera3D.new()
 	root.add_child(cam)
 	cam.position = Vector3(0, 2, 8)
-	print("effect                                 layers  spawn_ms(each)  update_us_per_copy_per_frame  frame_ms_for_%d" % COPIES)
+	print("effect                                 layers  first_spawn_ms  spawn_ms(warm)  update_us_per_copy_per_frame  frame_ms_for_%d" % COPIES)
 	for path in effects:
+		# The first copy compiles the effect's shaders (cold, once a session); the copies measured after it are warm.
+		var c0 := Time.get_ticks_usec()
+		var first: Node3D = Vfx.create(path, {"seed": 999})
+		root.add_child(first)
+		first.play()
+		var first_ms := (Time.get_ticks_usec() - c0) / 1000.0
+		for wait in 3:
+			await process_frame
+		first.queue_free()
+		await process_frame
 		var t0 := Time.get_ticks_usec()
 		var players: Array = []
 		for i in COPIES:
@@ -71,7 +82,7 @@ func _initialize() -> void:
 				p2.process_mode = Node.PROCESS_MODE_DISABLED
 			await process_frame
 		var per := float(total) / FRAMES / COPIES
-		print("%-38s %6d  %14.2f  %28.1f  %16.2f" % [path.get_file().trim_suffix(".vfx.json"), players[0].spec().get("layers", []).size(), spawn_ms, per, per * COPIES / 1000.0])
+		print("%-38s %6d  %14.2f  %14.2f  %28.1f  %16.2f" % [path.get_file().trim_suffix(".vfx.json"), players[0].spec().get("layers", []).size(), first_ms, spawn_ms, per, per * COPIES / 1000.0])
 		for p in players:
 			p.queue_free()
 		await process_frame

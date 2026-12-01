@@ -1249,12 +1249,14 @@ func _gpu_shader_code(code: String, gpu_options: Dictionary) -> String:
 
 
 func gpu_sync(origin: float, base: float, rate: float, fps: float, phase: float) -> void:
-	_put("u_clock_origin", origin)
-	_put("u_time_base", base)
-	_put("u_clock_rate", rate)
-	_put("u_clock_fps", fps)
-	_put("u_clock_phase", phase)
-	_put("u_sustain_passes", float(ctx.passes))
+	var n := node as GeometryInstance3D
+	n.set_instance_shader_parameter(&"u_clock_origin", origin)
+	n.set_instance_shader_parameter(&"u_time_base", base)
+	n.set_instance_shader_parameter(&"u_clock_rate", rate)
+	n.set_instance_shader_parameter(&"u_clock_fps", fps)
+	n.set_instance_shader_parameter(&"u_clock_phase", phase)
+	if ctx.sustained:
+		n.set_instance_shader_parameter(&"u_sustain_passes", float(ctx.passes))
 
 
 ## A GPU-driven burst still needs its gravity turned into its own space when the effect turns (it follows a pawn's facing).

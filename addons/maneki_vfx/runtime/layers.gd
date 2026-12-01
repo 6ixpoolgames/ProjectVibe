@@ -148,19 +148,23 @@ class Base extends RefCounted:
 		var gpu_options: Dictionary = options.get("gpu", {})
 		if gpu_options.is_empty():
 			options.erase("gpu")
-		var part := "material_gpu" if not gpu_options.is_empty() else "material"
-		binding = MaterialBinding.new(_made(part, func(): return MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options)))
-		# A material value still animated on the CPU (a colour curve) would need a redraw every frame: drive it on the CPU.
-		if not gpu_options.is_empty() and binding.has_cpu_curves():
-			options.erase("gpu")
-			binding = MaterialBinding.new(_made("material", func(): return MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options)))
-			gpu_options = {}
-		gpu = not gpu_options.is_empty()
+		if not gpu_options.is_empty():
+			# One material for every copy of this layer: its clock values are per node (instance uniforms).
+			binding = _made("binding_gpu", func():
+				var shared_binding = MaterialBinding.new(MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options))
+				shared_binding.apply_style(ctx.style, false)
+				return shared_binding)
+			if not binding.has_cpu_curves():
+				gpu = true
+				return
+			options.erase("gpu") # a colour curve still animates on the CPU: this layer is drawn there
+		binding = MaterialBinding.new(_made("material", func(): return MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options)))
+		gpu = false
 		binding.apply_style(ctx.style, not is_3d and not ctx.hdr_2d)
 
 	# What the shader needs to drive this layer on the GPU, or {} if it can't: 3D, not following or spanning points, no
 	# position curve, every value plain numbers or curves of them (a rotation curve turns it in the shader), and an
-	# effect whose time is plain (no sustain, hit stop or style warp).
+	# effect whose time is plain (no hit stop or style time warp; a held effect's clock is in the shader too).
 	func _gpu_options(billboard: bool, shape: String, size_default) -> Dictionary:
 		if not is_3d or not ctx.gpu_allowed() or def.has("follow") or def.has("span") or def.has("parent") or def.has("_style"):
 			return {}
@@ -182,17 +186,20 @@ class Base extends RefCounted:
 		var turns_in_shader: bool = (self is Sprite and self.billboard) or Values.is_curve(def.get("rotation"))
 		n.rotation_degrees = Vector3.ZERO if turns_in_shader else Values.v3(def.get("rotation", 0), 0.0)
 		n.scale = Vector3.ONE
-		binding.update(0.0, 0.0, 1.0)
+		if not binding._constants_set:
+			binding.update(0.0, 0.0, 1.0) # the shared material's constants, once for every copy
 
 	## Sets the GPU clock values for this layer: the clock reading its time starts from, the effect's time then, how fast it
 	## runs (0 when stopped), and its frame steps.
 	func gpu_sync(origin: float, base: float, rate: float, fps: float, phase: float) -> void:
-		binding.put("u_clock_origin", origin)
-		binding.put("u_time_base", base)
-		binding.put("u_clock_rate", rate)
-		binding.put("u_clock_fps", fps)
-		binding.put("u_clock_phase", phase)
-		binding.put("u_sustain_passes", float(ctx.passes))
+		var n := node as GeometryInstance3D
+		n.set_instance_shader_parameter(&"u_clock_origin", origin)
+		n.set_instance_shader_parameter(&"u_time_base", base)
+		n.set_instance_shader_parameter(&"u_clock_rate", rate)
+		n.set_instance_shader_parameter(&"u_clock_fps", fps)
+		n.set_instance_shader_parameter(&"u_clock_phase", phase)
+		if ctx.sustained:
+			n.set_instance_shader_parameter(&"u_sustain_passes", float(ctx.passes))
 
 	func _made(part: String, maker: Callable):
 		return ctx.made("%d.%s" % [order, part], maker)

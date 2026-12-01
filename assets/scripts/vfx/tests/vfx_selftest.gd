@@ -206,7 +206,14 @@ func _test_frame_rate() -> void:
 	_check(not gpu_ids.has("lash_0") and not gpu_ids.has("light"), "its beams and light stay on the CPU")
 	impact.seek(0.5)
 	var ring = impact.core.layers.filter(func(l): return l.def["id"] == "ring")[0]
-	_check(is_equal_approx(float(ring.binding.material.get_shader_parameter("u_time_base")), 0.5), "a seek tells the GPU-driven layers the new time")
+	_check(is_equal_approx(float(ring.node.get_instance_shader_parameter(&"u_time_base")), 0.5), "a seek tells the GPU-driven layers the new time")
+	var second: Node3D = Vfx.create("res://assets/vfx/eldritch/eldritch_blast_hit.vfx.json", {"seed": 2})
+	add_child(second)
+	second.play()
+	second._process(1.0 / 60.0)
+	var ring2 = second.core.layers.filter(func(l): return l.def["id"] == "ring")[0]
+	_check(ring2.binding.material == ring.binding.material, "copies of a GPU-driven layer share one material (their clocks are per node)")
+	second.free()
 	impact.free()
 	stepped.free()
 	smooth.free()

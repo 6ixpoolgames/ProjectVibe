@@ -11,6 +11,11 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: shared materials; spawn measured cold and warm
+
+- Copies of a GPU-driven layer share one material; their clocks are per node (the fork, FORK.md).
+- **Spawning wasn't slow:** `measure_cpu.gd` had been averaging the first copy, which compiles the effect's shaders (100 to 400 ms, once a session), into every spawn. It now reports the first spawn and warm spawns apart. Warm spawns are 0.35 to 2 ms (the impact 2 ms, the dash 0.56). `VfxManager` warms up its cue set's effects when it starts, so players don't pay the first spawn.
+
 ## 2026-12-02: route B, step 4: held effects and turning layers on the GPU
 
 - The guard and the shield keep their held clock in their shaders, and spinning seals turn in theirs (the fork, FORK.md).
