@@ -16,6 +16,10 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 - **Scenes** for a projectile's `visual_scene` and `impact_scene`: `eldritch_blast_bolt.tscn` and `eldritch_blast_hit.tscn` (`VfxEffectComponent`).
 - **The base cue set** maps `cue.ability.eldritch_blast.cast` to the cast. The ability itself is gameplay-net's to make.
 - **Seal texture:** `assets/vfx/textures/runes/seal_infernal.png` (make_runes, infernal, seed 13).
+- **The owner's notes, second pass:**
+  - The cast's seal floats upright in front of the caster at the muzzle (1.3 m up, 0.55 m ahead, as RangedAttackDefinition fires), like the shield's ward, and turns with her. Tendrils flow into it from her palm.
+  - The lightning is slick and viscous, not jagged: each tendril is one smooth filament drawn inside a wide beam. Its path across the beam is a noise along it, sampled further on in time so it writhes, and its thickness swells and thins (`viscous_material`).
+  - The impact's shock ring is a band of runes (`strip_infernal.png`) that keep their size in the world, so more of them appear as it grows. Each new one slides in at the seam, where it fades in. The size, band height and rune count are sampled from one growth curve, so they stay in step.
 
 ## 2026-12-01: the base abilities' effects
 

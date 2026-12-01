@@ -15,7 +15,7 @@
  },
  "name": "eldritch_blast_cast",
  "duration": 0.6,
- "comment": "Eldritch blast, part 1 of 3: the cast, on the point 'palm_r' (the game binds the caster's right palm). Spawned as the cast clip starts. An infernal seal writes itself before the palm while void-purple motes are pulled in, then at 0.37 s (cue 'launch', the cast clip's release marker, when the game fires eldritch_blast_bolt) the seal flares and the palm bursts magenta. Written by make_eldritch_blast.py.",
+ "comment": "Eldritch blast, part 1 of 3: the cast, on the point 'palm_r' (the game binds the caster's right palm). Spawned as the cast clip starts. An infernal seal writes itself in the air in front of the caster, where the bolt will leave, while void-purple motes are pulled into the palm and slick tendrils of energy flow from the palm into the seal; then at 0.37 s (cue 'launch', the cast clip's release marker, when the game fires eldritch_blast_bolt) the seal flares and the palm bursts magenta. Written by make_eldritch_blast.py.",
  "preview": {
   "extent": 1.2,
   "ground": 0,
@@ -84,31 +84,32 @@
    "id": "seal",
    "type": "sprite",
    "role": "core",
-   "follow": "palm_r",
+   "billboard": false,
+   "plane": "xy",
    "position": [
     0,
-    0,
-    0
+    1.3,
+    -0.55
    ],
    "life": 0.56,
-   "comment": "The seal before the palm, facing the camera: it writes itself up to the release, then flares, swells and fades.",
+   "comment": "The seal floating upright in front of the caster, where the bolt will leave (like the shield's ward): it writes itself through the windup, then flares as the bolt bursts through it, swells and fades.",
    "size": {
     "curve": [
      [
       0,
-      0.3
-     ],
-     [
-      0.6,
       0.42
      ],
      [
+      0.6,
+      0.5
+     ],
+     [
       0.7,
-      0.52
+      0.62
      ],
      [
       1,
-      0.58
+      0.72
      ]
     ],
     "ease": "out"
@@ -489,6 +490,403 @@
    "emission": 3
   },
   {
+   "id": "feed_a",
+   "type": "beam",
+   "role": "core",
+   "from": "palm_r",
+   "to": [
+    0,
+    1.3,
+    -0.55
+   ],
+   "width": 0.22,
+   "segments": 24,
+   "material": {
+    "nodes": [
+     {
+      "id": "path",
+      "op": "noise",
+      "scale": [
+       2.2,
+       0.001
+      ],
+      "speed": [
+       -3.5,
+       0.9
+      ],
+      "octaves": 2,
+      "seed": 31
+     },
+     {
+      "id": "centre",
+      "op": "remap",
+      "in": "path",
+      "from": [
+       0.25,
+       0.75
+      ],
+      "to": [
+       0.2,
+       0.8
+      ]
+     },
+     {
+      "id": "swell",
+      "op": "noise",
+      "scale": [
+       3.5,
+       0.001
+      ],
+      "speed": [
+       -4.55,
+       0.63
+      ],
+      "octaves": 1,
+      "seed": 81
+     },
+     {
+      "id": "inv",
+      "op": "remap",
+      "in": "swell",
+      "from": [
+       0.2,
+       0.8
+      ],
+      "to": [
+       20.0,
+       8.333333333333334
+      ]
+     },
+     {
+      "id": "above",
+      "op": "math",
+      "fn": "subtract",
+      "a": "uv.y",
+      "b": "centre"
+     },
+     {
+      "id": "below",
+      "op": "math",
+      "fn": "subtract",
+      "a": "centre",
+      "b": "uv.y"
+     },
+     {
+      "id": "off",
+      "op": "math",
+      "fn": "max",
+      "a": "above",
+      "b": "below"
+     },
+     {
+      "id": "dist",
+      "op": "math",
+      "fn": "multiply",
+      "a": "off",
+      "b": "inv"
+     },
+     {
+      "id": "core",
+      "op": "remap",
+      "in": "dist",
+      "from": [
+       1,
+       0
+      ],
+      "to": [
+       0,
+       1
+      ],
+      "power": 0.6
+     },
+     {
+      "id": "sheen",
+      "op": "remap",
+      "in": "dist",
+      "from": [
+       3.5,
+       0
+      ],
+      "to": [
+       0,
+       0.45
+      ],
+      "power": 2.5
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "core",
+      "b": "sheen"
+     },
+     {
+      "id": "ends",
+      "op": "mask",
+      "axis": "u",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.35,
+      "feather_end": 0.12
+     },
+     {
+      "id": "a",
+      "op": "math",
+      "fn": "multiply",
+      "a": "body",
+      "b": "ends"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.4,
+        "$primary"
+       ],
+       [
+        0.75,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "a",
+    "emission": 2.6
+   },
+   "life": 0.33,
+   "start": 0.06,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.25,
+      1
+     ],
+     [
+      0.85,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "comment": "Slick tendrils of energy flowing from the palm into the seal through the windup."
+  },
+  {
+   "id": "feed_b",
+   "type": "beam",
+   "role": "core",
+   "from": "palm_r",
+   "to": [
+    0,
+    1.3,
+    -0.55
+   ],
+   "width": 0.18,
+   "segments": 24,
+   "material": {
+    "nodes": [
+     {
+      "id": "path",
+      "op": "noise",
+      "scale": [
+       2.2,
+       0.001
+      ],
+      "speed": [
+       -4.2,
+       0.9
+      ],
+      "octaves": 2,
+      "seed": 32
+     },
+     {
+      "id": "centre",
+      "op": "remap",
+      "in": "path",
+      "from": [
+       0.25,
+       0.75
+      ],
+      "to": [
+       0.15999999999999998,
+       0.8400000000000001
+      ]
+     },
+     {
+      "id": "swell",
+      "op": "noise",
+      "scale": [
+       3.5,
+       0.001
+      ],
+      "speed": [
+       -5.460000000000001,
+       0.63
+      ],
+      "octaves": 1,
+      "seed": 82
+     },
+     {
+      "id": "inv",
+      "op": "remap",
+      "in": "swell",
+      "from": [
+       0.2,
+       0.8
+      ],
+      "to": [
+       25.0,
+       10.0
+      ]
+     },
+     {
+      "id": "above",
+      "op": "math",
+      "fn": "subtract",
+      "a": "uv.y",
+      "b": "centre"
+     },
+     {
+      "id": "below",
+      "op": "math",
+      "fn": "subtract",
+      "a": "centre",
+      "b": "uv.y"
+     },
+     {
+      "id": "off",
+      "op": "math",
+      "fn": "max",
+      "a": "above",
+      "b": "below"
+     },
+     {
+      "id": "dist",
+      "op": "math",
+      "fn": "multiply",
+      "a": "off",
+      "b": "inv"
+     },
+     {
+      "id": "core",
+      "op": "remap",
+      "in": "dist",
+      "from": [
+       1,
+       0
+      ],
+      "to": [
+       0,
+       1
+      ],
+      "power": 0.6
+     },
+     {
+      "id": "sheen",
+      "op": "remap",
+      "in": "dist",
+      "from": [
+       3.5,
+       0
+      ],
+      "to": [
+       0,
+       0.45
+      ],
+      "power": 2.5
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "core",
+      "b": "sheen"
+     },
+     {
+      "id": "ends",
+      "op": "mask",
+      "axis": "u",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.35,
+      "feather_end": 0.12
+     },
+     {
+      "id": "a",
+      "op": "math",
+      "fn": "multiply",
+      "a": "body",
+      "b": "ends"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.4,
+        "$primary"
+       ],
+       [
+        0.75,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "a",
+    "emission": 2.4
+   },
+   "life": 0.27,
+   "start": 0.12,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.3,
+      1
+     ],
+     [
+      0.85,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  },
+  {
    "id": "crackle",
    "type": "burst",
    "role": "sparks",
@@ -536,7 +934,11 @@
    "id": "flare",
    "type": "sprite",
    "role": "flash",
-   "follow": "palm_r",
+   "position": [
+    0,
+    1.3,
+    -0.55
+   ],
    "start": 0.37,
    "life": 0.15,
    "comment": "The release: a hot five-point flare.",

@@ -1,18 +1,23 @@
 # Written by Claude (claude-opus-5-5), 2026-12-02. History: docs/vfx/CHANGELOG.md.
 # Writes the eldritch blast, a primary ranged attack in three parts, plus its seal texture and preview sidecars:
-#   eldritch_blast_cast  on the caster's palm: an infernal seal writes itself, void-purple motes gather, a flare at the release
-#   eldritch_blast_bolt  the projectile: a void orb with a magenta rim, a purple trail, and lightning arcing off it as it flies
-#   eldritch_blast_hit   where it lands: a flare, a shock ring, the seal burning out, shards, arcs lashing out, a wisp of smoke
+#   eldritch_blast_cast  an infernal seal writes itself in the air where the bolt leaves; tendrils flow into it from the palm
+#   eldritch_blast_bolt  the projectile: a void orb with a magenta rim, a purple trail, slick viscous lightning snaking round it
+#   eldritch_blast_hit   where it lands: a flare, a shock ring, the seal burning out, shards, tendrils lashing out, smoke
 #   python assets/vfx/eldritch/make_eldritch_blast.py
 # The eldritch family's look (VFX_STANDARDS: families differ by tint, runes and shapes): void purple with a hot magenta accent,
 # infernal runes (tools/vfx/make_runes.py --style infernal: barbs, tridents, horns, slit eyes) and a five-point star.
-import json, os, subprocess, sys
+import json, math, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 SEAL = os.path.join(ROOT, "assets", "vfx", "textures", "runes", "seal_infernal.png")
 subprocess.run([sys.executable, os.path.join(ROOT, "tools", "vfx", "make_runes.py"), "seal", SEAL, "--style", "infernal",
                 "--points", "5", "--size", "512", "--line", "2.2", "--seed", "13"], check=True)
+
+STRIP = os.path.join(ROOT, "assets", "vfx", "textures", "runes", "strip_infernal.png")
+STRIP_GLYPHS = 24
+subprocess.run([sys.executable, os.path.join(ROOT, "tools", "vfx", "make_runes.py"), "strip", STRIP, "--style", "infernal",
+                "--glyphs", str(STRIP_GLYPHS), "--rails", "--seed", "21"], check=True)
 
 PALETTE = {"core": "#f1e4ff", "primary": "#9d4dff", "secondary": "#4b1488", "accent": "#d63cff", "dark": "#12001f"}
 GLOW = {"intensity": 0.9, "bloom": 0.05, "threshold": 1.0}
@@ -60,22 +65,55 @@ def orb(size, emission, spin=360):
     ], "color": "ramp", "alpha": "body", "emission": emission}}
 
 
-def arc_material(emission, color="$primary"):
-    return {"nodes": [
-        {"id": "edge", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
-        {"id": "soft", "op": "remap", "in": "edge", "power": 1.5},
-        {"id": "ramp", "op": "gradient_map", "in": "soft", "gradient": [[0, "$secondary"], [0.5, color], [0.85, "$accent"], [1, "$core"]]},
-    ], "color": "ramp", "alpha": "soft", "emission": emission}
+MUZZLE = [0, 1.3, -0.55]  # where the shot leaves, in the caster's facing frame: RangedAttackDefinition's muzzle (eyes 1.6 m - 0.3, 0.5 ahead)
 
 
-def arc(id_, start, end, width, seed, branches=2, jitter=0.3, strike=24, life=None, opacity=None, comment=None):
-    layer = {"id": id_, "type": "beam", "role": "core", "from": start, "to": end, "shape": "jagged", "width": width,
-             "jitter": jitter, "detail": 5, "roughness": 0.62, "strike_rate": strike, "branches": branches,
-             "branch_length": 0.4, "branch_angle": 70, "branch_width": 0.6, "seed": seed, "material": arc_material(2.6)}
-    if life is not None:
-        layer["life"] = life
-    if opacity is not None:
-        layer["opacity"] = opacity
+def viscous_material(seed, amp=0.32, thick=(0.05, 0.13), flow=-2.6, writhe=0.9, emission=3.0, grow=None):
+    """Slick, viscous lightning drawn inside a wide ribbon: one smooth filament that snakes across the ribbon (its centre line
+    from a noise along u, the noise sampled further on in time so the shape writhes), swelling and thinning along its length
+    like a drip of something thick, with a bright core and a soft sheen. u runs from the beam's start (0) to its end (1).
+    grow: a curve (0..1 over the layer's life) for how far along the beam the filament has reached, for tendrils that lash out."""
+    nodes = [
+        # where the filament crosses the ribbon (0..1 across), and how thick it is there
+        {"id": "path", "op": "noise", "scale": [2.2, 0.001], "speed": [flow, writhe], "octaves": 2, "seed": seed},
+        {"id": "centre", "op": "remap", "in": "path", "from": [0.25, 0.75], "to": [0.5 - amp, 0.5 + amp]},
+        {"id": "swell", "op": "noise", "scale": [3.5, 0.001], "speed": [flow * 1.3, writhe * 0.7], "octaves": 1, "seed": seed + 50},
+        {"id": "inv", "op": "remap", "in": "swell", "from": [0.2, 0.8], "to": [1 / thick[0], 1 / thick[1]]},
+        # distance across from the centre line, in filament half-widths
+        {"id": "above", "op": "math", "fn": "subtract", "a": "uv.y", "b": "centre"},
+        {"id": "below", "op": "math", "fn": "subtract", "a": "centre", "b": "uv.y"},
+        {"id": "off", "op": "math", "fn": "max", "a": "above", "b": "below"},
+        {"id": "dist", "op": "math", "fn": "multiply", "a": "off", "b": "inv"},
+        {"id": "core", "op": "remap", "in": "dist", "from": [1, 0], "to": [0, 1], "power": 0.6},
+        {"id": "sheen", "op": "remap", "in": "dist", "from": [3.5, 0], "to": [0, 0.45], "power": 2.5},
+        {"id": "body", "op": "math", "fn": "max", "a": "core", "b": "sheen"},
+        # thin out at both ends
+        {"id": "ends", "op": "mask", "axis": "u", "start": 0, "end": 1, "feather_start": 0.35, "feather_end": 0.12},
+    ]
+    shown = "ends"
+    if grow is not None:
+        nodes += [
+            {"id": "reach", "op": "math", "fn": "subtract", "a": grow, "b": "uv.x"},
+            {"id": "grown", "op": "remap", "in": "reach", "from": [0, 0.08], "to": [0, 1]},
+            {"id": "grown_ends", "op": "math", "fn": "multiply", "a": "ends", "b": "grown"},
+        ]
+        shown = "grown_ends"
+    nodes += [
+        {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": shown},
+        {"id": "ramp", "op": "gradient_map", "in": "body",
+         "gradient": [[0, "$secondary"], [0.4, "$primary"], [0.75, "$accent"], [1, "$core"]]},
+    ]
+    return {"nodes": nodes, "color": "ramp", "alpha": "a", "emission": emission}
+
+
+def tendril(id_, from_point, to_point, width, seed, comment=None, **opts):
+    """A beam drawing one viscous filament (see viscous_material); width is how far it may snake from side to side."""
+    layer_keys = ("life", "start", "opacity")
+    layer = {"id": id_, "type": "beam", "role": "core", "from": from_point, "to": to_point, "width": width, "segments": 24,
+             "material": viscous_material(seed, **{k: v for k, v in opts.items() if k not in layer_keys})}
+    for k in layer_keys:
+        if k in opts:
+            layer[k] = opts[k]
     if comment:
         layer["comment"] = comment
     return layer
@@ -86,15 +124,16 @@ def arc(id_, start, end, width, seed, branches=2, jitter=0.3, strike=24, life=No
 seal_cast = [{"id": "tex", "op": "texture", "texture": "seal", "channel": "rgba"}] + write_on("w", "tex", 0.0, 0.62)
 effect("eldritch_blast_cast", 0.6,
        "Eldritch blast, part 1 of 3: the cast, on the point 'palm_r' (the game binds the caster's right palm). Spawned as the cast "
-       "clip starts. An infernal seal writes itself before the palm while void-purple motes are pulled in, then at 0.37 s (cue "
+       "clip starts. An infernal seal writes itself in the air in front of the caster, where the bolt will leave, while void-purple motes are pulled into the palm and slick tendrils of energy flow from the palm into the seal; then at 0.37 s (cue "
        "'launch', the cast clip's release marker, when the game fires eldritch_blast_bolt) the seal flares and the palm bursts "
        "magenta. Written by make_eldritch_blast.py.",
        [
            {"id": "light", "type": "light", "role": "light", "follow": "palm_r", "life": 0.58, "color": "$primary", "range": 2.4,
             "attenuation": 1.4, "energy": {"curve": [[0, 0], [0.55, 1.1], [0.64, 2.8], [1, 0]]}, "flicker": 0.3, "flicker_rate": 20},
-           {"id": "seal", "type": "sprite", "role": "core", "follow": "palm_r", "position": [0, 0, 0], "life": 0.56,
-            "comment": "The seal before the palm, facing the camera: it writes itself up to the release, then flares, swells and fades.",
-            "size": {"curve": [[0, 0.3], [0.6, 0.42], [0.7, 0.52], [1, 0.58]], "ease": "out"},
+           {"id": "seal", "type": "sprite", "role": "core", "billboard": False, "plane": "xy", "position": MUZZLE, "life": 0.56,
+            "comment": "The seal floating upright in front of the caster, where the bolt will leave (like the shield's ward): it writes "
+                       "itself through the windup, then flares as the bolt bursts through it, swells and fades.",
+            "size": {"curve": [[0, 0.42], [0.6, 0.5], [0.7, 0.62], [1, 0.72]], "ease": "out"},
             "opacity": {"curve": [[0, 1], [0.66, 1], [0.85, 0.35], [1, 0]]},
             "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -70]]]},
             "material": {"nodes": seal_cast + [
@@ -110,11 +149,16 @@ effect("eldritch_blast_cast", 0.6,
             "speed": [-5.0, -3.6], "lifetime": [0.11, 0.16], "size": [0.014, 0.03], "stretch": 0.035, "shape": "spark",
             "size_over_life": [[0, 1], [1, 1]], "alpha_over_life": [[0, 0], [0.3, 1], [1, 1]],
             "color": [[0, "$secondary"], [0.6, "$primary"], [1, "$accent"]], "emission": 3},
+           tendril("feed_a", "palm_r", MUZZLE, 0.22, 31, start=0.06, life=0.33, opacity={"curve": [[0, 0], [0.25, 1], [0.85, 1], [1, 0]]},
+                   flow=-3.5, amp=0.3, thick=(0.05, 0.12), emission=2.6,
+                   comment="Slick tendrils of energy flowing from the palm into the seal through the windup."),
+           tendril("feed_b", "palm_r", MUZZLE, 0.18, 32, start=0.12, life=0.27, opacity={"curve": [[0, 0], [0.3, 1], [0.85, 1], [1, 0]]},
+                   flow=-4.2, amp=0.34, thick=(0.04, 0.1), emission=2.4),
            {"id": "crackle", "type": "burst", "role": "sparks", "follow": "palm_r", "start": 0.12, "life": 0.25, "rate": 40, "seed": 11,
             "comment": "Tiny arcs snapping off the palm as the charge builds.", "emit_shape": "sphere", "emit_size": [0.05, 0, 0],
             "radial": 1, "speed": [2.5, 4.5], "drag": 8, "lifetime": [0.05, 0.09], "size": [0.008, 0.016], "stretch": 0.05,
             "shape": "spark", "color": [[0, "$core"], [1, "$accent"]], "emission": 4},
-           {"id": "flare", "type": "sprite", "role": "flash", "follow": "palm_r", "start": RELEASE, "life": 0.15,
+           {"id": "flare", "type": "sprite", "role": "flash", "position": MUZZLE, "start": RELEASE, "life": 0.15,
             "comment": "The release: a hot five-point flare.",
             "size": {"curve": [[0, 0.5], [0.3, 1.0], [1, 0.4]], "ease": "out"}, "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
             "material": {"nodes": [
@@ -135,7 +179,7 @@ sidecar("eldritch_blast_cast", {"comment": "Preview only (tools/vfx/preview.sh):
 effect("eldritch_blast_bolt", 0.4,
        "Eldritch blast, part 2 of 3: the bolt. It loops until the game frees it, and the game steers it by three points every "
        "frame: 'head' (where it is), 'tail' and 'tail_far' (fixed distances back along its path; VfxEffectComponent keeps them "
-       "there). A void orb with a magenta rim, a purple trail, and lightning arcing along the trail and forking off it. "
+       "there). A void orb with a magenta rim, a purple trail, and slick, viscous lightning snaking round the trail. "
        "Written by make_eldritch_blast.py.",
        [
            {"id": "light", "type": "light", "role": "light", "follow": "head", "color": "$primary", "range": 2.0, "attenuation": 1.5,
@@ -152,9 +196,10 @@ effect("eldritch_blast_bolt", 0.4,
                 {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "grain"},
                 {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.7, "$primary"], [1, "$accent"]]},
             ], "color": "ramp", "alpha": "a", "emission": 2.0}},
-           arc("arc_a", "tail_far", "head", 0.045, 1, branches=3, comment="Lightning crawling along the trail, forking out."),
-           arc("arc_b", "tail_far", "head", 0.035, 2, branches=2, jitter=0.4, strike=30),
-           arc("arc_c", "tail", "head", 0.03, 3, branches=2, jitter=0.5, strike=36),
+           tendril("arc_a", "tail_far", "head", 0.5, 1, amp=0.34, thick=(0.035, 0.1), flow=-3.0, writhe=1.2,
+                   comment="Slick, viscous lightning: smooth filaments snaking round the wake, swelling and thinning as they flow back."),
+           tendril("arc_b", "tail_far", "head", 0.42, 2, amp=0.36, thick=(0.03, 0.08), flow=-3.8, writhe=1.6, emission=2.6),
+           tendril("arc_c", "tail", "head", 0.32, 3, amp=0.3, thick=(0.03, 0.07), flow=-4.5, writhe=2.0, emission=2.4),
            dict({"id": "halo", "type": "sprite", "role": "glow", "follow": "head", "material": {"nodes": [
                {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.4}], "color": "$primary", "alpha": "g",
                "emission": 1.3}}, size=0.7),
@@ -175,12 +220,47 @@ sidecar("eldritch_blast_bolt", {
                "tail": {"of": "head", "lag": 0.04}, "tail_far": {"of": "head", "lag": 0.12}},
     "clips": [[0.0, "CastMissile"]], "clip_at": RELEASE})
 
+def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=12):
+    """A ring of runes that grows from size_from to size_to (the sprite's width, metres) and fills with more runes as it grows:
+    the runes keep their size in the world (the band is band metres tall), so the count round the ring follows its
+    circumference, and each new rune slides in at the seam, where it fades in. Curves are sampled at keys points so the size,
+    the band and the count stay exactly in step (an ease-out growth)."""
+    def size(t):
+        return size_from + (size_to - size_from) * (1 - (1 - t) ** 2)
+    ts = [i / keys for i in range(keys + 1)]
+    size_curve = {"curve": [[t, round(size(t), 4)] for t in ts]}
+    radius = lambda t: size(t) / 2 * ring
+    per_strip = {"curve": [[t, round(2 * math.pi * radius(t) / (band * glyph_aspect) / STRIP_GLYPHS, 4)] for t in ts]}
+    across = {"curve": [[t, round(size(t) / 2 / band, 4)] for t in ts]}   # band heights per unit of polar radius
+    ring_width = {"curve": [[t, round(band * 0.9 / (size(t) / 2), 4)] for t in ts]}
+    return {"id": id_, "type": "sprite", "role": "core", "life": life, "size": size_curve,
+            "comment": "The shock ring, written in runes: it fills with more of them as it grows, each new one sliding in at the seam.",
+            "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -40]]]}, "opacity": {"curve": [[0, 1], [0.6, 0.9], [1, 0]]},
+            "material": {"nodes": [
+                {"id": "pol", "op": "polar"},
+                {"id": "ru", "op": "math", "fn": "multiply", "a": "pol.x", "b": per_strip},
+                {"id": "off", "op": "math", "fn": "subtract", "a": "pol.y", "b": ring},
+                {"id": "offk", "op": "math", "fn": "multiply", "a": "off", "b": across},
+                {"id": "rv", "op": "math", "fn": "subtract", "a": 0.5, "b": "offk"},
+                {"id": "ruv", "op": "combine", "x": "ru", "y": "rv"},
+                {"id": "tex", "op": "texture", "uv": "ruv", "texture": "strip", "channel": "rgba"},
+                {"id": "inband", "op": "mask", "uv": "ruv", "axis": "v", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.02},
+                {"id": "seam", "op": "mask", "uv": "pol", "axis": "u", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.08},
+                {"id": "ink0", "op": "math", "fn": "multiply", "a": "tex.r", "b": "inband"},
+                {"id": "ink", "op": "math", "fn": "multiply", "a": "ink0", "b": "seam"},
+                {"id": "glow", "op": "shape", "shape": "ring", "radius": ring, "thickness": ring_width, "softness": 0.08},
+                {"id": "halo", "op": "math", "fn": "multiply", "a": "glow", "b": 0.18},
+                {"id": "body", "op": "math", "fn": "max", "a": "ink", "b": "halo"},
+                {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.3, "$primary"], [0.8, "$accent"], [1, "$core"]]},
+            ], "color": "ramp", "alpha": "body", "emission": 4.0}}
+
+
 # --- Part 3: the impact -------------------------------------------------------------------------------------------------------------
 
 arc_ends = [[0.7, 0.35, 0.2], [-0.6, 0.5, -0.3], [0.2, -0.4, 0.65], [-0.3, -0.2, -0.75], [0.1, 0.8, 0.1]]
 effect("eldritch_blast_hit", 0.7,
        "Eldritch blast, part 3 of 3: the impact, at the effect's origin (spawn it where the bolt ended). A magenta flare and a "
-       "shock ring, the infernal seal burning out where it struck, shards flung out, lightning lashing out for a moment and a wisp "
+       "shock ring written in runes (more of them as it grows), the infernal seal burning out where it struck, shards flung out, viscous tendrils lashing out for a moment and a wisp "
        "of void smoke. Written by make_eldritch_blast.py.",
        [
            {"id": "light", "type": "light", "role": "light", "life": 0.4, "color": "$primary", "range": 3.0, "attenuation": 1.5,
@@ -193,12 +273,7 @@ effect("eldritch_blast_hit", 0.7,
                 {"id": "body", "op": "math", "fn": "max", "a": "g", "b": "star"},
                 {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$accent"], [1, "$core"]]},
             ], "color": "ramp", "alpha": "body", "emission": {"curve": [[0, 6], [1, 2]]}}},
-           {"id": "ring", "type": "sprite", "role": "glow", "life": 0.3, "comment": "The shock ring.",
-            "size": {"curve": [[0, 0.3], [1, 1.6]], "ease": "out"}, "opacity": {"curve": [[0, 1], [1, 0]]},
-            "material": {"nodes": [
-                {"id": "r", "op": "shape", "shape": "ring", "radius": 0.85, "thickness": 0.12, "softness": 0.1},
-                {"id": "ramp", "op": "gradient_map", "in": "r", "gradient": [[0, "$secondary"], [0.6, "$primary"], [1, "$accent"]]},
-            ], "color": "ramp", "alpha": "r", "emission": 3}},
+           growing_rune_ring("ring", 0.42, 0.5, 1.9),
            {"id": "seal", "type": "sprite", "role": "core", "start": 0.02, "life": 0.34,
             "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
             "comment": "The seal stamped where it struck, burning away from the edge in.",
@@ -221,8 +296,9 @@ effect("eldritch_blast_hit", 0.7,
             "lifetime": [0.45, 0.65], "size": [0.18, 0.32], "size_over_life": [[0, 0.6], [1, 1.3]],
             "alpha_over_life": [[0, 0], [0.2, 0.8], [1, 0]], "shape": "smoke", "blend": "mix",
             "color": [[0, "$secondary"], [1, "$dark"]], "emission": 0.6},
-       ] + [arc("lash_%d" % i, [0, 0, 0], end, 0.035, 20 + i, branches=1, jitter=0.35, strike=30, life=0.2,
-                opacity={"curve": [[0, 1], [0.6, 1], [1, 0]]}, comment="Lightning lashing out." if i == 0 else None)
+       ] + [tendril("lash_%d" % i, [0, 0, 0], end, 0.2, 20 + i, life=0.3, amp=0.3, thick=(0.04, 0.1), flow=-5.0, writhe=1.5,
+                    grow={"curve": [[0, 0], [0.35, 1.1], [1, 1.1]], "ease": "out"},
+                    opacity={"curve": [[0, 1], [0.55, 1], [1, 0]]}, comment="Viscous tendrils lashing out." if i == 0 else None)
             for i, end in enumerate(arc_ends)],
        preview={"extent": 1.4, "ground": -1.2, "center": [0, 0, 0]},
-       assets={"seal": "../textures/runes/seal_infernal.png"})
+       assets={"seal": "../textures/runes/seal_infernal.png", "strip": "../textures/runes/strip_infernal.png"})
