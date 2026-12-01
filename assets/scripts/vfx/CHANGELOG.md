@@ -7,6 +7,13 @@ Newest first. The effect files, tools and fork have their own changelogs: `docs/
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: rigged characters, a shared animation library
+
+- **The Quaternius Universal Animation Library** (CC0, 43 clips) is in `assets/3d/animations/`, with bone maps onto Godot's humanoid profile for the library and for our VRoid characters. Any clip plays on any rigged character (see that folder's README).
+- **`character_retarget_sample`:** the courier and Nightshade play the shared clips side by side, the roll firing the dash's effect. Their exports are art's, in an ignored folder.
+- **`vfx_abilities_sample`:** the Kenney knight plays its own clips.
+- **The preview's reference figure** is the rigged courier, with real socket bones.
+
 ## 2026-12-01: effects for the base abilities
 
 - **The base cue set** (`assets/vfx/abilities/base_ability_cues.tres`, a `VfxCueSet`) maps four abilities to effects:
