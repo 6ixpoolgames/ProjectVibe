@@ -1,0 +1,153 @@
+## Written by Claude (claude-opus-5-5), 2026-12-01: headless self-test for VfxManager, the GameplayCue side of visual effects.
+## Exits 0 on success, 1 on failure. Run it through tools/run_tests.sh vfx.
+extends SelfTest
+
+const HIT := "res://assets/vfx/courier/courier_missile_hit.vfx.json"
+const CAST := "res://assets/vfx/courier/courier_missile_cast.vfx.json"
+const SHIELD := "res://assets/vfx/courier/courier_shield.vfx.json"
+
+
+func _ready() -> void:
+	var source := Node3D.new()
+	source.name = "Goblin"
+	add_child(source)
+	_check(GameMode.get_module(VfxManager) != null, "VfxManager starts as a GameMode module")
+	GameMode.remove_module(GameMode.get_module(VfxManager)) # each test makes its own (GameMode keeps one per script)
+	# A tick well into a match, so cues can start before it.
+	var real_tick := TickDriver.tick
+	TickDriver.tick = 200000
+	_test_keying(source)
+	_test_rollback(source)
+	_test_budgets(source)
+	_test_timing(source)
+	_test_drawing(source)
+	TickDriver.tick = real_tick
+	_finish()
+
+
+func _manager(draws: bool) -> VfxManager:
+	var manager := VfxManager.new()
+	manager.draws = draws
+	GameMode.add_module(manager)
+	return manager
+
+
+func _cue(effect: String, held := false) -> VfxCueDefinition:
+	var cue := VfxCueDefinition.new()
+	cue.effect = effect
+	cue.held = held
+	return cue
+
+
+func _test_keying(source: Node3D) -> void:
+	var manager := _manager(false)
+	var hit := _cue(HIT)
+	var now := TickDriver.tick
+	var first := manager.play(hit, source, now)
+	_check(first != null, "a cue plays")
+	_check(manager.play(hit, source, now) == first, "told twice for the same tick, it's the same cue")
+	_check_equal(manager.get_playing().size(), 1, "and plays once")
+	_check(manager.play(hit, source, now - 1) != first, "the same cue from another tick is another cue")
+	_check(manager.play(hit, source, now, null, 1) != first, "a salt tells apart two cues of one tick")
+	var other := VfxManager.new() # another machine's manager
+	_check_equal(other._seed(first.key), first.seed, "the same key seeds the same particles on any machine")
+	other.free()
+	_check(manager.play(hit, source, now - 1).seed != first.seed, "another tick seeds others")
+	_check(manager.play(_cue(""), source, now) == null, "a cue with no effect plays nothing")
+	GameMode.remove_module(manager)
+
+
+func _test_rollback(source: Node3D) -> void:
+	var manager := _manager(false)
+	var hit := _cue(HIT)
+	var now := TickDriver.tick
+	TickDriver._resimulating = true
+	_check(manager.play(hit, source, now) == null, "a re-run tick starts no cue")
+	TickDriver._resimulating = false
+	var kept := manager.play(hit, source, now)
+	var wrong := manager.play(hit, source, now, null, 7)
+	manager._on_rollback(now + 2, now - 1)
+	_check(not kept.confirmed and not wrong.confirmed, "a rollback past their start leaves both waiting")
+	TickDriver._resimulating = true
+	_check(manager.play(hit, source, now) == kept, "the re-run plays one again: it's the cue already playing")
+	TickDriver._resimulating = false
+	manager._process(0.0)
+	_check(kept.is_playing(), "the cue the re-run confirmed plays on")
+	_check(not wrong.is_playing(), "the one it didn't fades out")
+	GameMode.remove_module(manager)
+
+
+func _test_budgets(source: Node3D) -> void:
+	var manager := _manager(false)
+	manager.budgets = [VfxBudget.make(&"skip", 2, 0.0, 0, 1), VfxBudget.make(&"swap", 2, 0.0, 1, 1), VfxBudget.make(&"low", 8, 0.0, 1, 0), VfxBudget.make(&"roomy", 8, 0.0, 0, 2)]
+	manager._budgets.clear()
+	for budget in manager.budgets:
+		manager._budgets[budget.name] = budget
+	var now := TickDriver.tick
+	var skip := _cue(HIT)
+	skip.budget = &"skip"
+	manager.play(skip, source, now, null, 1)
+	manager.play(skip, source, now, null, 2)
+	_check(manager.play(skip, source, now, null, 3) == null, "a full class that skips the newest plays no more")
+	var swap := _cue(HIT)
+	swap.budget = &"swap"
+	var oldest := manager.play(swap, source, now - 2, null, 1)
+	manager.play(swap, source, now - 1, null, 2)
+	_check(manager.play(swap, source, now, null, 3) != null, "a full class that ends its oldest plays the new cue")
+	_check(not oldest.is_playing(), "and its oldest ends")
+	manager.max_live_total = manager.get_playing().size() + 1
+	var low := _cue(HIT)
+	low.budget = &"low"
+	var low_one := manager.play(low, source, now, null, 1)
+	var roomy := _cue(HIT)
+	roomy.budget = &"roomy"
+	manager.play(roomy, source, now, null, 1) # its class has room, but the manager is at its cap: the lowest priority gives way
+	_check(not low_one.is_playing(), "over the overall cap, the lowest-priority cue ends first")
+	GameMode.remove_module(manager)
+
+
+func _test_timing(source: Node3D) -> void:
+	var manager := _manager(false)
+	var hit := _cue(HIT)
+	var now := TickDriver.tick
+	_check(manager.play(hit, source, now - 100000) == null, "a one-shot arriving after it would have ended isn't played")
+	var late := manager.play(hit, source, now - 2)
+	_check(late != null and late.ends_at > now, "one arriving part way through plays the rest")
+	var held := manager.play(_cue(SHIELD, true), source, now)
+	_check(held != null and held.ends_at == -1, "a held cue has no end until it's released")
+	manager.release(held)
+	_check(not held.is_playing(), "released where nothing draws, it ends")
+	var future := manager.play(hit, source, now + 30)
+	manager.seek_to_tick(now)
+	_check(not future.is_playing(), "a seek back before a cue's start ends it")
+	_check(manager.play(hit, source, now + 30) != null, "and it can play again when the replay reaches it")
+	GameMode.remove_module(manager)
+
+
+func _test_drawing(source: Node3D) -> void:
+	var manager := _manager(true)
+	var palm := Node3D.new()
+	palm.name = "palm_r"
+	source.add_child(palm)
+	var cast := _cue(CAST)
+	cast.socket = &"palm_r"
+	var now := TickDriver.tick
+	var instance := manager.play(cast, source, now)
+	_check(instance != null and instance.player != null, "where something draws, the cue has an effect")
+	_check(instance != null and instance.player.get_parent() == source, "a cue that follows its source sits on it")
+	var shield := _cue(SHIELD, true)
+	shield.wraps_body = true
+	source.set_meta(&"body_height", 1.72)
+	var wrapped := manager.play(shield, source, now)
+	_check_near(wrapped.player.scale.x, 1.72 / 1.6, 0.001, "a body-wrapping cue is scaled by the pawn's height")
+	var socketless := _cue(HIT)
+	socketless.socket = &"palm_r"
+	var on_palm := manager.play(socketless, source, now)
+	_check(on_palm.player.get_parent() == palm, "an effect without the socket's point sits on the socket")
+	var impact := _cue(HIT)
+	impact.follows_source = false
+	var placed := manager.play(impact, source, now, Vector3(3, 0, -2))
+	_check_equal(placed.player.global_position, Vector3(3, 0, -2), "one that stays in the world goes where it's put")
+	manager.stop(wrapped, false)
+	_check(not wrapped.is_playing(), "a stopped cue ends")
+	GameMode.remove_module(manager)

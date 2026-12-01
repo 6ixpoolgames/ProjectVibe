@@ -7,6 +7,11 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: the VFX manager (proposal step 3)
+
+- **`VfxManager`** is built in `assets/scripts/vfx/`: a GameMode module that plays cues keyed and seeded the same on every machine, safe under rollback, seekable for replays, capped by budget classes, and bound to sockets. Ability cues need no code. Details: that folder's README and CHANGELOG.
+- **Not built yet:** cues from status effects, the snapshot cue section for hits (gameplay-net), cue tags, and a millisecond budget.
+
 ## 2026-12-01: the courier's real size; effects back to scale 1
 
 - **The 0.8155 shrink was a mistake.** The courier's effects were made against `courier.glb` in Godot, where she was already about 1.6 m: the import is at scale 1.0, and the file is 1.65 units to the top of her hair, with her head bone at 1.43. The "1.95 units" was a measure from Blender. So the effects were already sized for a 1.60 m courier, and shrinking them made her look too big inside the shield. They're back to scale 1. The `scale` field stays, for effects that really were made at another size.
