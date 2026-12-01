@@ -2,6 +2,11 @@
 
 Newest first.
 
+## 2026-12-02: code review fixes
+
+- `preview.sh` removes only the raw frames of the effects it renders, not every `*.rgb` where `VFX_PREVIEW_OUT` points.
+- `make_previews.py` skips JSON that isn't a recording's description, and names a recording after its file when the JSON has no `name`.
+
 ## 2026-12-01: a sidecar's length is recorded in full
 
 - **A sidecar's `"seconds"` is now recorded in full,** even after the effect ends, so a figure's clip that outlasts its effect is seen to the end. The dash's sidecar plays the courier's hand-keyed `Dash` clip under the effect.

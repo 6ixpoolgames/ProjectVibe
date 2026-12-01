@@ -73,6 +73,10 @@ func _ready() -> void:
 	if _record_folder != "":
 		DirAccess.make_dir_recursive_absolute(_record_folder)
 		_record_file = FileAccess.open(_record_folder.path_join("vfx_abilities_sample.rgb"), FileAccess.WRITE)
+		if _record_file == null:
+			push_error("can't write a recording in %s: %s" % [_record_folder, error_string(FileAccess.get_open_error())])
+			get_tree().quit(1)
+			return
 		RenderingServer.frame_post_draw.connect(_grab)
 
 

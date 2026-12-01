@@ -11,6 +11,19 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: code review fixes (docs/reviews/CODE_REVIEW_2026-12-02.md)
+
+- **Rollback (fix-first #3):** `_on_rollback` read `after_rollback`'s second argument as the tick it went back to. TickDriver sends `(from_tick, to_tick)`, the tick it went back to and the last it re-ran, and sends it after the re-run. So mispredicted cues never faded, and the test passed only because it called the handler with the arguments swapped. Now cues that started after `from_tick` stand if the re-run played them again (`VfxInstance.replayed`) or the watcher finds their ability's start again, the ability's run having ended or not. The rest fade. Tag cues aren't re-checked (`VfxInstance.rechecked`): GameplayCues never sends them again. The test now calls it in TickDriver's order.
+- **The clock going back** outside a rollback (a load, a match reset) seeks every cue to the new tick, as a replay seek does. Nothing called `seek_to_tick` before.
+- **Restarts:** the watcher also compares its abilities' start ticks, so a restart or a corrected start that leaves `readiness_version` alone is seen.
+- **The key prune** runs at most every quarter of `KEY_MEMORY_TICKS`, not every frame once there are more than 256 keys.
+- **Sockets:** a pawn with a `PawnAnimator` gets its sockets from `PawnAnimator.get_socket` (made once, kept). Other sources try the socket's name, then `socket_stand_ins`, which list the humanoid profile's bones before the VRoid ones.
+- **A socketed effect fades:** its attachment is freed when the effect is gone, not at once (which cut it).
+- **The hero budget** is used: the local player's own combat cues go in it.
+- **Warm-up** draws a frame before its viewport goes (the fork, `FORK.md`).
+- **Samples:** `--record` stops with an error when it can't write the file.
+- **Kept as is:** headless servers still key and count cues, so `cue_played` listeners and tests see them; nothing is drawn there.
+
 ## 2026-12-01: cue tags, the magic missile on the ranged attack
 
 - **VfxManager listens to `GameplayCues.fired`.** `VfxCueSet.tags` (and the manager's `tag_cues`) map a cue tag to cues, played from the tag's `started_at`, salted by the rest of its key. The base set maps `cue.ability.bolt.cast` to the courier's missile cast on `palm_r`.

@@ -48,10 +48,13 @@ signal cue_ended(instance: VfxInstance)
 ## Sets of ability and tag cues ([VfxCueSet]), merged in order. Empty: the base set ([constant BASE_CUE_SET]), so every pawn's dash, parry,
 ## guard and heavy attacks have effects with nothing set up. Their effects are warmed up with [member warm_up]'s.
 @export var cue_sets: Array[VfxCueSet] = []
-## Socket -> the bone that stands in for it until the rig has the socket (VFX_STANDARDS.md section 4).
+## Socket -> the bones that stand in for it on a skeleton without the socket (VFX_STANDARDS.md section 4), tried in order: the
+## humanoid profile's names (a retargeted character), then the VRoid base's. Used only for sources without a [PawnAnimator], which
+## answers sockets itself.
 @export var socket_stand_ins: Dictionary = {
-	&"palm_l": "J_Bip_L_Middle1", &"palm_r": "J_Bip_R_Middle1", &"foot_l": "J_Bip_L_Foot", &"foot_r": "J_Bip_R_Foot",
-	&"chest": "J_Bip_C_UpperChest", &"head_top": "J_Bip_C_Head",
+	&"palm_l": ["LeftMiddleProximal", "J_Bip_L_Middle1"], &"palm_r": ["RightMiddleProximal", "J_Bip_R_Middle1"],
+	&"foot_l": ["LeftFoot", "J_Bip_L_Foot"], &"foot_r": ["RightFoot", "J_Bip_R_Foot"],
+	&"chest": ["UpperChest", "J_Bip_C_UpperChest"], &"head_top": ["Head", "J_Bip_C_Head"],
 }
 ## On: effects are made and drawn. Off (a run with no display): cues are still keyed, counted and sent, but nothing is drawn.
 var draws := DisplayServer.get_name() != "headless"
@@ -60,7 +63,9 @@ var _budgets := {} # name -> VfxBudget
 var _live := {} # key -> VfxInstance
 var _started := {} # key -> its start tick: every cue started lately, playing or not
 var _watched := {} # pawn -> {"version": readiness_version last seen, "held": {ability name -> VfxInstance}}
-var _check_confirmations := false # a rollback happened: unconfirmed cues fade once the re-run is over
+var _check_confirmations := false # a rollback happened: unconfirmed cues fade once the watcher has had its look
+var _last_tick := -1 # the tick last frame, to notice the clock going back (a load, a reset)
+var _next_prune_tick := 0
 var _durations := {} # effect path -> [seconds, loops], from its file
 
 
@@ -129,6 +134,8 @@ func play(cue: VfxCueDefinition, source: Node3D, start_tick := -1, at = null, sa
 	var playing: VfxInstance = _live.get(key)
 	if playing != null:
 		playing.confirmed = true
+		if TickDriver.is_resimulating():
+			playing.replayed = true
 		return playing
 	if _started.has(key):
 		return null # it played and finished: watching the same start again plays nothing
@@ -142,6 +149,8 @@ func play(cue: VfxCueDefinition, source: Node3D, start_tick := -1, at = null, sa
 		if TickDriver.tick > ends_at:
 			return null # a one-shot that arrived after it would have ended
 	var budget: VfxBudget = _budgets.get(cue.budget, _budgets.get(&"combat"))
+	if cue.budget == &"combat" and _is_local_player(source) and _budgets.has(&"hero"):
+		budget = _budgets[&"hero"] # the player's own cues: their own class, drawn at any distance
 	var where: Vector3 = at if at is Vector3 else (source.global_position if source != null and source.is_inside_tree() else Vector3.ZERO)
 	if not _make_room(budget, where):
 		return null
@@ -204,6 +213,10 @@ func seek_to_tick(tick: int) -> void:
 # --- Each frame --------------------------------------------------------------------------------------------------------------------
 
 func _process(_delta: float) -> void:
+	# The clock went back outside a rollback (a load, a match reset): cues and keys from the old timeline go, as a replay seek does.
+	if _last_tick >= 0 and TickDriver.tick < _last_tick and not TickDriver.is_resimulating():
+		seek_to_tick(TickDriver.tick)
+	_last_tick = TickDriver.tick
 	_watch_abilities()
 	if _check_confirmations and not TickDriver.is_resimulating():
 		_check_confirmations = false
@@ -218,21 +231,26 @@ func _process(_delta: float) -> void:
 		elif instance.player == null and instance.ends_at >= 0 and TickDriver.tick > instance.ends_at:
 			_forget(instance) # nothing draws it: it ends on its tick
 	var oldest := TickDriver.tick - KEY_MEMORY_TICKS
-	if _started.size() > 256:
+	if _started.size() > 256 and TickDriver.tick >= _next_prune_tick:
+		_next_prune_tick = TickDriver.tick + KEY_MEMORY_TICKS / 4
 		for key in _started.keys():
 			if _started[key] < oldest and not _live.has(key):
 				_started.erase(key)
 
 
-# A rollback re-runs ticks: cues that started after the tick it went back to wait to be played again in the re-run (or, for ability
-# cues, to still match the ability's start tick); the rest fade out.
-func _on_rollback(_from_tick: int, to_tick: int) -> void:
+# A rollback went back to from_tick and re-ran ticks up to to_tick; this comes once the re-run is over. A cue that started after
+# from_tick was predicted: it stands if the re-run played it again (a cue played from code during the ticks), or if the watcher
+# finds its ability's start again on the next frame; otherwise it was predicted wrongly and fades. Tag cues aren't re-checked:
+# GameplayCues never fires during a re-run or twice for one key, so they can't be confirmed again.
+func _on_rollback(from_tick: int, _to_tick: int) -> void:
 	for instance in _live.values():
-		if instance.start_tick > to_tick:
-			instance.confirmed = false
-			_check_confirmations = true
+		if instance.start_tick > from_tick and instance.rechecked:
+			instance.confirmed = instance.replayed
+			if not instance.confirmed:
+				_check_confirmations = true
+		instance.replayed = false
 	for key in _started.keys():
-		if _started[key] > to_tick and not _live.has(key):
+		if _started[key] > from_tick and not _live.has(key):
 			_started.erase(key)
 
 
@@ -262,10 +280,16 @@ func _watch_abilities() -> void:
 		if manager == null:
 			continue
 		var watch: Dictionary = _watched[pawn]
+		# The readiness version moves when a run starts or ends; the start ticks catch a restart that doesn't (a corrected start).
 		var version: int = manager.readiness_version
-		if version == watch.version and not _check_confirmations:
+		var starts := 0
+		for ability in manager.get_abilities():
+			if ability_cues.has(StringName(ability.name)):
+				starts = starts * 31 + ability.started_at
+		if version == watch.version and starts == watch.get("starts", 0) and not _check_confirmations:
 			continue
 		watch.version = version
+		watch.starts = starts
 		for ability in manager.get_abilities():
 			var mapped: Variant = ability_cues.get(StringName(ability.name))
 			if mapped == null:
@@ -282,6 +306,11 @@ func _watch_abilities() -> void:
 					var instance := play(cue, pawn, ability.started_at, null, i)
 					if instance != null and cue.held:
 						held[slot] = instance
+				elif _check_confirmations and ability.started_at >= 0:
+					# A run that ended: its one-shot may still be drawing, and its start still stands after the rollback.
+					var ended_run: VfxInstance = _live.get(_key(cue, pawn, ability.started_at, i))
+					if ended_run != null:
+						ended_run.confirmed = true
 				if cue.held and held.has(slot):
 					var instance: VfxInstance = held[slot]
 					if not running or instance.start_tick != ability.started_at:
@@ -301,7 +330,9 @@ func _on_cue_fired(tag: StringName, pawn: Pawn, data: Dictionary) -> void:
 	var start_tick: int = int(data.get("started_at", -1))
 	var salt: int = hash(var_to_str(data.get("key", [])))
 	for cue in (mapped if mapped is Array else [mapped]):
-		play(cue, pawn, start_tick, null, salt)
+		var instance := play(cue, pawn, start_tick, null, salt)
+		if instance != null:
+			instance.rechecked = false
 
 
 # --- Internals ---------------------------------------------------------------------------------------------------------------------
@@ -368,6 +399,9 @@ func _facing_transform(source: Node3D) -> Transform3D:
 # The node a socket is on: a node of that name under the source (a socket on the rig), else the bone of that name or its stand-in,
 # carried by a bone attachment made for this cue.
 func _socket_node(instance: VfxInstance, source: Node3D, socket: StringName) -> Node3D:
+	var animator := PawnAnimator.of(source as Pawn) if source is Pawn else null
+	if animator != null:
+		return animator.get_socket(socket) # made once and kept by the animator
 	var named := source.find_child(String(socket), true, false)
 	if named is Node3D:
 		return named
@@ -375,8 +409,13 @@ func _socket_node(instance: VfxInstance, source: Node3D, socket: StringName) -> 
 	if skeletons.is_empty():
 		return null
 	var skeleton: Skeleton3D = skeletons[0]
-	var bone := String(socket) if skeleton.find_bone(String(socket)) >= 0 else str(socket_stand_ins.get(socket, ""))
-	if bone == "" or skeleton.find_bone(bone) < 0:
+	var bone := ""
+	var stand_ins: Variant = socket_stand_ins.get(socket, [])
+	for candidate in [String(socket)] + (stand_ins if stand_ins is Array else [stand_ins]):
+		if skeleton.find_bone(String(candidate)) >= 0:
+			bone = String(candidate)
+			break
+	if bone == "":
 		return null
 	var attachment := BoneAttachment3D.new()
 	attachment.bone_name = bone
@@ -444,8 +483,13 @@ func _forget(instance: VfxInstance) -> void:
 	if _live.get(instance.key) == instance:
 		_live.erase(instance.key)
 		instance.ended = true
+		var fading := instance.player != null and is_instance_valid(instance.player) and instance.player.is_inside_tree()
 		for attachment in instance.attachments:
-			if is_instance_valid(attachment):
+			if not is_instance_valid(attachment):
+				continue
+			if fading and attachment.is_ancestor_of(instance.player):
+				instance.player.tree_exiting.connect(attachment.queue_free, CONNECT_ONE_SHOT) # it fades out first
+			else:
 				attachment.queue_free()
 		instance.attachments.clear()
 		cue_ended.emit(instance)
@@ -493,3 +537,11 @@ func _seed(key: String) -> int:
 
 func _seconds_since(start_tick: int, tick: int) -> float:
 	return maxf(0.0, float(tick - start_tick) * TickDriver.get_tick_dt())
+
+
+# The pawn this machine's player drives: a player has it, and its input is decided here.
+func _is_local_player(source: Node) -> bool:
+	var pawn := source as Pawn
+	if pawn == null or pawn.controller_manager == null:
+		return false
+	return pawn.controller_manager.has_player() and pawn.controller_manager.decides_own_input()

@@ -122,7 +122,13 @@ def main() -> int:
         stills = [float(t) for t in sys.argv[sys.argv.index("--stills") + 1].split(",") if t.strip()]
     made = 0
     for meta_path in sorted(folder.glob("*.json")):
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if not isinstance(meta, dict) or not {"width", "height", "fps"} <= meta.keys():
+            continue  # not a recording's description
+        meta.setdefault("name", meta_path.stem)
         raw = folder / (meta["name"] + ".rgb")
         if not raw.exists():
             continue

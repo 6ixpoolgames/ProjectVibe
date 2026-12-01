@@ -15,6 +15,8 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 **Changes to the runtime:**
 - **`"scale"`,** a top-level effect field (3D, default 1). It sizes the whole effect through the root node, so an effect made at another size fits without rewriting its lengths. A game's spawn scale multiplies it. Lights scale their range by their node's scale, since Godot doesn't (`runtime/light.gd`). Changed: `catalog/catalog.json`, `runtime/player_3d.gd`, `runtime/light.gd`.
 
+- **Warm-up draws before it frees:** `warm_up()` frees its viewport after a frame has drawn (`RenderingServer.frame_post_draw`), not on the next `process_frame`, which comes before drawing, so nothing was compiled. Changed: `maneki_vfx.gd`.
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

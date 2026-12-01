@@ -131,7 +131,8 @@ static func warm_up(path: String, parent: Node, options: Dictionary = {}) -> boo
 	parent.add_child(view)
 	for layer in player.core.layers:
 		layer.set_alive(true)
-	parent.get_tree().process_frame.connect(view.queue_free, CONNECT_ONE_SHOT)
+	# Freed once a frame has drawn it: process_frame comes before drawing, so freeing on it compiled nothing.
+	RenderingServer.frame_post_draw.connect(view.queue_free, CONNECT_ONE_SHOT)
 	return true
 
 

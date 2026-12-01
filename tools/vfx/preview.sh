@@ -24,7 +24,8 @@ size="${VFX_PREVIEW_SIZE:-480x360}"
 fps="${VFX_PREVIEW_FPS:-25}"
 out_full="$(cd "$here" && mkdir -p "$out" && cd "$out" && pwd)"
 [ "$out" = "build/vfx_previews" ] && out_full="$(mkdir -p build/vfx_previews && cd build/vfx_previews && pwd)"
-rm -f "$out_full"/*.rgb
+# Only this batch's raw frames go: the folder may be shared, or anywhere VFX_PREVIEW_OUT points.
+for effect in "$@"; do rm -f "$out_full/$(basename "$effect" .vfx.json).rgb"; done
 effects=()
 for effect in "$@"; do effects+=("$(to_godot "$effect")"); done
 bash tools/godot_run.sh --shared --path . --resolution "$size" --fixed-fps "$fps"   res://tools/vfx/vfx_preview.tscn -- "${effects[@]}" --out "$(to_godot "$out_full")" --fps "$fps"

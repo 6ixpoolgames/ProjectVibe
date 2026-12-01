@@ -17,9 +17,13 @@ var seed := 0
 var player: Node3D = null
 ## The budget class it counts against.
 var budget: VfxBudget = null
-## Off from a rollback that went back past its start until the cue is played again in the re-run: one still off afterwards was
-## predicted wrongly and fades out.
+## Off from a rollback that went back past its start until the re-run plays it again, or the watcher finds its ability's start
+## again: one still off afterwards was predicted wrongly and fades out.
 var confirmed := true
+## Played again while a rollback re-ran ticks, so the re-run confirms it.
+var replayed := false
+## Whether a rollback past its start re-checks it. Off for tag cues, which can't be sent again.
+var rechecked := true
 ## Nodes made to carry its socket (bone attachments), freed with it.
 var attachments: Array[Node] = []
 ## The tick a one-shot ends on, worked out from its effect's duration, so it ends on time where nothing draws it. -1: held or looping.

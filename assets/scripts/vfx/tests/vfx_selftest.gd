@@ -67,14 +67,29 @@ func _test_rollback(source: Node3D) -> void:
 	TickDriver._resimulating = false
 	var kept := manager.play(hit, source, now)
 	var wrong := manager.play(hit, source, now, null, 7)
-	manager._on_rollback(now + 2, now - 1)
-	_check(not kept.confirmed and not wrong.confirmed, "a rollback past their start leaves both waiting")
+	var before := manager.play(hit, source, now - 5, null, 8)
+	var tagged := manager.play(hit, source, now, null, 9)
+	tagged.rechecked = false
+	# TickDriver's order: it goes back, re-runs the ticks (a cue played from code is played again), then sends after_rollback with
+	# the tick it went back to and the last tick it re-ran.
 	TickDriver._resimulating = true
 	_check(manager.play(hit, source, now) == kept, "the re-run plays one again: it's the cue already playing")
 	TickDriver._resimulating = false
+	manager._on_rollback(now - 1, now + 2)
+	_check(kept.confirmed and not wrong.confirmed, "after the re-run, the cue it played stands and the one it didn't waits")
+	_check(before.confirmed, "a cue that started before the tick it went back to isn't touched")
+	_check(tagged.confirmed, "a tag cue, which can't be sent again, isn't re-checked")
 	manager._process(0.0)
 	_check(kept.is_playing(), "the cue the re-run confirmed plays on")
 	_check(not wrong.is_playing(), "the one it didn't fades out")
+	_check(before.is_playing() and tagged.is_playing(), "and the others play on")
+	# The clock going back outside a rollback (a load, a reset) ends cues from the old timeline, as a seek does.
+	TickDriver.tick = now + 5
+	var late := manager.play(hit, source, now + 3, null, 10)
+	manager._process(0.0)
+	TickDriver.tick = now
+	manager._process(0.0)
+	_check(not late.is_playing(), "the clock going back (a load) ends cues that start after it")
 	GameMode.remove_module(manager)
 
 
