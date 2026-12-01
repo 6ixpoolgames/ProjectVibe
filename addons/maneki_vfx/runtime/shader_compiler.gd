@@ -447,9 +447,19 @@ static func _gpu_block(gpu: Dictionary) -> String:
 	code += _value_function("mvfx_scale_at", "vec3", gpu.get("scale", 1.0)) + "\n"
 	code += _value_function("mvfx_rotation_at", "vec3", gpu.get("rotation", 0.0)) + "\n"
 	code += "#define u_life mvfx_u()\n"
-	code += "#define u_time %s\n" % ("(mvfx_t() - %s)" % _lit(float(gpu.start)) if gpu.looping else "mvfx_local()")
+	code += "#define u_time %s\n" % gpu_clock_expr(gpu)
 	code += "#define u_opacity (mvfx_opacity_at(mvfx_u()) * mvfx_alive())\n"
 	return code
+
+
+## The layer's clock (u_time) as the CPU passes it: its local time, or for a looping effect the effect's time since its
+## start, or for a held one its time on the held clock if it starts in the outro, else on the effect's own time.
+static func gpu_clock_expr(gpu: Dictionary) -> String:
+	var start := _lit(float(gpu.start))
+	var sustain: Dictionary = gpu.get("sustain", {})
+	if not sustain.is_empty():
+		return "(%s - %s)" % ["mvfx_tw()" if float(gpu.start) >= float(sustain.end) - 0.000001 else "mvfx_t()", start]
+	return "(mvfx_t() - %s)" % start if gpu.looping else "mvfx_local()"
 
 
 ## The shader code a GPU-driven layer keeps its time with (shared by sprites, shells and bursts): the clock values, the effect's
@@ -460,7 +470,19 @@ static func gpu_time_code(gpu: Dictionary) -> String:
 	var tail := float(gpu.get("tail", 0.0))
 	var reach := _lit(life + tail)
 	var code := GPU_CLOCK
-	if gpu.looping:
+	var sustain: Dictionary = gpu.get("sustain", {})
+	if not sustain.is_empty():
+		# A held effect (Sustain.clocks with no hit stops): the intro plays, the window [start, end) loops until it's released
+		# after u_sustain_passes passes (-1 while held), then the outro plays on from end.
+		var s0 := _lit(float(sustain.start))
+		var s1 := _lit(float(sustain.end))
+		var sl := _lit(maxf(float(sustain.length), 0.0001))
+		code += "uniform float u_sustain_passes = -1.0;\n"
+		code += ("float mvfx_tw() {\n\tfloat t = mvfx_t();\n\tif (t < %s) return t;\n" % s0) + \
+			("\tfloat k = floor((t - %s) / %s);\n" % [s0, sl]) + \
+			("\tif (u_sustain_passes > 0.0 && k >= u_sustain_passes) return %s + (t - (%s + u_sustain_passes * %s));\n" % [s1, s0, sl]) + \
+			("\treturn %s + (t - %s - k * %s);\n}\n" % [s0, s0, sl])
+	elif gpu.looping:
 		code += "float mvfx_tw() { return mod(mvfx_t(), %s); }\n" % _lit(maxf(float(gpu.duration), 0.0001))
 	else:
 		code += "float mvfx_tw() { return mvfx_t(); }\n"
@@ -489,6 +511,13 @@ static func _gpu_vertex(gpu: Dictionary) -> String:
 			v += "\tVERTEX *= vec3(sz.x * scl.x, sz.y * scl.y, scl.z);\n"
 		_:
 			v += "\tVERTEX *= scl;\n"
+	# A turning layer (a rotation curve; the node itself isn't turned): Godot's euler order, YXZ, as Node3D.rotation_degrees.
+	if Values.is_curve(gpu.get("rotation", 0.0)):
+		v += "\tvec3 r = radians(mvfx_rotation_at(u));\n"
+		v += "\tmat3 rx = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, cos(r.x), sin(r.x)), vec3(0.0, -sin(r.x), cos(r.x)));\n"
+		v += "\tmat3 ry = mat3(vec3(cos(r.y), 0.0, -sin(r.y)), vec3(0.0, 1.0, 0.0), vec3(sin(r.y), 0.0, cos(r.y)));\n"
+		v += "\tmat3 rz = mat3(vec3(cos(r.z), sin(r.z), 0.0), vec3(-sin(r.z), cos(r.z), 0.0), vec3(0.0, 0.0, 1.0));\n"
+		v += "\tVERTEX = ry * rx * rz * VERTEX;\n"
 	return v
 
 

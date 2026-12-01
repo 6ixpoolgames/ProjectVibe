@@ -1230,13 +1230,13 @@ func _burst_gpu_options() -> Dictionary:
 			return {}
 	var looping: bool = continuous and ctx.spec.get("loop", false)
 	return {"start": float(def.get("start", 0.0)), "life": float(def.get("life", 0.0)), "tail": tail(), "looping": looping,
-		"duration": ctx.duration(), "end": ctx._end, "opacity": def.get("opacity", 1), "emission": def.get("emission", 2)}
+		"duration": ctx.duration(), "end": ctx._end, "opacity": def.get("opacity", 1), "emission": def.get("emission", 2),
+		"sustain": ctx.gpu_sustain()}
 
 
 # The burst's shader with its clock, emission and opacity worked out on the GPU instead of set each frame.
 func _gpu_shader_code(code: String, gpu_options: Dictionary) -> String:
-	var start := Compiler._lit(float(gpu_options.start))
-	var clock := "(mvfx_t() - %s)" % start if gpu_options.looping else "mvfx_local()"
+	var clock := Compiler.gpu_clock_expr(gpu_options)
 	var head := Compiler.gpu_time_code(gpu_options)
 	head += Compiler._value_function("mvfx_emission_at", "float", gpu_options.emission) + "\n"
 	head += "uniform float u_emission_k = 1.0;\n"
@@ -1254,6 +1254,7 @@ func gpu_sync(origin: float, base: float, rate: float, fps: float, phase: float)
 	_put("u_clock_rate", rate)
 	_put("u_clock_fps", fps)
 	_put("u_clock_phase", phase)
+	_put("u_sustain_passes", float(ctx.passes))
 
 
 ## A GPU-driven burst still needs its gravity turned into its own space when the effect turns (it follows a pawn's facing).

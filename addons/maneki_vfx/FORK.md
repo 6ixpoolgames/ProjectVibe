@@ -30,6 +30,12 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 
 - **File dates read once a second:** the effect cache and the texture cache look at their files' modified dates at most once a second per entry or path, not on every spawn. Reading them cost about 0.45 ms per spawn in debug builds; an effect edited while the game runs still reloads. Changed: `runtime/effect_cache.gd` (`_current`, `RECHECK_MSEC`), `runtime/material_binding.gd` (`load_texture`).
 
+- **Held effects and turning layers on the GPU (route B, step 4):**
+  - A held effect's clock is in the shader (`Sustain.clocks` without hit stops): the intro, the window looping until `u_sustain_passes` (-1 while held) is set on release, then the outro.
+  - Layers with rotation curves turn in the vertex shader (Godot's YXZ order).
+  - `Core.gpu_enabled` (environment `MVFX_GPU=0`) draws everything on the CPU, for comparing the two paths (`tools/vfx/compare_gpu.sh`).
+  - Changed: `runtime/shader_compiler.gd` (`gpu_clock_expr`, the sustain clock, the rotation step), `runtime/layers.gd`, `runtime/burst.gd`, `runtime/core.gd` (`gpu_sustain`, `gpu_enabled`, release and loops sync, the sustained loop's GPU branch).
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

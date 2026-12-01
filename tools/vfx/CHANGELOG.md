@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-02: compare_gpu
+
+- `compare_gpu.sh` renders effects with GPU-driven layers and all on the CPU (`MVFX_GPU=0`), and compares the stills pixel by pixel. It fails if a still is off by more than 24 levels in more than 0.1% of its pixels.
+
 ## 2026-12-02: measure_cpu
 
 - `measure_cpu.gd`: what each effect costs the CPU per frame (spawn, and update per copy per frame with 50 alive), every frame or on twos (`PROBE_RATE=12`). It's how the C++ port and the GPU curves are compared.

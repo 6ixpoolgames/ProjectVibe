@@ -11,6 +11,16 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: route B, step 4: held effects and turning layers on the GPU
+
+- The guard and the shield keep their held clock in their shaders, and spinning seals turn in theirs (the fork, FORK.md).
+- `measure_cpu.gd`, per copy per frame:
+  - Guard: 49 to 19 µs.
+  - Shield: 149 to 58 µs.
+  - Eldritch cast: 149 to 122 µs.
+- Effect files' dates are read once a second, not on every spawn: about 0.45 ms less per spawn in debug builds.
+- `tools/vfx/compare_gpu.sh` renders effects on both paths and compares them pixel by pixel. The guard, shield, impact, cast, dash and telegraph all match within 4 levels.
+
 ## 2026-12-02: route B, step 3: particle bursts on the GPU clock
 
 - Bursts that only depend on time keep their clock, emission and opacity in their shaders (the fork, FORK.md).

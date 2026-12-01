@@ -141,12 +141,12 @@ class Base extends RefCounted:
 		binding.apply_style(ctx.style, not is_3d and not ctx.hdr_2d)
 
 	# What the shader needs to drive this layer on the GPU, or {} if it can't: 3D, not following or spanning points, no
-	# position curve (and no rotation curve unless it faces the camera), every value plain numbers or curves of them, and an
+	# position curve, every value plain numbers or curves of them (a rotation curve turns it in the shader), and an
 	# effect whose time is plain (no sustain, hit stop or style warp).
 	func _gpu_options(billboard: bool, shape: String, size_default) -> Dictionary:
 		if not is_3d or not ctx.gpu_allowed() or def.has("follow") or def.has("span") or def.has("parent") or def.has("_style"):
 			return {}
-		if Values.is_curve(def.get("position")) or (not billboard and Values.is_curve(def.get("rotation"))):
+		if Values.is_curve(def.get("position")):
 			return {}
 		for k in ["opacity", "size", "scale", "rotation", "position"]:
 			if def.has(k) and not Compiler.gpu_value_ok(def[k]):
@@ -154,13 +154,15 @@ class Base extends RefCounted:
 		return {"start": float(def.get("start", 0.0)), "life": float(def.get("life", 0.0)), "tail": tail(),
 			"looping": ctx.looping, "duration": ctx.duration(), "end": ctx._end, "opacity": def.get("opacity", 1),
 			"size": def.get("size", size_default), "scale": def.get("scale", 1), "rotation": def.get("rotation", 0),
-			"billboard": billboard, "shape": shape}
+			"billboard": billboard, "shape": shape, "sustain": ctx.gpu_sustain()}
 
 	# Placed once: its position and turn are constants, and its size and scale are applied in the shader.
 	func _gpu_place() -> void:
 		var n: Node3D = node
 		n.position = Values.v3(def.get("position", 0), 0.0)
-		n.rotation_degrees = Vector3.ZERO if (self is Sprite and self.billboard) else Values.v3(def.get("rotation", 0), 0.0)
+		# A billboard's roll and a rotation curve are applied in the shader; a constant turn stays on the node.
+		var turns_in_shader: bool = (self is Sprite and self.billboard) or Values.is_curve(def.get("rotation"))
+		n.rotation_degrees = Vector3.ZERO if turns_in_shader else Values.v3(def.get("rotation", 0), 0.0)
 		n.scale = Vector3.ONE
 		binding.update(0.0, 0.0, 1.0)
 
@@ -172,6 +174,7 @@ class Base extends RefCounted:
 		binding.put("u_clock_rate", rate)
 		binding.put("u_clock_fps", fps)
 		binding.put("u_clock_phase", phase)
+		binding.put("u_sustain_passes", float(ctx.passes))
 
 	func _made(part: String, maker: Callable):
 		return ctx.made("%d.%s" % [order, part], maker)

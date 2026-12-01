@@ -50,6 +50,9 @@ var frame_rate := 0.0
 var _frame_phase := 0.0 # where its steps fall, 0..1 of a step, so effects step on different frames
 var _held_at := -1.0 # the stepped time last drawn
 var _points_moved := false # a point was set since the last draw
+## Whether layers may be driven on the GPU at all. Off draws everything on the CPU, as before route B: for comparing the two
+## (the environment variable MVFX_GPU=0 turns it off for a run).
+static var gpu_enabled := OS.get_environment("MVFX_GPU") != "0"
 var _gpu_origin := 0.0 # the GPU-driven layers' clock values, as last set (gpu_sync)
 var _gpu_base := 0.0
 var _gpu_rate := 0.0
@@ -118,6 +121,7 @@ func release() -> void:
 		return
 	var k := Sustain.pass_at(sustain_plan, time) + 1
 	passes = k if passes <= 0 else mini(passes, k)
+	_gpu_sync()
 	_redraw()
 
 
@@ -139,6 +143,7 @@ func _plan_passes(k: int) -> void:
 	if k > 0:
 		k = maxi(k, Sustain.pass_at(sustain_plan, time) + 1)
 	passes = k
+	_gpu_sync()
 	_redraw()
 
 
@@ -269,12 +274,19 @@ func set_frame_rate(rate: float, phase := 0.0) -> void:
 
 ## Whether layers may be driven on the GPU: the effect's time is plain (no sustain, hit stop or style time warp).
 func gpu_allowed() -> bool:
-	if sustained or float(style.get("exaggeration", 1.0)) != 1.0 or float(style.get("frame_step", 0.0)) > 0.0:
+	if not gpu_enabled or float(style.get("exaggeration", 1.0)) != 1.0 or float(style.get("frame_step", 0.0)) > 0.0:
 		return false
 	for e in spec.get("events", []):
 		if e.get("type", "") == "hit_stop":
 			return false
 	return true
+
+
+## A held effect's window for GPU-driven layers ({} when it isn't held): its start, end and length (Sustain.plan).
+func gpu_sustain() -> Dictionary:
+	if not sustained:
+		return {}
+	return {"start": float(sustain_plan["start"]), "end": float(sustain_plan["end"]), "length": float(sustain_plan["length"])}
 
 
 # Tells the GPU-driven layers the clock reading the effect's time counts from, so their shaders keep its time themselves.
@@ -462,6 +474,16 @@ func _apply_sustained(t: float) -> void:
 	var window: float = sustain_plan["length"]
 	anchors.begin(u_eff, unrolled)
 	for layer in layers:
+		if layer.gpu:
+			# Driven on the GPU: placed once, then its shader keeps its held clock itself (see apply).
+			if not layer.gpu_placed:
+				layer.gpu_placed = true
+				layer.set_alive(true)
+				layer.apply(0.0, 0.0, 0.0)
+				layer.gpu_sync(_gpu_origin, _gpu_base, _gpu_rate, frame_rate, _frame_phase)
+			elif layer.has_method("gpu_refresh"):
+				layer.gpu_refresh()
+			continue
 		if _skip_world and not layer.covers_screen():
 			continue
 		var def: Dictionary = layer.def
