@@ -66,7 +66,22 @@ static func _files(path: String, manifest: String, spec: Dictionary, style: Dict
 	return PackedStringArray(Array(out).filter(func(p: String) -> bool: return p != ""))
 
 
+# How often an entry's files are looked at again, in milliseconds (a ProjectBase fork change). Reading their dates on every
+# spawn cost about half a millisecond; once a second still reloads an effect edited while the game runs.
+const RECHECK_MSEC := 1000
+
+
 static func _current(entry: Dictionary) -> bool:
+	var now := Time.get_ticks_msec()
+	if now - int(entry.get("checked_msec", -RECHECK_MSEC)) < RECHECK_MSEC:
+		return true
+	if not _files_current(entry):
+		return false
+	entry["checked_msec"] = now
+	return true
+
+
+static func _files_current(entry: Dictionary) -> bool:
 	var packed := not OS.is_debug_build()
 	for p in entry.files:
 		if packed and p.begins_with("res://"):

@@ -6,6 +6,7 @@ const Clock := preload("clock.gd")
 
 static var _shader_cache: Dictionary = {}
 static var _texture_cache: Dictionary = {}
+static var _texture_dates: Dictionary = {} # path -> [msec it was looked at, its modified time]
 
 var material: ShaderMaterial
 var compiled: Dictionary
@@ -60,7 +61,13 @@ static func load_texture(entry: Dictionary) -> Texture2D:
 	if path == "":
 		return null
 	var global := ProjectSettings.globalize_path(path) if path.begins_with("res://") or path.begins_with("user://") else path
-	var key := "%s@%d" % [path, FileAccess.get_modified_time(global)]
+	# The file's date is read at most once a second per path (a ProjectBase fork change), so spawning doesn't touch the disk.
+	var now := Time.get_ticks_msec()
+	var dated: Array = _texture_dates.get(path, [-1000000, 0])
+	if now - int(dated[0]) >= 1000:
+		dated = [now, FileAccess.get_modified_time(global)]
+		_texture_dates[path] = dated
+	var key := "%s@%d" % [path, int(dated[1])]
 	if _texture_cache.has(key):
 		return _texture_cache[key]
 	var tex: Texture2D = null

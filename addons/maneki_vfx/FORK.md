@@ -28,6 +28,8 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 
 - **GPU-driven bursts (route B, step 3):** a particle burst that only depends on time runs on the same clock. That means no parent or children, anchor emitter, wake, sustain mode, following or spanning, and no position, rotation or scale curve. Its shader is the burst shader with its clock, emission and opacity curves compiled in (`Burst._gpu_shader_code`, sharing `ShaderCompiler.gpu_time_code`). It's placed once; on each draw only gravity is turned into its space if the effect has turned (`gpu_refresh`). The clock's step values are `u_clock_fps` and `u_clock_phase`, so they don't collide with a burst's flipbook `u_fps`. Changed: `runtime/burst.gd`, `runtime/shader_compiler.gd`, `runtime/core.gd`.
 
+- **File dates read once a second:** the effect cache and the texture cache look at their files' modified dates at most once a second per entry or path, not on every spawn. Reading them cost about 0.45 ms per spawn in debug builds; an effect edited while the game runs still reloads. Changed: `runtime/effect_cache.gd` (`_current`, `RECHECK_MSEC`), `runtime/material_binding.gd` (`load_texture`).
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.
