@@ -203,7 +203,7 @@ func run(dt: float, elapsed: int) -> Result:
 		if not counts:
 			# This tick didn't count: its count starts later. A deadline, moved on only while it waits.
 			_write_entry(e, state[base + _STARTED], -1, 0, state[base + _ORIGIN] + elapsed)
-		var length := step.length() if step.length_ticks > 0 else 0 # asked once, and only with a length: it converts for the tick rate
+		var length := step.length() if step.has_length() else 0 # asked once, and only with a length: it converts for the tick rate
 		if status == Step.Status.RUNNING and length > 0 and now - state[base + _ORIGIN] >= length:
 			status = Step.Status.DONE
 		if status == Step.Status.DONE:

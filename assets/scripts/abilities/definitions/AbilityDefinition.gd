@@ -174,6 +174,23 @@ extends Definition
 	set(value):
 		max_steps_ticks = value
 		_changed(&"max_steps_ticks", value)
+@export_group("Presentation")
+## The clip its whole run plays on a character ([PawnAnimator]), unless a running step names its own. Empty: none. Presentation only:
+## nothing simulated reads it.
+@export var animation: ActionClip:
+	set(value):
+		animation = value
+		_changed(&"animation", value)
+## The cue fired as a run starts, and as it ends ([GameplayCues]), on every machine with a display. Empty: none.
+@export var start_cue: StringName = &"":
+	set(value):
+		start_cue = value
+		_changed(&"start_cue", value)
+@export var end_cue: StringName = &"":
+	set(value):
+		end_cue = value
+		_changed(&"end_cue", value)
+@export_group("")
 
 
 ## The ability script a granted ability of this definition is made from ([method AbilityManager.grant_ability]): each kind's

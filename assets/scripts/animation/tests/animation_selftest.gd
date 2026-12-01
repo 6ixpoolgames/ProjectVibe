@@ -1,0 +1,219 @@
+## Written by Claude (claude-opus-5-5), 2026-12-01: headless self-test for animation v0 (docs/animation/ANIMATION_PROPOSAL.md): a unit
+## with a look is drawn as its character, the toys hidden, its tree built from the shared setup; walking drives the locomotion blend at
+## the drawn ground speed; an ability's clip plays on its slot with its time from ticks, and its start and marker cues fire once each;
+## a status effect's held pose and cues; a cue's key fires once; sockets on the rig and on a toy; a step timed by a clip's marker; the
+## pass counts its animators by tier. Visual parts run headless here (RunEnvironment.visuals_without_display).
+## Exits 0 on success, 1 on failure. Run from the project folder:
+##   godot --headless --path . "res://assets/scripts/animation/tests/animation_selftest.tscn"
+extends SelfTest
+
+const BODY := "res://assets/scenes/samples/unit_body.tscn"
+const LOOK := "res://assets/scripts/resources/animation/mannequin_look.tres" # committed (CC0); art's characters aren't
+const ABILITIES := "res://assets/scripts/resources/units/archer_abilities.tres"
+const GUARD := "res://assets/scripts/resources/effects/guard_stance.tres"
+
+var _cues: Array = [] # [cue, data] as they fire
+
+
+func _ready() -> void:
+	TickDriver.tick_rate = TickDriver.REFERENCE_RATE
+	RunEnvironment.visuals_without_display = true
+	print("--- Animation self-test ---")
+	var floor_body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(200, 1, 200)
+	shape.shape = box
+	shape.position.y = -0.5
+	floor_body.add_child(shape)
+	add_child(floor_body)
+	GameplayCues.hub().fired.connect(func(cue: StringName, _pawn: Pawn, data: Dictionary) -> void: _cues.append([cue, data]))
+	_test_look()
+	_test_cue_keys()
+	var courier := _spawn(_definition(load(LOOK)), Vector3(0, 0.1, 0))
+	var toy := _spawn(_definition(null), Vector3(10, 0.1, 0))
+	await _frames(5)
+	_test_built(courier, toy)
+	await _test_walking(courier)
+	await _test_action(courier)
+	await _test_held(courier)
+	_test_sockets(courier, toy)
+	_test_marker_step(courier)
+	_test_pass()
+	RunEnvironment.visuals_without_display = false
+	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
+	get_tree().quit(0 if _failures == 0 else 1)
+
+
+func _definition(look: CharacterLook) -> PawnDefinition:
+	var definition := PawnDefinition.new()
+	definition.body = load(BODY)
+	definition.ability_sets = [load(ABILITIES)]
+	definition.look = look
+	return definition
+
+
+func _spawn(definition: PawnDefinition, at: Vector3) -> Pawn:
+	var pawn: Pawn = definition.spawn_scene().instantiate()
+	pawn.definition = definition
+	pawn.position = at
+	add_child(pawn)
+	return pawn
+
+
+func _test_look() -> void:
+	var look: CharacterLook = load(LOOK)
+	var library := look.get_library()
+	_check(library != null and library.has_animation(&"Walk") and library.has_animation(&"Spell_Simple_Shoot"), "a look's clips come from its model")
+	_check(look.resolve(&"CastMissile") == &"Spell_Simple_Shoot" and look.resolve(&"Walk") == &"Walk",
+		"an ability's clip name maps to the character's own where they differ")
+	_check(library.get_animation(&"Walk").loop_mode == Animation.LOOP_LINEAR and library.get_animation(&"Spell_Simple_Shoot").loop_mode == Animation.LOOP_NONE,
+		"its looping clips loop, the others don't")
+	_check(is_equal_approx(look.marker_time(&"CastMissile", &"release"), 0.3) and look.marker_time(&"CastMissile", &"nothing") < 0.0,
+		"a marker's time is read from the look's data, by the ability's name for the clip, and a missing one is -1")
+	_check(look.clip_length(&"CastMissile") > 0.2 and look.clip_length(&"NoSuchClip") == 0.0, "clip lengths, 0 for one it hasn't got")
+	var shared := CharacterLook.new()
+	shared.scene = load(LOOK).scene
+	shared.clip_scenes = [load("res://assets/3d/animations/quaternius_ual/UAL1_Standard.glb")]
+	_check(shared.get_library().has_animation(&"Dance"), "shared clip scenes add their clips")
+
+
+func _test_cue_keys() -> void:
+	GameplayCues.forget()
+	_check(GameplayCues.fire(&"cue.test", null, [5]) and not GameplayCues.fire(&"cue.test", null, [5]) and GameplayCues.fire(&"cue.test", null, [6]),
+		"a cue fires once per key, and again for a new key")
+	_check(not GameplayCues.fire(&"", null, [7]), "an empty cue fires nothing")
+	_cues.clear()
+
+
+func _test_built(courier: Pawn, toy: Pawn) -> void:
+	var animator := PawnAnimator.of(courier)
+	_check(animator != null and animator.character != null and animator.skeleton != null and animator.tree != null and animator.tree.active,
+		"a unit with a look is drawn as its character, with an AnimationTree")
+	var waddle := courier.get_node_or_null(^"Visual/Model/Waddle") as Node3D
+	var body := courier.get_node_or_null(^"Visual/Model/Body") as Node3D
+	_check(waddle != null and not waddle.visible and (body == null or not body.visible), "and its toys are hidden")
+	_check(animator.tree.tree_root is AnimationNodeBlendTree and (animator.tree.tree_root as AnimationNodeBlendTree).has_node(&"upper_blend"),
+		"its tree is the shared setup's graph")
+	var toy_animator := PawnAnimator.of(toy)
+	_check(toy_animator != null and toy_animator.character == null and (toy.get_node(^"Visual/Model/Waddle") as Node3D).visible,
+		"a unit with no look keeps its toys")
+	var second := _spawn(_definition(load(LOOK)), Vector3(-10, 0.1, 0))
+	await_second(second, animator)
+
+
+# The second courier's tree is built on its first update; checked at the end of _test_walking.
+var _second: Pawn = null
+var _first_animator: PawnAnimator = null
+
+
+func await_second(second: Pawn, first: PawnAnimator) -> void:
+	_second = second
+	_first_animator = first
+
+
+func _test_walking(courier: Pawn) -> void:
+	var animator := PawnAnimator.of(courier)
+	var start := courier.global_position
+	var speed := 3.0
+	for i in 40:
+		courier.teleport(start + Vector3(speed * (i + 1) / 60.0, 0, 0))
+		await get_tree().physics_frame
+		await get_tree().process_frame
+	_check(animator.ground_speed > speed * 0.6 and animator.ground_speed < speed * 1.4,
+		"walking: the ground speed comes from how fast the drawn model moves (%.2f m/s)" % animator.ground_speed)
+	var blend: float = animator.tree.get(&"parameters/locomotion/blend_position")
+	_check(is_equal_approx(blend, animator.ground_speed), "and drives the locomotion blend space (%.2f)" % blend)
+	_check(animator.move_direction.length() > 0.9, "with a direction to move in")
+	var second_animator := PawnAnimator.of(_second)
+	_check(second_animator and second_animator.tree and second_animator.tree.tree_root == _first_animator.tree.tree_root,
+		"two pawns drawn as one character share one graph")
+	_second.queue_free()
+	for i in 30:
+		await get_tree().physics_frame
+	await get_tree().process_frame
+
+
+func _test_action(courier: Pawn) -> void:
+	var animator := PawnAnimator.of(courier)
+	var bolt: AbilityBase = null
+	for ability in courier.ability_manager.get_abilities():
+		if ability.settings.animation and ability.settings.animation.clip == &"CastMissile":
+			bolt = ability
+	_check(bolt != null, "(the courier has the bolt attack, which names its clip)")
+	if bolt == null:
+		return
+	_cues.clear()
+	_check(courier.ability_manager.start_ability(bolt), "(the bolt starts)")
+	var saw_upper := false
+	for i in 50:
+		await get_tree().physics_frame
+		await get_tree().process_frame
+		if animator.upper_action and animator.upper_action.clip == &"CastMissile" and animator.upper_time > 0.0:
+			saw_upper = true
+	_check(saw_upper, "an ability's clip plays on its slot (the bolt's cast, upper body), its time counted from its ticks")
+	var cast := _cues.filter(func(c: Array) -> bool: return c[0] == &"cue.ability.bolt.cast")
+	var release := _cues.filter(func(c: Array) -> bool: return c[0] == &"cue.ability.bolt.release")
+	_check(cast.size() == 1 and release.size() == 1, "its start cue and its release marker's cue fire once each (%d, %d)" % [cast.size(), release.size()])
+	_check(release.size() == 1 and int(release[0][1].get("started_at", -1)) == bolt.started_at or not bolt.is_running_timed(),
+		"keyed by its run's start tick")
+
+
+func _test_held(courier: Pawn) -> void:
+	var animator := PawnAnimator.of(courier)
+	var guard: Effect = load(GUARD)
+	_cues.clear()
+	courier.status_manager.apply_effect(guard)
+	for i in 10:
+		await get_tree().process_frame
+	_check(animator.held_action != null and animator.held_action.clip == &"ShieldHold", "a status effect's held pose plays while it lasts (guarding: ShieldHold)")
+	_check(animator.tree.get(&"parameters/held_clip/current_state") == "Spell_Simple_Idle", "as the character's own clip for it")
+	courier.status_manager.remove_effect(guard)
+	for i in 10:
+		await get_tree().process_frame
+	_check(animator.held_action == null, "and stops when it goes")
+	var names := _cues.map(func(c: Array) -> StringName: return c[0])
+	_check(names.count(&"cue.status.guard") == 1 and names.count(&"cue.status.guard.end") == 1,
+		"with its applied and removed cues, once each (%s)" % [names])
+
+
+func _test_sockets(courier: Pawn, toy: Pawn) -> void:
+	var palm := PawnAnimator.of(courier).get_socket(&"palm_r") as BoneAttachment3D
+	_check(palm != null and palm.bone_name == &"RightHand" and palm.name == "palm_r", "a socket the rig hasn't got yet is its stand-in bone (palm_r on RightHand), named as VfxManager looks for it")
+	_check(PawnAnimator.of(courier).get_socket(&"palm_r") == palm, "and is made once")
+	var chest := PawnAnimator.of(toy).get_socket(&"chest")
+	_check(chest != null and is_equal_approx(chest.position.y, 1.2), "a toy's socket is a point at a sensible height")
+
+
+func _test_marker_step(courier: Pawn) -> void:
+	var step := AbilityStep.new()
+	var clip := ActionClip.new()
+	clip.clip = &"CastMissile"
+	step.animation = clip
+	step.length_from_marker = &"release"
+	step.pawn = courier
+	_check(step.has_length() and step.length() == roundi(0.3 * TickDriver.get_tick_rate()),
+		"a step timed by a marker lasts until it, from the look's data (%d ticks)" % step.length())
+	step.length_from_marker = &"no_such_marker"
+	var plain := AbilityStep.new()
+	plain.length_from_marker = &"no_such_marker"
+	plain.pawn = courier
+	plain.animation = clip
+	plain.length_ticks = 10
+	_check(plain.length() == TickDriver.ticks_at_rate(10), "with no such marker, its own length_ticks")
+	step.free()
+	plain.free()
+
+
+func _test_pass() -> void:
+	var pass_now := AnimationPass.current
+	var counted := 0
+	for n in pass_now.count_by_tier:
+		counted += n
+	_check(pass_now != null and counted == pass_now.get_count() and pass_now.get_count() >= 2, "the pass counts its animators by tier (%d)" % counted)
+
+
+func _frames(count: int) -> void:
+	for i in count:
+		await get_tree().physics_frame
+		await get_tree().process_frame

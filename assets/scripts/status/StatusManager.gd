@@ -392,6 +392,12 @@ func get_ticks_left(effect: Effect) -> int:
 	return maxi(int(_entries[at + ENDS_AT]) - TickDriver.tick, 0) if at >= 0 else 0
 
 
+## The active effects as they're kept: [constant STRIDE] numbers each, the effect's id at [constant ID] and the tick it ends at
+## [constant ENDS_AT]. Read it, don't change it. For a per-frame reader (the [PawnAnimator]) that compares it with what it saw last.
+func peek_entries() -> PackedInt64Array:
+	return _entries
+
+
 ## Every active effect, for readouts: [{"effect": Effect or null, "ends_at", "ticks_left", "stacks", "source": Pawn or null}], oldest first.
 func get_active_effects() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

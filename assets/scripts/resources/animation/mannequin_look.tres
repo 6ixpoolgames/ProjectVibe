@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="CharacterLook" format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/animation/CharacterLook.gd" id="1_look"]
+[ext_resource type="PackedScene" path="res://assets/3d/animations/quaternius_ual/UAL1_Standard.glb" id="2_model"]
+
+[resource]
+script = ExtResource("1_look")
+scene = ExtResource("2_model")
+height = 1.8
+clip_names = Dictionary[StringName, StringName]({
+&"CastMissile": &"Spell_Simple_Shoot",
+&"ShieldHold": &"Spell_Simple_Idle"
+})
+run_clip = &"Jog_Fwd"
+walk_speed = 1.4
+run_speed = 3.5
+looping_clips = Array[StringName]([&"Idle", &"Walk", &"Jog_Fwd", &"Spell_Simple_Idle"])
+markers = {
+&"Spell_Simple_Shoot": {
+&"release": 0.3
+}
+}

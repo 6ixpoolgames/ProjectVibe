@@ -39,6 +39,13 @@ enum Stacking {
 @export var modifiers: Array[EffectModifier] = []
 ## What it does when applied and at each period (damage, heals, pushes), in order, on the authority only.
 @export var effectors: Array[EffectEffector] = []
+@export_group("Presentation")
+## A pose held on the character while it lasts (stunned, guarding), over walking ([PawnAnimator]). Empty: none.
+@export var held_animation: ActionClip
+## The cue fired as it's applied, and as it goes ([GameplayCues]), on every machine with a display. Empty: none.
+@export var applied_cue: StringName = &""
+@export var removed_cue: StringName = &""
+@export_group("")
 
 # Every over-time effect seen on this machine, by id, so an id a rollback or snapshot loads into a pawn's active list finds its effect.
 static var _by_id := {}

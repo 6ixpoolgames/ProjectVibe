@@ -75,6 +75,7 @@ Rollback: whether it runs and its count live in its timeline's state, which its 
 
 - `get_rollback_properties() -> String[]`: The properties on this step that roll back: none by default. A step that keeps more lists them here.
 - `length() -> int`: How long it runs, in this match's ticks; 0 if it runs until it says it's done.
+- `has_length() -> bool`: True if it has a length of its own (`length()`), so its timeline ends it once that's up. A cheap check, asked every tick.
 - `released_now() -> bool`: True if it should end now, before its tick, with "released" (which starts what follows it, as done does). Never by default; [`AbilityStep`](../abilities/REFERENCE.md#abilitystep) ends when its action is let go.
 - `progress() -> float`: How far through its length it is, 0 to 1, with how far the tick driver is toward the next tick, for smooth visuals. 0 with no length.
 - `enter() -> void`: Once, when it starts.
@@ -192,6 +193,8 @@ Conditions are asked about the host. A host whose steps write a pawn's input als
 - `begin(start_tick: int) -> void`: A run begins on this tick: clears the state and starts the entries due at once.
 - `run(dt: float, elapsed: int) -> int`: Every tick of a run, covering `elapsed` ticks (more than 1 for a pawn on a load step): ticks each running step in entry order, then starts the entries whose rules now hold. A step done or released starts what follows it; one that fails stops them all.
 - `end(reason: String = "cancelled") -> void`: Stops every running step with this reason, and puts back the step values its entries changed.
+- `drop_run() -> void`: Drops the current run without ending it: no step exits, nothing hears of it. For a rollback that loads a state where the owner never ran (the load sets the rest); otherwise use `end()`.
+- `ticks_this_run() -> int`: The ticks the current `run()` covers: 1, or more for a pawn on a load step. A step that counts its own ticks adds this.
 - `loaded() -> void`: After a rollback set `state`: the running entries' values go back onto their steps.
 - `set_state(value: PackedInt32Array) -> void`: Sets `state` to a saved one (a rollback's) and works out which entries run; `loaded()` then puts their values back on their steps.
 - `start_step(step: Step) -> void`: Starts a step from code, as a bespoke script does (ability spec 6.4): its first entry not running, started again if it already ran. Steps no entry names have a manual entry for this.
@@ -327,6 +330,7 @@ Runs another step of its timeline again each time it ends, `times` times in all 
 - `setup() -> void`
 - `enter() -> void`
 - `tick(_dt: float) -> int`
+- `get_rollback_properties() -> String[]`
 - `exit(_reason: String) -> void`
 
 ## WaitUntilStep

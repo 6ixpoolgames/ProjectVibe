@@ -63,6 +63,11 @@ func length() -> int:
 	return TickDriver.ticks_at_rate(length_ticks) if length_ticks > 0 else 0
 
 
+## True if it has a length of its own ([method length]), so its timeline ends it once that's up. A cheap check, asked every tick.
+func has_length() -> bool:
+	return length_ticks > 0
+
+
 ## True if it should end now, before its tick, with "released" (which starts what follows it, as done does). Never by default;
 ## [AbilityStep] ends when its action is let go.
 func released_now() -> bool:

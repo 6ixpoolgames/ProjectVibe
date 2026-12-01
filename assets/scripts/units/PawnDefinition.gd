@@ -32,6 +32,8 @@ extends Resource
 @export var starting_values: Dictionary = {}
 ## Its eyes' height in metres; below 0, the body scene's.
 @export var eye_height := -1.0
+## What it looks like: a character model with its clips ([CharacterLook]), drawn by the body's [PawnAnimator]. Empty: the body's toys.
+@export var look: CharacterLook
 
 ## The base pawn scene, when [member body] is empty.
 const DEFAULT_BODY := "res://assets/scenes/pawn/pawn.tscn"

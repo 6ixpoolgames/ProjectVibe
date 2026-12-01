@@ -39,6 +39,9 @@ A Resource, saved as a .tres and tuned in one place however many abilities use i
 - `max_stacks: int` = `1`: With ADD_STACK: the most stacks it can have.
 - `modifiers: EffectModifier[]` = `[]`: What it holds while it lasts (slows, boosts, resistances), on every machine. They take hold before the effectors fire.
 - `effectors: EffectEffector[]` = `[]`: What it does when applied and at each period (damage, heals, pushes), in order, on the authority only.
+- `held_animation: ActionClip`: A pose held on the character while it lasts (stunned, guarding), over walking ([`PawnAnimator`](../animation/REFERENCE.md#pawnanimator)). Empty: none.
+- `applied_cue: StringName` = `&""`: The cue fired as it's applied, and as it goes ([`GameplayCues`](../animation/REFERENCE.md#gameplaycues)), on every machine with a display. Empty: none.
+- `removed_cue: StringName` = `&""`
 
 ### Constants
 

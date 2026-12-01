@@ -3,7 +3,7 @@ for the owner to review before anything is built. Not yet reviewed by the art/an
 
 # Animation and VFX hooks on the pawn: proposal
 
-**Status:** a proposal for the owner (2026-12-01). The VFX side (cues, markers, sockets) was agreed in
+**Status:** agreed (the owner, 2026-12-01: every recommendation; gameplay-net builds the shared state machine, art and VFX tune it). v0 built the same day: [animation/README.md](../../assets/scripts/animation/README.md). The VFX side (cues, markers, sockets) was agreed in
 [VFX_PROPOSAL.md](../vfx/VFX_PROPOSAL.md); this fits the pawn to it. Art/animation and VFX should review it before building.
 
 **What it covers:** roadmap item 6 (animation v0), on the pawn: the character models art is making, an animation state machine

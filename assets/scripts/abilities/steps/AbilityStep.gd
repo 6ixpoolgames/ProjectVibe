@@ -23,8 +23,16 @@ extends Step
 ## The action that must stay held. Empty: its ability's trigger_action. With neither, it's never released.
 @export var while_held: StringName = &""
 
+## The clip it plays while it runs, over its ability's own ([PawnAnimator]). Empty: its ability's.
+@export var animation: ActionClip
+## A marker that sets its length: it lasts from its start to this marker in its clip ([member animation], else its ability's), as the
+## pawn's look ([CharacterLook.marker_time]) has it, instead of [member Step.length_ticks]. So a cast's release follows the clip, and
+## the server, which draws nothing, times it the same. Empty, or no such marker: length_ticks.
+@export var length_from_marker: StringName = &""
+
 ## Set by its ability.
 var ability: AbilityBase = null
+var _marker_ticks := -2 # length_from_marker in ticks, -1 for none; -2 until worked out
 ## while_held's input bit (or its ability's trigger_action's), worked out once by setup_hold(). 0: no action to hold.
 var hold_bit := 0:
 	set(value):
@@ -51,6 +59,34 @@ func is_held() -> bool:
 func setup_hold() -> void:
 	var action := while_held if while_held != &"" else ability.settings.trigger_action
 	hold_bit = InputActions.mask_of(action) if action != &"" else 0
+
+
+## True with a length: [member Step.length_ticks], or a marker that sets it.
+func has_length() -> bool:
+	return length_ticks > 0 or length_from_marker != &""
+
+
+## How long it runs, in this match's ticks: to [member length_from_marker] if it has one, else [member Step.length_ticks].
+func length() -> int:
+	if length_from_marker != &"":
+		if _marker_ticks == -2:
+			_marker_ticks = _ticks_to_marker()
+		if _marker_ticks >= 0:
+			return _marker_ticks
+	return super.length()
+
+
+# Ticks from the clip's start to length_from_marker for this pawn's look, or -1 with no such marker. Read from data, so every machine
+# gets the same number. Worked out once, at the match's tick rate.
+func _ticks_to_marker() -> int:
+	var clip: ActionClip = animation if animation and animation.plays() else (ability.settings.animation if ability and ability.settings else null)
+	var look := CharacterLook.of_pawn(pawn)
+	if clip == null or not clip.plays() or look == null:
+		return -1
+	var seconds := look.marker_time(clip.clip, length_from_marker)
+	if seconds < 0.0:
+		return -1
+	return maxi(1, roundi(seconds / clip.speed * TickDriver.get_tick_rate()))
 
 
 ## Where the weapon is during this step, as an offset from the pawn's feet for this facing in radians; null: this step doesn't say.

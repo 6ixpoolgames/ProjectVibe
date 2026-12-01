@@ -44,7 +44,7 @@ fi
 SLOW='net_selftest|net_streaming_selftest|net_pawn_selftest|net_projectile_selftest'
 # The commit set (the owner's call, 2026-11-24): one or two suites per system, the ones that exercise it end to end, plus the
 # twin comparisons that are cheap. Everything else runs with "full".
-COMMIT_SUITES='tick_driver_selftest foundations_selftest state_store_selftest tick_state_selftest net_session_selftest save_load_selftest
+COMMIT_SUITES='tick_driver_selftest foundations_selftest state_store_selftest tick_state_selftest net_session_selftest save_load_selftest animation_selftest
   pawn_selftest tick_step_selftest rollback_coverage_selftest ability_selftest ability_steps_selftest combat_selftest
   hit_system_selftest effect_selftest status_selftest ai_behaviour_manager_selftest ai_perception_selftest ai_decider_selftest
   controller_manager_selftest path_follower_selftest chunk_streaming_selftest world_coordinator_selftest

@@ -73,6 +73,9 @@ var _player_readouts := {} # Claude 2026-11-10: Pawn -> Label3D over each player
 var _player_pawn: Pawn = null # the pawn this machine's player started with, to go back to after Tab
 var _last_ability := {} # Claude 2026-11-09: Pawn -> the AbilityBase it last started, for the readout
 var _debug_draw: AbilityDebugDraw = null # Claude 2026-11-09: swing spheres and dash trails
+## Claude 2026-12-01 (animation v0): --look=<name> draws every pawn as that character (resources/animation/<name>_look.tres), such as
+## --look=courier: units, goblins, heroes and the player alike. A test bed for the animator, its clips and its cost.
+var _look_override: CharacterLook = null
 var _port := PORT # Claude 2026-11-09: --port= changes it, so a scripted check doesn't land in a game already hosting on PORT
 var _timeline: AIDebugTimeline = null # Claude 2026-11-09: the view-only rewind, for P and the arrow keys
 var _paused_note := "" # Claude 2026-11-09: why P did nothing, shown in the status lines
@@ -86,6 +89,12 @@ var _connected_players := 0 # Claude 2026-11-17: clients connected, for a dedica
 
 func _ready() -> void:
 	_use_level_defaults() # Claude 2026-11-16: first, before any pawn is made
+	for argument in OS.get_cmdline_user_args(): # Claude 2026-12-01 (animation v0)
+		if argument.begins_with("--look="):
+			var path := "res://assets/scripts/resources/animation/%s_look.tres" % argument.trim_prefix("--look=")
+			_look_override = load(path) as CharacterLook if ResourceLoader.exists(path) else null
+			if _look_override == null:
+				push_warning("ArenaSample: no look at %s" % path)
 	_debug_draw = AbilityDebugDraw.new() # Claude 2026-11-09
 	_debug_draw.name = "AbilityDebugDraw"
 	add_child(_debug_draw)
@@ -272,12 +281,29 @@ func _spawn_wave() -> void:
 
 
 ## Every machine: give each pawn its readout; the server also listens for deaths.
+# Claude 2026-12-01 (animation v0): a pawn drawn as a character: its animator's look, or an animator added under its model.
+func _draw_as(pawn: Pawn, look: CharacterLook) -> void:
+	var animator := PawnAnimator.of(pawn)
+	if animator == null:
+		var model := pawn.get_visual().get_node_or_null(^"Model") if pawn.get_visual() else null
+		if model == null:
+			return
+		animator = PawnAnimator.new()
+		animator.name = "PawnAnimator"
+		animator.look = look
+		model.add_child(animator)
+	else:
+		animator.look = look
+
+
 func _on_entity_spawned(entity: NetworkEntity) -> void:
 	var pawn := entity.get_parent() as Pawn
 	if pawn == null:
 		return
 	_debug_draw.watch(pawn) # Claude 2026-11-09
 	_lengthen_cooldowns(pawn) # Claude 2026-11-09
+	if _look_override: # Claude 2026-12-01 (animation v0)
+		_draw_as(pawn, _look_override)
 	_scale_health(pawn) # Claude 2026-11-12
 	# Claude 2026-11-09: remember what each pawn last started, for its readout. Walk never "starts": it's what runs when nothing else
 	# does. Claude 2026-11-10: players' pawns too, for their own readout.

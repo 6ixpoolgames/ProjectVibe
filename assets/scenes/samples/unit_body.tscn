@@ -10,6 +10,7 @@
 [ext_resource type="Script" path="res://assets/scripts/ai/behaviours/AIParryBehaviour.gd" id="8_parry"]
 [ext_resource type="Script" path="res://assets/scripts/ai/behaviours/AIGoToPointBehaviour.gd" id="9_go_to_point"]
 [ext_resource type="Resource" uid="uid://ckc6kwvj14rk5" path="res://assets/scripts/resources/ai_behaviours/heavy_attack.tres" id="b_heavy_attack"]
+[ext_resource type="Script" path="res://assets/scripts/animation/PawnAnimator.gd" id="c_animator"]
 
 [node name="UnitBody" instance=ExtResource("1_goblin")]
 
@@ -39,3 +40,6 @@ stand_color = Color(0.82, 0.2, 0.17, 1)
 [node name="FloatingSword" type="Node3D" parent="Visual"]
 script = ExtResource("6_sword")
 sword_scene = ExtResource("7_sword_model")
+
+[node name="PawnAnimator" type="Node3D" parent="Visual/Model"]
+script = ExtResource("c_animator")

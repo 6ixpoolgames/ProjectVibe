@@ -88,6 +88,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `origin_uid: int` = `0`: Where it came from, so another machine, or a rollback, can build it again: its definition's or scene's resource UID, or 0 for one built into the pawn (its scene, its parts, the manager's own). Set by `AbilityManager.grant_ability()`.
 - `grant_source: StringName` = `&""`: Who granted it (`AbilityManager.grant_ability()`), for revoking by source; empty for one built into the pawn.
 - `granted: bool` = `true`: False once revoked: switched off and left out of everything, kept until the rollback history has moved past it (a rollback can bring it back), then freed.
+- `revoked_at: int` = `-1`: The tick it was last revoked on, so the drop booked then is for that revoke only; -1 if never.
 
 ### Signals
 
@@ -624,6 +625,9 @@ Each kind of ability has its own class with its settings added ([`MeleeAttackDef
 - `hit: HitDefinition`: Who its hits may hit and what they do (ability spec 13.2), for its swings and its projectiles: its target_effects and attacker_effects are what a hit does. Empty: its kind's default (a swing hits enemies, doing nothing; a ranged attack's projectile stops at the first). A sweep step or a timeline entry can name another.
 - `step_timeline: TimelineEntry[]` = `[]`: For a stepped ability: when each step runs (ability spec 6.2), as entries in ticks from its start. Empty: its kind's default (a swing's windup, sweep and recovery), or its steps one after another.
 - `max_steps_ticks: int` = `600`: For a stepped ability, the longest it can run, in ticks at 60 a second. It ends when no step runs, or at this. Ignored without steps.
+- `animation: ActionClip`: The clip its whole run plays on a character ([`PawnAnimator`](../animation/REFERENCE.md#pawnanimator)), unless a running step names its own. Empty: none. Presentation only: nothing simulated reads it.
+- `start_cue: StringName` = `&""`: The cue fired as a run starts, and as it ends ([`GameplayCues`](../animation/REFERENCE.md#gameplaycues)), on every machine with a display. Empty: none.
+- `end_cue: StringName` = `&""`
 
 ### Functions
 
@@ -983,6 +987,8 @@ A [`Step`](../steps/REFERENCE.md#step) with what abilities add: a cancel window 
 - `running_effects: Effect[]` = `[]`: Effects on its pawn while it runs: applied as it starts, removed as it ends (pawn spec 16.7). For a step during which hits can't land, an effect granting status.invulnerable that lasts until removed.
 - `ends_when_released: bool` = `false`: On: it ends on the first tick its action isn't held (reason "released"), which starts what follows it as done does (unless an entry says otherwise). Held input is rolled-back input, so server, prediction and replay agree.
 - `while_held: StringName` = `&""`: The action that must stay held. Empty: its ability's trigger_action. With neither, it's never released.
+- `animation: ActionClip`: The clip it plays while it runs, over its ability's own ([`PawnAnimator`](../animation/REFERENCE.md#pawnanimator)). Empty: its ability's.
+- `length_from_marker: StringName` = `&""`: A marker that sets its length: it lasts from its start to this marker in its clip (`animation`, else its ability's), as the pawn's look ([CharacterLook.marker_time]) has it, instead of `Step.length_ticks`. So a cast's release follows the clip, and the server, which draws nothing, times it the same. Empty, or no such marker: length_ticks.
 - `ability: AbilityBase` = `null`: Set by its ability.
 - `hold_bit: int` = `0`: while_held's input bit (or its ability's trigger_action's), worked out once by setup_hold(). 0: no action to hold.
 
@@ -992,6 +998,8 @@ A [`Step`](../steps/REFERENCE.md#step) with what abilities add: a cancel window 
 - `can_end_on_release() -> bool`: With ends_when_released, whether letting go may end it now. Yes by default; TurnToFace says no until its minimum turn.
 - `is_held() -> bool`: True while its action is held this tick (always false with no action to hold).
 - `setup_hold() -> void`: Its ability calls this once, before setup(): which input bit to watch.
+- `has_length() -> bool`: True with a length: `Step.length_ticks`, or a marker that sets it.
+- `length() -> int`: How long it runs, in this match's ticks: to `length_from_marker` if it has one, else `Step.length_ticks`.
 - `weapon_point(_facing: float) -> Variant`: Where the weapon is during this step, as an offset from the pawn's feet for this facing in radians; null: this step doesn't say. `AbilityBase.weapon_point()` collects them, so visuals need no work for a new pattern.
 
 ## ApplyEffectStep

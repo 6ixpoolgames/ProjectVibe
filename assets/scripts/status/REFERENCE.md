@@ -87,6 +87,7 @@ pawn.status_manager.remove_with_tag(Tags.EFFECT.DEBUFF)  # a cleanse
 - `has_effect(effect: Effect) -> bool`: True while this over-time effect is on the pawn.
 - `get_stacks(effect: Effect) -> int`: How many stacks of it the pawn has: 0 if none.
 - `get_ticks_left(effect: Effect) -> int`: Ticks it has left: 0 if it isn't on the pawn.
+- `peek_entries() -> PackedInt64Array`: The active effects as they're kept: `STRIDE` numbers each, the effect's id at `ID` and the tick it ends at `ENDS_AT`. Read it, don't change it. For a per-frame reader (the [`PawnAnimator`](../animation/REFERENCE.md#pawnanimator)) that compares it with what it saw last.
 - `get_active_effects() -> Dictionary[]`: Every active effect, for readouts: [{"effect": Effect or null, "ends_at", "ticks_left", "stacks", "source": Pawn or null}], oldest first.
 - `remove_effect(effect: Effect) -> void`: Removes an over-time effect, if it's on the pawn.
 - `remove_with_tag(tag: StringName) -> void`: Removes every active effect with this effect tag, or a tag inside it: remove_with_tag(Tags.EFFECT.DEBUFF) is a cleanse.

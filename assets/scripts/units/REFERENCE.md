@@ -21,6 +21,7 @@ A designer resource. Spawning with a faction (`SpawnManager.spawn_unit()`) sets 
 - `display_name: String` = `""`: Its name, for readouts.
 - `team: int` = `0`: Its team number: what pawns, hits and sensing compare.
 - `spawn_list: SpawnList`: The units it fields by default, for a spawner that names only the faction.
+- `look: CharacterLook`: The look its units are drawn with, over their definitions' own ([`CharacterLook`](../animation/REFERENCE.md#characterlook)). Empty: theirs.
 - `dispositions: TeamAttitude[]` = `[]`: How it regards other factions: each a [`TeamAttitude`](../game_mode/REFERENCE.md#teamattitude) with this faction's team as `TeamAttitude.team`. Pairs not listed keep the default (the same team friendly, other teams hostile).
 
 ### Functions
@@ -51,7 +52,8 @@ GameMode.spawn_manager.spawn_unit(swordsman, red_goblins, place)
 - `tags: StringName[]` = `[]`: Tags it owns from the start (loose tags on its OwnedTags).
 - `starting_values: Dictionary` = `{}`: The starting base of each stat, by name ({&"Health": 120.0, &"MoveSpeed": 4.0}): the values a fresh unit of this kind starts with, every spawn. A perk or an upgrade that changes every future unit of a kind changes these.
 - `eye_height: float` = `-1.0`: Its eyes' height in metres; below 0, the body scene's.
-- `cache_scenes: bool` = `true`: On, each definition keeps one scene with the game's default parts already filled in (built at its first spawn, again when the game's pawn defaults change), so later spawns skip that work. Off: every spawn starts from `body`. For profiling the two.
+- `look: CharacterLook`: What it looks like: a character model with its clips ([`CharacterLook`](../animation/REFERENCE.md#characterlook)), drawn by the body's [`PawnAnimator`](../animation/REFERENCE.md#pawnanimator). Empty: the body's toys.
+- `cache_scenes: bool` = `false`: On, each definition keeps one scene with the game's default parts already filled in (built at its first spawn, again when the game's pawn defaults change), so later spawns skip that work. Off, the default: every spawn starts from `body`, which measured faster in a running battle (instancing the filled-in scene costs more than filling it in). For profiling the two.
 
 ### Constants
 

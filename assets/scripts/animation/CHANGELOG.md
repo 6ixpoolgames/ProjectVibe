@@ -1,0 +1,60 @@
+<!-- Written by Claude (claude-opus-5-5), 2026-12-01: the animation system's running changelog. Newest first. -->
+
+# Animation changelog
+
+Animation is this folder: `PawnAnimator`, `CharacterLook`, `AnimationSetup`, `ActionClip`, `AnimationPass` and `GameplayCues`.
+Design: [docs/animation/ANIMATION_PROPOSAL.md](../../../docs/animation/ANIMATION_PROPOSAL.md). Overview: [README.md](README.md).
+
+## Refactor candidates
+
+Code that works but doesn't yet fit the project's goals. Each is marked `REFACTOR:` in the code. Sizes are rough: S an hour or two, M
+a day, L more.
+
+| What | Where | Why | Size |
+|---|---|---|---|
+
+## 2026-12-01
+
+- **Animation v0 built** (the owner agreed the proposal and asked gameplay-net to build the shared state machine, leaving the tuning to
+  art and VFX).
+
+  **New classes:**
+  - `PawnAnimator`: the pawn's part. It builds the character, works out the animation variables from replicated state, drives the
+    tree, fires cues and markers, and answers sockets.
+  - `CharacterLook`: the model, clip speeds, markers, socket stand-ins, height and paper-doll parts.
+  - `AnimationSetup`: the shared humanoid graph (locomotion blend space, air, held, full-body and upper-body slots with times from
+    ticks) and its dials, level of detail and shadows included.
+  - `ActionClip`: which clip an action plays and how.
+  - `AnimationPass`: one pass a frame, with tiers by distance.
+  - `GameplayCues`: cues out to VFX, each once per key, none while re-simulating.
+
+  **New fields elsewhere:**
+  - `AbilityDefinition`: `animation`, `start_cue`, `end_cue`.
+  - `AbilityStep`: `animation`, and `length_from_marker` (a step timed by a clip's marker, read from data, so the server agrees). It
+    comes with `Step.has_length`, which `StepTimeline` now asks.
+  - `Effect`: `held_animation`, `applied_cue`, `removed_cue`.
+  - `StatusManager.peek_entries`.
+  - `PawnDefinition.look` and `Faction.look`.
+
+  **Content:**
+  - `resources/animation/humanoid_setup.tres`.
+  - `mannequin_look.tres`: Quaternius's CC0 mannequin and shared library, committed, used by the tests.
+  - `courier_look.tres`: art's rigged courier, not committed, kept in `assets/vfx/samples/characters/` as for the retarget sample, with
+    its own clips plus the shared library.
+  - Looks take shared, retargeted clip libraries (`clip_scenes`) and map an ability's clip name to their own (`clip_names`).
+  - The upper-body filter is built from the clips' track paths, so the humanoid profile's names and the VRoid rig's both work.
+  - The bolt attack plays `CastMissile` on the upper body, with `cue.ability.bolt.cast` and `cue.ability.bolt.release`.
+  - The guard stance holds `ShieldHold`, with `cue.status.guard` and `cue.status.guard.end`.
+  - `unit_body.tscn` has a `PawnAnimator`.
+  - The arena samples take `--look=<name>`.
+
+  **Measured:** with about 380 pawns, animating costs 2 to 2.8 ms a frame. Drawing is the cost and follows surface count:
+  - mannequins: 540 draw calls;
+  - couriers: 18k draw calls, and 9.5k with shadows only up to the mid tier, which is now the default (README).
+
+  **Fits VFX's manager, which landed the same day:**
+  - socket nodes are named as `VfxManager` finds them;
+  - the animator sets the `body_height` meta it scales by;
+  - stand-in bones use the humanoid profile's names (`RightHand`...).
+
+  **Found on the way:** Godot 4 hands out packed arrays by reference, so the status check keeps a copy.

@@ -132,6 +132,8 @@ func _record(_dt: float, tick: int) -> void:
 		if not is_instance_valid(pawn):
 			continue
 		alive.append(pawn)
+		if not pawn.is_inside_tree():
+			continue # despawned this tick, freed at the frame's end: it has no position to read
 		var text: String = describe.call(pawn) if describe.is_valid() else String(pawn.name)
 		frame.append([pawn.get_instance_id(), pawn.global_position, pawn.yaw, "%s\n%s" % [pawn.name, text]])
 	_watched = alive

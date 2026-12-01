@@ -15,6 +15,8 @@ extends Resource
 @export var team := 0
 ## The units it fields by default, for a spawner that names only the faction.
 @export var spawn_list: SpawnList
+## The look its units are drawn with, over their definitions' own ([CharacterLook]). Empty: theirs.
+@export var look: CharacterLook
 ## How it regards other factions: each a [TeamAttitude] with this faction's team as [member TeamAttitude.team]. Pairs not listed keep
 ## the default (the same team friendly, other teams hostile).
 @export var dispositions: Array[TeamAttitude] = []
