@@ -1,6 +1,7 @@
 extends RefCounted
 
 const Spec := preload("spec.gd")
+const Clock := preload("clock.gd")
 const Style := preload("style.gd")
 const Values := preload("values.gd")
 const Layers := preload("layers.gd")
@@ -49,6 +50,10 @@ var frame_rate := 0.0
 var _frame_phase := 0.0 # where its steps fall, 0..1 of a step, so effects step on different frames
 var _held_at := -1.0 # the stepped time last drawn
 var _points_moved := false # a point was set since the last draw
+var _gpu_origin := 0.0 # the GPU-driven layers' clock values, as last set (gpu_sync)
+var _gpu_base := 0.0
+var _gpu_rate := 0.0
+var _gpu_layers := -1 # how many layers are GPU-driven, once built (-1: not counted yet)
 var _late_queued := false
 var _point_gain := 1.0
 var _end := 1.0
@@ -220,6 +225,7 @@ func _burst_mode(def: Dictionary, spec_layers: Array) -> String:
 
 
 func clear() -> void:
+	_gpu_layers = -1
 	for layer in layers:
 		if layer.node != null and is_instance_valid(layer.node):
 			if layer.node.get_parent() != null:
@@ -235,17 +241,20 @@ func play(from: float = 0.0) -> void:
 	playing = true
 	_fresh = true
 	_held_at = _stepped(time)
+	_gpu_sync()
 	if built:
 		apply(_held_at)
 
 
 func stop() -> void:
 	playing = false
+	_gpu_sync()
 
 
 func seek(t: float) -> void:
 	time = max(t, 0.0)
 	_held_at = _stepped(time)
+	_gpu_sync()
 	if built:
 		apply(_held_at)
 
@@ -255,6 +264,28 @@ func set_frame_rate(rate: float, phase := 0.0) -> void:
 	if float(spec.get("frame_rate", 0.0)) <= 0.0: # the effect's own rate wins (the loader fills in 0 where it has none)
 		frame_rate = maxf(rate, 0.0)
 	_frame_phase = fposmod(phase, 1.0)
+	_gpu_sync()
+
+
+## Whether layers may be driven on the GPU: the effect's time is plain (no sustain, hit stop or style time warp).
+func gpu_allowed() -> bool:
+	if sustained or float(style.get("exaggeration", 1.0)) != 1.0 or float(style.get("frame_step", 0.0)) > 0.0:
+		return false
+	for e in spec.get("events", []):
+		if e.get("type", "") == "hit_stop":
+			return false
+	return true
+
+
+# Tells the GPU-driven layers the clock reading the effect's time counts from, so their shaders keep its time themselves.
+func _gpu_sync() -> void:
+	Clock.ensure()
+	_gpu_origin = Clock.value
+	_gpu_base = time
+	_gpu_rate = speed if playing else 0.0
+	for layer in layers:
+		if layer.gpu and layer.gpu_placed:
+			layer.gpu_sync(_gpu_origin, _gpu_base, _gpu_rate, frame_rate, _frame_phase)
 
 
 # The time drawn for a clock time: itself, or with a frame rate, the start of its step.
@@ -265,8 +296,18 @@ func _stepped(t: float) -> float:
 
 
 func process(delta: float) -> void:
+	Clock.advance(delta)
 	if not built:
 		return
+	# The GPU-driven layers keep their own time from the clock; if it and the effect's time have parted (the speed changed,
+	# the clock wrapped, a frame was missed), they're told again.
+	if _gpu_layers < 0:
+		_gpu_layers = 0
+		for layer in layers:
+			if layer.gpu:
+				_gpu_layers += 1
+	if _gpu_layers > 0 and absf(_gpu_base + (Clock.value - _gpu_origin) * _gpu_rate - time) > 0.002:
+		_gpu_sync()
 	if not playing:
 		if _stale and not _culled():
 			apply(time)
@@ -282,6 +323,7 @@ func process(delta: float) -> void:
 		apply(time)
 		_held_at = time
 		playing = false
+		_gpu_sync()
 		_release_camera()
 		host.emit_signal("finished")
 		if autofree:
@@ -371,6 +413,14 @@ func apply(t: float) -> void:
 	var abs_eff := Style.step_time(t, style) if looping else t_eff
 	anchors.begin(abs_eff, t if looping else t_smooth)
 	for layer in layers:
+		if layer.gpu:
+			# Driven on the GPU: placed once, then its shader keeps its time, curves and visibility itself.
+			if not layer.gpu_placed:
+				layer.gpu_placed = true
+				layer.set_alive(true)
+				layer.apply(0.0, 0.0, 0.0)
+				layer.gpu_sync(_gpu_origin, _gpu_base, _gpu_rate, frame_rate, _frame_phase)
+			continue
 		if _skip_world and not layer.covers_screen():
 			continue
 		var def: Dictionary = layer.def

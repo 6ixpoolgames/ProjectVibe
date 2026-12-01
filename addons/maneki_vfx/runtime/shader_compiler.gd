@@ -231,6 +231,8 @@ static func compile(material: Dictionary, spec: Dictionary, options: Dictionary 
 	for n in material.get("nodes", []):
 		_node(ctx, n)
 	var extra := _frame(ctx, mode, space)
+	if space == "3d" and mode == "surface" and not (options.get("gpu", {}) as Dictionary).is_empty():
+		extra["gpu"] = options["gpu"]
 
 	var color_expr := _input(ctx, material.get("color", "$primary"), "vec4", "u_color")
 	var alpha_expr := _input(ctx, material.get("alpha", 1.0), "float", "u_alpha")
@@ -245,7 +247,7 @@ static func compile(material: Dictionary, spec: Dictionary, options: Dictionary 
 		if not _bakeable(entry):
 			continue
 		baked.append(name)
-		if baked.size() == 1:
+		if baked.size() == 1 and not extra.has("gpu"):
 			decl.append(CURVE_EASE)
 		decl.append(_curve_function(name + "_curve", entry.type, entry.value))
 		if name == "u_emission":
@@ -342,7 +344,7 @@ const EASES := ["linear", "in", "out", "in_out", "hold", "expo_in", "expo_out", 
 
 # A float or vec2 curve of plain numbers can be compiled (colours wait for the palette, which is applied later).
 static func _bakeable(entry: Dictionary) -> bool:
-	if not (entry.type in ["float", "vec2"]) or not Values.is_curve(entry.value):
+	if not (entry.type in ["float", "vec2", "vec3"]) or not Values.is_curve(entry.value):
 		return false
 	var keys: Array = entry.value["curve"]
 	if keys.is_empty():
@@ -365,9 +367,33 @@ static func _bakeable(entry: Dictionary) -> bool:
 static func _curve_value(type: String, v) -> String:
 	if type == "float":
 		return _lit(float(v[0]) if v is Array else float(v))
+	if type == "vec3":
+		var x := float(v[0]) if v is Array else float(v)
+		var y := (float(v[1]) if v.size() > 1 else x) if v is Array else x
+		var z := (float(v[2]) if v.size() > 2 else (x if v.size() < 2 else 0.0)) if v is Array else x
+		return "vec3(%s, %s, %s)" % [_lit(x), _lit(y), _lit(z)]
 	var a := float(v[0]) if v is Array else float(v)
 	var b := (float(v[1]) if v.size() > 1 else a) if v is Array else a
 	return "vec2(%s, %s)" % [_lit(a), _lit(b)]
+
+
+# A layer value (a number, a vector or a curve of them) as a shader function of u. A plain value is a constant function.
+static func _value_function(fn_name: String, type: String, v) -> String:
+	if Values.is_curve(v):
+		return _curve_function(fn_name, type, v)
+	return "%s %s(float u) { return %s; }" % [type, fn_name, _curve_value(type, v)]
+
+
+## Whether a layer value can go into a shader: a plain number or list of numbers, or a curve of them.
+static func gpu_value_ok(v) -> bool:
+	if Values.is_curve(v):
+		return _bakeable({"type": "float", "value": v})
+	if v is Array:
+		for e in v:
+			if not (e is float or e is int):
+				return false
+		return true
+	return v is float or v is int
 
 
 # Piecewise, as Values.eval: before the first key its value, after the last key its value, between two keys their ease.
@@ -390,6 +416,70 @@ static func _curve_function(fn_name: String, type: String, curve: Dictionary) ->
 	code += "	return %s;
 }" % _curve_value(type, keys[keys.size() - 1][1])
 	return code
+
+
+# A layer driven on the GPU (a ProjectBase fork change; options.gpu): it works out its own time from the global effects clock
+# (clock.gd) and the start set once at play or seek, as core.apply would on the CPU: the effect's time (held on steps with a
+# frame rate), the layer's local time, its life 0..1, whether it's alive, and its opacity, size, scale and roll curves.
+const GPU_COMMON := """global uniform float mvfx_clock;
+uniform float u_clock_origin = 0.0;
+uniform float u_clock_rate = 0.0;
+uniform float u_time_base = 0.0;
+uniform float u_fps = 0.0;
+uniform float u_phase = 0.0;
+uniform float u_edge_soft = 1.0;
+uniform float u_alpha_steps = 0.0;
+uniform float u_scanlines = 0.0;
+float mvfx_t() {
+	float t = u_time_base + (mvfx_clock - u_clock_origin) * u_clock_rate;
+	if (u_fps > 0.0) t = max((floor(t * u_fps + u_phase) - u_phase) / u_fps, 0.0);
+	return t;
+}
+"""
+
+
+static func _gpu_block(gpu: Dictionary) -> String:
+	var start := _lit(float(gpu.start))
+	var life := float(gpu.life)
+	var tail := float(gpu.get("tail", 0.0))
+	var reach := _lit(life + tail)
+	var code := GPU_COMMON
+	if gpu.looping:
+		code += "float mvfx_tw() { return mod(mvfx_t(), %s); }\n" % _lit(maxf(float(gpu.duration), 0.0001))
+	else:
+		code += "float mvfx_tw() { return mvfx_t(); }\n"
+	code += "float mvfx_since() { return mvfx_tw() - %s; }\n" % start
+	code += "float mvfx_alive() { float s = mvfx_since(); return (s >= 0.0 && s <= %s && mvfx_tw() <= %s) ? 1.0 : 0.0; }\n" % [reach, _lit(float(gpu.end) + tail)]
+	code += "float mvfx_local() { return clamp(mvfx_since(), 0.0, %s); }\n" % reach
+	code += "float mvfx_u() { return %s; }\n" % ("1.0" if life <= 0.0 else "clamp(mvfx_local() / %s, 0.0, 1.0)" % _lit(life))
+	code += CURVE_EASE + "\n"
+	code += _value_function("mvfx_opacity_at", "float", gpu.get("opacity", 1.0)) + "\n"
+	code += _value_function("mvfx_size_at", "vec2", gpu.get("size", 1.0)) + "\n"
+	code += _value_function("mvfx_scale_at", "vec3", gpu.get("scale", 1.0)) + "\n"
+	code += _value_function("mvfx_rotation_at", "vec3", gpu.get("rotation", 0.0)) + "\n"
+	code += "#define u_life mvfx_u()\n"
+	code += "#define u_time %s\n" % ("(mvfx_t() - %s)" % start if gpu.looping else "mvfx_local()")
+	code += "#define u_opacity (mvfx_opacity_at(mvfx_u()) * mvfx_alive())\n"
+	return code
+
+
+# The vertex step of a GPU-driven layer: the billboard (as BILLBOARD) with the size, scale and roll curves, or a flat quad or
+# shell scaled by them.
+static func _gpu_vertex(gpu: Dictionary) -> String:
+	var v := "\tfloat u = mvfx_u();\n\tvec2 sz = mvfx_size_at(u);\n\tvec3 scl = mvfx_scale_at(u);\n"
+	if gpu.billboard:
+		v += "\tfloat roll = u_roll + radians(mvfx_rotation_at(u).z);\n"
+		v += BILLBOARD.replace("cos(u_roll)", "cos(roll)").replace("sin(u_roll)", "sin(roll)").replace(
+			"length(MODEL_MATRIX[2].xyz));", "length(MODEL_MATRIX[2].xyz)) * vec3(sz.x * scl.x, sz.y * scl.y, scl.z);")
+		return v
+	match str(gpu.shape):
+		"quad_xz":
+			v += "\tVERTEX *= vec3(sz.x * scl.x, scl.y, sz.y * scl.z);\n"
+		"quad_xy":
+			v += "\tVERTEX *= vec3(sz.x * scl.x, sz.y * scl.y, scl.z);\n"
+		_:
+			v += "\tVERTEX *= scl;\n"
+	return v
 
 
 const COMMON_UNIFORMS := """uniform float u_time;
@@ -424,12 +514,15 @@ static func _spatial(
 	if not depth_test or mode == "decal":
 		modes.append("depth_test_disabled")
 	var code := "shader_type spatial;\nrender_mode %s;\n\n" % ", ".join(modes)
-	code += COMMON_UNIFORMS + extra.get("uniforms", "")
+	var gpu: Dictionary = extra.get("gpu", {})
+	code += (_gpu_block(gpu) if not gpu.is_empty() else COMMON_UNIFORMS) + extra.get("uniforms", "")
 	code += "uniform float u_roll = 0.0;\n"
 	if mode == "distortion":
 		code += "uniform sampler2D u_screen : hint_screen_texture, repeat_disable, filter_linear;\nuniform float u_amount = 0.03;\n"
 	code += "\n".join(decl) + "\n\n" + library() + custom + "\n"
-	if billboard:
+	if not gpu.is_empty():
+		code += "void vertex() {\n" + _gpu_vertex(gpu) + "}\n\n"
+	elif billboard:
 		code += "void vertex() {\n" + BILLBOARD + "}\n\n"
 	code += "void fragment() {\n" + extra.get("prologue", "\tvec2 uv = UV;\n") + body + "\n"
 	if mode == "distortion":

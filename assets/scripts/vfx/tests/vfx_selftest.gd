@@ -191,6 +191,21 @@ func _test_frame_rate() -> void:
 		drawn.append(stepped.core._held_at)
 	_check(is_equal_approx(drawn[0], drawn[3]) and drawn[5] > drawn[0], "at 12 a second, an effect holds each step for five frames at 60, then moves on")
 	_check(is_equal_approx(smooth.core._held_at, smooth.core.time), "without a frame rate it draws every frame")
+	# Layers that only depend on time are driven on the GPU: placed once, then their shaders keep their own time from the clock.
+	var impact: Node3D = Vfx.create("res://assets/vfx/eldritch/eldritch_blast_hit.vfx.json", {"seed": 1})
+	add_child(impact)
+	impact.play()
+	impact._process(1.0 / 60.0)
+	var gpu_ids := []
+	for layer in impact.core.layers:
+		if layer.gpu:
+			gpu_ids.append(layer.def["id"])
+	_check(gpu_ids.has("ring") and gpu_ids.has("flare") and gpu_ids.has("seal"), "the impact's sprites are GPU-driven (%s)" % [gpu_ids])
+	_check(not gpu_ids.has("shards") and not gpu_ids.has("lash_0"), "its bursts and beams stay on the CPU")
+	impact.seek(0.5)
+	var ring = impact.core.layers.filter(func(l): return l.def["id"] == "ring")[0]
+	_check(is_equal_approx(float(ring.binding.material.get_shader_parameter("u_time_base")), 0.5), "a seek tells the GPU-driven layers the new time")
+	impact.free()
 	stepped.free()
 	smooth.free()
 

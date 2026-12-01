@@ -3,6 +3,7 @@ extends RefCounted
 const Values := preload("values.gd")
 const Meshes := preload("meshes.gd")
 const MaterialBinding := preload("material_binding.gd")
+const Compiler := preload("shader_compiler.gd")
 
 const PRIORITY_DISTORTION := -128
 const PRIORITY_DIM := -96
@@ -20,6 +21,10 @@ class Base extends RefCounted:
 	var order := 0
 	var span_length := 1.0
 	var _still := -1
+	## Driven on the GPU (a ProjectBase fork change): its shader works out its own time and curves from the effects clock, so
+	## after it's placed once, the core skips it every frame. Set at build for layers that only depend on time.
+	var gpu := false
+	var gpu_placed := false
 
 	func setup(layer_def: Dictionary, player) -> void:
 		def = layer_def
@@ -122,8 +127,51 @@ class Base extends RefCounted:
 
 	func _bind(options: Dictionary = {}) -> void:
 		options["space"] = ctx.space
-		binding = MaterialBinding.new(_made("material", func(): return MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options)))
+		var gpu_options: Dictionary = options.get("gpu", {})
+		if gpu_options.is_empty():
+			options.erase("gpu")
+		var part := "material_gpu" if not gpu_options.is_empty() else "material"
+		binding = MaterialBinding.new(_made(part, func(): return MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options)))
+		# A material value still animated on the CPU (a colour curve) would need a redraw every frame: drive it on the CPU.
+		if not gpu_options.is_empty() and binding.has_cpu_curves():
+			options.erase("gpu")
+			binding = MaterialBinding.new(_made("material", func(): return MaterialBinding.prepare(def["material"], ctx.spec, ctx.palette, options)))
+			gpu_options = {}
+		gpu = not gpu_options.is_empty()
 		binding.apply_style(ctx.style, not is_3d and not ctx.hdr_2d)
+
+	# What the shader needs to drive this layer on the GPU, or {} if it can't: 3D, not following or spanning points, no
+	# position curve (and no rotation curve unless it faces the camera), every value plain numbers or curves of them, and an
+	# effect whose time is plain (no sustain, hit stop or style warp).
+	func _gpu_options(billboard: bool, shape: String, size_default) -> Dictionary:
+		if not is_3d or not ctx.gpu_allowed() or def.has("follow") or def.has("span") or def.has("parent") or def.has("_style"):
+			return {}
+		if Values.is_curve(def.get("position")) or (not billboard and Values.is_curve(def.get("rotation"))):
+			return {}
+		for k in ["opacity", "size", "scale", "rotation", "position"]:
+			if def.has(k) and not Compiler.gpu_value_ok(def[k]):
+				return {}
+		return {"start": float(def.get("start", 0.0)), "life": float(def.get("life", 0.0)), "tail": tail(),
+			"looping": ctx.looping, "duration": ctx.duration(), "end": ctx._end, "opacity": def.get("opacity", 1),
+			"size": def.get("size", size_default), "scale": def.get("scale", 1), "rotation": def.get("rotation", 0),
+			"billboard": billboard, "shape": shape}
+
+	# Placed once: its position and turn are constants, and its size and scale are applied in the shader.
+	func _gpu_place() -> void:
+		var n: Node3D = node
+		n.position = Values.v3(def.get("position", 0), 0.0)
+		n.rotation_degrees = Vector3.ZERO if (self is Sprite and self.billboard) else Values.v3(def.get("rotation", 0), 0.0)
+		n.scale = Vector3.ONE
+		binding.update(0.0, 0.0, 1.0)
+
+	## Sets the GPU clock values for this layer: the clock reading its time starts from, the effect's time then, how fast it
+	## runs (0 when stopped), and its frame steps.
+	func gpu_sync(origin: float, base: float, rate: float, fps: float, phase: float) -> void:
+		binding.put("u_clock_origin", origin)
+		binding.put("u_time_base", base)
+		binding.put("u_clock_rate", rate)
+		binding.put("u_fps", fps)
+		binding.put("u_phase", phase)
 
 	func _made(part: String, maker: Callable):
 		return ctx.made("%d.%s" % [order, part], maker)
@@ -163,10 +211,13 @@ class Base extends RefCounted:
 
 class MeshShell extends Base:
 	func build(parent: Node) -> void:
-		_bind()
+		_bind({"gpu": _gpu_options(false, "shell", 1)})
 		_mesh_node(_made("mesh", func(): return Meshes.build(def["mesh"], ctx.space, ctx.spec.get("_assets", {}))), parent)
 
 	func apply(u: float, time: float, abs_time: float) -> void:
+		if gpu:
+			_gpu_place()
+			return
 		_place(u)
 		binding.update(u, _clock(time, abs_time), Values.f(def.get("opacity", 1), u))
 
@@ -176,10 +227,14 @@ class Sprite extends Base:
 
 	func build(parent: Node) -> void:
 		billboard = is_3d and def.get("billboard", true)
-		_bind({"billboard": billboard})
-		_mesh_node(_made("mesh", func(): return Meshes.quad(Vector2.ONE, is_3d, is_3d and not billboard and def.get("plane", "xy") == "xz")), parent)
+		var flat_xz: bool = is_3d and not billboard and def.get("plane", "xy") == "xz"
+		_bind({"billboard": billboard, "gpu": _gpu_options(billboard, "quad_xz" if flat_xz else "quad_xy", 1)})
+		_mesh_node(_made("mesh", func(): return Meshes.quad(Vector2.ONE, is_3d, flat_xz)), parent)
 
 	func apply(u: float, time: float, abs_time: float) -> void:
+		if gpu:
+			_gpu_place()
+			return
 		_place(u, Values.v2(def.get("size", 1), u), not billboard, 1)
 		if billboard:
 			binding.put("u_roll", deg_to_rad(Values.v3(def.get("rotation", 0), u).z))

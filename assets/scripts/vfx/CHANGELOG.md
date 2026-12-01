@@ -11,6 +11,15 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: route B, step 2: layers that only depend on time run on the GPU
+
+- Sprites and shells that don't follow anything are driven by their shaders, from a global effects clock (the fork, FORK.md). The core places them once and then skips them.
+- Measured with `measure_cpu.gd`, per copy per frame:
+  - Eldritch impact: 140 to 96 µs every frame, 37 to 25 µs on twos.
+  - Dash: 65 to 41 µs.
+  - Heavy telegraph: 39 to 22 µs.
+- What's left is particle bursts' per-frame values, lights, and beams and following layers. Bursts are next for B; the rest is A's (gameplay-net, `native/src/vfx/`).
+
 ## 2026-12-02: route B, step 1: material curves on the GPU
 
 - The owner's plan: the effects' time curves move into their shaders (B, vfx), and whatever stays on the CPU goes to C++ (A, gameplay-net, `native/src/vfx/`).

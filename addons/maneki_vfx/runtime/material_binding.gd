@@ -2,6 +2,7 @@ extends RefCounted
 
 const Compiler := preload("shader_compiler.gd")
 const Values := preload("values.gd")
+const Clock := preload("clock.gd")
 
 static var _shader_cache: Dictionary = {}
 static var _texture_cache: Dictionary = {}
@@ -43,6 +44,8 @@ static func prepare(mat_def: Dictionary, spec: Dictionary, palette: Dictionary, 
 
 
 static func shader_for(code: String) -> Shader:
+	if code.contains("mvfx_clock"):
+		Clock.ensure() # the global clock must exist before a shader reading it compiles
 	var key := code.hash()
 	if _shader_cache.has(key) and (_shader_cache[key] as Shader).code == code:
 		return _shader_cache[key]
@@ -85,6 +88,14 @@ func put(name: String, value) -> void:
 		return
 	_last[name] = value
 	material.set_shader_parameter(name, value)
+
+
+## Whether any material value is still a curve evaluated on the CPU (a colour curve): such a layer can't be GPU-driven.
+func has_cpu_curves() -> bool:
+	for name in _uniforms:
+		if Values.is_curve(_uniforms[name].value):
+			return true
+	return false
 
 
 func update(u: float, time: float, opacity: float = 1.0) -> void:
