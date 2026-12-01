@@ -500,7 +500,7 @@
     -0.55
    ],
    "width": 0.22,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -699,7 +699,7 @@
     -0.55
    ],
    "width": 0.18,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {

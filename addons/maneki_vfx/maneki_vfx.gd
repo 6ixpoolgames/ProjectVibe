@@ -63,6 +63,8 @@ static func load_effect(path: String, options: Dictionary = {}) -> Dictionary:
 	player.setup(spec, entry.style, entry.made)
 	if options.has("seed"):
 		player.set_meta("mvfx_seed", int(options["seed"]))
+	if options.has("frame_rate") and player.has_method("set_frame_rate"):
+		player.set_frame_rate(float(options["frame_rate"]), float(options.get("frame_phase", 0.0)))
 	if options.has("loops"):
 		player.set_loops(int(options["loops"]))
 	elif options.has("hold"):

@@ -2,6 +2,7 @@
 ## Exits 0 on success, 1 on failure. Run it through tools/run_tests.sh vfx.
 extends SelfTest
 
+const Vfx = preload("res://addons/maneki_vfx/maneki_vfx.gd")
 const HIT := "res://assets/vfx/courier/courier_missile_hit.vfx.json"
 const CAST := "res://assets/vfx/courier/courier_missile_cast.vfx.json"
 const SHIELD := "res://assets/vfx/courier/courier_shield.vfx.json"
@@ -22,6 +23,7 @@ func _ready() -> void:
 	_test_timing(source)
 	_test_drawing(source)
 	TickDriver.tick = real_tick
+	_test_frame_rate()
 	await _test_abilities()
 	_finish()
 
@@ -170,6 +172,29 @@ func _test_drawing(source: Node3D) -> void:
 
 
 # A real pawn with the faction ability set, driven by its AI controller: the base cue set plays each ability's effects.
+# Effects animated on twos: the clock runs on, but the effect is drawn only on each step of its frame rate.
+func _test_frame_rate() -> void:
+	var stepped: Node3D = Vfx.create(HIT, {"seed": 1, "frame_rate": 12.0})
+	var smooth: Node3D = Vfx.create(HIT, {"seed": 1})
+	if stepped == null or smooth == null:
+		_check(false, "effects with and without a frame rate are made")
+		return
+	add_child(stepped)
+	add_child(smooth)
+	for player in [stepped, smooth]:
+		player.set_process(false)
+		player.play()
+	var drawn: Array[float] = []
+	for frame in 6:
+		stepped._process(1.0 / 60.0)
+		smooth._process(1.0 / 60.0)
+		drawn.append(stepped.core._held_at)
+	_check(is_equal_approx(drawn[0], drawn[3]) and drawn[5] > drawn[0], "at 12 a second, an effect holds each step for five frames at 60, then moves on")
+	_check(is_equal_approx(smooth.core._held_at, smooth.core.time), "without a frame rate it draws every frame")
+	stepped.free()
+	smooth.free()
+
+
 func _test_abilities() -> void:
 	TickDriver.tick_rate = TickDriver.REFERENCE_RATE
 	var ground := StaticBody3D.new()

@@ -11,6 +11,22 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: effects on twos; cheaper projectiles
+
+- **`VfxManager.frame_rate`** (12 by default): effects animate at 12 frames a second, each held until the next, for the hand-drawn look (as in Arcane). An effect redraws only on its steps, and each effect's steps are offset by its seed so they don't all land on one frame. 0 draws every frame; an effect's own `frame_rate` wins.
+- **`VfxEffectComponent`:** the whole effect rides the projectile every frame, so the bolt flies smoothly. Its shape points (the tails) move only on each step. `frame_rate` -1 takes the manager's.
+- **The eldritch blast's cast follows its caster,** so its seal floats at the muzzle in her facing frame through jumps and turns. It had been left where the cast started; the in-game check caught it.
+- **CPU cost per effect per frame,** measured with 50 copies alive (the fork's update in GDScript; particles move on the GPU):
+
+  | Effect | Before | Redraws batched | At 12 fps |
+  |---|---|---|---|
+  | Eldritch bolt (steered) | 1.65 ms | 0.41 ms | 0.15 ms |
+  | Missile dart (steered) | 0.80 ms | 0.31 ms | 0.11 ms |
+  | Eldritch impact (12 layers) | 0.14 ms | 0.14 ms | 0.04 ms |
+  | Dash | 0.06 ms | 0.06 ms | 0.02 ms |
+
+  The steered effects' beams were also cut to one segment each (their shape is in the material).
+
 ## 2026-12-02: code review fixes (docs/reviews/CODE_REVIEW_2026-12-02.md)
 
 - **Rollback (fix-first #3):** `_on_rollback` read `after_rollback`'s second argument as the tick it went back to. TickDriver sends `(from_tick, to_tick)`, the tick it went back to and the last it re-ran, and sends it after the re-run. So mispredicted cues never faded, and the test passed only because it called the handler with the arguments swapped. Now cues that started after `from_tick` stand if the re-run played them again (`VfxInstance.replayed`) or the watcher finds their ability's start again, the ability's run having ended or not. The rest fade. Tag cues aren't re-checked (`VfxInstance.rechecked`): GameplayCues never sends them again. The test now calls it in TickDriver's order.

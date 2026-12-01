@@ -5,7 +5,8 @@
 ## block (extent, center, ground, background, loops). Run it through tools/vfx/preview.sh, which takes the run lock,
 ## fixes the frame rate and the window size, and encodes the GIFs afterwards. Every effect is spawned with seed 1, so a
 ## preview is the same every time. Arguments after "--": effect paths (res://, absolute, or relative to the project), then
-## [code]--out <folder>[/code] (default build/vfx_previews) and [code]--fps <n>[/code] (the same as Godot's --fixed-fps). Writes [code]<name>.rgb[/code] (the empty stage, then the frames, 8-bit RGB) and
+## [code]--out <folder>[/code] (default build/vfx_previews), [code]--fps <n>[/code] (the same as Godot's --fixed-fps) and
+## [code]--frame-rate <n>[/code] (the effects' animation rate, 12 by default as in the game; 0 every frame). Writes [code]<name>.rgb[/code] (the empty stage, then the frames, 8-bit RGB) and
 ## [code]<name>.json[/code] (size, fps, frame count, the effect's comment) for each effect.
 ## [br]
 ## A sidecar beside the effect, [code]<name>.preview.json[/code], sets what the effect file can't (it's read only here, never
@@ -39,6 +40,7 @@ var _camera: Camera3D
 var _stage: Node3D
 ## The frame rate Godot runs at (preview.sh passes the same number to --fixed-fps): Godot keeps that argument to itself.
 var _fps := 25
+var _frame_rate := 12.0 # the effects' animation rate, as VfxManager sets it in the game (--frame-rate; 0: every frame)
 ## The figure's animation player, and the clips the sidecar schedules: [[seconds, name], ...], earliest first.
 var _figure_player: AnimationPlayer
 var _figure_clips: Array = []
@@ -59,6 +61,10 @@ func _ready() -> void:
 			continue
 		if args[i] == "--fps" and i + 1 < args.size():
 			_fps = int(args[i + 1])
+			i += 2
+			continue
+		if args[i] == "--frame-rate" and i + 1 < args.size():
+			_frame_rate = float(args[i + 1])
 			i += 2
 			continue
 		var given := args[i]
@@ -131,7 +137,7 @@ func _render(path: String, out: String) -> bool:
 	if sidecar.get("figure", is_zero_approx(float(preview.get("ground", -1.0)))):
 		_add_figure(sidecar)
 
-	var options := {"seed": 1}
+	var options := {"seed": 1, "frame_rate": _frame_rate}
 	var loops := int(preview.get("loops", 2))
 	if spec.has("sustain"):
 		options["loops"] = loops

@@ -63,6 +63,7 @@
    "from": "tail_far",
    "to": "head",
    "width": 0.3,
+   "segments": 4,
    "comment": "The wake: void purple, thin at the tail.",
    "width_along": [
     [
@@ -173,7 +174,7 @@
    "from": "tail_far",
    "to": "head",
    "width": 0.5,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -346,7 +347,7 @@
    "from": "tail_far",
    "to": "head",
    "width": 0.42,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -518,7 +519,7 @@
    "from": "tail_far",
    "to": "tail",
    "width": 0.32,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -711,7 +712,7 @@
    "from": "tail",
    "to": "head",
    "width": 0.3,
-   "segments": 16,
+   "segments": 1,
    "comment": "The bolt itself: an elongated teardrop along the flight, a round hot head tapering back to a point.",
    "material": {
     "nodes": [

@@ -1663,7 +1663,7 @@
     0.2
    ],
    "width": 0.2,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -1904,7 +1904,7 @@
     -0.3
    ],
    "width": 0.2,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -2144,7 +2144,7 @@
     0.65
    ],
    "width": 0.2,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -2384,7 +2384,7 @@
     -0.75
    ],
    "width": 0.2,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {
@@ -2624,7 +2624,7 @@
     0.1
    ],
    "width": 0.2,
-   "segments": 24,
+   "segments": 1,
    "material": {
     "nodes": [
      {

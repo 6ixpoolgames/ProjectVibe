@@ -26,11 +26,15 @@ const Vfx = preload("res://addons/maneki_vfx/maneki_vfx.gd")
 @export var tail_length := 0.45
 ## How far behind the head its far tail is, in metres along the flight.
 @export var tail_far_length := 1.2
+## Frames a second it animates at (see [member VfxManager.frame_rate]); -1 takes VfxManager's.
+@export var frame_rate := -1.0
 ## The effect's seed. Fixed by default, so every copy looks the same; set one per copy for variety.
 @export var effect_seed := 1
 
 ## The playing effect, or null: nothing set, nothing drawn (a run with no display), or it ended.
 var player: Node3D = null
+var _step_seconds := 0.0 # with a frame rate: how often the shape's points are moved
+var _since_step := 0.0
 var _path: Array[Vector3] = [] # where it has been, oldest first, back to about tail_far_length
 
 
@@ -39,13 +43,18 @@ func _ready() -> void:
 		if not steer_points:
 			queue_free() # an impact with nothing to draw is done
 		return
-	player = Vfx.create(effect, {"seed": effect_seed})
+	var rate := frame_rate
+	if rate < 0.0:
+		var manager := GameMode.get_module(VfxManager) as VfxManager
+		rate = manager.frame_rate if manager else 0.0
+	_step_seconds = 1.0 / rate if rate > 0.0 else 0.0
+	player = Vfx.create(effect, {"seed": effect_seed, "frame_rate": rate, "frame_phase": randf()})
 	if player == null:
 		return
 	add_child(player)
 	if steer_points:
 		player.top_level = true
-		player.global_transform = Transform3D.IDENTITY
+		player.global_transform = Transform3D(Basis.IDENTITY, global_position)
 		# Before it has flown, the tails sit behind it along its facing (-Z forward), so the first frame isn't a dart of no length.
 		var back := global_basis.z.normalized()
 		_path = [global_position + back * tail_far_length, global_position + back * tail_length]
@@ -58,12 +67,26 @@ func _ready() -> void:
 	set_process(steer_points)
 
 
-func _process(_delta: float) -> void:
-	if player != null and is_instance_valid(player):
-		_steer()
+func _process(delta: float) -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	# The whole effect rides the head every frame, so the bolt itself flies smoothly; with a frame rate its shape (where the
+	# tails trail) is moved only on each step, like the rest of its animation.
+	player.global_position = global_position
+	_record()
+	_since_step += delta
+	if _step_seconds <= 0.0 or _since_step >= _step_seconds:
+		_since_step = fmod(_since_step, _step_seconds) if _step_seconds > 0.0 else 0.0
+		_place_points()
 
 
 func _steer() -> void:
+	_record()
+	_place_points()
+
+
+# Where it has been, trimmed to what the far tail needs.
+func _record() -> void:
 	if _path.is_empty() or global_position.distance_squared_to(_path[-1]) > 0.000001:
 		_path.append(global_position)
 	# Keep only as much of the path as the far tail needs.
@@ -73,6 +96,9 @@ func _steer() -> void:
 		if length > tail_far_length and i > 1:
 			_path = _path.slice(i - 1)
 			break
+
+
+func _place_points() -> void:
 	player.set_point("head", global_position)
 	player.set_point("tail", _behind(tail_length))
 	player.set_point("tail_far", _behind(tail_far_length))

@@ -17,6 +17,9 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 
 - **Warm-up draws before it frees:** `warm_up()` frees its viewport after a frame has drawn (`RenderingServer.frame_post_draw`), not on the next `process_frame`, which comes before drawing, so nothing was compiled. Changed: `maneki_vfx.gd`.
 
+- **Frame rate (animating on twos):** `frame_rate` is a top-level effect field (0 by default), and `options.frame_rate` / `frame_phase` in `create()`. A stepped effect's clock runs on, but it's drawn only on each step and held between, so it costs a redraw per step, not per frame. An effect's own rate above 0 wins over the game's. Points that follow a node (a socket) or were moved still redraw every frame, at the held time, so the effect keeps up with what it's on. Changed: `runtime/core.gd` (`set_frame_rate`, `_stepped`, `process`), `runtime/player_3d.gd`, `maneki_vfx.gd`, `catalog/catalog.json`.
+- **One redraw per frame for moved points:** `set_point` and `bind_point` on a playing, processing effect no longer redraw at once; the next process draws once. A projectile moves three points a frame, which had cost four full redraws. Changed: `runtime/core.gd` (`_redraw`).
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

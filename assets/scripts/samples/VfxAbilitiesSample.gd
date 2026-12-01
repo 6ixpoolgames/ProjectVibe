@@ -36,7 +36,7 @@ const SPRINT_FROM := 7.0
 const WALK_CLIP_SPEED := 4.0
 const SPRINT_CLIP_SPEED := 8.0
 ## The frame rate a recording is made at: run it with the same --fixed-fps (Godot keeps that argument to itself).
-const RECORD_FPS := 25
+const RECORD_FPS := 30
 
 var _pawn: Pawn
 var _ai: AIController

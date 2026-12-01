@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-02: previews on twos
+
+- `preview.sh` renders effects at the game's effect frame rate, 12 by default (`VFX_PREVIEW_FRAME_RATE`; 0 is smooth). `vfx_preview.gd` takes `--frame-rate`.
+
 ## 2026-12-02: infernal runes
 
 - `make_runes.py` gains the `infernal` script: demonic marks, all sharp angles. Barbed stems and tridents (a low crossbar makes an inverted cross), horned crescents over a stake, slit eyes in spiked diamonds, jagged spines, and thorns. The eldritch blast's seal uses it.

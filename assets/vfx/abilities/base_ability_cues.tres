@@ -52,7 +52,7 @@ effect = "res://assets/vfx/eldritch/eldritch_blast_cast.vfx.json"
 socket = &"palm_r"
 budget = &"combat"
 held = false
-follows_source = false
+follows_source = true
 
 [resource]
 script = ExtResource("1_set")

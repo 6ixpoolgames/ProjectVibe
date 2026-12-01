@@ -43,6 +43,12 @@ var cull_radius := -1.0
 var _skip_world := false
 var _drawn := false
 var _stale := false
+## Frames a second the effect animates at, held between (the hand-drawn "on twos" look, and a redraw only on each step);
+## 0 redraws every frame. The effect's own "frame_rate", when above 0, wins over the one the game sets.
+var frame_rate := 0.0
+var _frame_phase := 0.0 # where its steps fall, 0..1 of a step, so effects step on different frames
+var _held_at := -1.0 # the stepped time last drawn
+var _points_moved := false # a point was set since the last draw
 var _late_queued := false
 var _point_gain := 1.0
 var _end := 1.0
@@ -56,6 +62,8 @@ func setup(owner: Node, checked_spec: Dictionary, style_profile: Dictionary, sha
 	shared = shared_parts
 	space = spec.get("space", "3d")
 	looping = spec.get("loop", false)
+	if float(spec.get("frame_rate", 0.0)) > 0.0:
+		frame_rate = float(spec["frame_rate"])
 	palette = Style.palette(spec, style)
 	spec = Style.apply_kit(spec, style)
 	if anchors != null:
@@ -226,8 +234,9 @@ func play(from: float = 0.0) -> void:
 	time = max(from, 0.0)
 	playing = true
 	_fresh = true
+	_held_at = _stepped(time)
 	if built:
-		apply(time)
+		apply(_held_at)
 
 
 func stop() -> void:
@@ -236,8 +245,23 @@ func stop() -> void:
 
 func seek(t: float) -> void:
 	time = max(t, 0.0)
+	_held_at = _stepped(time)
 	if built:
-		apply(time)
+		apply(_held_at)
+
+
+## Sets the effect's animation rate (see [member frame_rate]) and where its steps fall (phase, 0..1 of a step).
+func set_frame_rate(rate: float, phase := 0.0) -> void:
+	if float(spec.get("frame_rate", 0.0)) <= 0.0: # the effect's own rate wins (the loader fills in 0 where it has none)
+		frame_rate = maxf(rate, 0.0)
+	_frame_phase = fposmod(phase, 1.0)
+
+
+# The time drawn for a clock time: itself, or with a frame rate, the start of its step.
+func _stepped(t: float) -> float:
+	if frame_rate <= 0.0:
+		return t
+	return maxf((floorf(t * frame_rate + _frame_phase) - _frame_phase) / frame_rate, 0.0)
 
 
 func process(delta: float) -> void:
@@ -256,14 +280,28 @@ func process(delta: float) -> void:
 	if time >= total and not looping:
 		time = total
 		apply(time)
+		_held_at = time
 		playing = false
 		_release_camera()
 		host.emit_signal("finished")
 		if autofree:
 			host.queue_free()
 		return
-	apply(time)
+	var drawn := _stepped(time)
+	# Held: this frame shows the last step. Points that moved or follow a node (a hand) still redraw, at the held time, so the
+	# effect keeps up with what it's on while its animation steps.
+	if frame_rate > 0.0 and drawn == _held_at and not _stale and not _points_moved and not _follows_nodes():
+		return
+	_held_at = drawn
+	_points_moved = false
+	apply(drawn)
 
+
+func _follows_nodes() -> bool:
+	for source in _point_sources.values():
+		if source.has("node"):
+			return true
+	return anchors.has_node_sources()
 
 func _fire(prev: float, now: float) -> void:
 	var total := duration()
@@ -498,8 +536,14 @@ func unbind() -> void:
 
 
 func _redraw() -> void:
-	if built:
-		apply(time)
+	if not built:
+		return
+	# A playing effect redraws in its next process anyway: moving several points in a frame (a projectile's head and tails)
+	# then costs one redraw, not one per point.
+	if playing and host != null and is_instance_valid(host) and host.is_processing() and host.is_inside_tree():
+		_points_moved = true
+		return
+	apply(time)
 
 
 func _culled() -> bool:

@@ -56,6 +56,10 @@ signal cue_ended(instance: VfxInstance)
 	&"foot_l": ["LeftFoot", "J_Bip_L_Foot"], &"foot_r": ["RightFoot", "J_Bip_R_Foot"],
 	&"chest": ["UpperChest", "J_Bip_C_UpperChest"], &"head_top": ["Head", "J_Bip_C_Head"],
 }
+## Frames a second effects animate at, each held until the next: the hand-drawn look of effects animated on twos (as in
+## Arcane), and an effect redraws only on its steps, which saves most of its CPU cost. Each effect's steps are offset by its
+## seed, so effects don't all redraw on one frame. 0: every frame. An effect's own "frame_rate" wins.
+@export_range(0.0, 60.0, 1.0) var frame_rate := 12.0
 ## On: effects are made and drawn. Off (a run with no display): cues are still keyed, counted and sent, but nothing is drawn.
 var draws := DisplayServer.get_name() != "headless"
 
@@ -340,7 +344,8 @@ func _on_cue_fired(tag: StringName, pawn: Pawn, data: Dictionary) -> void:
 func _spawn(instance: VfxInstance, at) -> bool:
 	var cue := instance.cue
 	var elapsed := _seconds_since(instance.start_tick, TickDriver.tick)
-	var player: Node3D = Vfx.create(cue.effect, {"seed": instance.seed})
+	var player: Node3D = Vfx.create(cue.effect, {"seed": instance.seed, "frame_rate": frame_rate,
+		"frame_phase": float(instance.seed % 997) / 997.0})
 	if player == null:
 		return false
 	if not cue.held and not player.spec().get("loop", false) and elapsed >= player.duration():

@@ -60,6 +60,7 @@
   "effect": {
     "format": { "type": "string", "doc": "\"maneki-vfx/0\"." },
     "name": { "type": "string", "doc": "A short name for the effect." },
+    "frame_rate": { "type": "number", "default": 0, "min": 0, "max": 120, "doc": "Frames a second the effect animates at, each held until the next (the hand-drawn look of effects animated on twos, as in Arcane), and drawn only on those steps. 0: every frame, or the rate the game sets. A game sets a default when it creates the effect (options.frame_rate); this field wins. Things the game moves (a projectile's whole effect) still move every frame. (A ProjectBase fork field.)" },
     "scale": { "type": "number", "default": 1, "min": 0.01, "max": 100, "doc": "3D: a uniform size for the whole effect, applied to its root node, so an effect authored at another size fits the reference character without rewriting every length. Gravity, being in world space, is not scaled. A game's own spawn scale multiplies it. (A ProjectBase fork field.)" },
     "space": { "type": "enum", "options": ["2d", "3d"], "required": true, "doc": "2D effects use pixels and canvas shaders; 3D effects use meters and spatial shaders." },
     "duration": { "type": "number", "required": true, "min": 0.01, "max": 60, "doc": "Seconds on the effect's clock, not counting hit-stop holds. Particles born before the end live out their lifetime: a one-shot effect plays until the last one is gone." },

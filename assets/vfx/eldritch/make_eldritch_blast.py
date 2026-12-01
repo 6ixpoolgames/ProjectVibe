@@ -111,7 +111,9 @@ def viscous_material(seed, amp=0.32, thick=(0.05, 0.13), flow=-2.6, writhe=0.9, 
 def tendril(id_, from_point, to_point, width, seed, comment=None, **opts):
     """A beam drawing one viscous filament (see viscous_material); width is how far it may snake from side to side."""
     layer_keys = ("life", "start", "opacity")
-    layer = {"id": id_, "type": "beam", "role": "core", "from": from_point, "to": to_point, "width": width, "segments": 24,
+    # A straight ribbon: the filament's snaking is all in the material, so one segment does (a beam's mesh is rebuilt on the CPU
+    # whenever its ends or the camera move, which for a projectile is every frame).
+    layer = {"id": id_, "type": "beam", "role": "core", "from": from_point, "to": to_point, "width": width, "segments": 1,
              "material": viscous_material(seed, **{k: v for k, v in opts.items() if k not in layer_keys})}
     for k in layer_keys:
         if k in opts:
@@ -186,7 +188,7 @@ effect("eldritch_blast_bolt", 0.4,
        [
            {"id": "light", "type": "light", "role": "light", "follow": "head", "color": "$primary", "range": 2.0, "attenuation": 1.5,
             "energy": 0.9, "flicker": 0.35, "flicker_rate": 22},
-           {"id": "trail", "type": "beam", "role": "trail", "from": "tail_far", "to": "head", "width": 0.3,
+           {"id": "trail", "type": "beam", "role": "trail", "from": "tail_far", "to": "head", "width": 0.3, "segments": 4,
             "comment": "The wake: void purple, thin at the tail.", "width_along": [[0, 0.2], [1, 1]],
             "material": {"nodes": [
                 {"id": "edge", "op": "mask", "axis": "v", "start": 0, "end": 1, "feather_start": 0.5, "feather_end": 0.5},
@@ -205,7 +207,7 @@ effect("eldritch_blast_bolt", 0.4,
            dict({"id": "halo", "type": "sprite", "role": "glow", "follow": "head", "material": {"nodes": [
                {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.4}], "color": "$primary", "alpha": "g",
                "emission": 1.3}}, size=0.5),
-           {"id": "drop", "type": "beam", "role": "core", "from": "tail", "to": "head", "width": 0.3, "segments": 16,
+           {"id": "drop", "type": "beam", "role": "core", "from": "tail", "to": "head", "width": 0.3, "segments": 1,
             "comment": "The bolt itself: an elongated teardrop along the flight, a round hot head tapering back to a point.",
             "material": {"nodes": [
                 {"id": "above", "op": "math", "fn": "subtract", "a": "uv.y", "b": 0.5},

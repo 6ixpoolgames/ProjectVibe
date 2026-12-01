@@ -240,7 +240,8 @@ CUES = {
 # darts, bolts and impacts are the projectiles' own scenes (assets/vfx/courier/, assets/vfx/eldritch/).
 TAG_CUES = {
     "cue.ability.bolt.cast": [("courier/courier_missile_cast", False, False, "palm_r")],
-    "cue.ability.eldritch_blast.cast": [("eldritch/eldritch_blast_cast", False, False, "palm_r")],
+    # follows the caster: its seal floats at the muzzle in her facing frame, so it moves and turns with her
+    "cue.ability.eldritch_blast.cast": [("eldritch/eldritch_blast_cast", False, True, "palm_r")],
 }
 subs, seen, n = [], set(), 0
 

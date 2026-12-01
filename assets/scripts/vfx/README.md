@@ -47,6 +47,8 @@ Pass the tick the moment happened on, not the current tick. A cue that arrives l
 
 **Effects on bodies of different sizes:** turn on `wraps_body`, and set each pawn's height (metres to the top of the skull) as its `body_height` meta. The effect is scaled by height over 1.60 m.
 
+**Effects on twos:** `VfxManager.frame_rate` (12) makes every effect animate at 12 frames a second, held between: the hand-drawn look, and about a third of the CPU cost. An effect that should stay smooth sets its own `frame_rate` (say 60). Projectiles still fly smoothly, since the component moves the whole effect every frame.
+
 ## How it behaves
 
 - **Once per key:** a cue's key is its pawn's network entity id (offline, a hash of its name), the definition, the start tick and the salt. Playing the same key again returns the cue already playing. A key that played and finished stays remembered for 1800 ticks, so watching an ability that already started plays nothing new.

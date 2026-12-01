@@ -91,6 +91,10 @@ func release() -> void:
 	core.release()
 
 
+func set_frame_rate(rate: float, phase := 0.0) -> void:
+	core.set_frame_rate(rate, phase)
+
+
 func set_loops(count: int) -> void:
 	core.set_loops(count)
 
