@@ -17,9 +17,7 @@ a day, L more.
 - **`VfxEffectComponent`:** an effect as part of a scene. Steered points (`head`, `tail`, `tail_far`) follow a projectile's path by distance, so a fast shot keeps the dart's shape (by time, the bolt's tail stretched 5 m). Impacts free themselves when their effect ends.
 - **The bolt** (`abilities/bolt.tres`, gameplay-net's file, with their knowledge) flies the courier's dart and lands with her hit, replacing the yellow box.
 - **The sample:** `vfx_abilities_sample -- --look=courier` draws the pawn as the courier on the real PawnAnimator; the loop adds a jump and the missile.
-- **Known:**
-  - The bolt launches at its 12-tick windup (0.2 s), before the cast clip's release marker (0.37 s), so the dart leaves before the cast's flash. Aligning them is gameplay-net's call.
-  - `faction_arena_sample_selftest` now reports `leaked=8`. The bolt's impacts are added to their parent by a deferred call, which orphans them when the parent goes first at the test's end (`ProjectileDefinition.spawn_impact`, reported to gameplay-net).
+- **Timing:** gameplay-net moved the bolt's windup to 22 ticks, so the dart leaves on the cast clip's release marker, at the cast's flash.
 
 ## 2026-12-01: spring-bone physics for the rigged characters
 
