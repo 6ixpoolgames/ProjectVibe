@@ -1,0 +1,15 @@
+{
+  "comment": "Preview only (tools/vfx/preview.sh): the courier's hand-keyed Dash clip (tools/blender_pipeline/courier/rig/anim_dash.py) under the dash effect, from the side.",
+  "clips": [
+    [
+      0.0,
+      "Dash"
+    ]
+  ],
+  "view": [
+    1.0,
+    0.25,
+    -0.35
+  ],
+  "seconds": 0.8
+}

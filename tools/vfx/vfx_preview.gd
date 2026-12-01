@@ -175,7 +175,9 @@ func _render(path: String, out: String) -> bool:
 		size = image.get_size()
 		file.store_buffer(image.get_data())
 		frames += 1
-		if not player.is_playing():
+		# A sidecar that sets "seconds" is recorded for all of them (a figure's clip can outlast its effect); otherwise the
+		# recording ends a few frames after the effect does.
+		if not player.is_playing() and not sidecar.has("seconds"):
 			after_end += 1
 			if after_end >= TAIL_FRAMES:
 				break

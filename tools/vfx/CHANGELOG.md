@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-01: a sidecar's length is recorded in full
+
+- **A sidecar's `"seconds"` is now recorded in full,** even after the effect ends, so a figure's clip that outlasts its effect is seen to the end. The dash's sidecar plays the courier's hand-keyed `Dash` clip under the effect.
+
 ## 2026-12-01: figure height by art's measure
 
 - `reference_figure.json` gains `model_height`, the model's skull-top height in its own units. The figure scales by `height / model_height` and prints its height to the top of the hair. Fitting the whole bounds (hair and shoes included) is now only the fallback.
