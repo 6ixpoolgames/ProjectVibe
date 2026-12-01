@@ -14,6 +14,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-01
 
+- **Menus get the cursor:** while a screen that takes all input is open (the pause menu, options, a dialog: `UIManager.blocks_game_input`), the controller shows the mouse and won't capture it. Once the last one closes, it captures it again if it had it. The menus' own mouse handling is the UI framework's.
 - **Input names are settings:** `PlayerController`'s walking, zoom, click-to-move and reset-zoom actions are exports (the "Input names" group: `move_left_key`... `reset_zoom_key`), with the old names as defaults.
 
 ## 2026-11-25

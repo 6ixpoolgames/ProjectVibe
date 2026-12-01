@@ -89,6 +89,11 @@ func _ready() -> void:
 	step_host.add_child(move_step)
 	add_child(step_host)
 	step_host.set_pawn(pawn)
+	# A menu that takes all input (the pause menu, options, a dialog) gets the cursor while it's open, so it's used with the mouse.
+	var ui := get_node_or_null(^"/root/UIManager")
+	if ui:
+		ui.screen_opened.connect(func(_screen: UIScreen) -> void: _follow_menus())
+		ui.screen_closed.connect(func(_screen: UIScreen) -> void: _follow_menus())
 
 
 func _exit_tree() -> void:
@@ -367,6 +372,8 @@ func _read_look_extra() -> Vector2:
 
 
 var _had_pawn := false
+var _menu_has_mouse := false # a menu took the cursor; it's captured again when the last one closes
+var _mouse_before_menu := Input.MOUSE_MODE_VISIBLE
 
 
 func _has_actions(actions: Array[StringName]) -> bool:
@@ -436,8 +443,27 @@ func _make_spectator() -> FreeFlyCamera:
 
 
 func _capture_mouse() -> void:
-	if look_mode == LookMode.CAPTURED and not click_to_move:
+	if look_mode == LookMode.CAPTURED and not click_to_move and not _menu_open():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# True while a menu takes all input (UIManager.blocks_game_input): the cursor is the menu's then.
+func _menu_open() -> bool:
+	var ui := get_node_or_null(^"/root/UIManager")
+	return ui != null and ui.blocks_game_input()
+
+
+# A menu opened or closed: the cursor shows while one takes all input, and goes back to how it was once the last one closes.
+func _follow_menus() -> void:
+	var open := _menu_open()
+	if open and not _menu_has_mouse:
+		_menu_has_mouse = true
+		_mouse_before_menu = Input.mouse_mode
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif not open and _menu_has_mouse:
+		_menu_has_mouse = false
+		if _mouse_before_menu == Input.MOUSE_MODE_CAPTURED:
+			_capture_mouse()
 
 
 func _show_mouse() -> void:

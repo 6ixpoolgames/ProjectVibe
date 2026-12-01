@@ -201,6 +201,7 @@ func _test_ai_shoots() -> void:
 			behaviours.remove_child(behaviour)
 			behaviour.free()
 	add_child(goblin)
+	_ranged_of(goblin).set_max_charges(1000) # Claude 2026-12-01: plenty; the bolt has one charge a 6 s now, which isn't what's tested
 	var target := _make_pawn(Vector3(360, 0.1, -10), 1)
 	await _ticks(10)
 	var hits := _count_hits(target)
@@ -255,6 +256,7 @@ func _test_keep_distance() -> void:
 	goblin.team = 2
 	goblin.position = Vector3(-360, 0.1, 0)
 	add_child(goblin)
+	_ranged_of(goblin).set_max_charges(1000) # Claude 2026-12-01: plenty, as above: keeping distance with ammo is what's tested
 	var keep: AIKeepDistanceBehaviour = goblin.get_node("AIManager/AIBehaviourManager/KeepDistance")
 	var target := _make_pawn(Vector3(-360, 0.1, -10), 1) # close enough to be seen quickly: sight fills slower with distance
 	var health := target.status_manager.get_stat(&"Health")

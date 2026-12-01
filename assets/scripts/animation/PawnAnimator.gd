@@ -81,6 +81,7 @@ var _clips := {} # the character's clip names -> true, so a missing one isn't re
 var _requested := {} # transition parameter -> the clip last requested
 var _has_air := false
 var _delta := 0.0 # this update's seconds
+var _planned := {} # ability instance id -> its planned run in ticks (_planned_ticks)
 var _meshes: Array[GeometryInstance3D] = [] # the character's meshes, for switching shadows by tier
 var _shadows_on := true
 ## The character's spring-bone physics (hair, skirts), or null: [CharacterSpringBones].
@@ -362,12 +363,28 @@ func _clip_of(ability: AbilityBase, now: float, rate: float) -> Dictionary:
 	var length := _clip_length(whole.clip)
 	var elapsed := (now - float(ability.started_at)) / rate
 	var time: float
-	var run_ticks: int = ability.ends_at - ability.started_at
+	var run_ticks := _planned_ticks(ability)
 	if whole.fit == ActionClip.Fit.STRETCH and run_ticks > 0 and run_ticks < 1 << 30:
 		time = clampf(elapsed / (float(run_ticks) / rate), 0.0, 1.0) * length
 	else:
 		time = _fit_time(elapsed, whole, length)
 	return {"clip": whole, "time": time, "key": [ability.started_at]}
+
+
+# How long a run is meant to last, for stretching its clip. A stepped ability's ends_at is only its cap (max_steps_ticks), so its
+# steps' own lengths, one after another (a swing's windup, sweep and recovery), stand for it; a step that waits on something has no
+# length and counts nothing. Worked out once per ability.
+func _planned_ticks(ability: AbilityBase) -> int:
+	if not ability.is_stepped():
+		return ability.ends_at - ability.started_at
+	var id := ability.get_instance_id()
+	if not _planned.has(id):
+		var total := 0
+		for step in ability.steps:
+			if step.has_length():
+				total += step.length()
+		_planned[id] = total
+	return _planned[id]
 
 
 static func _fit_time(elapsed: float, clip: ActionClip, length: float) -> float:

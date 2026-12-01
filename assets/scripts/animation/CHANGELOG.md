@@ -15,6 +15,7 @@ a day, L more.
 
 ## 2026-12-01
 
+- **A stepped ability's clip stretches over its steps,** not its cap. A swing's `ends_at` is `max_steps_ticks`, so a STRETCH clip played slowly and was cut off in the windup. Its steps' own lengths, one after another, stand for its run now (`_planned_ticks`; found by the VFX lead).
 - **The dash plays its clip:** `DashDefinition` names `Dash` on the full body, stretched over its two phases (art's hand-keyed courier clip, launch on frame 5). The mannequin and Nightshade, with no Dash of their own, map it to the library's `Roll` (`clip_names`). `animation_selftest` checks it (36).
 
 - **Spring bones on characters** (VFX's `CharacterSpringBones`, moved here from the samples now the animator takes it in, as VFX

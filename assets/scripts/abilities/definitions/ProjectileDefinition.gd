@@ -153,7 +153,16 @@ func spawn_impact(parent: Node, at: Vector3) -> void:
 		timer.wait_time = impact_seconds
 		timer.timeout.connect(impact.queue_free)
 		impact.add_child(timer)
-	parent.add_child.call_deferred(impact)
+	_add_impact.call_deferred(parent, impact)
+
+
+# Adds an impact once the frame's work is done, or frees it if its parent went first (a level unloading, a test ending), so it
+# isn't left orphaned.
+func _add_impact(parent: Node, impact: Node3D) -> void:
+	if is_instance_valid(parent) and parent.is_inside_tree():
+		parent.add_child(impact)
+	else:
+		impact.free()
 
 
 # Each tick's distance is its speed at the middle of the tick: the same sum on every machine.

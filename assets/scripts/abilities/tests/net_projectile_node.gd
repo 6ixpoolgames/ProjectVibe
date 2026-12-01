@@ -104,6 +104,10 @@ func _on_entity_spawned(entity: NetworkEntity) -> void:
 		health.current = HEALTH
 	if entity.owner_peer == 0:
 		_shooters.append(pawn)
+		# Claude 2026-12-01: plenty of charges; the bolt has one a 6 s now, and every shot starting is what's tested.
+		for ability in pawn.ability_manager.get_abilities():
+			if ability is RangedAttackAbility:
+				ability.set_max_charges(1000)
 	else:
 		_players.append(pawn)
 		if entity.is_local:

@@ -5,9 +5,4 @@
 
 [resource]
 script = ExtResource("2_46cll")
-max_charges = 6
-recharges = true
-charge_restore_ticks = 600
-restore_all_charges = true
-changed_values = PackedStringArray("max_charges", "recharges", "charge_restore_ticks", "restore_all_charges")
 based_on = ExtResource("1_72pkg")
