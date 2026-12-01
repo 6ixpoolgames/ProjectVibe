@@ -38,7 +38,7 @@ Nobody outside the VFX lead edits `ProjectBase/addons/maneki_vfx/`, `ProjectBase
   - A projectile's parts use named points, below.
 - **Characters differ in size.** Each has its own proportion profile, whose `height` key is metres from the floor to the top of the skull, barefoot: the courier is 1.60 m and Nightshade 1.72 m (art's picks; the owner may change them). So:
   - **Size effects to the courier at 1.60 m,** the reference character, in metres, and say so in the comment.
-  - **The `scale` field** (a fork addition) sizes a whole effect without rewriting its lengths. Use it only for an effect authored at another size, and say why in the comment, as the courier's first effects do (`0.8155`, made for an older 1.95-unit courier). New effects leave it at 1.
+  - **The `scale` field** (a fork addition) sizes a whole effect without rewriting its lengths. Use it only for an effect authored at another size, and say why in the comment. New effects leave it at 1.
   - **Don't rely on default point positions.** They only place the effect in the preview; in the game, points are bound to sockets on the actual character.
   - **An effect that wraps a body** (a shield bubble, an aura, a ground circle) says in its comment that it does. The game scales it at spawn by the character's height over 1.60 m, so don't make one copy per character.
 

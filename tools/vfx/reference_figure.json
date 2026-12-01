@@ -1,5 +1,5 @@
 {
-  "comment": "The reference character the preview stands in effects (VFX_STANDARDS.md section 3). The model is loaded at run time from outside the repository (it's art's file, not committed); without it the preview shows a mannequin. 'front' is the way the model faces as exported; the preview turns it to face -z. 'height' fits it to the reference height whatever its export scale. 'clip' plays when an effect's sidecar names none. 'sockets' maps each socket name (VFX_STANDARDS.md section 4) to the bone the preview binds it to; the palms use the middle-finger bones as stand-ins until the rig has palm sockets.",
+  "comment": "The reference character the preview stands in effects (VFX_STANDARDS.md section 3). The model is loaded at run time from outside the repository (it's art's file, not committed); without it the preview shows a mannequin. 'front' is the way the model faces as exported; the preview turns it to face -z. 'height' is the character's game height (metres, floor to the top of the skull, barefoot: art's measure); 'model_height' is the same measure in the model file's own units, so it's scaled by height / model_height (hair and shoes come on top). The courier's export is already at game scale (about 1.65 units to the top of her hair), so it's 1.6. Without model_height the whole model's bounds are fitted to 'height', which makes it slightly short. 'clip' plays when an effect's sidecar names none. 'sockets' maps each socket name (VFX_STANDARDS.md section 4) to the bone the preview binds it to; the palms use the middle-finger bones as stand-ins until the rig has palm sockets.",
   "model": "../courier_proto/courier/courier.glb",
   "front": "-z",
   "height": 1.6,
@@ -11,5 +11,6 @@
     "foot_r": "J_Bip_R_Foot",
     "chest": "J_Bip_C_UpperChest",
     "head_top": "J_Bip_C_Head"
-  }
+  },
+  "model_height": 1.6
 }

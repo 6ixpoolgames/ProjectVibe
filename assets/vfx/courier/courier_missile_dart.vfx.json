@@ -14,7 +14,6 @@
   "threshold": 1.0
  },
  "name": "courier_missile_dart",
- "scale": 0.8155,
  "duration": 0.4,
  "loop": true,
  "comment": "Magic missile, part 2 of 3: one dart. It loops until the game frees it, and the game steers it by moving three points every frame: 'head' (where the dart is), 'tail' (where it was about 0.06 s ago) and 'tail_far' (about 0.16 s ago). The path is the game's: here several darts scatter, wander, then home in on the target.",

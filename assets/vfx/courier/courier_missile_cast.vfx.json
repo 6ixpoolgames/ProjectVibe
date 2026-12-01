@@ -14,7 +14,6 @@
   "threshold": 1.0
  },
  "name": "courier_missile_cast",
- "scale": 0.8155,
  "duration": 0.55,
  "comment": "Magic missile, part 1 of 3: the cast, on the point 'palm_r' (the game binds her right palm). Spawned as the cast clip starts; a charge gathers, then a release flash. Cue 'launch' at 0.37 s is when the flash peaks, timed to the cast clip's 'release' marker: the game sends the darts out on that marker (courier_missile_dart), each ending in courier_missile_hit.",
  "preview": {

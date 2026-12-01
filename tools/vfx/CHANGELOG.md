@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-01: figure height by art's measure
+
+- `reference_figure.json` gains `model_height`, the model's skull-top height in its own units. The figure scales by `height / model_height` and prints its height to the top of the hair. Fitting the whole bounds (hair and shoes included) is now only the fallback.
+
 ## 2026-12-01: the rune generator grows up
 
 - **`make_rune_strip.py` is now `make_runes.py`,** with three modes: `strip` (as before), `atlas` (a grid of single glyphs) and `seal` (a whole magic circle). All glyphs are built from one stroke model, ordered polylines.

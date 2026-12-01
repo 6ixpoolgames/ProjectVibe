@@ -3,7 +3,6 @@
  "name": "courier_shield",
  "space": "3d",
  "duration": 1.7,
- "scale": 0.8155,
  "sustain": {
   "start": 0.35,
   "end": 1.35

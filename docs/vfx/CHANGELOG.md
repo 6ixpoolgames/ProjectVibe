@@ -7,6 +7,11 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: the courier's real size; effects back to scale 1
+
+- **The 0.8155 shrink was a mistake.** The courier's effects were made against `courier.glb` in Godot, where she was already about 1.6 m: the import is at scale 1.0, and the file is 1.65 units to the top of her hair, with her head bone at 1.43. The "1.95 units" was a measure from Blender. So the effects were already sized for a 1.60 m courier, and shrinking them made her look too big inside the shield. They're back to scale 1. The `scale` field stays, for effects that really were made at another size.
+- **The preview figure** scales by art's measure: floor to the top of the skull, barefoot. That's `height` 1.60 over `model_height`, 1.6 for this file, so scale 1.0. It no longer fits the whole bounds, which include hair and shoes. The preview prints her height to the top of her hair each run.
+
 ## 2026-12-01: runes that write themselves; the ground seal
 
 - **The shield:**

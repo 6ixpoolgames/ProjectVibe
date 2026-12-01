@@ -150,8 +150,6 @@ def circle(seed, glyph_speed, spin, emission, wipe=True, outer_strip="runes_carv
     return {"nodes": n, "color": "tint", "alpha": alpha, "emission": emission, "depth_test": True}
 fx = {
     "format": "maneki-vfx/0", "name": "courier_shield", "space": "3d", "duration": 1.7,
-    # Authored around the old 1.95-unit courier; 0.8155 fits the 1.60 m one (characters at 1 unit = 1 m, 2026-12-01).
-    "scale": 0.8155,
     "sustain": {"start": 0.35, "end": 1.35},
     "comment": "The courier's shield, held by the game; written by make_shield.py (change it there). Place it at her feet, facing as she faces (her front is -z). Arcane circles: a ward standing in front of her raised palm with a smaller one ahead of it, a circle on the ground under her, a band of glyphs circling her at chest height, a faint bubble that shows what is protected. Each circle has rings, a dial of ticks, a crawling band of glyphs and a hexagram that turns 60 degrees a loop. Intro 0 to 0.35 s: a flash on the point 'palm_l' (the game binds her left palm) and the circles are drawn on round their rim. Loop 0.35 to 1.35 s while held. Outro to 1.7 s after release(): wiped off the other way. Cues: up, down.",
     "palette": {"core": "#ffffff", "primary": "#8fc8ff", "secondary": "#4a4cff", "accent": "#ffae3c", "dark": "#080a30"},

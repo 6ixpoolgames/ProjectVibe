@@ -296,8 +296,12 @@ func _add_figure(sidecar: Dictionary) -> void:
 	_stage.add_child(holder)
 	var bounds := _bounds(model, Transform3D.IDENTITY)
 	if bounds.size.y > 0.01:
-		holder.scale = Vector3.ONE * float(config.get("height", FIGURE_HEIGHT)) / bounds.size.y
+		# Art measures height to the top of the skull, barefoot; the bounds include hair and shoes, so a known model_height
+		# (the same measure in the file's units) scales exactly, and the bounds are only a fallback.
+		var measured := float(config.get("model_height", bounds.size.y))
+		holder.scale = Vector3.ONE * float(config.get("height", FIGURE_HEIGHT)) / measured
 		model.position.y = -bounds.position.y
+		print("vfx_preview: figure %s: bounds %.3f tall in its file, scaled %.4f: %.2f m to the top of the hair" % [model_path.get_file(), bounds.size.y, holder.scale.x, bounds.size.y * holder.scale.x])
 	if str(config.get("front", "+z")) == "+z":
 		holder.rotation.y = PI
 	var skeletons := model.find_children("*", "Skeleton3D", true, false)
