@@ -1,16 +1,17 @@
 {
-  "comment": "The reference character the preview stands in effects (VFX_STANDARDS.md section 3). The model is loaded at run time from outside the repository (it's art's file, not committed); without it the preview shows a mannequin. 'front' is the way the model faces as exported; the preview turns it to face -z. 'height' is the character's game height (metres, floor to the top of the skull, barefoot: art's measure); 'model_height' is the same measure in the model file's own units, so it's scaled by height / model_height (hair and shoes come on top). The courier's export is already at game scale (about 1.65 units to the top of her hair), so it's 1.6. Without model_height the whole model's bounds are fitted to 'height', which makes it slightly short. 'clip' plays when an effect's sidecar names none. 'sockets' maps each socket name (VFX_STANDARDS.md section 4) to the bone the preview binds it to; the palms use the middle-finger bones as stand-ins until the rig has palm sockets.",
-  "model": "../courier_proto/courier/courier.glb",
-  "front": "-z",
+  "comment": "The reference character the preview stands in effects (VFX_STANDARDS.md section 3): the rigged courier, loaded at run time from art's folder outside the repository (without it the preview shows a mannequin). 'front' is the way the model faces as exported (+z, glTF's front); the preview turns it to face -z. 'height' is her game height (metres, floor to the top of the skull, barefoot); 'model_height' the same measure in the file's units. 'clip' plays when an effect's sidecar names none. 'sockets' maps each socket name to the bone the preview binds it to: the rig has a bone for each socket.",
+  "model": "../art/wip/characters/night_courier/exports/courier_rig.glb",
+  "front": "+z",
   "height": 1.6,
   "clip": "Idle",
   "sockets": {
-    "palm_l": "J_Bip_L_Middle1",
-    "palm_r": "J_Bip_R_Middle1",
-    "foot_l": "J_Bip_L_Foot",
-    "foot_r": "J_Bip_R_Foot",
-    "chest": "J_Bip_C_UpperChest",
-    "head_top": "J_Bip_C_Head"
+    "palm_l": "palm_l",
+    "palm_r": "palm_r",
+    "foot_l": "foot_l",
+    "foot_r": "foot_r",
+    "chest": "chest",
+    "head_top": "head_top",
+    "weapon": "weapon"
   },
   "model_height": 1.6
 }
