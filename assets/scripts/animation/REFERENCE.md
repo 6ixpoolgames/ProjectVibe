@@ -183,6 +183,8 @@ Foot IK on ground contacts: puts each character's heels into every clip and keep
 
 Clips are flat-footed: the export takes a character's own heel out, and shared clips come from characters without heels. The rig marks where the footwear meets the ground as she stands: `heel_l`/`heel_r` under the heel's tip and `toe_l`/`toe_r` under the front of the sole (tools/blender_pipeline/courier/rig/rig_build.py in the art workspace). After the animation, each foot is tipped about its ankle by the heel's pitch (the heel-to-toe line's slope with the foot flat in the rest pose, read once, so no setting), its toes are kept at their angle, and on the ground a contact that would go below the floor lifts the foot onto it; then a two-bone leg IK (Godot's [`TwoBoneIK3D`](https://docs.godotengine.org/en/stable/classes/class_twoboneik3d.html)) bends the leg to reach, and the feet and toes are put back as tipped. A character's heel comes from her own footwear.
 
+On uneven ground (`ground_height`), each planted foot also follows the ground under it: it moves by the ground's height there (relative to the pawn's feet), tilts with the slope from heel to toe, and the hips drop, smoothly, by as much as the lower foot needs so the leg can reach it.
+
 The [`PawnAnimator`](#pawnanimator) adds it to a character whose look asks for it (`CharacterLook.foot_ik`) and whose rig has the contacts, ahead of the spring bones, and runs it on near pawns (`AnimationSetup.ik_up_to`). The floor is the plane through the `ground` node's origin (the pawn's feet).
 
 ```gdscript
@@ -192,8 +194,11 @@ feet.set_on(false)                               # off: the clips' flat feet
 
 ### Settings and properties
 
-- `ground: Node3D` = `null`: The floor is the horizontal plane through this node's origin; null: the skeleton's.
-- `grounded: bool` = `true`: On the ground: contacts are kept above the floor. Off (jumping, falling), the feet are only tipped.
+- `ground: Node3D` = `null`: The pawn's feet: the floor is the horizontal plane through this node's origin, where `ground_height` has no answer; null: the skeleton's.
+- `ground_height: Callable` = `Callable()`: The ground's height under a point, `(x: float, z: float) -> float` in world units (a terrain's `TerrainGenerator.height_at()`); empty: the flat floor through `ground`.
+- `max_step: float` = `0.35`: Ground further than this from the pawn's feet is ignored (a ledge's edge, or terrain not built there yet), metres.
+- `hips_seconds: float` = `0.08`: How quickly the hips follow the ground, seconds: a short smoothing, so stepping over a crease doesn't jolt the body.
+- `grounded: bool` = `true`: On the ground: feet follow it and contacts are kept above it. Off (jumping, falling), the feet are only tipped.
 - `heel_pitch: Array` = `[...]`: The heel's pitch per side, in radians, read from the rest pose.
 - `held: Array` = `[...]`: Per side, the foot and toes as tipped, in the skeleton's space, for the restore step after the leg IK.
 
@@ -206,6 +211,7 @@ feet.set_on(false)                               # off: the clips' flat feet
 - `has_contacts(skeleton: Skeleton3D) -> bool` *(static)*: True when `skeleton` has both legs and the rig's ground contacts.
 - `add_to(skeleton: Skeleton3D, on_ground: Node3D) -> FootIK` *(static)*: Adds the foot IK to `skeleton` (once the character is in the tree), with the floor through `on_ground`'s origin, and returns it; null for a rig without the contacts. Three modifiers, in order: this, the leg IK, the restore step.
 - `set_on(on: bool) -> void`: Switches all three steps on or off together.
+- `_ground_at(point: Vector3, floor_y: float) -> float`: The ground's height under a point (world units), or the floor's where there's no answer or it's further than `max_step`.
 
 ## GameplayCues
 

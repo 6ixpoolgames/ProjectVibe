@@ -15,6 +15,13 @@ a day, L more.
 
 ## 2026-12-02
 
+- **Foot IK on uneven ground.** On a terrain, each planted foot follows the ground under its contacts (moves by its height, tilts
+  with the slope from heel to toe), and the hips drop, smoothed over `FootIK.hips_seconds` (0.08 s), by as much as the lower foot
+  needs. `PawnAnimator` hands it the terrain's height (`_terrain_height`: the terrain built at that point, as `SpawnManager` picks it);
+  ground further than `FootIK.max_step` (35 cm) is ignored. On flat ground nothing changes. `animation_selftest` checks a step (5 cm
+  up, 8 cm down) and a 14° slope: every contact ends within 6 mm of its ground (41). Not measured yet: the cost of the four ground
+  queries a character a frame in the mass battle. Check tool: `tools/animation/foot_ik_slope.gd` (a character on a slope, IK off and on).
+- **Nightshade's rig has ground contacts too** (art workspace): her stilettos give a 24.0° heel; shared clips sank them up to 9.5 cm.
 - **Foot IK** (`FootIK`; drafted by the animation lead for gameplay-net's review, the owner's call on flat-footed clips).
   - **Why:** shared clips sank a heeled character's boots 2 to 10 cm into the floor: retargeting knows nothing of heels, and her
     heeled foot angle was only in her own clips. Clips now go out flat-footed (the export takes the heel out) and every character's

@@ -140,7 +140,10 @@ func _initialize() -> void:
 		if _mode == "shots":
 			model.position.x = -0.55 + n * 1.1
 		root.add_child(model)
-		var player: AnimationPlayer = model.find_children("*", "AnimationPlayer", true, false)[0]
+		var found := model.find_children("*", "AnimationPlayer", true, false)
+		var player: AnimationPlayer = found[0] if not found.is_empty() else AnimationPlayer.new()
+		if found.is_empty():
+			model.add_child(player) # a character with no clips of her own (Nightshade)
 		player.add_animation_library("ual", library)
 		var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
 		_models.append(model)

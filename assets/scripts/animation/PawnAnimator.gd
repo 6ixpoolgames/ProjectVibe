@@ -272,6 +272,9 @@ func _build_character() -> void:
 	# Foot IK before the spring bones: modifiers run in child order, and the skirt should swing from where the legs end up.
 	if current_look.foot_ik:
 		foot_ik = FootIK.add_to(skeleton, character)
+		var terrains := get_tree().get_nodes_in_group(TerrainGenerator.GROUP)
+		if foot_ik and not terrains.is_empty():
+			foot_ik.ground_height = _terrain_height.bind(terrains) # feet follow the terrain; without one, the flat floor
 	if current_look.spring_bones and not CharacterSpringBones.chains_of(skeleton).is_empty():
 		springs = CharacterSpringBones.add_to(skeleton)
 	if hides_toys:
@@ -614,6 +617,17 @@ static func _approach(value: float, target: float, delta: float, seconds: float)
 	if seconds <= 0.0:
 		return target
 	return move_toward(value, target, delta / seconds)
+
+
+# The ground's height at a point, from the terrain built there (several may be loaded); NAN where none is, so the foot IK keeps the
+# flat floor through the pawn's feet.
+static func _terrain_height(x: float, z: float, terrains: Array) -> float:
+	var at := Vector3(x, 0.0, z)
+	for node in terrains:
+		var terrain := node as TerrainGenerator
+		if is_instance_valid(terrain) and terrain.has_chunk(terrain.chunk_of(at)):
+			return terrain.height_at(x, z)
+	return NAN
 
 
 func _find_pawn() -> Pawn:

@@ -8,6 +8,9 @@
 ## foot flat in the rest pose, read once, so no setting), its toes are kept at their angle, and on the ground a contact that would go
 ## below the floor lifts the foot onto it; then a two-bone leg IK (Godot's [TwoBoneIK3D]) bends the leg to reach, and the feet and
 ## toes are put back as tipped. A character's heel comes from her own footwear.
+## [br]On uneven ground ([member ground_height]), each planted foot also follows the ground under it: it moves by the ground's height
+## there (relative to the pawn's feet), tilts with the slope from heel to toe, and the hips drop, smoothly, by as much as the lower
+## foot needs so the leg can reach it.
 ## [br]The [PawnAnimator] adds it to a character whose look asks for it ([member CharacterLook.foot_ik]) and whose rig has the
 ## contacts, ahead of the spring bones, and runs it on near pawns ([member AnimationSetup.ik_up_to]). The floor is the plane through
 ## the [member ground] node's origin (the pawn's feet).
@@ -22,9 +25,17 @@ extends SkeletonModifier3D
 const SIDES := [["LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "LeftToes", "heel_l", "toe_l"],
 		["RightUpperLeg", "RightLowerLeg", "RightFoot", "RightToes", "heel_r", "toe_r"]]
 
-## The floor is the horizontal plane through this node's origin; null: the skeleton's.
+## The pawn's feet: the floor is the horizontal plane through this node's origin, where [member ground_height] has no answer; null:
+## the skeleton's.
 var ground: Node3D = null
-## On the ground: contacts are kept above the floor. Off (jumping, falling), the feet are only tipped.
+## The ground's height under a point, [code](x: float, z: float) -> float[/code] in world units (a terrain's
+## [method TerrainGenerator.height_at]); empty: the flat floor through [member ground].
+var ground_height := Callable()
+## Ground further than this from the pawn's feet is ignored (a ledge's edge, or terrain not built there yet), metres.
+var max_step := 0.35
+## How quickly the hips follow the ground, seconds: a short smoothing, so stepping over a crease doesn't jolt the body.
+var hips_seconds := 0.08
+## On the ground: feet follow it and contacts are kept above it. Off (jumping, falling), the feet are only tipped.
 var grounded := true
 ## The heel's pitch per side, in radians, read from the rest pose.
 var heel_pitch := [0.0, 0.0]
@@ -32,6 +43,8 @@ var heel_pitch := [0.0, 0.0]
 var _leg_ik: TwoBoneIK3D = null
 var _restore: FootIKRestore = null
 var _bones := [[], []] # per side: [upper, lower, foot, toes, heel, toe] bone indices
+var _hips := -1
+var _hips_drop := 0.0 # how far the hips are lowered now, metres (smoothed toward what the feet need)
 var _axis := [Vector3.RIGHT, Vector3.RIGHT] # per side: the left-right axis the foot tips about, in the skeleton's space
 var _targets: Array[Marker3D] = []
 var _poles: Array[Marker3D] = []
@@ -41,6 +54,8 @@ var held := [Transform3D(), Transform3D(), Transform3D(), Transform3D()]
 
 ## True when [param skeleton] has both legs and the rig's ground contacts.
 static func has_contacts(skeleton: Skeleton3D) -> bool:
+	if skeleton.find_bone("Hips") < 0:
+		return false
 	for side in SIDES:
 		for bone: String in side:
 			if skeleton.find_bone(bone) < 0:
@@ -91,6 +106,7 @@ func set_on(on: bool) -> void:
 
 
 func _read_rig(skeleton: Skeleton3D) -> void:
+	_hips = skeleton.find_bone("Hips")
 	for s in 2:
 		_bones[s] = SIDES[s].map(func(bone: String) -> int: return skeleton.find_bone(bone))
 		var heel := skeleton.get_bone_global_rest(_bones[s][4]).origin
@@ -101,10 +117,14 @@ func _read_rig(skeleton: Skeleton3D) -> void:
 		_axis[s] = Vector3.UP.cross(flat).normalized() # turning about it by a positive angle takes the toes down
 
 
-func _process_modification() -> void:
+func _process_modification_with_delta(delta: float) -> void:
 	var skeleton := get_skeleton()
 	var to_world := skeleton.global_transform
+	var to_skeleton := to_world.basis.inverse()
 	var floor_y := ground.global_position.y if ground else to_world.origin.y
+	var needs_drop := 0.0
+	var knees := [Vector3(), Vector3()]
+	var aims := [Vector3(), Vector3()]
 	for s in 2:
 		var bones: Array = _bones[s]
 		var foot := skeleton.get_bone_global_pose(bones[2])
@@ -115,20 +135,54 @@ func _process_modification() -> void:
 		var heel := tipped.origin + turn * (skeleton.get_bone_global_pose(bones[4]).origin - foot.origin)
 		var toe := tipped.origin + turn * (skeleton.get_bone_global_pose(bones[5]).origin - foot.origin)
 		if grounded:
-			var lowest := minf((to_world * heel).y, (to_world * toe).y)
-			if lowest < floor_y:
-				var lift := to_world.basis.inverse() * Vector3(0.0, floor_y - lowest, 0.0)
-				tipped.origin += lift
-				kept_toes.origin += lift
-				toe += lift
-				heel += lift
+			var heel_ground := _ground_at(to_world * heel, floor_y)
+			var toe_ground := _ground_at(to_world * toe, floor_y)
+			# Follow the ground: the whole foot moves by the ground's height under it, and tilts with its slope about the ankle.
+			var heel_w := to_world * heel
+			var toe_w := to_world * toe
+			var run := Vector2(toe_w.x - heel_w.x, toe_w.z - heel_w.z).length()
+			if run > 0.01 and not is_equal_approx(heel_ground, toe_ground):
+				var tilt := Basis(_axis[s], -atan2(toe_ground - heel_ground, run)) # uphill: toes up
+				tipped.basis = tilt * tipped.basis
+				kept_toes.origin = tipped.origin + tilt * (kept_toes.origin - tipped.origin)
+				heel = tipped.origin + tilt * (heel - tipped.origin)
+				toe = tipped.origin + tilt * (toe - tipped.origin)
+			var follow := (heel_ground + toe_ground) * 0.5 - floor_y
+			# Then no contact below the ground under it (clips from other characters, crouches, landings).
+			var heel_y := (to_world * heel).y + follow
+			var toe_y := (to_world * toe).y + follow
+			follow += maxf(maxf(heel_ground - heel_y, toe_ground - toe_y), 0.0)
+			if follow != 0.0:
+				var move := to_skeleton * Vector3(0.0, follow, 0.0)
+				tipped.origin += move
+				kept_toes.origin += move
+				heel += move
+				toe += move
+			needs_drop = minf(needs_drop, (heel_ground + toe_ground) * 0.5 - floor_y)
 		held[s * 2] = tipped
 		held[s * 2 + 1] = kept_toes
 		_targets[s].global_position = to_world * tipped.origin
+		knees[s] = skeleton.get_bone_global_pose(bones[1]).origin
+		aims[s] = Vector3(toe.x - heel.x, 0.0, toe.z - heel.z).normalized()
+	# The hips drop as far as the lower foot's ground is below the pawn's feet, so that leg can reach it; smoothed, and back to 0 in
+	# the air or on flat ground.
+	var target := needs_drop if grounded else 0.0
+	_hips_drop = lerpf(_hips_drop, target, 1.0 - exp(-delta / hips_seconds)) if hips_seconds > 0.0 else target
+	var drop := to_skeleton * Vector3(0.0, _hips_drop, 0.0)
+	if absf(_hips_drop) > 0.0001:
+		var hips := skeleton.get_bone_global_pose(_hips)
+		skeleton.set_bone_global_pose(_hips, Transform3D(hips.basis, hips.origin + drop))
+	for s in 2:
 		# The knee bends toward where the foot points.
-		var knee := skeleton.get_bone_global_pose(bones[1]).origin
-		var ahead := Vector3(toe.x - heel.x, 0.0, toe.z - heel.z).normalized()
-		_poles[s].global_position = to_world * (knee + ahead * 0.5)
+		_poles[s].global_position = to_world * (knees[s] + drop + aims[s] * 0.5)
+
+
+## The ground's height under a point (world units), or the floor's where there's no answer or it's further than [member max_step].
+func _ground_at(point: Vector3, floor_y: float) -> float:
+	if not ground_height.is_valid():
+		return floor_y
+	var height: float = ground_height.call(point.x, point.z)
+	return height if absf(height - floor_y) <= max_step else floor_y
 
 
 ## The last of the foot IK's steps: after the leg IK has moved the ankles (and turned the feet with the legs), puts each foot and its
