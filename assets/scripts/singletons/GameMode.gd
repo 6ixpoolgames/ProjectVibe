@@ -33,6 +33,7 @@ const DEFAULT_MODULES: Array[String] = [
 	"res://assets/scripts/game_mode/TeamRegistry.gd",
 	"res://assets/scripts/movement/CrowdMover.gd", # does nothing until an AI pawn walks
 	"res://assets/scripts/diagnostics/DiagnosticsManager.gd", # frame timings, the session log, panels
+	"res://assets/scripts/vfx/VfxManager.gd", # visual effects for gameplay cues; draws nothing without a display
 ]
 
 ## The module that switches AI pawns off, or null without one. Each module fills in its own line when it starts.
