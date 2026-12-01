@@ -22,6 +22,7 @@ static func _strips():
 var mesh: ArrayMesh
 var _drawn = null
 var _flat_along = null
+var _point_keys := {} # which end -> its key in the host's points
 
 
 func build(parent: Node) -> void:
@@ -34,15 +35,23 @@ func apply(u: float, time: float, abs_time: float) -> void:
 	_place(u)
 	var clock := _clock(time, abs_time)
 	binding.update(u, clock, Values.f(def.get("opacity", 1), u))
-	var key := _inputs(u, clock)
+	# Its ends once a frame: the change check and the shape both need them, and each is a lookup and a change of space.
+	var a := end_point("from", u)
+	var b := end_point("to", u)
+	var key := _inputs_between(a, b, u, clock)
 	if key == _drawn:
 		return
 	_drawn = key
-	_draw(shape_at(u, clock), u)
+	_draw(_shape_between(a, b, u, clock), u)
 
 
 func _inputs(u: float, clock: float) -> Array:
-	var key := [end_point("from", u), end_point("to", u), Values.f(def.get("width", 0.15), u), node.get("global_transform") if node != null and node.is_inside_tree() else null]
+	return _inputs_between(end_point("from", u), end_point("to", u), u, clock)
+
+
+# What it's drawn from (its ends, width, place, the camera, a sag or a strike): a new strip only when one of these changes.
+func _inputs_between(a: Vector3, b: Vector3, u: float, clock: float) -> Array:
+	var key := [a, b, Values.f(def.get("width", 0.15), u), node.get("global_transform") if node != null and node.is_inside_tree() else null]
 	if is_3d:
 		var cam: Camera3D = ctx.camera_3d()
 		key.append(cam.global_position if cam != null else null)
@@ -61,7 +70,9 @@ func end_point(which: String, u: float) -> Vector3:
 	if ctx.host != null:
 		var points = ctx.host.get("points")
 		if points is Dictionary:
-			placed = points.get("%s.%s" % [def["id"], which])
+			if _point_keys.is_empty(): # "<id>.from" and "<id>.to", made once rather than formatted every frame
+				_point_keys = {"from": "%s.from" % def["id"], "to": "%s.to" % def["id"]}
+			placed = points.get(_point_keys.get(which, "%s.%s" % [def["id"], which]))
 	if placed != null and node != null and node.is_inside_tree():
 		if is_3d and placed is Vector3:
 			return (node as Node3D).to_local(placed)
@@ -90,19 +101,28 @@ func _anchor_local(anchor_name: String) -> Vector3:
 
 
 func shape_at(u: float, clock: float) -> Array:
-	var a := end_point("from", u)
-	var b := end_point("to", u)
+	return _shape_between(end_point("from", u), end_point("to", u), u, clock)
+
+
+func _shape_between(a: Vector3, b: Vector3, u: float, clock: float) -> Array:
 	var kind: String = def.get("shape", "straight")
 	if kind == "jagged":
 		return _jagged(a, b, u, clock)
 	var n: int = maxi(int(def.get("segments", 32)), 1)
 	var sag := Values.f(def.get("sag", 0.5), u) if kind == "sag" else 0.0
 	var down := _world_down()
+	var native = _strips()
+	var pts: Variant = native.line(a, b, n, sag, down) if native else _line_gd(a, b, n, sag, down)
+	return [{"pts": pts, "u0": 0.0, "u1": 1.0, "scale": 1.0, "taper": false}]
+
+
+## The GDScript twin of VfxStrips.line: n segments from a to b, sagging along down (0 at the ends, most in the middle).
+func _line_gd(a: Vector3, b: Vector3, n: int, sag: float, down: Vector3) -> Array[Vector3]:
 	var pts: Array[Vector3] = []
 	for i in n + 1:
 		var s := float(i) / float(n)
 		pts.append(a.lerp(b, s) + down * sag * 4.0 * s * (1.0 - s))
-	return [{"pts": pts, "u0": 0.0, "u1": 1.0, "scale": 1.0, "taper": false}]
+	return pts
 
 
 func _world_down() -> Vector3:

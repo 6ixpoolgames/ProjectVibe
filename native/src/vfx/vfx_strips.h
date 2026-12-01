@@ -34,6 +34,8 @@ public:
 	// empty), uvs, indices]. Each line is [points (PackedVector3Array), u0, u1, scale, taper]. along: the width-along curve (a
 	// {"curve": keys, "ease"} Dictionary) or a number for a flat one. cam_local: the camera in the beam node's space, when facing.
 	static Array build(const Array &lines, double width, const Variant &along, const Vector3 &cam_local, bool facing, bool is_3d);
+	// A straight or sagging line: n segments from a to b, pushed along down by sag * 4s(1 - s) (beam.gd's straight and sag shapes).
+	static PackedVector3Array line(const Vector3 &a, const Vector3 &b, int64_t n, double sag, const Vector3 &down);
 	// values.gd's f for a curve: the value at u (a key's value that's a list counts by its first number).
 	static double curve_f(const Variant &curve, double u);
 

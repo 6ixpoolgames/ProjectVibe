@@ -196,6 +196,18 @@ PackedVector3Array VfxStrips::displace(const Vector3 &a, const Vector3 &b, doubl
 	return out;
 }
 
+PackedVector3Array VfxStrips::line(const Vector3 &a, const Vector3 &b, int64_t n, double sag, const Vector3 &down) {
+	n = Math::max(n, int64_t(1));
+	PackedVector3Array out;
+	out.resize(n + 1);
+	for (int64_t i = 0; i <= n; i++) {
+		const double s = double(i) / double(n);
+		// GDScript: a.lerp(b, s) + down * sag * 4.0 * s * (1.0 - s), each Vector3 times a float in single precision, left to right.
+		out.set(i, a.lerp(b, real_t(s)) + down * real_t(sag) * 4.0f * real_t(s) * real_t(1.0 - s));
+	}
+	return out;
+}
+
 Array VfxStrips::build(const Array &lines, double width, const Variant &along, const Vector3 &cam_local, bool facing, bool is_3d) {
 	const bool flat = along.get_type() != Variant::DICTIONARY;
 	const double flat_along = flat ? double(along) : 0.0;
@@ -282,4 +294,5 @@ void VfxStrips::_bind_methods() {
 	ClassDB::bind_static_method("VfxStrips", D_METHOD("build", "lines", "width", "along", "cam_local", "facing", "is_3d"),
 			&VfxStrips::build);
 	ClassDB::bind_static_method("VfxStrips", D_METHOD("curve_f", "curve", "u"), &VfxStrips::curve_f);
+	ClassDB::bind_static_method("VfxStrips", D_METHOD("line", "a", "b", "n", "sag", "down"), &VfxStrips::line);
 }

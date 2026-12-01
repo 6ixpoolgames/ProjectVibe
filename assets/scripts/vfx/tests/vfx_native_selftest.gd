@@ -24,6 +24,7 @@ func _ready() -> void:
 	rng.seed = 12345
 	_test_rand(rng)
 	_test_curve(rng)
+	_test_line(rng)
 	_test_displace(rng, true)
 	_test_displace(rng, false)
 	_test_build(rng, true)
@@ -52,6 +53,22 @@ func _test_curve(rng: RandomNumberGenerator) -> void:
 			var u := rng.randf_range(-0.2, 1.2)
 			worst = maxf(worst, absf(VfxStrips.curve_f(curve, u) - Values.f(curve, u)))
 	_check(worst < 0.000001, "curve_f: every ease and a list value read as Values.f does (worst %.7f)" % worst)
+
+
+func _test_line(rng: RandomNumberGenerator) -> void:
+	var beam := _beam(true)
+	var worst := 0.0
+	for i in ROUNDS:
+		var a := Vector3(rng.randf_range(-5, 5), rng.randf_range(-5, 5), rng.randf_range(-5, 5))
+		var b := a + Vector3(rng.randf_range(-8, 8), rng.randf_range(-8, 8), rng.randf_range(-8, 8))
+		var n := rng.randi_range(1, 40)
+		var sag := rng.randf_range(-1, 1)
+		var down := Vector3(rng.randf_range(-1, 1), -1, rng.randf_range(-1, 1)).normalized()
+		var native: PackedVector3Array = VfxStrips.line(a, b, n, sag, down)
+		var script: Array = beam._line_gd(a, b, n, sag, down)
+		for k in native.size():
+			worst = maxf(worst, native[k].distance_to(script[k]))
+	_check(worst < TOLERANCE, "line: a straight or sagging line is the same in C++ and GDScript (worst %.7f m)" % worst)
 
 
 func _beam(is_3d: bool) -> Beam:
