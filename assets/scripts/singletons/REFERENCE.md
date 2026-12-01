@@ -70,7 +70,7 @@ GameMode.add_module(node)        # a game's own modules, which extend GameModeMo
 ### Constants
 
 - `MODULES_SETTING = "project_base/game_mode/modules"`: The project setting that lists the modules to start, as script paths.
-- `DEFAULT_MODULES = Array[String](["res://assets/scripts/game_mode/PawnInitializer.gd", "res://assets/scripts/game_mode/PossessionCoordinator.gd", "res://assets/scripts/game_mode/SignificanceManager.gd", "res://assets/scripts/game_mode/SpawnManager.gd", "res://assets/scripts/replay/ReplayRecorder.gd", "res://assets/scripts/game_mode/TeamRegistry.gd", "res://assets/scripts/movement/CrowdMover.gd", "res://assets/scripts/diagnostics/DiagnosticsManager.gd"])`: The modules started when the project setting isn't there, in this order. The same list as the project's own setting, which game_mode_selftest checks, so a module added to one is added to the other.
+- `DEFAULT_MODULES = Array[String](["res://assets/scripts/game_mode/PawnInitializer.gd", "res://assets/scripts/game_mode/PossessionCoordinator.gd", "res://assets/scripts/game_mode/SignificanceManager.gd", "res://assets/scripts/game_mode/SpawnManager.gd", "res://assets/scripts/replay/ReplayRecorder.gd", "res://assets/scripts/game_mode/TeamRegistry.gd", "res://assets/scripts/movement/CrowdMover.gd", "res://assets/scripts/diagnostics/DiagnosticsManager.gd", "res://assets/scripts/vfx/VfxManager.gd"])`: The modules started when the project setting isn't there, in this order. The same list as the project's own setting, which game_mode_selftest checks, so a module added to one is added to the other.
 
 ### Functions
 

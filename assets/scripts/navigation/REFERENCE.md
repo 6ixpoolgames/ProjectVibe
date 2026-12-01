@@ -7,6 +7,7 @@ Every class in `assets/scripts/navigation/`, from its doc comments. The overview
 - [Nav](#nav)
 - [NavMarkerNode](#navmarkernode)
 - [PathFollowSettings](#pathfollowsettings)
+- [PathFollower](#pathfollower)
 - [TerrainSettings](#terrainsettings)
 - [NavArea](#navarea)
 - [NavLink](#navlink)
@@ -14,6 +15,7 @@ Every class in `assets/scripts/navigation/`, from its doc comments. The overview
 - [NavObstacle](#navobstacle)
 - [NavPoint](#navpoint)
 - [NavSmartObject](#navsmartobject)
+- [NavLinkModule](#navlinkmodule)
 - [NavMarkerDebugModule](#navmarkerdebugmodule)
 - [NavMarkerModule](#navmarkermodule)
 
@@ -67,6 +69,65 @@ One resource, shared by every follower given it: a [`MoveStep`](../steps/REFEREN
 - `straight_line_without_nav: bool` = `true`: On, a move where there's no nav at all, and none being built, walks in a straight line (bare test levels, click-to-move without nav). Off, there's no way there, for a game where walking off the nav would be a bug.
 - `pending_retry_ticks: int` = `10`: While waiting for nav to be built under the pawn, how often it tries again to find a path, in ticks.
 - `pending_give_up_ticks: int` = `300`: How long it waits for nav to be built or a queued path to come, in ticks, before giving up. 300 is 5 s.
+
+## PathFollower
+
+`res://assets/scripts/navigation/PathFollower.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Follows one nav path for one pawn: finds it through NavServer, keeps its corners, and says which way to walk each tick.
+
+Held by whatever moves a pawn along a path: a [`MoveStep`](../steps/REFERENCE.md#movestep) (the player's click-to-move), or the AIController's orders until the behaviour steps take over (pawn spec 16.7, 16.10 step 5). It never moves the pawn: its owner asks `get_move_direction()` once per tick and puts the answer in an input's move, as a player's keys would, and presses the action `take_link_press()` gives at a link's start. Every wait is a tick deadline. Over the network a client follows its own path and only sends directions.
+
+```gdscript
+follower.move_to(point)           # finds a path; false if there's no way there
+follower.get_move_direction()     # which way to walk this tick; zero when there's no path
+follower.get_path_state()         # NONE, FOLLOWING, PENDING, ARRIVED or UNREACHABLE
+```
+
+How it follows is a shared [`PathFollowSettings`](#pathfollowsettings) (`settings`). No nav at all means a straight line; nav still building means PENDING; `get_end_reason()` says why a path ended. The navigation README's "How a move works" has the odd cases.
+
+### Settings and properties
+
+- `settings: PathFollowSettings`: How it follows: closeness, which nav, links, waiting for nav. Shared, read as it goes; never null (the defaults when none is given).
+- `paths_now_per_tick: int` = `8`: How many paths all pawns together find straight away in one tick. Any more go to NavServer's queue (searched within its own budget a tick, across links too), and those pawns wait PENDING. 0 sends every path through the queue. Shared by every follower.
+- `pawn: Pawn` = `null`: The pawn it moves. Null: move_to finds no way.
+
+### Signals
+
+- `arrived()`: Sent once when the end of a path is reached.
+- `path_ended(reached: bool)`: Sent once when a path ends: reached is true after `arrived`, false when it gave up (no way, nav too slow, a link not crossed). Not sent for `stop()`. Move steps read the path state instead, and AI behaviours wake when a step ends (AIBehaviourBase.wake_on_step_end).
+
+### Constants
+
+- `PathState.NONE = 0`: no move_to yet, or stop() since
+- `PathState.FOLLOWING = 1`: walking a path, or a straight line where there's no nav
+- `PathState.PENDING = 2`: waiting: for nav to be built under the pawn (it tries again every pending_retry_ticks), or for a queued path
+- `PathState.ARRIVED = 3`: got to the end of the path. With is_partial(), that's the closest place it could reach, not the point
+- `PathState.UNREACHABLE = 4`: no way there: nowhere near nav, a link it missed twice, or nav or a queued path didn't come in time
+- `EndReason.NONE = 0`: still going, or no move_to yet
+- `EndReason.ARRIVED = 1`: got to the end of its path (with is_partial(), the closest place it could reach)
+- `EndReason.NO_WAY = 2`: no path: nowhere near nav, or the point can't be reached and nav is built
+- `EndReason.NAV_TOO_SLOW = 3`: nav under the pawn, or a queued path, didn't come within pending_give_up_ticks
+- `EndReason.LINK_MISSED = 4`: it missed a link twice (the second time on a new path)
+- `EndReason.STOPPED = 5`: stop() was called while it was going somewhere
+
+### Functions
+
+- `move_to(point: Vector3) -> bool`: Finds a path from the pawn to this point and starts following it. Returns false, and stops, if there's no way there (UNREACHABLE). With no nav at all, it goes in a straight line and returns true. While nav is still being built, or the path is queued, it returns true and waits (PENDING).
+- `stop() -> void`: Stops following the path, and cancels a queued one. `has_arrived()` goes back to false, and the state to NONE; a path still under way ends with STOPPED (`get_end_reason()`).
+- `get_move_direction() -> Vector3`: Which way to walk now: flat, length 1, or zero when there's no path. Call it once per tick, because it also moves on to the next corner when the pawn is close enough, finishes the path at the end, and runs PENDING's retries.
+- `distance_off_path() -> float`: How far, flat, the pawn is from the stretch of path it's walking (from the last corner passed to the next); 0 when it isn't following a path. A [`MoveStep`](../steps/REFERENCE.md#movestep) finds a new path once this is past its off_path_metres, as after a knockback.
+- `take_link_action() -> StringName`: The named action to press this tick for a link the pawn just reached, such as &"jump", or empty. It's given once: call it after `get_move_direction()`, each tick, and press what it gives for that tick.
+- `take_link_press() -> int`: `take_link_action()` as input bits ([`InputActions`](../controllers/REFERENCE.md#inputactions)), 0 when there's nothing to press: OR it into this tick's held actions.
+- `is_crossing_link() -> bool`: True while the pawn is between a link's start and its end. CrowdMover moves such a pawn by physics, since a jump or a drop leaves the nav mesh on purpose.
+- `is_following_path() -> bool`: True while there's a path being followed.
+- `has_arrived() -> bool`: True once the last move_to reached its end, until the next move_to or `stop()`.
+- `get_path_state() -> int`: Where the last move_to stands (see `PathState`).
+- `is_under_way() -> bool`: True while the last move_to is going somewhere: following its path, or waiting (PENDING). Its owner asks for a direction each tick while this is true, which is also what lets a PENDING wait try again.
+- `is_partial() -> bool`: True when the path ends at the closest place it can reach rather than at the point, such as a point on an island. Stays true after arriving there, until the next move_to or `stop()`.
+- `get_end_reason() -> int`: Why the last path ended (`EndReason`); NONE while it's still going. Kept after `stop()`, until the next move_to.
+- `get_goal() -> Vector3`: Where the last move_to was going. Kept after it ends, until the next one.
+- `get_path_corners() -> PackedVector3Array`: The corners still ahead, starting with the one being walked to. For debug drawing. Empty when there's no path.
 
 ## TerrainSettings
 
@@ -173,6 +234,22 @@ Tags such as nav.use.seat, nav.use.work and nav.use.pickup say how it's used. Wh
 ### Settings and properties
 
 - `slot_count: int` = `1`: How many users fit at once.
+
+## NavLinkModule
+
+`res://assets/scripts/navigation/modules/NavLinkModule.gd`, extends [`NavMarkerModule`](#navmarkermodule)
+
+Hands placed [`NavLink`](#navlink) markers to nav, so paths can use them (nav spec 21.4 and 19, phase 3).
+
+Add it to a level that places links by hand, such as a jump between rooftops or a ladder. Links nav finds by itself at ledges and gaps (NavServer's auto_links setting) need nothing here. An enabled link becomes `NavServer.add_link` with its start, end, two_way and press_action (its tile rebuilds a tick or two later); disabled, removed, or this module leaving removes it.
+
+A link only works while nav is built at both ends: Detour joins the far end when that tile loads, so a link into unloaded ground is unused until it is. Not used yet: a link's extra_cost (links cost their length). Without NavServer (no navcore library) it does nothing.
+
+### Functions
+
+- `handled_types() -> Script[]`
+- `get_link_count() -> int`: How many links this module has handed to nav right now.
+- `get_link_id(marker_id: int) -> int`: The NavServer link id made for this marker, or 0 if there isn't one.
 
 ## NavMarkerDebugModule
 

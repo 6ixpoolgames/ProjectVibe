@@ -37,6 +37,7 @@ func _ready() -> void:
 	await _test_walking(courier)
 	await _test_action(courier)
 	await _test_held(courier)
+	await _test_dash(courier)
 	_test_sockets(courier, toy)
 	_test_marker_step(courier)
 	_test_spring_bones(courier)
@@ -176,6 +177,25 @@ func _test_held(courier: Pawn) -> void:
 	var names := _cues.map(func(c: Array) -> StringName: return c[0])
 	_check(names.count(&"cue.status.guard") == 1 and names.count(&"cue.status.guard.end") == 1,
 		"with its applied and removed cues, once each (%s)" % [names])
+
+
+# Claude 2026-12-01: the Dash names its clip; a character without one of its own plays its look's mapping (the mannequin: Roll).
+func _test_dash(courier: Pawn) -> void:
+	var animator := PawnAnimator.of(courier)
+	var dash: AbilityBase = courier.ability_manager.get_node_or_null(^"Dash")
+	_check(dash != null and dash.settings.animation and dash.settings.animation.clip == &"Dash", "(the dash names its clip)")
+	if dash == null:
+		return
+	for i in 60: # the bolt's lockouts end first
+		await get_tree().physics_frame
+	_check(courier.ability_manager.start_ability(dash), "(the dash starts)")
+	var saw := false
+	for i in 20:
+		await get_tree().physics_frame
+		await get_tree().process_frame
+		if animator.full_action and animator.full_action.clip == &"Dash" and animator.tree.get(&"parameters/full_clip/current_state") == "Roll":
+			saw = true
+	_check(saw, "a dash plays its clip on the whole body, as the character's own (the mannequin's Roll)")
 
 
 func _test_sockets(courier: Pawn, toy: Pawn) -> void:

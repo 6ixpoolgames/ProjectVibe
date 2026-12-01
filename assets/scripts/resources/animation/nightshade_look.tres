@@ -9,6 +9,9 @@ script = ExtResource("1_look")
 scene = ExtResource("2_model")
 height = 1.72
 clip_scenes = Array[PackedScene]([ExtResource("3_library")])
+clip_names = Dictionary[StringName, StringName]({
+&"Dash": &"Roll"
+})
 looping_clips = Array[StringName]([&"Idle", &"Walk", &"Run", &"ShieldHold"])
 markers = {
 &"CastMissile": {

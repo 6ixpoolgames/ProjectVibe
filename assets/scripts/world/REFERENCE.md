@@ -4,8 +4,23 @@
 
 Every class in `assets/scripts/world/`, from its doc comments. The overview is in [README.md](README.md).
 
+- [BodyNavFeeder](#bodynavfeeder)
 - [KillFloor](#killfloor)
+- [TerrainNavFeeder](#terrainnavfeeder)
 - [WorldCoordinator](#worldcoordinator)
+
+## BodyNavFeeder
+
+`res://assets/scripts/world/BodyNavFeeder.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+Puts a static body (a wall, a rock, a building) into the nav mesh.
+
+Add it as a child of a StaticBody3D, the way [`TerrainNavFeeder`](#terrainnavfeeder) puts the terrain in. Its box shapes go into nav when it enters the tree and come out when it leaves; other shapes are skipped with a warning. Pawns then plan paths around the body, and a pawn walking the nav mesh (CrowdMover's C++ batch, NavWalking) slides along it instead of being handed to physics. Without it, paths go straight through the body and only physics stops the pawn. After moving the body by code, call `refresh()`.
+
+### Functions
+
+- `refresh() -> void`: Sends the body's boxes to nav again, from where the body is now. The nav tiles under it rebuild over the next few ticks.
+- `box_faces(shape_transform: Transform3D, size: Vector3) -> PackedVector3Array` *(static)*: The 12 triangles of a box of this size, placed by the shape's transform. Each side is wound to face out (clockwise seen from outside, as Godot draws front faces), so nav takes the top as ground and the sides as walls.
 
 ## KillFloor
 
@@ -33,6 +48,29 @@ Place one in a level at the height you want (its own Y), well below the lowest g
 
 - `kill(pawn: Pawn) -> bool`: Gives a pawn the kill effect. Public, so a test or a game rule can use the same way of dying. True if it got the effect, false if it couldn't (no effect set, or a pawn with no Health or StatusManager).
 - `fall_report(pawn: Pawn, last_seen: Variant, tick: int) -> String`: The words of a fall's report. `last_seen` is `[position, velocity, tick]` from the last check that found the pawn standing, or null if none did. Public, so a test can read it.
+
+## TerrainNavFeeder
+
+`res://assets/scripts/world/TerrainNavFeeder.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+Feeds nav from a terrain generator, so that neither has to know the other exists.
+
+[`TerrainGenerator`](../terrain/REFERENCE.md#terraingenerator) says when a chunk is built or removed; this hands its triangles to NavServer and announces its markers to NavMarkerManager. It also keeps nav built around every streaming source (within each one's `nav_distance`), and can tick NavServer (`tick_nav`). Normally a child of a [`WorldCoordinator`](#worldcoordinator), or of a TerrainGenerator with no coordinator. Give it a NavHooks to feed nav; with none it only announces markers, which need no C++ library.
+
+With the tick driver running, nav goes with the ticks (state store spec 13.12): NavServer ticks once after each tick and the sources' interests are checked on ticks, so tiles land on the same ticks on every run; each tile landing goes in the [`LandingLog`](../state_store/REFERENCE.md#landinglog). Design: world spec (docs/world/WORLD_SPEC.md).
+
+### Settings and properties
+
+- `terrain: TerrainGenerator`: The terrain to feed from. If it's empty and this node's parent is a terrain, it uses the parent.
+- `nav_hooks: Resource`
+- `tick_nav: bool` = `false`
+- `refresh_seconds: float` = `0.2`: How often to check where the sources are, in seconds.
+- `unload_margin: float` = `64.0`: How far past a source's nav distance its nav stays built, in metres, so hovering around the edge doesn't rebuild it.
+
+### Functions
+
+- `uses_nav() -> bool`: True if this is feeding nav right now.
+- `refresh_now() -> void`: Checks the sources now, instead of waiting for the next refresh.
 
 ## WorldCoordinator
 

@@ -9,6 +9,7 @@ scene = ExtResource("2_model")
 height = 1.8
 clip_names = Dictionary[StringName, StringName]({
 &"CastMissile": &"Spell_Simple_Shoot",
+&"Dash": &"Roll",
 &"ShieldHold": &"Spell_Simple_Idle"
 })
 run_clip = &"Jog_Fwd"

@@ -49,6 +49,12 @@ func _init() -> void:
 	duration_ticks = 0
 	cooldown_ticks = 120
 	start_cue = &"cue.ability.dash" # VFX's dash effect ([GameplayCues])
+	# The Dash clip on the whole body, stretched over the dash's two phases: art keys its launch to the speed-up.
+	var clip := ActionClip.new()
+	clip.clip = &"Dash"
+	clip.blend_in_seconds = 0.05
+	clip.blend_out_seconds = 0.12
+	animation = clip
 	# The basic movement group: walk, sprint and jump.
 	locks_out = [Tags.ABILITY.MOVEMENT_BASIC]
 	interrupt_priority = 40 # above knockback's threshold (35)

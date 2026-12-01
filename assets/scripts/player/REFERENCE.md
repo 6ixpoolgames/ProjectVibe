@@ -9,7 +9,7 @@ Every class in `assets/scripts/player/`, from its doc comments. The overview is 
 
 ## PlayerController
 
-`res://assets/scripts/player/PlayerController.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+`res://assets/scripts/player/PlayerController.gd`, extends [`ControllerBase`](../controllers/REFERENCE.md#controllerbase)
 
 One player's controls: reads their devices, aims their camera, and gives their pawn input.
 

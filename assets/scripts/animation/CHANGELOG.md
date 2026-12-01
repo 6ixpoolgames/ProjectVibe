@@ -15,6 +15,8 @@ a day, L more.
 
 ## 2026-12-01
 
+- **The dash plays its clip:** `DashDefinition` names `Dash` on the full body, stretched over its two phases (art's hand-keyed courier clip, launch on frame 5). The mannequin and Nightshade, with no Dash of their own, map it to the library's `Roll` (`clip_names`). `animation_selftest` checks it (36).
+
 - **Spring bones on characters** (VFX's `CharacterSpringBones`, moved here from the samples now the animator takes it in, as VFX
   planned).
   - **What it does:** a look with `spring_bones` on (the default) gets hair, skirt, scarf, satchel and jiggle physics for the parts
