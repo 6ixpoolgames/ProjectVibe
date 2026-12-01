@@ -16,6 +16,7 @@ Draws pawns as characters and animates them from gameplay, and gives VFX its hoo
 | `ActionClip` | Which clip an action plays and how: named by an ability definition, an ability step or a status effect |
 | `AnimationPass` | Advances every animator once a frame, with level of detail by distance to the camera |
 | `CharacterSpringBones` | Spring-bone physics for a rig's hair, skirt, scarf, satchel and jiggle (its J_Sec_* bones), from VFX's sample; each part's feel is in its `KINDS` table |
+| `FootIK` | Foot IK on the rig's ground contacts: each character's heels in every (flat-footed) clip, planted feet kept on the ground |
 | `GameplayCues` | Where cues go out to VFX (`GameplayCues.hub().fired`), each once per key |
 
 ## How a pawn gets animated
@@ -48,6 +49,21 @@ Action clips get their time from ticks (`ActionClip.fit`: stretched to the actio
 and replay seeking land on the right frame. A graph made in the editor can replace the built one (`AnimationSetup.tree_root`), keeping
 the parameter names.
 
+## After the graph: foot IK, then spring bones
+
+Skeleton modifiers run after the tree, in this order:
+1. **Foot IK** (`FootIK`, on a look with `foot_ik`, the default, whose rig has the ground contacts):
+   - **Why:** clips are flat-footed. The export takes a character's own heel out, and shared clips come from characters without heels, so
+     every clip fits every character, and retargeting can't keep feet on the floor.
+   - **The rig's contacts:** `heel_l/r` under the heel's tip and `toe_l/r` under the front of the sole, measured on the footwear as she
+     stands (the rig build in the art workspace). The heel's pitch is read from them once (the heel-to-toe slope in the rest pose), so a
+     character's heel comes from her own footwear, with no setting.
+   - **Each frame:** each foot is tipped about its ankle by that pitch and its toes are kept at their angle. On the ground, a contact
+     that would go below the floor (the plane through the pawn's feet) lifts the foot onto it. Godot's `TwoBoneIK3D` bends the legs to
+     reach, and a last step puts the feet back as tipped.
+   - **Without it** (a far pawn, or a rig without contacts such as the mannequin), the clips' flat feet show.
+2. **Spring bones** (`CharacterSpringBones`), so a skirt swings from where the legs end up.
+
 ## Cues and markers (for VFX)
 
 Cues are tags in the `cue.*` family. Each fires once per key and never while a rollback replays ticks:
@@ -77,7 +93,7 @@ the look's data, so the server, which draws nothing, times it the same.
 | far | 90 m | every 4 frames | walking only |
 | frozen | beyond | cues every 8 frames | the pose holds |
 
-Shadows are only cast up to `shadows_up_to` (mid by default). Spring bones (`CharacterLook.spring_bones`, on by default for rigs that
+Shadows are only cast up to `shadows_up_to` (mid by default). Foot IK runs up to `ik_up_to` (near by default; about 22 µs a character, 11 of them Godot's `TwoBoneIK3D`, measured with 300 characters). Spring bones (`CharacterLook.spring_bones`, on by default for rigs that
 have the parts) simulate up to `spring_bones_up_to` (near by default). Further away, the bones follow the clips alone.
 
 Measured 2026-12-01: the mass battle at about 380 pawns, windowed.

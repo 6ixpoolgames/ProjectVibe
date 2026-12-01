@@ -48,6 +48,10 @@ extends Resource
 ## On: hair, skirts, scarves and jiggle swing with spring-bone physics ([CharacterSpringBones]), for the parts the rig has (its J_Sec_*
 ## bones), on near pawns only ([member AnimationSetup.spring_bones_up_to]). A rig with none gets nothing.
 @export var spring_bones := true
+## On: foot IK ([FootIK]) gives the character her heels in every clip (clips are flat-footed) and keeps planted feet on the ground,
+## if the rig has the ground contacts (heel_l/r, toe_l/r); on near pawns only ([member AnimationSetup.ik_up_to]). A rig without them,
+## such as the mannequin's, gets nothing.
+@export var foot_ik := true
 
 @export_group("Paper doll")
 ## More meshes put on the character's skeleton: scenes holding MeshInstance3Ds skinned to the same rig (an outfit, hair, a hat).

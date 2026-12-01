@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 337 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 338 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -125,6 +125,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [FloatingCombatText](../assets/scripts/ui/REFERENCE.md#floatingcombattext) | [ui](../assets/scripts/ui/README.md) | Control | Floating combat text: damage and heal numbers (or any short text) that pop out of a point in the world, rise, drift apart and fade. Drawn on the HUD, so it's sharp at any distance and takes the skin's font and colours. [br][br] Numbers landing on the same target within [member merge_seconds] add up into one that grows, rather than stacking a column of small ones. Labels are pooled. Put one in the HUD ([method UIManagerSingleton.hud]) or let [PawnWorldHUD] do it. [codeblock] combat_text.show_number(pawn.global_position + Vector3.UP * 2.0, 23, FloatingCombatText.Kind.DAMAGE, pawn) combat_text.show_text(point, "Blocked", FloatingCombatText.Kind.INFO) [/codeblock] |
 | [FloatingSword](../assets/scripts/visuals/REFERENCE.md#floatingsword) | [visuals](../assets/scripts/visuals/README.md) | Node3D | A sword that floats beside the pawn and swings through each attack, exactly where the hit is checked. |
 | [FollowStep](../assets/scripts/steps/REFERENCE.md#followstep) | [steps](../assets/scripts/steps/README.md) | MoveStep | Closes in on a target along nav paths and stands [member stop_distance] from it (flat), walking again once it's further than that plus [member band] (pawn spec 16.7's Follow). |
+| [FootIK](../assets/scripts/animation/REFERENCE.md#footik) | [animation](../assets/scripts/animation/README.md) | SkeletonModifier3D | Foot IK on ground contacts: puts each character's heels into every clip and keeps planted feet on the ground. |
 | [FreeFlyCamera](../assets/scripts/camera/REFERENCE.md#freeflycamera) | [camera](../assets/scripts/camera/README.md) | Node3D | A camera that flies freely, for a player with no pawn: the spectator. |
 | [GameModeModule](../assets/scripts/game_mode/REFERENCE.md#gamemodemodule) | [game_mode](../assets/scripts/game_mode/README.md) | Node | The base for one optional piece of a game's rules, added to GameMode. |
 | [GameModeSingleton](../assets/scripts/singletons/REFERENCE.md#gamemodesingleton) | [singletons](../assets/scripts/singletons/README.md) | Node | The shell of the game's rules: holds the game's modules. Autoload "GameMode". |

@@ -15,6 +15,18 @@ a day, L more.
 
 ## 2026-12-02
 
+- **Foot IK** (`FootIK`; drafted by the animation lead for gameplay-net's review, the owner's call on flat-footed clips).
+  - **Why:** shared clips sank a heeled character's boots 2 to 10 cm into the floor: retargeting knows nothing of heels, and her
+    heeled foot angle was only in her own clips. Clips now go out flat-footed (the export takes the heel out) and every character's
+    heel is added back here.
+  - **How:** the rig's ground contacts (`heel_l/r`, `toe_l/r`) give the heel's pitch; each foot is tipped by it about the ankle, toes
+    kept at their angle, contacts kept above the floor on the ground, then `TwoBoneIK3D` bends the legs. Added ahead of the spring bones.
+  - **Dials:** `CharacterLook.foot_ik` (on by default; a rig without contacts gets nothing) and `AnimationSetup.ik_up_to` (near).
+  - **Checked:** a flat-footed export with foot IK matches the courier's old heeled clips to 0.5° at the foot and 2 to 8 mm at the sole;
+    shared clips keep both contacts on the floor. Cost about 22 µs a character in GDScript, 11 of it `TwoBoneIK3D` (300 characters).
+    `animation_selftest` checks the mannequin gets none and a small two-legged rig ends with level contacts on the floor (39).
+  - **Check tools** (`tools/animation/`): `clip_check.gd` (a character's clips as the game imports them: soles, height, knee gap,
+    screenshots) and `heel_ik_check.gd` (the foot IK prototype: shared clips, the round trip, the cost).
 - **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
   - **Level of detail:** only this machine's own player is always near (`decides_own_input`), not every player on a host. The pass uses each animator's own setup.
   - **Held poses:** a held pose plays on its clip's slot: a new `held_upper` layer, filtered like the upper slot, so guarding while walking keeps the legs walking.

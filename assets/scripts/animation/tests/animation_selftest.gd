@@ -41,6 +41,7 @@ func _ready() -> void:
 	_test_sockets(courier, toy)
 	_test_marker_step(courier)
 	_test_spring_bones(courier)
+	await _test_foot_ik(courier)
 	_test_pass()
 	RunEnvironment.visuals_without_display = false
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
@@ -236,6 +237,49 @@ func _test_spring_bones(mannequin: Pawn) -> void:
 	var kinds := chains.map(func(chain: Array) -> String: return chain[0])
 	_check(chains.size() == 2 and kinds.has("skirt") and kinds.has("hair_long"), "a rig's parts become chains: a skirt and a three-bone hair lock (%s)" % [kinds])
 	skeleton.free()
+
+
+# Claude 2026-12-02: foot IK comes from the rig's ground contacts (heel_l/r, toe_l/r); a rig with none, the mannequin, gets none. On a
+# small two-legged skeleton standing with its heels below the floor: the heel's pitch is read from the rest pose, and after the IK both
+# contacts of each foot sit level on the floor.
+func _test_foot_ik(mannequin: Pawn) -> void:
+	_check(PawnAnimator.of(mannequin).foot_ik == null, "a rig without ground contacts gets no foot IK")
+	var skeleton := Skeleton3D.new()
+	add_child(skeleton)
+	var hips := skeleton.add_bone("Hips")
+	skeleton.set_bone_rest(hips, Transform3D(Basis(), Vector3(0, 0.9, 0)))
+	for side: Array in [["Left", "l", 0.1], ["Right", "r", -0.1]]:
+		var bones := []
+		for entry: Array in [["UpperLeg", hips, Vector3(side[2], -0.05, 0)], ["LowerLeg", -1, Vector3(0, -0.4, 0)],
+				["Foot", -1, Vector3(0, -0.4, 0)], ["Toes", -1, Vector3(0, -0.05, 0.1)]]:
+			var bone := skeleton.add_bone(String(side[0]) + String(entry[0]))
+			skeleton.set_bone_parent(bone, entry[1] if entry[1] >= 0 else bones[-1])
+			skeleton.set_bone_rest(bone, Transform3D(Basis(), entry[2]))
+			bones.append(bone)
+		var foot: int = bones[2]
+		# The heel's tip 5 cm lower than the toe, 18 cm behind it: a 15.5 degree heel. With the foot flat, both are under the floor.
+		for contact: Array in [["heel_", Vector3(0, -0.08, -0.04)], ["toe_", Vector3(0, -0.03, 0.14)]]:
+			var bone := skeleton.add_bone(String(contact[0]) + String(side[1]))
+			skeleton.set_bone_parent(bone, foot)
+			skeleton.set_bone_rest(bone, Transform3D(Basis(), contact[1]))
+	skeleton.reset_bone_poses()
+	var floor_node := Node3D.new()
+	add_child(floor_node)
+	var feet := FootIK.add_to(skeleton, floor_node)
+	_check(feet != null and is_equal_approx(snappedf(rad_to_deg(feet.heel_pitch[0]), 0.1), 15.5),
+		"a rig with ground contacts gets foot IK, its heel's pitch read from the rest pose (%.1f degrees)" % (rad_to_deg(feet.heel_pitch[0]) if feet else 0.0))
+	var seen := {}
+	var remember := func() -> void:
+		for name: String in ["heel_l", "toe_l", "heel_r", "toe_r"]:
+			seen[name] = (skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone(name)).origin).y
+	skeleton.skeleton_updated.connect(remember)
+	await _frames(3)
+	var level := absf(seen.get("heel_l", 9.0) - seen.get("toe_l", -9.0)) < 0.005 and absf(seen.get("heel_r", 9.0) - seen.get("toe_r", -9.0)) < 0.005
+	var lowest: float = seen.values().min() if not seen.is_empty() else -1.0
+	_check(level and lowest > -0.002 and lowest < 0.005, "after the IK, each foot's heel and toe sit level on the floor (lowest %.3f m)" % lowest)
+	skeleton.skeleton_updated.disconnect(remember)
+	skeleton.queue_free()
+	floor_node.queue_free()
 
 
 func _test_pass() -> void:

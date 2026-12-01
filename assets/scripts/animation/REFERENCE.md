@@ -9,6 +9,7 @@ Every class in `assets/scripts/animation/`, from its doc comments. The overview 
 - [AnimationSetup](#animationsetup)
 - [CharacterLook](#characterlook)
 - [CharacterSpringBones](#characterspringbones)
+- [FootIK](#footik)
 - [GameplayCues](#gameplaycues)
 - [PawnAnimator](#pawnanimator)
 
@@ -95,6 +96,7 @@ Each layer is blended in by the animator over its clip's blend times. `tree_root
 - `frozen_every_frames: int` = `8`: A pawn this far or further still works out its cues this often, in frames, though its pose holds.
 - `shadows_up_to: int` = `1`: Characters cast shadows only on these tiers and nearer: a character is many meshes, each drawn again for every shadow, so far shadows cost the most drawing for the least seen. Mid by default.
 - `spring_bones_up_to: int` = `0`: Spring bones (hair, skirts) simulate only on these tiers and nearer; further, the bones follow the clips alone. Near by default: they cost a little each and are only seen up close.
+- `ik_up_to: int` = `0`: Foot IK (heels, feet on the ground) runs only on these tiers and nearer; further, the clips' flat feet show. Near by default: it costs about 22 µs a character in GDScript (11 of them Godot's TwoBoneIK3D), measured with 300 characters.
 - `tree_root: AnimationRootNode`: A graph made in the editor, used instead of the built one. It must have the same parameter names (see the class description).
 
 ### Constants
@@ -133,6 +135,7 @@ Markers (named times in a clip, such as release or foot_l) come from the clips t
 - `fall_clip: StringName` = `&""`: For jumping and falling, if the character has them: the clip held while in the air. Empty: walking pauses in the air.
 - `markers: Dictionary` = `{}`: Markers by clip (this character's names), for clips that don't carry their own: clip name -> {marker name: seconds}, such as {&"CastMissile": {&"release": 0.367}}. Markers in the clips themselves add to these.
 - `spring_bones: bool` = `true`: On: hair, skirts, scarves and jiggle swing with spring-bone physics ([`CharacterSpringBones`](#characterspringbones)), for the parts the rig has (its J_Sec_* bones), on near pawns only (`AnimationSetup.spring_bones_up_to`). A rig with none gets nothing.
+- `foot_ik: bool` = `true`: On: foot IK ([`FootIK`](#footik)) gives the character her heels in every clip (clips are flat-footed) and keeps planted feet on the ground, if the rig has the ground contacts (heel_l/r, toe_l/r); on near pawns only (`AnimationSetup.ik_up_to`). A rig without them, such as the mannequin's, gets nothing.
 - `parts: PackedScene[]` = `[]`: More meshes put on the character's skeleton: scenes holding MeshInstance3Ds skinned to the same rig (an outfit, hair, a hat).
 - `hidden_meshes: StringName[]` = `[]`: Meshes of the model to hide, by node name (the outfit a part replaces).
 - `socket_bones: Dictionary[StringName, StringName]` = `{...}`: Sockets the rig doesn't have yet, socket name -> the bone standing in for it. A socket bone of the socket's own name, when the rig has one, wins. The names are VFX's (docs/vfx/VFX_STANDARDS.md section 4); the bones are the humanoid profile's, which a retargeted skeleton has.
@@ -171,6 +174,38 @@ springs.active = false                                  # off: the bones follow 
 
 - `add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D` *(static)*: Adds the physics to `skeleton` and returns it. Call it once the character is in the tree.
 - `chains_of(skeleton: Skeleton3D) -> Array` *(static)*: The chains this skeleton's rig has: [kind, root bone, end bone] for each part in `CHAINS` and each hair sector. Empty for a rig with no J_Sec_* parts (the mannequin), which needs no springs.
+
+## FootIK
+
+`res://assets/scripts/animation/FootIK.gd`, extends [`SkeletonModifier3D`](https://docs.godotengine.org/en/stable/classes/class_skeletonmodifier3d.html)
+
+Foot IK on ground contacts: puts each character's heels into every clip and keeps planted feet on the ground.
+
+Clips are flat-footed: the export takes a character's own heel out, and shared clips come from characters without heels. The rig marks where the footwear meets the ground as she stands: `heel_l`/`heel_r` under the heel's tip and `toe_l`/`toe_r` under the front of the sole (tools/blender_pipeline/courier/rig/rig_build.py in the art workspace). After the animation, each foot is tipped about its ankle by the heel's pitch (the heel-to-toe line's slope with the foot flat in the rest pose, read once, so no setting), its toes are kept at their angle, and on the ground a contact that would go below the floor lifts the foot onto it; then a two-bone leg IK (Godot's [`TwoBoneIK3D`](https://docs.godotengine.org/en/stable/classes/class_twoboneik3d.html)) bends the leg to reach, and the feet and toes are put back as tipped. A character's heel comes from her own footwear.
+
+The [`PawnAnimator`](#pawnanimator) adds it to a character whose look asks for it (`CharacterLook.foot_ik`) and whose rig has the contacts, ahead of the spring bones, and runs it on near pawns (`AnimationSetup.ik_up_to`). The floor is the plane through the `ground` node's origin (the pawn's feet).
+
+```gdscript
+var feet := FootIK.add_to(skeleton, character)   # null for a rig without contacts
+feet.set_on(false)                               # off: the clips' flat feet
+```
+
+### Settings and properties
+
+- `ground: Node3D` = `null`: The floor is the horizontal plane through this node's origin; null: the skeleton's.
+- `grounded: bool` = `true`: On the ground: contacts are kept above the floor. Off (jumping, falling), the feet are only tipped.
+- `heel_pitch: Array` = `[...]`: The heel's pitch per side, in radians, read from the rest pose.
+- `held: Array` = `[...]`: Per side, the foot and toes as tipped, in the skeleton's space, for the restore step after the leg IK.
+
+### Constants
+
+- `SIDES = [["LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "LeftToes", "heel_l", "toe_l"], ["RightUpperLeg", "RightLowerLeg", "RightFoot", "RightToes", "heel_r", "toe_r"]]`: Per side, left then right: the leg's bones (retargeted humanoid names) and the rig's two ground contacts.
+
+### Functions
+
+- `has_contacts(skeleton: Skeleton3D) -> bool` *(static)*: True when `skeleton` has both legs and the rig's ground contacts.
+- `add_to(skeleton: Skeleton3D, on_ground: Node3D) -> FootIK` *(static)*: Adds the foot IK to `skeleton` (once the character is in the tree), with the floor through `on_ground`'s origin, and returns it; null for a rig without the contacts. Three modifiers, in order: this, the leg IK, the restore step.
+- `set_on(on: bool) -> void`: Switches all three steps on or off together.
 
 ## GameplayCues
 
@@ -240,6 +275,7 @@ Visual only: changes nothing simulated; with no display it builds nothing and ne
 - `held_action: ActionClip` = `null`: The held pose a status effect gives, or null.
 - `_by_pawn: Dictionary` = `{}`: The animators by pawn instance id, for `of()`.
 - `springs: SpringBoneSimulator3D` = `null`: The character's spring-bone physics (hair, skirts), or null: [`CharacterSpringBones`](#characterspringbones).
+- `foot_ik: FootIK` = `null`: The character's foot IK (heels, feet kept on the ground), or null: [`FootIK`](#footik).
 - `pending_seconds: float` = `0.0`: Seconds this animator has waited since its last update, kept by the [`AnimationPass`](#animationpass).
 - `stagger: int` = `0`: Spreads updates of animators on the same tier over different frames.
 

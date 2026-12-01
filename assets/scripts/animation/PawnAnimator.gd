@@ -87,6 +87,8 @@ var _meshes: Array[GeometryInstance3D] = [] # the character's meshes, for switch
 var _shadows_on := true
 ## The character's spring-bone physics (hair, skirts), or null: [CharacterSpringBones].
 var springs: SpringBoneSimulator3D = null
+## The character's foot IK (heels, feet kept on the ground), or null: [FootIK].
+var foot_ik: FootIK = null
 ## Seconds this animator has waited since its last update, kept by the [AnimationPass].
 var pending_seconds := 0.0
 ## Spreads updates of animators on the same tier over different frames.
@@ -104,6 +106,7 @@ func set_look(new_look: CharacterLook) -> void:
 	skeleton = null
 	tree = null
 	springs = null
+	foot_ik = null
 	_meshes.clear()
 	_sockets.clear()
 	_clips.clear()
@@ -149,6 +152,11 @@ func update(delta: float, at_tier: Tier) -> void:
 		_set_shadows(not _shadows_on)
 	if springs and (int(tier) <= setup.spring_bones_up_to) != springs.active:
 		springs.active = int(tier) <= setup.spring_bones_up_to
+	if foot_ik:
+		var ik_on := int(tier) <= setup.ik_up_to
+		if ik_on != foot_ik.active:
+			foot_ik.set_on(ik_on)
+		foot_ik.grounded = pawn.grounded
 	_read_movement(delta)
 	_read_actions()
 	_read_status()
@@ -261,6 +269,9 @@ func _build_character() -> void:
 	tree.add_animation_library(&"", library)
 	tree.tree_root = setup.root_for(current_look, skeleton)
 	tree.active = true
+	# Foot IK before the spring bones: modifiers run in child order, and the skirt should swing from where the legs end up.
+	if current_look.foot_ik:
+		foot_ik = FootIK.add_to(skeleton, character)
 	if current_look.spring_bones and not CharacterSpringBones.chains_of(skeleton).is_empty():
 		springs = CharacterSpringBones.add_to(skeleton)
 	if hides_toys:
