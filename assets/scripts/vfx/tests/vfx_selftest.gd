@@ -199,6 +199,16 @@ func _test_abilities() -> void:
 	var count := played.size()
 	await _ticks(20)
 	_check_equal(played.size(), count, "nothing plays twice while the abilities run on")
+	# Tag cues: what GameplayCues sends (an ability's start cue, a clip marker's) plays the set's tag entry, from the action's start.
+	_check(manager.tag_cues.has(&"cue.ability.bolt.cast"), "the base cue set maps the bolt's cast cue")
+	var cast_at := TickDriver.tick - 2
+	GameplayCues.fire(&"cue.ability.bolt.cast", pawn, [cast_at], {"started_at": cast_at})
+	var cast := _played(played, "courier_missile_cast", pawn)
+	_check(cast != null and cast.start_tick == cast_at, "a cue tag plays its effect, from the action's start tick")
+	_check(cast != null and cast.cue.socket == &"palm_r", "the missile's cast is on the right palm")
+	count = played.size()
+	manager.play(cast.cue if cast else null, pawn, cast_at, null, hash(var_to_str([cast_at])))
+	_check_equal(played.size(), count, "the same tag and key never plays twice")
 	pawn.queue_free()
 	GameMode.remove_module(manager)
 

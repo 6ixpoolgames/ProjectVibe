@@ -7,6 +7,7 @@ Every class in `assets/scripts/vfx/`, from its doc comments. The overview is in 
 - [VfxBudget](#vfxbudget)
 - [VfxCueDefinition](#vfxcuedefinition)
 - [VfxCueSet](#vfxcueset)
+- [VfxEffectComponent](#vfxeffectcomponent)
 - [VfxInstance](#vfxinstance)
 - [VfxManager](#vfxmanager)
 
@@ -52,11 +53,43 @@ Gameplay never spawns effects itself. It says a cue happened (an ability started
 
 `res://assets/scripts/vfx/VfxCueSet.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-A set of ability cues: ability name -> the [`VfxCueDefinition`](#vfxcuedefinition) it plays when it starts, or an array of them. [`VfxManager`](#vfxmanager) loads the base set (every pawn's dash, parry and guard, heavy attacks) by default; a game adds its own sets, or replaces the base one.
+A set of cues: ability name -> the [`VfxCueDefinition`](#vfxcuedefinition) it plays when it starts, and cue tag -> what it plays when `GameplayCues.fired` sends that tag. Either maps to one definition or an array of them. [`VfxManager`](#vfxmanager) loads the base set (every pawn's dash, parry and guard, heavy attacks, the bolt's cast) by default; a game adds its own sets, or replaces the base one.
 
 ### Settings and properties
 
 - `cues: Dictionary` = `{}`: Ability name (the ability node's name, as AbilityManager.get_abilities() gives it) -> a [`VfxCueDefinition`](#vfxcuedefinition), or an array of them.
+- `tags: Dictionary` = `{}`: Cue tag (an ability's start_cue or end_cue, a clip marker's cue, a status effect's applied or removed cue) -> a [`VfxCueDefinition`](#vfxcuedefinition), or an array of them.
+
+## VfxEffectComponent
+
+`res://assets/scripts/vfx/VfxEffectComponent.gd`, extends [`Node3D`](https://docs.godotengine.org/en/stable/classes/class_node3d.html)
+
+An effect played as part of a scene (Unreal's Niagara component): a projectile's look, its impact, a prop's glow.
+
+Put it in a scene and name the effect: it plays when the scene enters the tree and goes with the scene. For a projectile's
+`visual_scene`, turn on `steer_points`: the effect's `head`, `tail` and
+`tail_far` points then follow where the node is and the path it came along, so a dart or a streak bends along the
+real flight. For an `impact_scene`, leave it off: the effect plays once where the scene is put, and the scene frees
+itself when the effect ends (at once where nothing draws).
+
+```gdscript
+Projectile (flies) -> Visual: VfxEffectComponent (courier_missile_dart, steer_points on)
+its end           -> impact_scene: VfxEffectComponent (courier_missile_hit)
+```
+
+### Settings and properties
+
+- `effect: String` = `""`: The effect file (*.vfx.json).
+- `steer_points: bool` = `false`: On: the effect stays in the world's space and its head, tail and tail_far points follow this node's path (a projectile). Off: the
+  effect rides this node and plays once (an impact).
+- `tail_length: float` = `0.45`: How far behind the head its tail is, in metres along the flight. Distances, not times, so a fast shot keeps the dart's shape.
+- `tail_far_length: float` = `1.2`: How far behind the head its far tail is, in metres along the flight.
+- `effect_seed: int` = `1`: The effect's seed. Fixed by default, so every copy looks the same; set one per copy for variety.
+- `player: Node3D` = `null`: The playing effect, or null: nothing set, nothing drawn (a run with no display), or it ended.
+
+### Constants
+
+- `Vfx = <Object>`
 
 ## VfxInstance
 
@@ -102,7 +135,8 @@ A GameMode module: `GameMode.get_module(VfxManager)`. It plays effects only wher
 - `fade_seconds: float` = `0.15`: How long a cue that a rollback took away takes to fade out, in seconds.
 - `warm_up: VfxCueDefinition[]` = `[]`: Cues whose effects compile while the module starts.
 - `ability_cues: Dictionary` = `{}`: Ability name -> the cue it plays when it starts ([`VfxCueDefinition`](#vfxcuedefinition)), or an array of cues (a parry's flash and its held guard). A held cue is released when the ability's run ends. Entries here win over the cue sets'.
-- `cue_sets: VfxCueSet[]` = `[]`: Sets of ability cues ([`VfxCueSet`](#vfxcueset)), merged in order. Empty: the base set (`BASE_CUE_SET`), so every pawn's dash, parry, guard and heavy attacks have effects with nothing set up. Their effects are warmed up with `warm_up`'s.
+- `tag_cues: Dictionary` = `{}`: Cue tag -> the cue it plays when `GameplayCues.fired` sends that tag ([`VfxCueDefinition`](#vfxcuedefinition)), or an array of cues: an ability's start cue, a clip marker's, a status effect's. The cue starts from the action's start tick when the tag carries one. Entries here win over the cue sets'.
+- `cue_sets: VfxCueSet[]` = `[]`: Sets of ability and tag cues ([`VfxCueSet`](#vfxcueset)), merged in order. Empty: the base set (`BASE_CUE_SET`), so every pawn's dash, parry, guard and heavy attacks have effects with nothing set up. Their effects are warmed up with `warm_up`'s.
 - `socket_stand_ins: Dictionary` = `{...}`: Socket -> the bone that stands in for it until the rig has the socket (VFX_STANDARDS.md section 4).
 - `draws: bool` = `<unknown>`: On: effects are made and drawn. Off (a run with no display): cues are still keyed, counted and sent, but nothing is drawn.
 

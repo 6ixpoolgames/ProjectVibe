@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 332 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 333 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -313,7 +313,8 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [UIWindow](../assets/scripts/ui/REFERENCE.md#uiwindow) | [ui](../assets/scripts/ui/README.md) | UIScreen | A floating window inside the game's screen: a title bar to drag it by, a close button, an optional resize grip, and content that scrolls when it's bigger than the window. Several are open at once (inventory, character, skill tree); clicking one brings it to the front, and they always stay on screen. |
 | [VfxBudget](../assets/scripts/vfx/REFERENCE.md#vfxbudget) | [vfx](../assets/scripts/vfx/README.md) | Resource | A budget class for visual effects (Niagara's effect types): how many of its cues play at once, how far away they're drawn, and what gives when it's full. |
 | [VfxCueDefinition](../assets/scripts/vfx/REFERENCE.md#vfxcuedefinition) | [vfx](../assets/scripts/vfx/README.md) | Resource | What one gameplay moment looks like: the visual effect a cue plays, where it sits and how it ends (Unreal's GameplayCue). |
-| [VfxCueSet](../assets/scripts/vfx/REFERENCE.md#vfxcueset) | [vfx](../assets/scripts/vfx/README.md) | Resource | A set of ability cues: ability name -> the [VfxCueDefinition] it plays when it starts, or an array of them. [VfxManager] loads the base set (every pawn's dash, parry and guard, heavy attacks) by default; a game adds its own sets, or replaces the base one. |
+| [VfxCueSet](../assets/scripts/vfx/REFERENCE.md#vfxcueset) | [vfx](../assets/scripts/vfx/README.md) | Resource | A set of cues: ability name -> the [VfxCueDefinition] it plays when it starts, and cue tag -> what it plays when [signal GameplayCues.fired] sends that tag. Either maps to one definition or an array of them. [VfxManager] loads the base set (every pawn's dash, parry and guard, heavy attacks, the bolt's cast) by default; a game adds its own sets, or replaces the base one. |
+| [VfxEffectComponent](../assets/scripts/vfx/REFERENCE.md#vfxeffectcomponent) | [vfx](../assets/scripts/vfx/README.md) | Node3D | An effect played as part of a scene (Unreal's Niagara component): a projectile's look, its impact, a prop's glow. |
 | [VfxInstance](../assets/scripts/vfx/REFERENCE.md#vfxinstance) | [vfx](../assets/scripts/vfx/README.md) | RefCounted | One cue playing: which cue, for whom, from which tick, and the effect drawing it. [VfxManager] makes them; a game keeps one to release a held cue or to read whether it's still playing. |
 | [VfxManager](../assets/scripts/vfx/REFERENCE.md#vfxmanager) | [vfx](../assets/scripts/vfx/README.md) | GameModeModule | Plays visual effects for gameplay cues on the machines that draw: the GameplayCue pattern (docs/vfx/VFX_PROPOSAL.md). |
 | [VirtualCamera](../assets/scripts/camera/REFERENCE.md#virtualcamera) | [camera](../assets/scripts/camera/README.md) | Node3D | A place for the real camera to be. |

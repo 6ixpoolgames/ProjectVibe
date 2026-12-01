@@ -3,6 +3,12 @@
 [ext_resource type="Resource" path="res://assets/scripts/resources/hits/swing.tres" id="h_swing"]
 [ext_resource type="Script" path="res://assets/scripts/abilities/definitions/MeleeAttackDefinition.gd" id="1_o62wr"]
 [ext_resource type="Resource" path="res://assets/scripts/resources/effects/combo_1.tres" id="e_combo_1"]
+[ext_resource type="Script" path="res://assets/scripts/animation/ActionClip.gd" id="clip_script"]
+
+[sub_resource type="Resource" id="Swing"]
+script = ExtResource("clip_script")
+clip = &"Swing"
+fit = 1
 
 [resource]
 script = ExtResource("1_o62wr")
@@ -18,3 +24,4 @@ buffer_window_ticks = 9
 interrupt_priority = 15
 interrupt_threshold = 15
 combo_effect = ExtResource("e_combo_1")
+animation = SubResource("Swing")

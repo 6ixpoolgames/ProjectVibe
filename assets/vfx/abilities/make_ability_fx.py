@@ -225,28 +225,54 @@ for telegraph_name, t in TELEGRAPHS.items():
     telegraph(telegraph_name, t["windup_ticks"], t["reach"], t["arc"], t["impact"], t["from"])
 
 
-# --- The base cue set: which ability plays which effect (VfxManager loads it by default) -----------------------------------------
-# Ability name -> cues, each (effect, held, follows the pawn). Ability names are the ability nodes' names (AbilityManager.tscn and the
-# sample ability sets). The parry plays two: its flash, and the guard held for as long as its run lasts.
+# --- The base cue set: which ability or cue tag plays which effect (VfxManager loads it by default) -----------------------------
+# Ability name -> cues, each (effect, held, follows the pawn, socket). Ability names are the ability nodes' names (AbilityManager.tscn
+# and the sample ability sets). The parry plays two: its flash, and the guard held for as long as its run lasts. Effects are paths
+# under assets/vfx/; a bare name is one of this folder's.
 CUES = {
-    "Dash": [("ability_dash", False, True)],
-    "Parry": [("ability_parry", False, True), ("ability_guard", True, True)],
-    "HeavyAttack": [("ability_heavy_attack_telegraph", False, False)],
-    "HeavySmash": [("ability_heavy_smash_telegraph", False, False)],
+    "Dash": [("ability_dash", False, True, "")],
+    "Parry": [("ability_parry", False, True, ""), ("ability_guard", True, True, "")],
+    "HeavyAttack": [("ability_heavy_attack_telegraph", False, False, "")],
+    "HeavySmash": [("ability_heavy_smash_telegraph", False, False, "")],
 }
-subs, entries, n = [], [], 0
-for ability, cues in CUES.items():
+# Cue tag (GameplayCues.fired: an ability's start_cue, a clip marker's cue, a status effect's) -> cues, as above. The bolt (the ranged
+# attack) casts the magic missile from the right palm; its darts and impacts are the projectile's own scenes (assets/vfx/courier/).
+TAG_CUES = {
+    "cue.ability.bolt.cast": [("courier/courier_missile_cast", False, False, "palm_r")],
+}
+subs, seen, n = [], set(), 0
+
+
+
+NL = chr(10)
+
+
+def refs_for(cues):
+    global n
     refs = []
-    for effect_name, held, follows in cues:
-        n += 1
-        sub_id = "cue_%s" % effect_name
-        subs.append('[sub_resource type="Resource" id="%s"]\nscript = ExtResource("2_cue")\neffect = "res://assets/vfx/abilities/%s.vfx.json"\n'
-                    'budget = &"combat"\nheld = %s\nfollows_source = %s\n' % (sub_id, effect_name, str(held).lower(), str(follows).lower()))
+    for effect_name, held, follows, socket in cues:
+        sub_id = "cue_%s" % effect_name.split("/")[-1]
+        if sub_id not in seen:
+            seen.add(sub_id)
+            n += 1
+            path = effect_name if "/" in effect_name else "abilities/" + effect_name
+            lines = ['[sub_resource type="Resource" id="%s"]' % sub_id, 'script = ExtResource("2_cue")',
+                     'effect = "res://assets/vfx/%s.vfx.json"' % path]
+            if socket:
+                lines.append('socket = &"%s"' % socket)
+            lines += ['budget = &"combat"', "held = %s" % str(held).lower(), "follows_source = %s" % str(follows).lower()]
+            subs.append(NL.join(lines) + NL)
         refs.append('SubResource("%s")' % sub_id)
-    entries.append('&"%s": %s' % (ability, refs[0] if len(refs) == 1 else "[%s]" % ", ".join(refs)))
-tres = ('[gd_resource type="Resource" script_class="VfxCueSet" load_steps=%d format=3]\n\n'
-        '[ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueSet.gd" id="1_set"]\n'
-        '[ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueDefinition.gd" id="2_cue"]\n\n' % (n + 3)
-        + "\n".join(subs) + '\n[resource]\nscript = ExtResource("1_set")\ncues = {\n%s\n}\n' % ",\n".join(entries))
+    return refs[0] if len(refs) == 1 else "[%s]" % ", ".join(refs)
+
+
+entries = ['&"%s": %s' % (name, refs_for(cues)) for name, cues in CUES.items()]
+tag_entries = ['&"%s": %s' % (tag, refs_for(cues)) for tag, cues in TAG_CUES.items()]
+head = ['[gd_resource type="Resource" script_class="VfxCueSet" load_steps=%d format=3]' % (n + 3), "",
+        '[ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueSet.gd" id="1_set"]',
+        '[ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueDefinition.gd" id="2_cue"]', "", ""]
+tail = ["", "[resource]", 'script = ExtResource("1_set")', "cues = {", ("," + NL).join(entries), "}",
+        "tags = {", ("," + NL).join(tag_entries), "}", ""]
+tres = NL.join(head) + NL.join(subs) + NL.join(tail)
 open(os.path.join(HERE, "base_ability_cues.tres"), "w", encoding="utf-8").write(tres)
 print("wrote base_ability_cues.tres")

@@ -10,12 +10,14 @@ height = 1.8
 clip_names = Dictionary[StringName, StringName]({
 &"CastMissile": &"Spell_Simple_Shoot",
 &"Dash": &"Roll",
-&"ShieldHold": &"Spell_Simple_Idle"
+&"ShieldHold": &"Spell_Simple_Idle",
+&"Swing": &"Sword_Attack"
 })
 run_clip = &"Jog_Fwd"
 walk_speed = 1.4
 run_speed = 3.5
-looping_clips = Array[StringName]([&"Idle", &"Walk", &"Jog_Fwd", &"Spell_Simple_Idle"])
+fall_clip = &"Jump"
+looping_clips = Array[StringName]([&"Idle", &"Walk", &"Jog_Fwd", &"Spell_Simple_Idle", &"Jump"])
 markers = {
 &"Spell_Simple_Shoot": {
 &"release": 0.3

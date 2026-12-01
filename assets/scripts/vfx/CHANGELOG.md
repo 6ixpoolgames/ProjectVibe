@@ -2,10 +2,24 @@
 
 Newest first. The effect files, tools and fork have their own changelogs: `docs/vfx/CHANGELOG.md` and `tools/vfx/CHANGELOG.md`.
 
-## Refactor tags
+## Refactor candidates
 
-| Where | What and why |
-|---|---|
+Code that works but doesn't yet fit the project's goals. Each is marked `REFACTOR:` in the code. Sizes are rough: S an hour or two, M
+a day, L more.
+
+| What | Where | Why | Size |
+|---|---|---|---|
+| Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
+
+## 2026-12-01: cue tags, the magic missile on the ranged attack
+
+- **VfxManager listens to `GameplayCues.fired`.** `VfxCueSet.tags` (and the manager's `tag_cues`) map a cue tag to cues, played from the tag's `started_at`, salted by the rest of its key. The base set maps `cue.ability.bolt.cast` to the courier's missile cast on `palm_r`.
+- **`VfxEffectComponent`:** an effect as part of a scene. Steered points (`head`, `tail`, `tail_far`) follow a projectile's path by distance, so a fast shot keeps the dart's shape (by time, the bolt's tail stretched 5 m). Impacts free themselves when their effect ends.
+- **The bolt** (`abilities/bolt.tres`, gameplay-net's file, with their knowledge) flies the courier's dart and lands with her hit, replacing the yellow box.
+- **The sample:** `vfx_abilities_sample -- --look=courier` draws the pawn as the courier on the real PawnAnimator; the loop adds a jump and the missile.
+- **Known:**
+  - The bolt launches at its 12-tick windup (0.2 s), before the cast clip's release marker (0.37 s), so the dart leaves before the cast's flash. Aligning them is gameplay-net's call.
+  - `faction_arena_sample_selftest` now reports `leaked=8`. The bolt's impacts are added to their parent by a deferred call, which orphans them when the parent goes first at the test's end (`ProjectileDefinition.spawn_impact`, reported to gameplay-net).
 
 ## 2026-12-01: spring-bone physics for the rigged characters
 

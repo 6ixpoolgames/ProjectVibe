@@ -2,12 +2,15 @@
 ## The base abilities' visual effects on the simple pawn: a test bed, not part of the framework (docs/TEST_AND_DEBUG_CODE.md).
 ##
 ## A pawn with the faction ability set runs a loop by script: a dash, a parry held into a guard, a heavy attack, then a swing into the
-## heavy smash. A second pawn stands in front of it. Nothing here plays an effect: the VfxManager module sees each ability start and
+## heavy smash. A second pawn stands in front of it, and the loop ends with a magic missile (the bolt) at it. Nothing here plays an effect: the VfxManager module sees each ability start and
 ## plays the base cue set's effects, as it would in any game.
 ## [br]
 ## The pawn wears the Kenney knight (CC0, placeholder art) and plays its clips: idle, walk or sprint by how fast the drawn model moves,
 ## and each ability's clip while it runs, stretched to the ability's run. That animator is a sample's stand-in for animation v0
 ## (docs/ROADMAP.md item 6), kept here until that's designed.
+## [br]
+## [code]-- --look=<name>[/code] draws it as that character instead (resources/animation/<name>_look.tres, such as courier), animated by
+## the real PawnAnimator, so the cue tags it sends (the bolt's cast) play their effects too.
 ## [br]
 ## [code]-- --record <folder>[/code] records one loop as raw frames for tools/vfx/make_previews.py, then quits (run it with
 ## [code]--fixed-fps 25 --resolution 640x400[/code], through tools/godot_run.sh).
@@ -19,9 +22,9 @@ const ABILITIES := "res://assets/scenes/samples/faction_abilities.tscn"
 ## sprint, "stop" stands still, "face" turns toward the other pawn, "hold"/"let go" press and release parry; the rest are presses.
 const SCRIPT := [
 	[0.0, "walk"], [0.9, "sprint"], [1.4, "dash"], [1.75, "walk on"], [1.8, "stop"], [2.0, "face"], [2.4, "stop"],
-	[2.6, "hold"], [3.8, "let go"], [4.4, "secondary"], [5.9, "primary"], [6.25, "secondary"],
+	[2.6, "hold"], [3.8, "let go"], [4.4, "secondary"], [5.9, "primary"], [6.25, "secondary"], [7.0, "jump"], [7.6, "ability_3"],
 ]
-const LOOP_SECONDS := 8.0
+const LOOP_SECONDS := 9.2
 const KNIGHT := "res://assets/3d/miniCharacters/Models/GLB format/character-knight.glb"
 ## Ability name -> [clip, played while it runs]. A dash plays the sprint, faster.
 const ABILITY_CLIPS := {
@@ -58,7 +61,14 @@ func _ready() -> void:
 		_record_folder = args[at + 1]
 	_build_stage()
 	_pawn = _spawn(Vector3(-8.5, 0.1, 1.5), 0.0, true) # it walks, sprints and dashes past the other pawn, ending beside it
-	_dress(_pawn)
+	var look_name := ""
+	for argument in args:
+		if argument.begins_with("--look="):
+			look_name = argument.trim_prefix("--look=")
+	if look_name == "":
+		_dress(_pawn)
+	else:
+		_draw_as(_pawn, load("res://assets/scripts/resources/animation/%s_look.tres" % look_name))
 	_target = _spawn(Vector3(0, 0.1, -2.2), PI, false) # someone to stand in the way
 	if _record_folder != "":
 		DirAccess.make_dir_recursive_absolute(_record_folder)
@@ -139,6 +149,16 @@ func _dress(pawn: Pawn) -> void:
 		if _anim.has_animation(clip):
 			_anim.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
 	_anim.play("idle")
+
+
+# Draws the pawn as a character, through the animator every unit body has (as ArenaSample._draw_as does).
+func _draw_as(pawn: Pawn, look: CharacterLook) -> void:
+	var animator := PawnAnimator.of(pawn)
+	if animator == null:
+		animator = PawnAnimator.new()
+		animator.name = "PawnAnimator"
+		pawn.get_visual().get_node("Model").add_child(animator)
+	animator.look = look
 
 
 # Each rendered frame: an ability running plays its clip, stretched to its run; otherwise idle, walk or sprint by the drawn model's

@@ -41,7 +41,11 @@ signal cue_ended(instance: VfxInstance)
 ## Ability name -> the cue it plays when it starts ([VfxCueDefinition]), or an array of cues (a parry's flash and its held guard).
 ## A held cue is released when the ability's run ends. Entries here win over the cue sets'.
 @export var ability_cues: Dictionary = {}
-## Sets of ability cues ([VfxCueSet]), merged in order. Empty: the base set ([constant BASE_CUE_SET]), so every pawn's dash, parry,
+## Cue tag -> the cue it plays when [signal GameplayCues.fired] sends that tag ([VfxCueDefinition]), or an array of cues: an
+## ability's start cue, a clip marker's, a status effect's. The cue starts from the action's start tick when the tag carries one.
+## Entries here win over the cue sets'.
+@export var tag_cues: Dictionary = {}
+## Sets of ability and tag cues ([VfxCueSet]), merged in order. Empty: the base set ([constant BASE_CUE_SET]), so every pawn's dash, parry,
 ## guard and heavy attacks have effects with nothing set up. Their effects are warmed up with [member warm_up]'s.
 @export var cue_sets: Array[VfxCueSet] = []
 ## Socket -> the bone that stands in for it until the rig has the socket (VFX_STANDARDS.md section 4).
@@ -79,12 +83,20 @@ func _on_module_added(_game_mode: GameModeSingleton) -> void:
 			merged.merge(cue_set.cues, true)
 	merged.merge(ability_cues, true)
 	ability_cues = merged
+	var merged_tags := {}
+	for cue_set in cue_sets:
+		if cue_set != null:
+			merged_tags.merge(cue_set.tags, true)
+	merged_tags.merge(tag_cues, true)
+	tag_cues = merged_tags
+	if not tag_cues.is_empty():
+		GameplayCues.hub().fired.connect(_on_cue_fired)
 	if not ability_cues.is_empty():
 		EntityRegistry.subscribe(self, 100, true, true)
 	if draws:
 		var warmed := {}
 		var to_warm: Array = warm_up.duplicate()
-		for mapped in ability_cues.values():
+		for mapped in ability_cues.values() + tag_cues.values():
 			to_warm.append_array(mapped if mapped is Array else [mapped])
 		for cue in to_warm:
 			if cue != null and cue.effect != "" and not warmed.has(cue.effect):
@@ -94,6 +106,8 @@ func _on_module_added(_game_mode: GameModeSingleton) -> void:
 
 func _on_module_removed(_game_mode: GameModeSingleton) -> void:
 	EntityRegistry.unsubscribe(self)
+	if GameplayCues.hub().fired.is_connected(_on_cue_fired):
+		GameplayCues.hub().fired.disconnect(_on_cue_fired)
 	if TickDriver.after_rollback.is_connected(_on_rollback):
 		TickDriver.after_rollback.disconnect(_on_rollback)
 	for key in _live.keys():
@@ -273,6 +287,21 @@ func _watch_abilities() -> void:
 					if not running or instance.start_tick != ability.started_at:
 						release(instance)
 						held.erase(slot)
+
+
+# --- Tag cues ----------------------------------------------------------------------------------------------------------------------
+
+# A gameplay cue fired (GameplayCues never sends one while ticks are re-run, and sends each key once). It starts from the action's
+# start tick where the tag has one, so a late arrival starts part way through; its key's other parts (a marker, an effect) tell
+# apart two cues of one tag from one start.
+func _on_cue_fired(tag: StringName, pawn: Pawn, data: Dictionary) -> void:
+	var mapped: Variant = tag_cues.get(tag)
+	if mapped == null or pawn == null or not is_instance_valid(pawn):
+		return
+	var start_tick: int = int(data.get("started_at", -1))
+	var salt: int = hash(var_to_str(data.get("key", [])))
+	for cue in (mapped if mapped is Array else [mapped]):
+		play(cue, pawn, start_tick, null, salt)
 
 
 # --- Internals ---------------------------------------------------------------------------------------------------------------------

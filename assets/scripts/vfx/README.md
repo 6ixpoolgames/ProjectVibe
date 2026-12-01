@@ -20,6 +20,8 @@ The design is in [docs/vfx/VFX_PROPOSAL.md](../../../docs/vfx/VFX_PROPOSAL.md), 
 | `VfxCueDefinition` | A resource describing what one cue looks like: the effect file, the socket, the budget class, held or one-shot, whether it follows the pawn, whether it wraps the body, and an offset. |
 | `VfxBudget` | A budget class: the most live at once, the furthest distance drawn, what gives when it's full, and a priority. |
 | `VfxInstance` | One cue playing: its key, tick, seed and effect node. |
+| `VfxCueSet` | Which ability (by name) and which cue tag (`GameplayCues`) plays which cues. |
+| `VfxEffectComponent` | An effect that's part of a scene, such as a projectile's look (its points steered along the flight) or its impact. |
 
 The effects themselves are drawn by the forked maneki-vfx runtime (`addons/maneki_vfx/`). Effect files live in `assets/vfx/`, and the tools for making and previewing them in `tools/vfx/`.
 
@@ -28,6 +30,10 @@ The effects themselves are drawn by the forked maneki-vfx runtime (`addons/manek
 **An ability with an effect, no code:** make a `VfxCueDefinition`. Set its effect (say `courier_missile_cast.vfx.json`) and its socket (`palm_r`). Add it to the VfxManager's `ability_cues` under the ability's name. Whenever that ability starts, on any machine, the cue plays from the tick it started. A held cue (`held` on, for an effect with a sustain loop, such as a shield) is released when the ability's run ends.
 
 **The base abilities:** `assets/vfx/abilities/base_ability_cues.tres` gives every pawn's `Dash`, `Parry` (a flash plus a held guard), `HeavyAttack` and `HeavySmash` (telegraphs) their effects. It loads when `cue_sets` is empty. A game adds its own `VfxCueSet`s to `cue_sets`, and they win over the base set. Its effects are made by `assets/vfx/abilities/make_ability_fx.py`, whose ability timings come from the abilities' definitions. To see them, open `assets/scenes/samples/vfx_abilities_sample.tscn`.
+
+**A gameplay cue tag:** the animation system sends tags through `GameplayCues.hub().fired`: an ability's `start_cue`, a clip marker's cue, a status effect's. Map a tag to a cue in a set's `tags` (or the manager's `tag_cues`), and it plays from the action's start tick. The base set plays the courier's missile cast on the right palm for `cue.ability.bolt.cast`.
+
+**A projectile's look:** put a `VfxEffectComponent` scene in the `ProjectileDefinition`'s `visual_scene` with `steer_points` on, and another in its `impact_scene`. The bolt flies `assets/vfx/courier/courier_missile_dart.tscn` and lands with `courier_missile_hit.tscn`. These play outside the manager for now (no budgets or replay keys; see the refactor table).
 
 **A cue from code:**
 ```gdscript
