@@ -241,16 +241,18 @@ sidecar("eldritch_blast_bolt", {
                "tail": {"of": "head", "lag": 0.04}, "tail_far": {"of": "head", "lag": 0.12}},
     "clips": [[0.0, "CastMissile"]], "clip_at": RELEASE})
 
-def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=12,
-                      delay=0.2, fade=3.0):
-    """A ring of runes that grows from size_from to size_to (the sprite's width, metres) and fills with more runes as it grows:
-    the runes keep their size in the world (the band is band metres tall), so the count round the ring follows its
-    circumference. Space opens first and the runes follow: rune k appears only once the count, delay (a part of the life)
-    behind the growth, has passed it, and fades in over the next fade runes' worth, one after another round the ring. A rune
-    is told apart by its strip repeat (floor of its strip u, through posterize) and its place in the strip (the texture's blue
-    channel). Curves are sampled at keys points so the size, the band and the count stay exactly in step (an ease-out growth)."""
+def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=40,
+                      grow=0.3, delay=0.08, rate=48.0, hot=2.5):
+    """A ring of runes that grows from size_from to size_to (the sprite's width, metres) over the first grow of its life, then
+    holds while runes are typed into the space it opened, typewriter fashion. The runes keep their size in the world (the
+    band is band metres tall), so the count round the ring follows its circumference. The runes it starts with are there at
+    once; after delay (a part of the life) the rest are stamped in one at a time round the ring, rate a second, never ahead
+    of the open space. Each snaps on white-hot and cools over the next hot runes. A rune is told apart by its strip repeat
+    (floor of its strip u, through posterize) and its place in the strip (the texture's blue channel). Curves are sampled at
+    keys points so the size, the band and the counts stay exactly in step."""
     def size(t):
-        return size_from + (size_to - size_from) * (1 - (1 - t) ** 2)
+        g = min(t / grow, 1.0)
+        return size_from + (size_to - size_from) * (1 - (1 - g) ** 2)
     ts = [i / keys for i in range(keys + 1)]
     size_curve = {"curve": [[t, round(size(t), 4)] for t in ts]}
     radius = lambda t: size(t) / 2 * ring
@@ -258,10 +260,11 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
     across = {"curve": [[t, round(size(t) / 2 / band, 4)] for t in ts]}   # band heights per unit of polar radius
     ring_width = {"curve": [[t, round(band * 0.9 / (size(t) / 2), 4)] for t in ts]}
     count = lambda t: 2 * math.pi * radius(max(t, 0.0)) / (band * glyph_aspect)
-    lagged = {"curve": [[t, round(count(t - delay), 3)] for t in ts]}
+    typed = lambda t: min(count(t), count(0) + max(0.0, t - delay) * life * rate)
+    typed_curve = {"curve": [[t, round(typed(t), 3)] for t in ts]}
     return {"id": id_, "type": "sprite", "role": "core", "life": life, "size": size_curve,
-            "comment": "The shock ring, written in runes: space opens as it grows, then new runes fade in one after another to fill it.",
-            "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -40]]]}, "opacity": {"curve": [[0, 1], [0.6, 0.9], [1, 0]]},
+            "comment": "The shock ring, written in runes: it opens, then runes are typed into the new space one at a time, each stamped white-hot.",
+            "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -25]]]}, "opacity": {"curve": [[0, 1], [0.86, 1], [1, 0]]},
             "material": {"nodes": [
                 {"id": "pol", "op": "polar"},
                 {"id": "ru", "op": "math", "fn": "multiply", "a": "pol.x", "b": per_strip},
@@ -272,14 +275,15 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
                 {"id": "tex", "op": "texture", "uv": "ruv", "texture": "strip", "channel": "rgba"},
                 {"id": "inband", "op": "mask", "uv": "ruv", "axis": "v", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.02},
                 {"id": "seam", "op": "mask", "uv": "pol", "axis": "u", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.08},
-                # which rune this is round the ring, and whether the lagging count has reached it yet
+                # which rune this is round the ring, and whether the typing has reached it yet
                 {"id": "ru3", "op": "math", "fn": "multiply", "a": "ru", "b": 1 / 3},
                 {"id": "rep", "op": "posterize", "in": "ru3", "steps": 3},
                 {"id": "repk", "op": "math", "fn": "multiply", "a": "rep", "b": 2 * STRIP_GLYPHS},
                 {"id": "place", "op": "remap", "in": "tex.b", "from": [0, 1], "to": [-0.5, STRIP_GLYPHS - 0.5]},
                 {"id": "k", "op": "math", "fn": "add", "a": "repk", "b": "place"},
-                {"id": "ahead", "op": "math", "fn": "subtract", "a": lagged, "b": "k"},
-                {"id": "appear", "op": "remap", "in": "ahead", "from": [0.5, 0.5 + fade], "to": [0, 1], "power": 1.6},
+                {"id": "ahead", "op": "math", "fn": "subtract", "a": typed_curve, "b": "k"},
+                {"id": "appear", "op": "remap", "in": "ahead", "from": [0.5, 0.7], "to": [0, 1]},
+                {"id": "fresh", "op": "remap", "in": "ahead", "from": [0.7, 0.7 + hot], "to": [1, 0], "power": 1.5},
                 {"id": "rails", "op": "remap", "in": "tex.b", "from": [0.0, 0.012], "to": [1, 0]},
                 {"id": "shown", "op": "math", "fn": "max", "a": "appear", "b": "rails"},
                 {"id": "ink_all", "op": "math", "fn": "multiply", "a": "tex.r", "b": "inband"},
@@ -288,16 +292,19 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
                 {"id": "glow", "op": "shape", "shape": "ring", "radius": ring, "thickness": ring_width, "softness": 0.08},
                 {"id": "halo", "op": "math", "fn": "multiply", "a": "glow", "b": 0.18},
                 {"id": "body", "op": "math", "fn": "max", "a": "ink", "b": "halo"},
-                {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.3, "$primary"], [0.8, "$accent"], [1, "$core"]]},
-            ], "color": "ramp", "alpha": "body", "emission": 4.0}}
+                {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.35, "$primary"], [1, "$accent"]]},
+                # a rune just stamped is white-hot, cooling to purple over the next few
+                {"id": "stamp", "op": "math", "fn": "multiply", "a": "fresh", "b": "ink"},
+                {"id": "lit", "op": "mix", "a": "ramp", "b": "$core", "t": "stamp"},
+            ], "color": "lit", "alpha": "body", "emission": 4.0}}
 
 
 # --- Part 3: the impact -------------------------------------------------------------------------------------------------------------
 
 arc_ends = [[0.7, 0.35, 0.2], [-0.6, 0.5, -0.3], [0.2, -0.4, 0.65], [-0.3, -0.2, -0.75], [0.1, 0.8, 0.1]]
-effect("eldritch_blast_hit", 0.7,
+effect("eldritch_blast_hit", 1.25,
        "Eldritch blast, part 3 of 3: the impact, at the effect's origin (spawn it where the bolt ended). A magenta flare and a "
-       "shock ring written in runes (more of them as it grows), the infernal seal burning out where it struck, shards flung out, viscous tendrils lashing out for a moment and a wisp "
+       "shock ring that, once open, has runes typed into it one at a time, the infernal seal burning out where it struck, shards flung out, viscous tendrils lashing out for a moment and a wisp "
        "of void smoke. Written by make_eldritch_blast.py.",
        [
            {"id": "light", "type": "light", "role": "light", "life": 0.4, "color": "$primary", "range": 3.0, "attenuation": 1.5,
@@ -310,7 +317,7 @@ effect("eldritch_blast_hit", 0.7,
                 {"id": "body", "op": "math", "fn": "max", "a": "g", "b": "star"},
                 {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$accent"], [1, "$core"]]},
             ], "color": "ramp", "alpha": "body", "emission": {"curve": [[0, 6], [1, 2]]}}},
-           growing_rune_ring("ring", 0.42, 0.5, 1.9),
+           growing_rune_ring("ring", 1.2, 0.5, 1.9, rate=40.0),
            {"id": "seal", "type": "sprite", "role": "core", "start": 0.02, "life": 0.34,
             "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
             "comment": "The seal stamped where it struck, burning away from the edge in.",
@@ -324,10 +331,15 @@ effect("eldritch_blast_hit", 0.7,
                 {"id": "runes", "op": "remap", "in": "tex.b", "from": [0.0, 0.05], "to": [0, 1]},
                 {"id": "tint", "op": "mix", "a": "$primary", "b": "$accent", "t": "runes"},
             ], "color": "tint", "alpha": "ink", "emission": {"curve": [[0, 5], [1, 1.5]]}}},
-           {"id": "shards", "type": "burst", "role": "sparks", "count": 28, "seed": 3, "comment": "Shards flung out.",
-            "emit_shape": "sphere", "emit_size": [0.05, 0, 0], "radial": 1, "speed": [3.0, 6.5], "drag": 5, "gravity": -3,
-            "lifetime": [0.25, 0.45], "size": [0.016, 0.034], "stretch": 0.04, "shape": "spark",
+           {"id": "shards", "type": "burst", "role": "sparks", "count": 60, "seed": 3, "comment": "Shards flung out.",
+            "emit_shape": "sphere", "emit_size": [0.05, 0, 0], "radial": 1, "speed": [3.0, 8.0], "drag": 4.5, "gravity": -3,
+            "lifetime": [0.3, 0.6], "size": [0.022, 0.05], "stretch": 0.05, "shape": "spark",
             "color": [[0, "$core"], [0.4, "$accent"], [1, "$secondary"]], "emission": 3.5},
+           {"id": "embers", "type": "burst", "role": "sparks", "start": 0.03, "count": 56, "seed": 12,
+            "comment": "Embers that drift up and flicker out after the burst.", "emit_shape": "sphere", "emit_size": [0.25, 0, 0],
+            "radial": 1, "speed": [0.8, 2.4], "drag": 2.5, "gravity": 0.7, "lifetime": [0.6, 1.1], "size": [0.035, 0.065],
+            "flicker": 0.6, "shape": "dot", "alpha_over_life": [[0, 0], [0.1, 1], [0.7, 0.8], [1, 0]],
+            "color": [[0, "$accent"], [1, "$primary"]], "emission": 3.2},
            {"id": "smoke", "type": "burst", "role": "smoke", "start": 0.04, "count": 7, "seed": 5, "comment": "Void smoke curling up.",
             "emit_shape": "sphere", "emit_size": [0.12, 0, 0], "radial": 1, "speed": [0.3, 0.7], "drag": 2, "gravity": 0.6,
             "lifetime": [0.45, 0.65], "size": [0.18, 0.32], "size_over_life": [[0, 0.6], [1, 1.3]],
