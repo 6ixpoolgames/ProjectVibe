@@ -93,6 +93,8 @@ func update(u: float, time: float, opacity: float = 1.0) -> void:
 	put("u_opacity", opacity)
 	if not _constants_set:
 		_constants_set = true
+		if compiled.get("baked", PackedStringArray()).has("u_emission"):
+			put("u_emission_k", _emission_scale) # its curve is in the shader; the style's scale multiplies it there
 		for name in _uniforms:
 			if Values.is_curve(_uniforms[name].value):
 				_curves.append(name)

@@ -20,6 +20,8 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 - **Frame rate (animating on twos):** `frame_rate` is a top-level effect field (0 by default), and `options.frame_rate` / `frame_phase` in `create()`. A stepped effect's clock runs on, but it's drawn only on each step and held between, so it costs a redraw per step, not per frame. An effect's own rate above 0 wins over the game's. Points that follow a node (a socket) or were moved still redraw every frame, at the held time, so the effect keeps up with what it's on. Changed: `runtime/core.gd` (`set_frame_rate`, `_stepped`, `process`), `runtime/player_3d.gd`, `maneki_vfx.gd`, `catalog/catalog.json`.
 - **One redraw per frame for moved points:** `set_point` and `bind_point` on a playing, processing effect no longer redraw at once; the next process draws once. A projectile moves three points a frame, which had cost four full redraws. Changed: `runtime/core.gd` (`_redraw`).
 
+- **Life curves compiled into shaders (route B, step 1):** a material value that is a curve of plain numbers (float or vec2) over the layer's life is compiled into the generated shader as a function of `u_life` (`shader_compiler.gd`: `_curve_function`, `CURVE_EASE` matching `Values.ease_fn`), under a macro with the uniform's old name, so node code is unchanged. The CPU no longer evaluates and uploads it each redraw. An emission curve keeps the style's scale as `u_emission_k`, set once. Colour curves stay uniforms (the palette is applied later). Changed: `runtime/shader_compiler.gd`, `runtime/material_binding.gd`.
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-02: measure_cpu
+
+- `measure_cpu.gd`: what each effect costs the CPU per frame (spawn, and update per copy per frame with 50 alive), every frame or on twos (`PROBE_RATE=12`). It's how the C++ port and the GPU curves are compared.
+
 ## 2026-12-02: previews on twos
 
 - `preview.sh` renders effects at the game's effect frame rate, 12 by default (`VFX_PREVIEW_FRAME_RATE`; 0 is smooth). `vfx_preview.gd` takes `--frame-rate`.

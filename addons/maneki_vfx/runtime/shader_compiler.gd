@@ -237,6 +237,23 @@ static func compile(material: Dictionary, spec: Dictionary, options: Dictionary 
 	ctx.uniforms["u_emission"] = {"type": "float", "value": material.get("emission", 1.0)}
 
 	var decl := PackedStringArray()
+	# Curves over the layer's life are compiled into the shader as functions of u_life (a ProjectBase fork change): the CPU no
+	# longer evaluates and uploads them every frame. A macro keeps the name, so the node code that reads it is unchanged.
+	var baked := PackedStringArray()
+	for name in ctx.uniforms.keys():
+		var entry: Dictionary = ctx.uniforms[name]
+		if not _bakeable(entry):
+			continue
+		baked.append(name)
+		if baked.size() == 1:
+			decl.append(CURVE_EASE)
+		decl.append(_curve_function(name + "_curve", entry.type, entry.value))
+		if name == "u_emission":
+			decl.append("uniform float u_emission_k = 1.0;")
+			decl.append("#define u_emission (u_emission_curve(u_life) * u_emission_k)")
+		else:
+			decl.append("#define %s %s_curve(u_life)" % [name, name])
+		ctx.uniforms.erase(name)
 	for name in ctx.uniforms:
 		var t: String = ctx.uniforms[name]["type"]
 		decl.append("uniform %s %s;" % ["vec4" if t == "color" else t, name])
@@ -267,7 +284,7 @@ static func compile(material: Dictionary, spec: Dictionary, options: Dictionary 
 		code = _canvas(decl, custom_code, body, color_expr, alpha_expr, blend, mode, options.get("wobble", false), extra)
 	if mode != "distortion":
 		code = with_passes(code, material.get("_passes", []), space, body, color_expr, alpha_expr, extra)
-	return {"code": code, "uniforms": ctx.uniforms, "textures": ctx.textures, "gradients": ctx.gradients, "body": body, "color": color_expr, "alpha": alpha_expr}
+	return {"baked": baked, "code": code, "uniforms": ctx.uniforms, "textures": ctx.textures, "gradients": ctx.gradients, "body": body, "color": color_expr, "alpha": alpha_expr}
 
 
 const DEPTH_UNIFORM := "uniform sampler2D u_depth : hint_depth_texture, repeat_disable, filter_nearest;\n"
@@ -307,6 +324,72 @@ static func _frame(ctx: Dictionary, mode: String, space: String) -> Dictionary:
 		extra.uniforms = "uniform vec2 u_screen_origin = vec2(0.5);\nuniform float u_screen_aspect = 1.0;\n"
 		extra.prologue = "\tvec2 uv = (UV - u_screen_origin) * vec2(u_screen_aspect, 1.0) + 0.5;\n"
 	return extra
+
+
+# Easing for compiled curves, matching Values.ease_fn: 0 linear, 1 in, 2 out, 3 in_out, 4 hold, 5 expo_in, 6 expo_out, 7 back_out.
+const CURVE_EASE := """float mvfx_curve_ease(int e, float x) {
+	if (e == 1) return x * x;
+	if (e == 2) return 1.0 - (1.0 - x) * (1.0 - x);
+	if (e == 3) return x * x * (3.0 - 2.0 * x);
+	if (e == 4) return x >= 1.0 ? 1.0 : 0.0;
+	if (e == 5) return x <= 0.0 ? 0.0 : pow(2.0, 10.0 * (x - 1.0));
+	if (e == 6) return x >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * x);
+	if (e == 7) { float y = x - 1.0; return 1.0 + 2.70158 * y * y * y + 1.70158 * y * y; }
+	return x;
+}"""
+const EASES := ["linear", "in", "out", "in_out", "hold", "expo_in", "expo_out", "back_out"]
+
+
+# A float or vec2 curve of plain numbers can be compiled (colours wait for the palette, which is applied later).
+static func _bakeable(entry: Dictionary) -> bool:
+	if not (entry.type in ["float", "vec2"]) or not Values.is_curve(entry.value):
+		return false
+	var keys: Array = entry.value["curve"]
+	if keys.is_empty():
+		return false
+	for k in keys:
+		if not (k is Array) or k.size() < 2 or not (k[0] is float or k[0] is int):
+			return false
+		var v = k[1]
+		if v is Array:
+			for e in v:
+				if not (e is float or e is int):
+					return false
+		elif not (v is float or v is int):
+			return false
+		if k.size() > 2 and not (str(k[2]) in EASES):
+			return false
+	return str(entry.value.get("ease", "linear")) in EASES
+
+
+static func _curve_value(type: String, v) -> String:
+	if type == "float":
+		return _lit(float(v[0]) if v is Array else float(v))
+	var a := float(v[0]) if v is Array else float(v)
+	var b := (float(v[1]) if v.size() > 1 else a) if v is Array else a
+	return "vec2(%s, %s)" % [_lit(a), _lit(b)]
+
+
+# Piecewise, as Values.eval: before the first key its value, after the last key its value, between two keys their ease.
+static func _curve_function(fn_name: String, type: String, curve: Dictionary) -> String:
+	var keys: Array = curve["curve"]
+	var default_ease := EASES.find(str(curve.get("ease", "linear")))
+	var code := "%s %s(float u) {
+" % [type, fn_name]
+	code += "	if (u <= %s) return %s;
+" % [_lit(float(keys[0][0])), _curve_value(type, keys[0][1])]
+	for i in range(keys.size() - 1):
+		var k0: Array = keys[i]
+		var k1: Array = keys[i + 1]
+		var t0 := float(k0[0])
+		var t1 := float(k1[0])
+		var e := EASES.find(str(k0[2])) if k0.size() > 2 else default_ease
+		var x := "0.0" if t1 - t0 <= 0.0 else "(u - %s) / %s" % [_lit(t0), _lit(t1 - t0)]
+		code += "	if (u < %s) return mix(%s, %s, mvfx_curve_ease(%d, %s));
+" % [_lit(t1), _curve_value(type, k0[1]), _curve_value(type, k1[1]), e, x]
+	code += "	return %s;
+}" % _curve_value(type, keys[keys.size() - 1][1])
+	return code
 
 
 const COMMON_UNIFORMS := """uniform float u_time;

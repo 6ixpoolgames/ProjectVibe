@@ -11,6 +11,12 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: route B, step 1: material curves on the GPU
+
+- The owner's plan: the effects' time curves move into their shaders (B, vfx), and whatever stays on the CPU goes to C++ (A, gameplay-net, `native/src/vfx/`).
+- **Step 1:** material curves are compiled into the generated shaders (the fork, FORK.md), so a layer's material update costs about 1.3 µs (three values: time, life, opacity). Before, it was 4 to 31 µs. The impact's rune ring layer went from 47 to 17 µs per redraw.
+- **Next:** layer placement curves (size, rotation, opacity) and the clock itself into the shaders, so layers that only depend on time need no per-frame CPU work at all.
+
 ## 2026-12-02: effects on twos; cheaper projectiles
 
 - **`VfxManager.frame_rate`** (12 by default): effects animate at 12 frames a second, each held until the next, for the hand-drawn look (as in Arcane). An effect redraws only on its steps, and each effect's steps are offset by its seed so they don't all land on one frame. 0 draws every frame; an effect's own `frame_rate` wins.
