@@ -121,6 +121,7 @@ int64_t AIDecider::ticks_at_rate(int64_t reference_ticks, int64_t rate) {
 }
 
 int AIDecider::add_brain(const Dictionary &description, const String &key) {
+	ERR_FAIL_COND_V_MSG(_deciding > 0, -1, "AIDecider.add_brain: not while deciding; do it after the decision.");
 	Shared &store = shared();
 	if (!key.is_empty() && store.by_key.has(key)) {
 		return int(store.by_key[key]);
@@ -531,7 +532,9 @@ Dictionary AIDecider::decide(const Dictionary &columns) {
 		in.view.random_seed = (*seed)[r];
 		in.view.pawn_number = (*pawn)[r];
 		in.view.tick = in.now;
+		_deciding++;
 		const RowResult out = decide_row(shared().brains[b], in);
+		_deciding--;
 		chosen_out.set(r, out.chosen);
 		kept_out.set(r, out.kept ? 1 : 0);
 		asked_out.set(r, int64_t(out.asked));
@@ -667,6 +670,7 @@ AIDecider::RowResult AIDecider::decide_row(const Brain &brain, const RowInput &i
 // --- Pawns ---
 
 int AIDecider::add_pawn(int64_t id, int brain, int64_t pawn_number, int64_t random_seed) {
+	ERR_FAIL_COND_V_MSG(_deciding > 0, -1, "AIDecider.add_pawn: not while deciding; do it after the decision.");
 	if (brain < 0 || brain >= int(shared().brains.size())) {
 		UtilityFunctions::push_error(vformat("AIDecider.add_pawn: brain %d doesn't exist.", brain));
 		return -1;
@@ -696,6 +700,8 @@ int AIDecider::add_pawn(int64_t id, int brain, int64_t pawn_number, int64_t rand
 }
 
 void AIDecider::remove_pawn(int64_t id) {
+	// An asker's GDScript removing a pawn mid-decision would free the row being read (the M9 check can't see that).
+	ERR_FAIL_COND_MSG(_deciding > 0, "AIDecider.remove_pawn: not while deciding; do it after the decision.");
 	const auto found = _row_of_id.find(id);
 	if (found == _row_of_id.end()) {
 		return;
@@ -927,6 +933,7 @@ void AIDecider::set_asker(int row, const Callable &asker) {
 
 void AIDecider::set_owned_tags(int row, const PackedInt64Array &words) {
 	ERR_FAIL_COND(!row_ok(row));
+	ERR_FAIL_COND_MSG(_deciding > 0, "AIDecider.set_owned_tags: not while deciding; the row is being read.");
 	std::vector<uint64_t> &owned = _pawns[row].owned;
 	owned.resize(size_t(words.size()));
 	for (int64_t i = 0; i < words.size(); ++i) {
@@ -936,6 +943,7 @@ void AIDecider::set_owned_tags(int row, const PackedInt64Array &words) {
 
 void AIDecider::set_modifiers(int row, const PackedFloat64Array &changes, const Array &curves, int64_t blocked_mask) {
 	ERR_FAIL_COND(!row_ok(row));
+	ERR_FAIL_COND_MSG(_deciding > 0, "AIDecider.set_modifiers: not while deciding; the row is being read.");
 	PawnRow &p = _pawns[row];
 	const Brain &b = shared().brains[p.brain];
 	const int64_t count = int64_t(b.behaviours.size());
@@ -1055,7 +1063,9 @@ int AIDecider::decide_pawn(int row, int64_t tick, int64_t event_priority, bool e
 	// The askers are GDScript: should one add a pawn or a brain while this decides, the rows and brain held here would move.
 	const PawnRow *rows_before = _pawns.data();
 	const Brain *brains_before = shared().brains.data();
+	_deciding++;
 	const RowResult out = decide_row(brain, in);
+	_deciding--;
 	ERR_FAIL_COND_V_MSG(_pawns.data() != rows_before || shared().brains.data() != brains_before, -1,
 			"AIDecider.decide_pawn: a pawn or brain was added while it decided; no decision this time.");
 	_last_kept = out.kept;

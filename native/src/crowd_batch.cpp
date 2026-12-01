@@ -118,6 +118,9 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 		}
 	}
 	auto add = [&](const Vector3 &at, int32_t index) {
+		if (!std::isfinite(at.x) || !std::isfinite(at.z)) {
+			return; // a broken position (NaN) has no cell; converting it is undefined
+		}
 		const int64_t x = int64_t(std::floor(at.x / _cell_size));
 		const int64_t z = int64_t(std::floor(at.z / _cell_size));
 		_grid[cell_key(x, z)].push_back(index);
@@ -155,7 +158,11 @@ void CrowdBatch::run_pawns(int32_t begin, int32_t end) {
 		// 2. Separation: every overlap, from the same positions.
 		Vector3 push;
 		const float reach = _radii[i] + _widest + float(_separation_margin);
-		const int64_t span = int64_t(std::ceil(reach / _cell_size));
+		if (!std::isfinite(reach) || !std::isfinite(_wanted[i].x) || !std::isfinite(_wanted[i].z)) {
+			continue; // nothing to separate from at a broken position
+		}
+		// One huge obstacle widens every pawn's search: clamped, so it costs a bounded number of cells.
+		const int64_t span = std::min<int64_t>(int64_t(std::ceil(reach / _cell_size)), 8);
 		const int64_t cx = int64_t(std::floor(_wanted[i].x / _cell_size));
 		const int64_t cz = int64_t(std::floor(_wanted[i].z / _cell_size));
 		for (int64_t dx = -span; dx <= span; ++dx) {

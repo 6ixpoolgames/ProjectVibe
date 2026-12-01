@@ -393,6 +393,7 @@ private:
 	std::vector<double> _score_multiply, _score_add, _jitter;
 	std::vector<int64_t> _interrupt_threshold, _cooldown, _min_run;
 	bool _last_kept = false;
+	int _deciding = 0; // above 0 while decide/decide_pawn runs: GDScript askers mustn't change rows or brains then
 };
 
 } // namespace godot

@@ -301,6 +301,7 @@ bool EntityTable::add_column(const StringName &name, int64_t type, const StringN
 	column.property = property;
 	column.type = kind;
 	column.default_value = default_value;
+	before_change(); // sensing workers read _columns: wait for them before the vector may move
 	_columns.push_back(column);
 	return enable_column(name); // a game adds a column to use it
 }
@@ -488,6 +489,7 @@ bool EntityTable::add_typed_column(const StringName &name, int64_t column_type, 
 		column.property = property;
 		column.type = kind;
 		column.default_value = PackedInt64Array();
+		before_change(); // as in add_column: no reader while the vector may move
 		_columns.push_back(column);
 		if (!enable_column(name)) {
 			return false;

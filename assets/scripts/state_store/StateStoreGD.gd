@@ -385,6 +385,8 @@ func write_row(handle: int, tick: int, values: Array) -> bool:
 		return false
 	var slot := handle & _SLOT_MASK
 	var entity := layout.slots[slot]
+	if entity.newest >= 0 and tick <= entity.newest - _depth:
+		return false # older than the history kept: its frame holds a newer tick's row now (as the C++ store)
 	var row := slot * _depth + _frame_of(tick)
 	var base := row * layout.width
 	for c in layout.width:

@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 | Typed columns instead of Variants | `Layout::cells` in `state_store.h`, `_Layout.cells` in the twin, `StateStoreGD` | Each cell is a Variant, so any value fits (today's state lists hold arrays and dictionaries). Worker jobs (sensing, snapshot encoding, replay packing) want plain typed lanes they can read without the engine. Comes with the first job that reads the store | M |
 
+## 2026-12-02
+
+- **`StateStoreGD.write_row` refuses a tick older than the history kept**, as the C++ store now does (code review 2026-12-02).
+
 ## 2026-11-30
 
 - **Code review fixes, both twins** (code review, 2026-11-30): values written through last only for their own commit, and a load drops them (`written_tick` reset), so a rollback's re-run of a tick never finds the first run's (H5). A reused slot starts clean: carry-forward off, changed, nothing written through (M1). `bind` writes a pushed column's rounded start back to its node, so node and store agree from the start (M2; the C++ side also skips a node that's gone).

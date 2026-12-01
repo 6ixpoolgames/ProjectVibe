@@ -9,6 +9,11 @@
 #include <algorithm>
 #include <cmath>
 
+namespace {
+// The most cells a query reaches either way: a reach past it (say 1e5 m for "unlimited" sight) is clamped to it.
+constexpr int64_t MAX_SPAN_CELLS = 64;
+} // namespace
+
 using namespace godot;
 
 void AIPawnGrid::set_table(const Ref<EntityTable> &table) {
@@ -89,6 +94,11 @@ size_t AIPawnGrid::find_slots(const Vector3 &origin, double radius, int64_t own_
 		return 0;
 	}
 	const EntityTable *table = _table.ptr();
+	if (!std::isfinite(radius) || !std::isfinite(origin.x) || !std::isfinite(origin.z) || radius < 0.0) {
+		return 0; // NaN or infinite: nothing sensible to find, and converting it to a cell is undefined
+	}
+	// A reach of more than MAX_SPAN_CELLS cells either way is clamped: "unlimited" sight (1e5 m) would otherwise loop billions of times.
+	radius = std::min(radius, _cell_size * double(MAX_SPAN_CELLS));
 	const double radius_squared = radius * radius;
 	const int64_t x0 = int64_t(std::floor((origin.x - radius) / _cell_size));
 	const int64_t x1 = int64_t(std::floor((origin.x + radius) / _cell_size));

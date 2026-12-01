@@ -81,7 +81,12 @@ PackedByteArray ReplayMotionPacker::pack(const PackedInt64Array &ids, const Pack
 		changes.push_back(whole ? -1 : 0);
 	}
 	// Then the bytes, a column at a time (see the header).
-	const size_t count = written.size();
+	size_t count = written.size();
+	if (count > 65535) {
+		ERR_PRINT("ReplayMotionPacker: more than 65535 pawns in one tick; the rest aren't recorded (the count is 16 bits in the file).");
+		count = 65535;
+		written.resize(count);
+	}
 	_bytes.clear();
 	_bytes.reserve(2 + count * 25);
 	put_u16(_bytes, uint16_t(count));

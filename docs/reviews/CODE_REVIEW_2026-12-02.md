@@ -13,6 +13,19 @@ systems again."
   run. Six of the most serious were checked again by hand before this was written; all six hold.
 - **Owners** are per `docs/agents/WORKING_IN_PARALLEL.md`: gameplay-net (GN), ui-dialogue (UI), vfx (VFX).
 
+## Status
+
+**Fixed** (2026-12-02):
+- **gameplay-net:** everything in its sections, in 7de319d (GDScript) and the C++ commit after it, except what's listed as kept in
+  the changelogs:
+  - the bolt windup stays a number;
+  - far animation tiers sample cues every few frames by design;
+  - the native attitude table stays process-wide;
+  - record sections are still found by shape;
+  - a tile build that throws (the library has no exceptions).
+- **ui-dialogue:** every finding, merged at 835659a.
+- **vfx:** every finding on work/vfx, waiting for the owner's merge, except headless key counting (kept by design).
+
 ## Fix first
 
 | # | Owner | What's wrong | Where | What happens |

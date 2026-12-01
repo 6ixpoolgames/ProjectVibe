@@ -327,19 +327,28 @@ int64_t StateStore::write_through(const PackedInt64Array &handles, const StringN
 			continue;
 		}
 		Variant value = entity.round_values ? quantize_by_id(values[i], accessor.encoding) : values[i];
-		if (accessor.indexed) {
-			node->set_indexed(accessor.path, value);
+		const bool indexed = accessor.indexed;
+		const NodePath path = accessor.path;
+		const StringName property = accessor.name;
+		if (indexed) {
+			node->set_indexed(path, value);
 		} else {
-			node->set(accessor.name, value);
+			node->set(property, value);
 		}
-		if (entity.written_tick != tick) {
-			entity.written_tick = tick;
-			entity.written.resize(size_t(layout->width));
-			entity.written_mask.assign(size_t(layout->width), 0);
+		// The setter is GDScript: it may have added an entity or a layout and moved the storage, so look the entity up again.
+		layout = layout_of(handles[i], slot);
+		if (layout == nullptr) {
+			continue;
 		}
-		entity.written[index] = copy_value(value);
-		entity.written_mask[index] = 1;
-		entity.changed = true; // a carry-forward entity is committed from its nodes and these values, not copied forward
+		Entity &written_entity = layout->slots[slot];
+		if (written_entity.written_tick != tick) {
+			written_entity.written_tick = tick;
+			written_entity.written.resize(size_t(layout->width));
+			written_entity.written_mask.assign(size_t(layout->width), 0);
+		}
+		written_entity.written[index] = copy_value(value);
+		written_entity.written_mask[index] = 1;
+		written_entity.changed = true; // a carry-forward entity is committed from its nodes and these values, not copied forward
 		wrote++;
 	}
 	return wrote;
@@ -466,6 +475,9 @@ bool StateStore::write_row(int64_t handle, int64_t tick, const Array &values) {
 		return false;
 	}
 	Entity &entity = layout->slots[slot];
+	if (entity.newest >= 0 && tick <= entity.newest - m_depth) {
+		return false; // older than the history kept: its frame holds a newer tick's row now
+	}
 	const int64_t row = slot * m_depth + frame_of(tick);
 	Variant *cells = layout->cells.data() + size_t(row * layout->width);
 	for (int64_t c = 0; c < layout->width; c++) {

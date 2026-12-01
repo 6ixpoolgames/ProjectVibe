@@ -19,6 +19,21 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-02
+
+- **Code review fixes** (docs/reviews/CODE_REVIEW_2026-12-02.md).
+  - **EntityTable:** `add_column` and `add_typed_column` wait for sensing workers (`before_change`) before the column list may move.
+  - **AIDecider:** refuses `remove_pawn`, `add_pawn`, `add_brain`, `set_owned_tags` and `set_modifiers` while it decides (`_deciding`), so an asker's GDScript can't free the row or brain being read.
+  - **StateStore:**
+    - `write_through` looks its entity up again after each node's setter, which may move the storage;
+    - `write_row` refuses a tick older than the history kept.
+  - **Grid queries:** `AIPawnGrid.find_slots` and `CrowdBatch` skip non-finite positions and radii, and clamp their reach (64 cells, and 8 for separation), so a huge radius can't loop for billions of cells.
+  - **ReplayMotionPacker:** refuses past 65535 pawns a tick instead of wrapping its 16-bit count.
+  - **Not changed, with reasons:**
+    - A tile build that throws: the library is built without exceptions (as Godot is), so a try/catch does nothing; it was tried and taken out.
+    - AIMemoryWriter's attitude table stays process-wide, like `TeamRegistry`'s it copies (both reset together).
+    - Record sections are still found by shape, as `NetDeltas` does; a custom value shaped like one is a known limit.
+
 ## 2026-11-30
 
 - **Code review safety pass** (code review, 2026-11-30): names the classes read by are members, never function-local statics, which outlive Godot's StringName pool at unload (`AIMemoryWriter`, `AIFactTable`, `AIDecider`, `NetCodec`'s `~p` and `raw`; C2). `AIMemoryWriter.clear_line` copes with an observer or target that isn't a physics body or has no world (C1), `apply` checks its batch's lists (H3), and `apply_hearing` takes noise sources' numbers and teams (H19). `EntityTable.node_at` finds the node by instance id every time (H1). `AIPawnGrid` waits for its readers before its table or cell size change, and `AISensingJob` follows a new table (H2). `AIFactTable` getters read only their own kind of column (H3). `AIDecider` keeps a running index inside the brain (H4), sorts a NaN score last (M8) and refuses a decision whose rows moved under it (M9). The crowd mover's and the pawn grid's empty cells are pruned (M10); the sensing job forgets a finished handle (M11). Unsigned shifts in `cell_key`, a bounds check on the scheduler's kind, a waiter woken only by a run's last batch, the motion packer's reserve. The state store and codec fixes are in the state store and netcode changelogs.
