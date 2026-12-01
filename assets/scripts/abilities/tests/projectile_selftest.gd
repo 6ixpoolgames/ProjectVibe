@@ -33,7 +33,7 @@ func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			only = arg.trim_prefix("--only=")
-	for part: String in ["hit", "miss", "wall", "own_team", "parry", "dash", "gravity", "shooter_gone", "pierce", "whitelist", "speed_curve", "hooks", "predicted", "ai_shoots", "keep_distance"]:
+	for part: String in ["hit", "miss", "wall", "own_team", "parry", "dash", "gravity", "shooter_gone", "pierce", "whitelist", "speed_curve", "hooks", "predicted", "ai_shoots", "keep_distance", "impact_parent_gone"]:
 		if only == "" or only == part:
 			await call("_test_" + part)
 	_finish()
@@ -346,6 +346,27 @@ func _test_pierce() -> void:
 
 # Claude 2026-11-22: the whitelist and the intersect log. An ally then an enemy in its path: by default the ally is met but not hit, the
 # enemy hit; with hits_allies both are hit; with max_intersects 1 it ends at the ally.
+# Claude 2026-12-01 (found by the VFX lead): an impact whose parent is freed before its deferred add is freed too, not left orphaned
+# (and the deferred call doesn't fail on the freed parent).
+func _test_impact_parent_gone() -> void:
+	var definition := ProjectileDefinition.new()
+	var holder := Node3D.new()
+	var scene := PackedScene.new()
+	scene.pack(holder)
+	holder.free()
+	definition.impact_scene = scene
+	definition.impact_seconds = 0.0
+	var parent := Node3D.new()
+	add_child(parent)
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	definition.spawn_impact(parent, Vector3.ZERO)
+	parent.free()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var orphans := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans_before
+	_check(orphans <= 0, "an impact whose parent went before it was added is freed, not orphaned (%d orphans)" % orphans)
+
+
 func _test_whitelist() -> void:
 	var cases := [["default", {}], ["allies", {"hits_allies": true}], ["one intersect", {"max_intersects": 1, "max_hits": 0}]]
 	for i in cases.size():

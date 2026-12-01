@@ -158,7 +158,7 @@ func spawn_impact(parent: Node, at: Vector3) -> void:
 
 # Adds an impact once the frame's work is done, or frees it if its parent went first (a level unloading, a test ending), so it
 # isn't left orphaned.
-func _add_impact(parent: Node, impact: Node3D) -> void:
+func _add_impact(parent: Variant, impact: Node3D) -> void: # untyped: a freed parent fails a typed parameter before the check below
 	if is_instance_valid(parent) and parent.is_inside_tree():
 		parent.add_child(impact)
 	else:
