@@ -233,6 +233,9 @@ static func compile(material: Dictionary, spec: Dictionary, options: Dictionary 
 	var extra := _frame(ctx, mode, space)
 	if space == "3d" and mode == "surface" and not (options.get("gpu", {}) as Dictionary).is_empty():
 		extra["gpu"] = options["gpu"]
+	if space == "3d" and mode == "surface" and options.has("beam"):
+		extra["beam"] = options["beam"]
+		extra["uniforms"] = str(extra.get("uniforms", "")) + _beam_block(options["beam"])
 
 	var color_expr := _input(ctx, material.get("color", "$primary"), "vec4", "u_color")
 	var alpha_expr := _input(ctx, material.get("alpha", 1.0), "float", "u_alpha")
@@ -247,7 +250,7 @@ static func compile(material: Dictionary, spec: Dictionary, options: Dictionary 
 		if not _bakeable(entry):
 			continue
 		baked.append(name)
-		if baked.size() == 1 and not extra.has("gpu"):
+		if baked.size() == 1 and not extra.has("gpu") and not extra.has("beam"):
 			decl.append(CURVE_EASE)
 		decl.append(_curve_function(name + "_curve", entry.type, entry.value))
 		if name == "u_emission":
@@ -523,6 +526,29 @@ static func _gpu_vertex(gpu: Dictionary) -> String:
 	return v
 
 
+# A beam drawn in its vertex shader (a ProjectBase fork change; options.beam): a fixed strip whose UV.x runs along it and UV.y
+# across, placed each frame from its two ends (instance uniforms, in the node's space, set by the CPU only when they move),
+# its sag, its width and the camera, as Beam.build_arrays did on the CPU: a ribbon facing the camera.
+static func _beam_block(beam: Dictionary) -> String:
+	var code := "instance uniform vec3 u_beam_from = vec3(0.0);\ninstance uniform vec3 u_beam_to = vec3(0.0, 2.0, 0.0);\n"
+	code += "instance uniform vec3 u_beam_sag = vec3(0.0);\ninstance uniform float u_beam_width = 0.15;\n"
+	code += CURVE_EASE + "\n"
+	code += _value_function("mvfx_beam_along", "float", beam.get("along", 1.0)) + "\n"
+	return code
+
+
+const BEAM_VERTEX := """	float s = UV.x;
+	vec3 p = mix(u_beam_from, u_beam_to, s) + u_beam_sag * 4.0 * s * (1.0 - s);
+	vec3 tangent = (u_beam_to - u_beam_from) + u_beam_sag * 4.0 * (1.0 - 2.0 * s);
+	vec3 cam = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	vec3 to_cam = cam - p;
+	vec3 side = cross(tangent, to_cam);
+	side = dot(side, side) > 1e-10 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+	VERTEX = p + side * (UV.y * 2.0 - 1.0) * u_beam_width * 0.5 * mvfx_beam_along(s);
+	NORMAL = normalize(to_cam);
+"""
+
+
 const COMMON_UNIFORMS := """uniform float u_time;
 uniform float u_life;
 uniform float u_opacity = 1.0;
@@ -561,7 +587,9 @@ static func _spatial(
 	if mode == "distortion":
 		code += "uniform sampler2D u_screen : hint_screen_texture, repeat_disable, filter_linear;\nuniform float u_amount = 0.03;\n"
 	code += "\n".join(decl) + "\n\n" + library() + custom + "\n"
-	if not gpu.is_empty():
+	if extra.has("beam"):
+		code += "void vertex() {\n" + BEAM_VERTEX + "}\n\n"
+	elif not gpu.is_empty():
 		code += "void vertex() {\n" + _gpu_vertex(gpu) + "}\n\n"
 	elif billboard:
 		code += "void vertex() {\n" + BILLBOARD + "}\n\n"

@@ -20,15 +20,46 @@ static func _strips():
 	return _native if use_native else null
 
 var mesh: ArrayMesh
+## Drawn by its vertex shader from its ends (a ProjectBase fork change): 3D straight and sagging beams. The CPU only passes its ends,
+## sag and width when they change. Jagged ones are built as strips (VfxStrips).
+var in_shader := false
 var _drawn = null
 var _flat_along = null
 var _point_keys := {} # which end -> its key in the host's points
 
 
 func build(parent: Node) -> void:
+	in_shader = is_3d and def.get("shape", "straight") != "jagged" and ctx.gpu_enabled
+	if in_shader:
+		var n: int = maxi(int(def.get("segments", 32)), 1)
+		_bind({"beam": {"along": {"curve": def.get("width_along", [[0, 1], [1, 1]])}}})
+		_mesh_node(_made("beam_strip", func(): return strip_mesh(n)), parent)
+		return
 	_bind()
 	mesh = ArrayMesh.new()
 	_mesh_node(mesh, parent)
+
+
+## A fixed strip of n segments for a beam drawn in its shader: UV.x runs along it (0..1), UV.y across (0 and 1). Its vertices
+## are placed by the shader, so its bounds are made large enough to never be culled.
+static func strip_mesh(n: int) -> ArrayMesh:
+	var v3 := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	for i in n + 1:
+		var s := float(i) / float(n)
+		v3.append(Vector3(s, 0.0, 0.0))
+		v3.append(Vector3(s, 1.0, 0.0))
+		uvs.append(Vector2(s, 0.0))
+		uvs.append(Vector2(s, 1.0))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = v3
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = Meshes._strip_indices(n + 1)
+	var strip := ArrayMesh.new()
+	strip.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	strip.custom_aabb = AABB(Vector3(-1000, -1000, -1000), Vector3(2000, 2000, 2000))
+	return strip
 
 
 func apply(u: float, time: float, abs_time: float) -> void:
@@ -38,11 +69,30 @@ func apply(u: float, time: float, abs_time: float) -> void:
 	# Its ends once a frame: the change check and the shape both need them, and each is a lookup and a change of space.
 	var a := end_point("from", u)
 	var b := end_point("to", u)
+	if in_shader:
+		_shader_ends(a, b, u)
+		return
 	var key := _inputs_between(a, b, u, clock)
 	if key == _drawn:
 		return
 	_drawn = key
 	_draw(_shape_between(a, b, u, clock), u)
+
+
+# A beam drawn in its shader: only its ends, sag and width, set on its node when they change.
+func _shader_ends(a: Vector3, b: Vector3, u: float) -> void:
+	var sag := Values.f(def.get("sag", 0.5), u) if def.get("shape", "straight") == "sag" else 0.0
+	var sag_vec := _world_down() * sag if sag != 0.0 else Vector3.ZERO
+	var width := Values.f(def.get("width", 0.15), u)
+	var key := [a, b, sag_vec, width]
+	if key == _drawn:
+		return
+	_drawn = key
+	var n := node as GeometryInstance3D
+	n.set_instance_shader_parameter(&"u_beam_from", a)
+	n.set_instance_shader_parameter(&"u_beam_to", b)
+	n.set_instance_shader_parameter(&"u_beam_sag", sag_vec)
+	n.set_instance_shader_parameter(&"u_beam_width", width)
 
 
 func _inputs(u: float, clock: float) -> Array:

@@ -11,6 +11,14 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: beams drawn in their shaders
+
+- Straight and sagging beams are placed by their vertex shaders from their two ends (the fork, FORK.md). A moving projectile's beams cost four values per change instead of a strip rebuild.
+- `measure_cpu.gd`, per copy per frame:
+  - Eldritch bolt: 383 to 194 µs every frame, 71 on twos.
+  - Missile dart: 211 to 122 µs, 47 on twos.
+- **What remains on the CPU for projectiles:** resolving their followed points, lights and the core's per-frame bookkeeping. That's A, gameplay-net's C++ port.
+
 ## 2026-12-02: pooling
 
 - **`VfxManager.pool_per_effect`** (16): an effect that ends (finished, faded or cut) leaves the tree and waits in its file's pool. The next cue of that file reuses it instead of building one (0.4 to 2 ms saved). On reuse, its seed, frame steps, size, held state and GPU layers' placement are reset.

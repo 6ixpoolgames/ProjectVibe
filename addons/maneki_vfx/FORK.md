@@ -39,6 +39,8 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 
 - **Shared materials:** the GPU clock values are `instance uniform`s set on each copy's node (`set_instance_shader_parameter`), so all copies of a GPU-driven sprite or shell share one material (`_made("binding_gpu")`), with its constants set once. Bursts keep a material per copy for their motion block, but their clock is per node too. Changed: `runtime/shader_compiler.gd` (`GPU_CLOCK`), `runtime/layers.gd` (`_bind`, `gpu_sync`, `_gpu_place`), `runtime/burst.gd` (`gpu_sync`).
 
+- **Beams in the vertex shader:** 3D straight and sagging beams are a fixed strip (`Beam.strip_mesh`, shared per effect file and layer), placed by the vertex shader each frame from instance uniforms: their ends, sag and width, in the node's space. The width-along curve and the camera-facing side are also worked out in the shader (`ShaderCompiler._beam_block`, `BEAM_VERTEX`). The CPU sets those four values only when they change; no strip is rebuilt. Jagged beams are still built as strips (VfxStrips, gameplay-net's C++), as is everything with `MVFX_GPU=0`. Renders match the strips pixel for pixel. Changed: `runtime/beam.gd` (`in_shader`, `strip_mesh`, `_shader_ends`), `runtime/shader_compiler.gd`.
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.
