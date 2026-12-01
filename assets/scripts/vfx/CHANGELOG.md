@@ -7,6 +7,11 @@ Newest first. The effect files, tools and fork have their own changelogs: `docs/
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: spring-bone physics for the rigged characters
+
+- **`CharacterSpringBones`** (`assets/scripts/samples/`, kept with the samples until the pawn's animation hooks take it in) puts a `SpringBoneSimulator3D` on a rigged character, with chains for the bust and backside (jiggle), skirt, satchel, scarf tails and hair. Each kind has its own feel, and colliders sit down the body.
+- **`character_physics_sample`:** sprint, dead stop, jump and roll, to see it. `--only`, `--close` and `--no-physics` give close-ups and a before/after.
+
 ## 2026-12-01: rigged characters, a shared animation library
 
 - **The Quaternius Universal Animation Library** (CC0, 43 clips) is in `assets/3d/animations/`, with bone maps onto Godot's humanoid profile for the library and for our VRoid characters. Any clip plays on any rigged character (see that folder's README).
