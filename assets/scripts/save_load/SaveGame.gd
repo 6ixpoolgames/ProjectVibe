@@ -21,6 +21,10 @@ const FORMAT_VERSION := 1
 const MAGIC := "PBSV"
 ## The largest body a file may claim once decompressed: past it the file counts as broken (a corrupt one could claim gigabytes).
 const MAX_BODY_BYTES := 256 * 1024 * 1024
+## The largest entity id a save may hold: spawn packets carry ids in 32 bits.
+const MAX_ENTITY_ID := 0xFFFFFFFF
+## What a save is written to first, beside the slot, before it replaces the slot.
+const TEMP_SUFFIX := ".tmp"
 
 
 ## Saves now, between ticks: the state as recorded at the last tick. Returns OK, or why not (a client can't save; during a tick or a
@@ -34,12 +38,22 @@ static func save_now(path: String, save_name := "") -> Error:
 		return ERR_BUSY
 	var bytes := to_bytes(gather(TickDriver.tick, save_name))
 	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
-	var file := FileAccess.open(path, FileAccess.WRITE)
+	# Written beside the slot, then put in its place, so a crash or a full disk part way leaves the last good save as it was.
+	var temp := path + TEMP_SUFFIX
+	var file := FileAccess.open(temp, FileAccess.WRITE)
 	if file == null:
 		return FileAccess.get_open_error()
 	file.store_buffer(bytes)
 	var error := file.get_error()
 	file.close()
+	if error != OK:
+		DirAccess.remove_absolute(temp)
+		return error
+	error = DirAccess.rename_absolute(temp, path)
+	if error != OK and FileAccess.file_exists(path):
+		# Some platforms won't rename over a file: the old one goes first. The new one is already complete beside it.
+		DirAccess.remove_absolute(path)
+		error = DirAccess.rename_absolute(temp, path)
 	return error
 
 
@@ -49,8 +63,10 @@ static func request_save(path: String, save_name := "") -> void:
 
 
 ## Loads a save now, between ticks: every entity there is goes, and the saved ones come back as they were. Returns OK, or why not:
-## a client, during a tick, clients connected (not yet: step 4), a file that isn't a save or is broken, or one made by different
-## content (its content hash, the one the network handshake compares).
+## a client, during a tick, clients connected (not yet: step 4), a file that isn't a save or is broken (checked in full before anything
+## is removed), one made by different content (its content hash, the one the network handshake compares), or at another tick rate
+## (its timers are tick deadlines). Step 1 restores entities only: a possessed pawn, respawns and spawners' lists aren't restored yet,
+## and loading warns when the game has them.
 static func load_now(path: String) -> Error:
 	if NetworkSession.is_client():
 		return ERR_UNAUTHORIZED
@@ -68,8 +84,28 @@ static func load_now(path: String) -> Error:
 	if int(header.get("content_hash", 0)) != NetworkSession.content_hash():
 		push_warning("SaveGame: %s was made by a build with other content; it isn't loaded." % path)
 		return ERR_INVALID_DATA
+	if int(header.get("tick_rate", 0)) != TickDriver.get_tick_rate():
+		push_warning("SaveGame: %s was saved at %d ticks a second and the game runs at %d; its timers would be wrong, so it isn't loaded."
+			% [path, int(header.get("tick_rate", 0)), TickDriver.get_tick_rate()])
+		return ERR_INVALID_DATA
+	_warn_what_isnt_restored()
 	apply(data)
 	return OK
+
+
+# Step 1 restores entities, not the wiring around them; until the later steps, a load with these in play says so.
+static func _warn_what_isnt_restored() -> void:
+	var missing: Array[String] = []
+	var coordinator: PossessionCoordinator = GameMode.possession_coordinator
+	if coordinator and coordinator.get_pawn_of() != null:
+		missing.append("the player's pawn isn't possessed again and won't respawn")
+	var root := (Engine.get_main_loop() as SceneTree).root
+	for node in root.find_children("*", "Node3D", true, false):
+		if node is PawnSpawner and (node as PawnSpawner).active:
+			missing.append("spawners keep their lists and may refill on top of the loaded units")
+			break
+	if not missing.is_empty():
+		push_warning("SaveGame: loading restores entities only so far (save/load step 1): %s." % "; ".join(missing))
 
 
 ## A save's header without loading it, for a menu: name, tick, date and so on. Empty if the file isn't a save.
@@ -84,8 +120,14 @@ static func read_header(path: String) -> Dictionary:
 ## [code]{id, type, owner, position, definition, faction, values}[/code]. What [method save_now] writes.
 static func gather(tick: int, save_name := "") -> Dictionary:
 	var entities: Array = []
+	var unsaved_resources := 0
 	for entity: NetworkEntity in NetworkSession.get_entities():
+		if entity.is_lingering:
+			continue # despawned already, only waiting on its own code; it would come back active
 		var pawn := entity.get_parent() as Pawn
+		# A definition or faction made in code has no UID, so a load couldn't find it again.
+		if pawn and ((pawn.definition and PawnDefinition.uid_of(pawn.definition) == 0) or (pawn.faction and PawnDefinition.uid_of(pawn.faction) == 0)):
+			unsaved_resources += 1
 		entities.append({
 			"id": entity.entity_id,
 			"type": entity.type_name,
@@ -95,6 +137,8 @@ static func gather(tick: int, save_name := "") -> Dictionary:
 			"faction": PawnDefinition.uid_of(pawn.faction) if pawn and pawn.faction else 0,
 			"values": entity.state.save_values(tick) if entity.state else {},
 		})
+	if unsaved_resources > 0:
+		push_warning("SaveGame: %d units use a definition or faction made in code (no resource file), which a load can't find again; save them as .tres files." % unsaved_resources)
 	return {
 		"header": {
 			"format": FORMAT_VERSION,
@@ -116,6 +160,8 @@ static func apply(data: Dictionary) -> void:
 	var header: Dictionary = data.header
 	var tick := int(header.tick)
 	NetworkSession.remove_all_entities()
+	if not NetworkSession.get_entities().is_empty():
+		NetworkSession.remove_all_entities() # one spawned while the others were removed would hold a saved id
 	TickDriver.set_tick(tick)
 	var made: Array = [] # [entity, values]
 	var saved: Array = data.entities
@@ -175,7 +221,8 @@ static func from_bytes(bytes: PackedByteArray) -> Dictionary:
 		return {}
 	var body := NetPackets.reader(raw)
 	var header: Variant = NetPackets.read_value(body)
-	if not (header is Dictionary) or not (header as Dictionary).has("tick") or body.get_available_bytes() < 4:
+	if not (header is Dictionary) or not (header as Dictionary).get("tick") is int or int(header.tick) < 0 \
+			or not (header as Dictionary).get("next_entity_id", 1) is int or body.get_available_bytes() < 4:
 		return {}
 	var count := body.get_u32()
 	if count > raw_size: # each entity takes at least a byte
@@ -189,7 +236,9 @@ static func from_bytes(bytes: PackedByteArray) -> Dictionary:
 	return {"header": header, "entities": entities}
 
 
-# True if a read entity has what loading needs, of the right types.
+# True if a read entity has what loading needs, of the right types: checked for every entity before a load removes anything.
 static func _entity_fits(entry: Dictionary) -> bool:
-	return entry.get("id") is int and entry.get("type") is String and entry.get("owner") is int and entry.get("definition") is int \
-		and entry.get("faction") is int and entry.get("values") is Dictionary
+	var position: Variant = entry.get("position", 0)
+	return entry.get("id") is int and int(entry.id) > 0 and int(entry.id) <= MAX_ENTITY_ID and entry.get("type") is String \
+		and entry.get("owner") is int and entry.get("definition") is int and entry.get("faction") is int and entry.get("values") is Dictionary \
+		and (position == null or position is Vector3 or position is Vector2)

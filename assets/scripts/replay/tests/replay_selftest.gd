@@ -396,6 +396,18 @@ func _test_safeguards() -> void:
 	writer.finish()
 	_check(writer.is_finished() and FileAccess.get_file_as_bytes(FOLDER.path_join("queue.bin")).size() > 4, "and finishes the file once it can")
 	_check(accepted == 3, "the writer refuses blocks once max_queued_blocks are waiting (%d of 6 taken)" % accepted)
+	# Claude 2026-12-01 (review): the tick jumping far back (a save loaded, a rejoin) starts a new file in the same role; a small jump
+	# (a client's resync) doesn't.
+	_recorder.start_recording("host")
+	var before := _recorder.get_recording_path()
+	_recorder._on_after_tick(0.0, 5000)
+	_recorder._on_after_tick(0.0, 4998)
+	_check(_recorder.get_recording_path() == before, "a small jump back keeps the recording")
+	await get_tree().create_timer(1.1).timeout # file names go by the second
+	_recorder._on_after_tick(0.0, 100)
+	_check(_recorder.is_recording() and _recorder.get_recording_path() != before and _recorder.get_recording_path().begins_with(host_folder),
+		"a jump far back starts a new recording in the same role (%s)" % _recorder.get_recording_path().get_file())
+	_recorder.stop_recording(true)
 
 
 # The viewer opens the file and shows a ghost for each pawn that has a record, at any tick.

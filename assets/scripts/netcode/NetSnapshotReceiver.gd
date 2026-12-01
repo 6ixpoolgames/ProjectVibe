@@ -87,6 +87,15 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		var entity_id: int = item[0] & ~session.DELTA_ID_BIT
 		var entity: NetworkEntity = session.get_entity(entity_id)
 		if entity == null or entity.state == null:
+			if session.spawn_queue.has(entity_id):
+				# Its spawn is here but waits to be built (max_builds_per_frame). A full entry is kept, as a baseline and to apply at the
+				# build, so the part is still acknowledged: building late mustn't cost resends and lost baselines. A delta can't be
+				# rebuilt without the entity's encodings, so that one hurries its build and holds the part back.
+				if not (item[0] & session.DELTA_ID_BIT):
+					keep_baseline(entity_id, tick, item[1])
+					session.spawn_queue.keep_entry(entity_id, tick, item)
+					continue
+				session.spawn_queue.hurry(entity_id)
 			all_read = false # its spawn hasn't arrived yet; the next snapshot covers it, and this part isn't acknowledged
 			continue
 		# A delta is rebuilt into the full list from the baseline it names.
@@ -112,6 +121,15 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	# Every entity in it read: this part goes in the next ACK.
 	if all_read:
 		note_part_read(tick, part, part_count)
+
+
+## Client: what a snapshot said of an entity before it was built ([method NetSpawnQueue.keep_entry]), applied once it is: its sync
+## values and its state on that tick, so it starts where the server has it even if nothing about it changes again.
+func apply_kept_entry(entity: NetworkEntity, tick: int, item: Array) -> void:
+	if entity.state == null or not lists_fit(entity, item):
+		return
+	entity.state.apply_sync_values(item[2])
+	entity.state.receive_authoritative_values(tick, item[1])
 
 
 ## Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this

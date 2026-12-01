@@ -112,6 +112,10 @@ const MARGIN_LONG_WINDOW := 300
 @export_range(1, 60, 1) var relevancy_interval_ticks := 6
 ## Client: how often it sends the server its view (its camera's position and facing), in ticks at 60 a second.
 @export_range(1, 60, 1) var view_interval_ticks := 6
+## Server: how long a client with no viewer yet (no camera view sent, no entity of its own) is given to send one before it's told of
+## everything, nearest first being unknowable. Meanwhile only its own and always-relevant entities reach it, so a join doesn't build
+## pawns it culls a moment later. 0: told of everything at once, as before a view.
+@export_range(0.0, 10.0, 0.1, "suffix:s") var view_wait_seconds := 1.0
 @export_group("")
 ## How far back lag compensation may go. At 200 ms ping a shooter sees others about 350 ms behind its own tick (round trip,
 ## margin and interpolation), so this covers that and not much more. Past it, players have to lead their shots.
@@ -491,6 +495,7 @@ func leave() -> void:
 	snapshot_receiver.reconcile_tick = -1
 	_clock.reset()
 	_server_pace = 1.0 # a new connection starts at the server's tick rate
+	_dilation_factor = 1.0
 	_clock_ready = false
 	snapshot_receiver.newest_snapshot_tick = -1
 	server_load_percent = -1
@@ -783,6 +788,10 @@ func set_entity_owner(entity_id: int, new_owner: int) -> void:
 		buffer.put_u32(new_owner)
 		for peer in relevancy.peers_knowing(entity_id): # the others are sent the new owner with its spawn
 			_send(peer, buffer.data_array, true)
+		# A new owner not told of it yet hears of it at the next introduction, not after the next relevancy pass (its own come first).
+		var info: PeerRecord = _peers.get(new_owner)
+		if info and info.welcomed and not info.known.has(entity_id):
+			info.waiting[entity_id] = true
 
 
 func _apply_owner(entity: NetworkEntity, new_owner: int) -> void:
@@ -1105,10 +1114,7 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 	welcome.put_u16(_driver.get_tick_rate())
 	_send(peer, welcome.data_array, true)
 	# Every entity there is waits its turn (NetRelevancy.introduce): a crowded game arrives over several frames, its own entities first.
-	var record: PeerRecord = _peers[peer]
-	for entity: NetworkEntity in get_entities():
-		if entity.is_replicated and relevancy.relevant_to(peer, record, entity, false):
-			record.waiting[entity.entity_id] = true
+	relevancy.update_peer(peer, _peers[peer], relevancy.get_distance())
 	channels.send_world_catch_up(peer)
 	player_connected.emit(peer)
 
@@ -1122,6 +1128,7 @@ func _on_welcome(peer: int, bytes: PackedByteArray) -> void:
 	_driver.tick_rate = buffer.get_u16()
 	_clock.reset()
 	_server_pace = 1.0 # a new connection starts at the server's tick rate
+	_dilation_factor = 1.0
 	_next_ping_usec = 0
 
 
@@ -1258,6 +1265,7 @@ func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
 	buffer.get_u8()
 	var entity_id := buffer.get_u32()
 	if spawn_queue.remove(entity_id):
+		snapshot_receiver.baselines.erase(entity_id) # kept from snapshots while it waited
 		return # never built: nothing to remove
 	_remove_entity(entity_id)
 

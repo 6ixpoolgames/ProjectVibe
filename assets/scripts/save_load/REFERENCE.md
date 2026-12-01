@@ -26,12 +26,14 @@ Step 1 of the proposal: entities, offline or a server with no clients connected.
 - `FORMAT_VERSION = 1`: The file's own format number. A file with a higher one is refused; older ones load through migrations as the format grows.
 - `MAGIC = "PBSV"`: The first four bytes of every save file.
 - `MAX_BODY_BYTES = 268435456`: The largest body a file may claim once decompressed: past it the file counts as broken (a corrupt one could claim gigabytes).
+- `MAX_ENTITY_ID = 4294967295`: The largest entity id a save may hold: spawn packets carry ids in 32 bits.
+- `TEMP_SUFFIX = ".tmp"`: What a save is written to first, beside the slot, before it replaces the slot.
 
 ### Functions
 
 - `save_now(path: String, save_name: String = "") -> int` *(static)*: Saves now, between ticks: the state as recorded at the last tick. Returns OK, or why not (a client can't save; during a tick or a rollback's replay it can't either, so use `request_save()`).
 - `request_save(path: String, save_name: String = "") -> void` *(static)*: Saves at the next tick boundary (before the next tick starts), so every value comes from one tick. Safe to call any time.
-- `load_now(path: String) -> int` *(static)*: Loads a save now, between ticks: every entity there is goes, and the saved ones come back as they were. Returns OK, or why not: a client, during a tick, clients connected (not yet: step 4), a file that isn't a save or is broken, or one made by different content (its content hash, the one the network handshake compares).
+- `load_now(path: String) -> int` *(static)*: Loads a save now, between ticks: every entity there is goes, and the saved ones come back as they were. Returns OK, or why not: a client, during a tick, clients connected (not yet: step 4), a file that isn't a save or is broken (checked in full before anything is removed), one made by different content (its content hash, the one the network handshake compares), or at another tick rate (its timers are tick deadlines). Step 1 restores entities only: a possessed pawn, respawns and spawners' lists aren't restored yet, and loading warns when the game has them.
 - `read_header(path: String) -> Dictionary` *(static)*: A save's header without loading it, for a menu: name, tick, date and so on. Empty if the file isn't a save.
 - `gather(tick: int, save_name: String = "") -> Dictionary` *(static)*: Everything a save holds at this tick, as {header, entities}: each entity `{id, type, owner, position, definition, faction, values}`. What `save_now()` writes.
 - `apply(data: Dictionary) -> void` *(static)*: Puts a gathered save back: clears every entity, sets the tick, builds the saved ones under their ids, then gives each its values and records that tick, so the history holds it as the save had it.

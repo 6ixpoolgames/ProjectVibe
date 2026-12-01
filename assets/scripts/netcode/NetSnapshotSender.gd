@@ -253,7 +253,9 @@ func on_ack(peer: int, bytes: PackedByteArray) -> void:
 			if mask[part / 8] & (1 << (part % 8)) == 0:
 				continue
 			for entity_id in (parts[part] as PackedInt32Array):
-				if int(baselines.get(entity_id, -1)) < tick:
+				# An entity culled since that snapshot went is gone from the client, baselines and all: a late ACK mustn't bring its
+				# baseline back, or the server would send a delta the client can't rebuild if it comes back into range.
+				if info.known.has(entity_id) and int(baselines.get(entity_id, -1)) < tick:
 					baselines[entity_id] = tick
 
 

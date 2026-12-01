@@ -246,9 +246,11 @@ func has_chunk(key: Vector2i) -> bool:
 static func ground_loaded_around(terrains: Array, world_position: Vector3, margin: float) -> bool:
 	if terrains.is_empty():
 		return true
-	for node: Object in terrains:
+	for node: Variant in terrains: # untyped: a freed terrain in the list must reach is_instance_valid, not fail on the assignment
+		if not is_instance_valid(node):
+			continue
 		var terrain := node as TerrainGenerator
-		if is_instance_valid(terrain) and terrain.has_ground_around(world_position, margin):
+		if terrain and terrain.has_ground_around(world_position, margin):
 			return true
 	return false
 

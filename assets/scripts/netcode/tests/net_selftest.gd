@@ -174,6 +174,24 @@ func _test_packets() -> void:
 	for i in 5:
 		steady.add_sample(i * 500000, i * 500000 + 20000, 1000 + i * 50, 10000.0)
 	_check(steady.get_pace(10000.0) == 1.0, "clock: one keeping real time is on time")
+	# Claude 2026-12-01 (review): one server hitch (a second with no ticks, its pong held up) stops counting once it's older than
+	# PACE_SPAN_USEC, and a slow round trip on one pong doesn't make a steady server look slow.
+	var hitched := NetClock.new()
+	var server_tick := 1000
+	for i in 16:
+		var at := i * 250000
+		var rtt := 20000
+		if i >= 2 and i < 6:
+			rtt = 1000000 if i == 5 else 20000 # the pong sent during the hitch comes back after it
+		else:
+			server_tick += 25 # 25 ticks every quarter second: real time at 10 ms ticks
+		hitched.add_sample(at, at + rtt, server_tick, 10000.0)
+	_check(hitched.get_pace(10000.0) == 1.0, "clock: a server hitch 3 s ago doesn't slow the client now (%.3f)" % hitched.get_pace(10000.0))
+	var spiky := NetClock.new()
+	for i in 8:
+		var rtt := 300000 if i == 0 else 20000
+		spiky.add_sample(i * 500000, i * 500000 + rtt, 1000 + i * 50 + (15 if i == 0 else 0), 10000.0)
+	_check(spiky.get_pace(10000.0) == 1.0, "clock: a slow first pong doesn't make a steady server look slow (%.3f)" % spiky.get_pace(10000.0))
 
 	var fake := NetFakeConditions.new()
 	var sent: Array = []

@@ -106,3 +106,25 @@ func _test_broken_files() -> void:
 	file.close()
 	var tick := TickDriver.tick
 	_check(SaveGame.load_now(other_path) == ERR_INVALID_DATA and TickDriver.tick == tick, "one made by other content isn't loaded, and nothing changes")
+	# Claude 2026-12-01 (review): another tick rate, an entity missing what loading needs, an id past what packets carry, and the
+	# write going to a file beside the slot first.
+	var count := NetworkSession.get_entities().size()
+	var slower := SaveGame.gather(TickDriver.tick)
+	slower.header.tick_rate = TickDriver.get_tick_rate() / 2
+	_write(other_path, SaveGame.to_bytes(slower))
+	_check(SaveGame.load_now(other_path) == ERR_INVALID_DATA and NetworkSession.get_entities().size() == count,
+		"one saved at another tick rate isn't loaded (its timers are tick deadlines)")
+	var no_position := SaveGame.gather(TickDriver.tick)
+	(no_position.entities[0] as Dictionary).erase("position")
+	_check(SaveGame.from_bytes(SaveGame.to_bytes(no_position)).is_empty(), "an entity missing its position makes the file broken, before anything is removed")
+	var big_id := SaveGame.gather(TickDriver.tick)
+	big_id.entities[0].id = SaveGame.MAX_ENTITY_ID + 1
+	_check(SaveGame.from_bytes(SaveGame.to_bytes(big_id)).is_empty(), "so does an id past 32 bits")
+	_check(SaveGame.save_now(PATH) == OK and not FileAccess.file_exists(PATH + SaveGame.TEMP_SUFFIX) and not SaveGame.read_header(PATH).is_empty(),
+		"saving over a slot goes through a file beside it, which replaces the slot whole")
+
+
+func _write(path: String, bytes: PackedByteArray) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()

@@ -94,15 +94,29 @@ func _viewer_of(peer: int, info: NetworkSessionSingleton.PeerRecord) -> Variant:
 
 # True if this entity is relevant to this client. keeping: it's known or waiting already, so it stays until the leaving distance.
 func relevant_to(peer: int, info: NetworkSessionSingleton.PeerRecord, entity: NetworkEntity, keeping: bool) -> bool:
+	return _relevant(peer, entity, _viewer_of(peer, info), get_distance(), keeping, _waits_for_view(info))
+
+
+# The rule, with the client's viewer and the distance worked out once by the caller. waiting_for_view: it has no viewer yet but
+# may soon (view_wait_seconds), so only its own and always-relevant entities count until it does.
+func _relevant(peer: int, entity: NetworkEntity, viewer: Variant, distance: float, keeping: bool, waiting_for_view: bool) -> bool:
 	if entity.owner_peer == peer or entity.always_relevant:
 		return true
-	var distance := get_distance()
-	var viewer: Variant = _viewer_of(peer, info)
+	if distance <= 0.0:
+		return true
+	if viewer == null:
+		return not waiting_for_view # never a viewer (no camera, no pawn): everything, nearest first can't be told
 	var at: Variant = entity.get_position_or_null()
-	if distance <= 0.0 or viewer == null or at == null:
-		return true # nothing to measure from or to: relevant
+	if at == null:
+		return true # nowhere to measure to: relevant
 	var reach := distance * (1.0 + session.relevancy_leave_margin) if keeping else distance
 	return (at as Vector3).distance_squared_to(viewer) <= reach * reach
+
+
+# True while a client with no viewer is still given time to send one: offering it everything meanwhile would build entities it
+# culls a moment later.
+func _waits_for_view(info: NetworkSessionSingleton.PeerRecord) -> bool:
+	return not info.has_view and Time.get_ticks_usec() - info.connected_at < int(session.view_wait_seconds * 1000000.0)
 
 
 # Server, every relevancy_interval_ticks: works out each client's relevant entities. One newly relevant waits to be told of
@@ -110,23 +124,31 @@ func relevant_to(peer: int, info: NetworkSessionSingleton.PeerRecord, entity: Ne
 # DESPAWN) and forgotten for it, so it's told of it again, in full, if it comes back.
 # REFACTOR: a scan of every entity for every client; for many players, a range query on the pawn grid (C++) per client. See CHANGELOG.md.
 func update() -> void:
+	var distance := get_distance()
 	for peer: int in session._peers:
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed or info.dropping:
 			continue
-		for entity: NetworkEntity in session.get_entities():
-			if not entity.is_replicated:
-				continue
-			var entity_id := entity.entity_id
-			var known := info.known.has(entity_id)
-			var waiting := info.waiting.has(entity_id)
-			var relevant := relevant_to(peer, info, entity, known or waiting)
-			if relevant and not known and not waiting:
-				info.waiting[entity_id] = true
-			elif not relevant and waiting:
-				info.waiting.erase(entity_id)
-			elif not relevant and known:
-				_cull_for(peer, info, entity_id)
+		update_peer(peer, info, distance)
+
+
+## Server: one client's pass of [method update] (also right after its handshake). The viewer and distance are worked out once for it.
+func update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: float) -> void:
+	var viewer: Variant = _viewer_of(peer, info)
+	var waiting_for_view := _waits_for_view(info)
+	for entity: NetworkEntity in session.get_entities():
+		if not entity.is_replicated:
+			continue
+		var entity_id := entity.entity_id
+		var known := info.known.has(entity_id)
+		var waiting := info.waiting.has(entity_id)
+		var relevant := _relevant(peer, entity, viewer, distance, known or waiting, waiting_for_view)
+		if relevant and not known and not waiting:
+			info.waiting[entity_id] = true
+		elif not relevant and waiting:
+			info.waiting.erase(entity_id)
+		elif not relevant and known:
+			_cull_for(peer, info, entity_id)
 
 
 # Removes an entity from one client's machine, as a despawn does there, and forgets what was sent it about that entity.

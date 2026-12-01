@@ -15,6 +15,12 @@ const PACE_MIN_SPAN_USEC := 1000000
 const PACE_SLOWEST := 0.1
 ## Paces this close to 1 count as 1, so ping noise doesn't nudge a server keeping real time.
 const PACE_ON_TIME := 0.97
+## The span the pace is measured over when the pongs reach back that far: the newest this long, so one server hitch stops counting
+## once it's this old, rather than for every remembered pong (about 4 s).
+const PACE_SPAN_USEC := 2000000
+## A pong whose round trip is more than this many times the fastest's (plus 20 ms) isn't used for the pace: a server hitch or a lag
+## spike delays it, and its tick says little about the server's pace.
+const PACE_RTT_FACTOR := 1.5
 
 var _samples: Array[Dictionary] = [] # {rtt: usec, server_tick_at_receive: float, received: usec}
 
@@ -65,13 +71,26 @@ func estimate_server_tick(now_usec: int, tick_usec: float) -> float:
 
 
 ## How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60.
-## Measured from the oldest and newest remembered pongs (at least [constant PACE_MIN_SPAN_USEC] apart, else 1), within
-## [constant PACE_SLOWEST] and 1.
+## Measured between pongs with a quick round trip (within [constant PACE_RTT_FACTOR] of the fastest): from the newest back about
+## [constant PACE_SPAN_USEC] (at least [constant PACE_MIN_SPAN_USEC], else 1), within [constant PACE_SLOWEST] and 1.
 func get_pace(tick_usec: float) -> float:
 	if _samples.size() < 2:
 		return 1.0
-	var first: Dictionary = _samples[0]
-	var last: Dictionary = _samples[_samples.size() - 1]
+	var quick_rtt := get_lowest_rtt_usec() * PACE_RTT_FACTOR + 20000.0
+	var last: Dictionary = {}
+	for i in range(_samples.size() - 1, -1, -1):
+		if float(_samples[i]["rtt"]) <= quick_rtt:
+			last = _samples[i]
+			break
+	var first: Dictionary = {}
+	for sample: Dictionary in _samples: # oldest first: the newest quick one at least PACE_SPAN_USEC older, else the oldest quick one
+		if float(sample["rtt"]) > quick_rtt or last.is_empty():
+			continue
+		var age: int = last["received"] - sample["received"]
+		if age >= PACE_SPAN_USEC or first.is_empty():
+			first = sample
+	if first.is_empty():
+		return 1.0
 	var span: int = last["received"] - first["received"]
 	if span < PACE_MIN_SPAN_USEC:
 		return 1.0

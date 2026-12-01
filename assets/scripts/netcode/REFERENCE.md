@@ -79,6 +79,8 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 - `PACE_MIN_SPAN_USEC = 1000000`: The shortest span of pongs the server's pace is measured over; shorter, it counts as on time.
 - `PACE_SLOWEST = 0.1`: The slowest pace believed: below it the server is all but stopped (a breakpoint, a long load), and the client waits on resyncs.
 - `PACE_ON_TIME = 0.97`: Paces this close to 1 count as 1, so ping noise doesn't nudge a server keeping real time.
+- `PACE_SPAN_USEC = 2000000`: The span the pace is measured over when the pongs reach back that far: the newest this long, so one server hitch stops counting once it's this old, rather than for every remembered pong (about 4 s).
+- `PACE_RTT_FACTOR = 1.5`: A pong whose round trip is more than this many times the fastest's (plus 20 ms) isn't used for the pace: a server hitch or a lag spike delays it, and its tick says little about the server's pace.
 
 ### Functions
 
@@ -87,7 +89,7 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 - `get_sample_count() -> int`: How many pongs are being remembered, up to `MAX_SAMPLES`.
 - `get_rtt_usec() -> float`: The average round trip in microseconds. 0 before any sample.
 - `estimate_server_tick(now_usec: int, tick_usec: float) -> float`: Which tick the server is on right now, from the fastest recent ping, moving on at the server's measured pace (`get_pace()`). 0 before any sample.
-- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. Measured from the oldest and newest remembered pongs (at least `PACE_MIN_SPAN_USEC` apart, else 1), within `PACE_SLOWEST` and 1.
+- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. Measured between pongs with a quick round trip (within `PACE_RTT_FACTOR` of the fastest): from the newest back about `PACE_SPAN_USEC` (at least `PACE_MIN_SPAN_USEC`, else 1), within `PACE_SLOWEST` and 1.
 - `get_lowest_rtt_usec() -> float`: The fastest recent round trip in microseconds, which a lag spike doesn't inflate. 0 before any sample.
 - `get_lead_ticks(tick_usec: float, margin_ticks: int, from_lowest: bool = false) -> int`: How many ticks ahead of the server a client should run: half the round trip plus `margin_ticks`.
   
@@ -214,6 +216,7 @@ Which entities each client is told of, and when (netcode spec 19): its list of k
 - `get_distance() -> float`: The distance entities are relevant within, in metres (`NetworkSessionSingleton.relevancy_distance`); 0 when everything is.
 - `relevant_to(peer: int, info: NetworkSessionSingleton.PeerRecord, entity: NetworkEntity, keeping: bool) -> bool`
 - `update() -> void`
+- `update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: float) -> void`: Server: one client's pass of `update()` (also right after its handshake). The viewer and distance are worked out once for it.
 - `send_view() -> void`
 - `on_view(peer: int, bytes: PackedByteArray) -> void`
 - `peers_knowing(entity_id: int) -> int[]`
@@ -241,6 +244,7 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 ### Functions
 
 - `on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
+- `apply_kept_entry(entity: NetworkEntity, tick: int, item: Array) -> void`: Client: what a snapshot said of an entity before it was built (`NetSpawnQueue.keep_entry()`), applied once it is: its sync values and its state on that tick, so it starts where the server has it even if nothing about it changes again.
 - `rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
 - `keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
 - `baseline_at(entity_id: int, tick: int) -> Variant`
@@ -278,7 +282,7 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 
 `res://assets/scripts/netcode/NetSpawnQueue.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-A client's spawns waiting to be built: the server's spawn packets queue here and are built a few a frame (`NetworkSessionSingleton.max_builds_per_frame`), its own first, then those in its camera's view, then as they came. Until one is built, snapshot parts holding it aren't acknowledged, so the server sends its state again. Split out of the session, which owns one of these.
+A client's spawns waiting to be built: the server's spawn packets queue here and are built a few a frame (`NetworkSessionSingleton.max_builds_per_frame`), its own first, then those in its camera's view, then as they came. Until one is built, what snapshots say of it is kept here (`keep_entry()`) and applied at the build, so its parts are still acknowledged; a delta it can't read yet hurries it to the front. Split out of the session, which owns one of these.
 
 ### Settings and properties
 
@@ -287,8 +291,11 @@ A client's spawns waiting to be built: the server's spawn packets queue here and
 ### Functions
 
 - `add(entry: Array) -> bool`: Queues a spawn to build. False if this id is queued already.
+- `has(entity_id: int) -> bool`: True if this entity's spawn is queued, not built yet.
 - `remove(entity_id: int) -> bool`: Drops a queued spawn (a despawn before it was built). True if it was queued.
 - `set_owner(entity_id: int, new_owner: int) -> bool`: A queued spawn's new owner (a change of owner before it was built). True if it was queued.
+- `keep_entry(entity_id: int, tick: int, item: Array) -> void`: Keeps the newest full snapshot entry for a queued spawn, applied when it's built.
+- `hurry(entity_id: int) -> void`: Builds this queued spawn next, with this machine's own: a snapshot part can't be acknowledged until it's built.
 - `clear() -> void`: Forgets everything queued (the session ended).
 - `is_empty() -> bool`: True with nothing queued.
 - `build() -> void`

@@ -22,6 +22,9 @@ signal recording_started(path: String)
 signal recording_stopped(path: String)
 
 const FILE_EXTENSION := "pbreplay"
+## The tick jumping back more than this many seconds' worth (a save loaded, a rejoin) ends the recording and starts a new one, since
+## a file's ticks only go up. Smaller jumps (a client's clock resync) are skipped until play passes them.
+const RESTART_BACK_SECONDS := 2.0
 ## The first bytes of every replay file.
 const MAGIC := "PBRP"
 ## Raised when the file's layout changes (replay spec 2); channels have their own versions.
@@ -69,6 +72,7 @@ var _block_first_tick := -1
 var _block_ticks := 0
 var _ticks_recorded := 0
 var _last_tick_recorded := -1 # only ticks after this are recorded (see _record_tick)
+var _recording_role := "" # the running recording's role, for starting the next one after the tick jumps back
 var _stopped_reason := "" # why the last recording stopped, if a safeguard stopped it
 var _next_space_check_msec := 0
 
@@ -100,7 +104,7 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 
 # Always on, offline: the local player's first possession starts play. Hosting and joining have their own signals.
 func _on_possessed(peer: int, _pawn: Pawn) -> void:
-	if peer == 0 and not (_session and _session.is_connected_to_session()):
+	if peer == PossessionCoordinator.OFFLINE_PEER and not (_session and _session.is_connected_to_session()):
 		_start_always_on("host")
 
 
@@ -206,6 +210,7 @@ func start_recording(role: String) -> Error:
 	_next_local_id = LOCAL_IDS_START
 	_ticks_recorded = 0
 	_last_tick_recorded = -1
+	_recording_role = role
 	_start_block()
 	for channel in _channels:
 		channel.begin(self)
@@ -287,8 +292,19 @@ func get_replay_id(node: Node) -> int:
 
 func _on_after_tick(_dt: float, tick: int) -> void:
 	var started := PerfScopes.begin() # timed for diagnostics, as "replay.record"
+	# Far back (a save loaded, a rejoin on a server that's on an earlier tick): a new timeline, so a new file. A client's resync jumps
+	# back a few ticks, which _record_tick skips until play passes them.
+	if _recording and _last_tick_recorded >= 0 and tick < _last_tick_recorded - _restart_back_ticks():
+		var role := _recording_role
+		stop_recording()
+		start_recording(role)
 	_record_tick(tick)
 	PerfScopes.end(&"replay.record", started)
+
+
+# How far back the tick must jump to start a new recording: RESTART_BACK_SECONDS of ticks.
+func _restart_back_ticks() -> int:
+	return roundi(RESTART_BACK_SECONDS * (_driver.get_tick_rate() if _driver else 60))
 
 
 # The work itself, timed by _on_after_tick.

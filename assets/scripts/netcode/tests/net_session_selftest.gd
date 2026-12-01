@@ -136,6 +136,7 @@ func _test_acknowledgements() -> void:
 	var now: int = TickDriver.tick
 	session._peers[998] = session._new_peer(true)
 	session._peers[998].sent_parts = {now - 4: [PackedInt32Array([7, 8]), PackedInt32Array([9])], now - 10: [PackedInt32Array([7, 8, 9])]}
+	session._peers[998].known = {7: true, 8: true, 9: true} # Claude 2026-12-01: an ACK only counts for entities the client knows
 	# One tick's entry: the tick, its part count, a bit per part read.
 	var ack := func(tick: int, part_count: int, read_bits: int) -> PackedByteArray:
 		var buffer := NetPackets.new_buffer()
@@ -159,6 +160,7 @@ func _test_acknowledgements() -> void:
 	_check(session.stats["bad_packets"] == bad_before + 1, "a broken one counts as a bad packet")
 	# Claude 2026-11-16 (audit double-check): the limits on one ACK packet.
 	session._peers[998].sent_parts[now - 2] = [PackedInt32Array([20]), PackedInt32Array([21])]
+	session._peers[998].known.merge({20: true, 21: true})
 	var twice := NetPackets.new_buffer()
 	twice.put_u8(NetPackets.Type.ACK)
 	twice.put_u8(2)
@@ -630,7 +632,10 @@ func _test_client_builds_capped() -> void:
 			and session.get_entity(9003) != null and session.get_entity(9004) != null and session.get_entity(9005) == null,
 		"four built a frame, its own first, then in the order they came")
 	_check(session.get_entity(9003).owner_peer == 77, "and one whose owner changed while queued is built with the new owner")
+	# Claude 2026-12-01 (review): one a snapshot part waits on (a delta for it that can't be read yet) is built next, with its own.
+	session.spawn_queue.hurry(9010)
 	session.spawn_queue.build()
+	_check(session.get_entity(9010) != null and session.get_entity(9009) == null, "one a snapshot part waits on is built first")
 	session.spawn_queue.build()
 	_check(session.get_queued_spawn_count() == 0 and session.get_entity(9010) != null and session.get_entity(9002) == null, "until all are built, the despawned one never")
 	for id in range(9001, 9011):
@@ -682,6 +687,34 @@ func _test_relevancy() -> void:
 	_check(info.waiting.has(far) and session.peer_knows(peer, front) and not session.peer_knows(peer, behind),
 		"the view moved: one now in range waits, one past the margin is no longer known")
 	_check(catcher.caught.has([NetPackets.Type.DESPAWN, behind]) and catcher.caught.size() == 1, "and is removed on its machine")
+	# Claude 2026-12-01 (review): an ACK arriving late, for a snapshot sent before the cull, doesn't bring back the culled entity's
+	# baseline (the client dropped its own, so a delta against it couldn't be rebuilt when it comes back).
+	var acked_tick: int = TickDriver.tick
+	info.sent_parts[acked_tick] = [PackedInt32Array([behind, front])]
+	var ack := NetPackets.new_buffer()
+	ack.put_u8(NetPackets.Type.ACK)
+	ack.put_u8(1)
+	ack.put_u32(acked_tick)
+	ack.put_u8(1)
+	ack.put_u8(1)
+	session.snapshot_sender.on_ack(peer, ack.data_array)
+	_check(int(info.baselines.get(front, -1)) == acked_tick and not info.baselines.has(behind),
+		"a late ACK gives a known entity its baseline, and a culled one none")
+	info.sent_parts.erase(acked_tick)
+	info.baselines.clear()
+	# A client with no viewer yet (no view sent, nothing of its own) is told only of its own until it sends one, for view_wait_seconds;
+	# then of everything, since nearest first can't be told.
+	var newcomer := 601
+	var fresh := session._new_peer(true)
+	fresh.connected_at = Time.get_ticks_usec()
+	session._peers[newcomer] = fresh
+	session.relevancy.update()
+	_check(fresh.waiting.is_empty(), "a client with no viewer yet is told of nothing near while it may still send one")
+	fresh.connected_at = Time.get_ticks_usec() - int((session.view_wait_seconds + 1.0) * 1000000.0)
+	session.relevancy.update()
+	_check(fresh.waiting.has(front) and fresh.waiting.has(far), "and of everything once that wait is over")
+	session._peers.erase(newcomer)
+	catcher.caught.clear()
 	info.view_position = Vector3(0, 0, -155) # front 105 m away: past 100, within the 10% margin
 	session.relevancy.update()
 	_check(session.peer_knows(peer, front), "one just past the range, within the margin, stays")

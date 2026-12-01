@@ -15,6 +15,10 @@ None in this folder yet. Related: `TerrainSettings`, which describes a terrain, 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-01
+
+- **`ground_loaded_around` skips a freed terrain** before casting it, rather than failing on a typed loop variable (review).
+
 ## 2026-11-23
 
 - **A terrain edit no longer lands held chunks early:** `finish_building_chunks` and `rebuild_chunks_for_log` skip a chunk waiting for its landing tick (`_finish_unless_held`), so an edit can't publish a chunk before the tick it was due. Found in the code pass; tested by `chunk_streaming_selftest`. README: held chunks and the tag file's name.

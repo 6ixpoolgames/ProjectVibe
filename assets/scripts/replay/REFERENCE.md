@@ -39,8 +39,8 @@ To add a kind of data, extend this (or [`ReplayEntityChannel`](#replayentitychan
 
 ### Functions
 
-- `base_channels(with_diagnostics: bool) -> ReplayChannel[]` *(static)*: Recording starts. Connect to what this channel listens to. A new copy of each of the base's channels, in id order: motion, input, spawn, world, gameplay, and the column channel, with diagnostics only if `with_diagnostics` (the recorder leaves it to [`DiagnosticsManager`](../diagnostics/REFERENCE.md#diagnosticsmanager), which adds it when the game has it; a reader reads it whenever it's there). The one list of base channels: a new one is added here.
-- `begin(for_recorder: ReplayRecorder) -> void`
+- `base_channels(with_diagnostics: bool) -> ReplayChannel[]` *(static)*: A new copy of each of the base's channels, in id order: motion, input, spawn, world, gameplay, and the column channel, with diagnostics only if `with_diagnostics` (the recorder leaves it to [`DiagnosticsManager`](../diagnostics/REFERENCE.md#diagnosticsmanager), which adds it when the game has it; a reader reads it whenever it's there). The one list of base channels: a new one is added here.
+- `begin(for_recorder: ReplayRecorder) -> void`: Recording starts. Connect to what this channel listens to.
 - `end() -> void`: Recording stops. Disconnect what begin connected.
 - `pawn_added(_pawn: Pawn, _id: int) -> void`: A pawn entered the tree while recording, with its replay id.
 - `pawn_removed(_pawn: Pawn, _id: int) -> void`: A pawn left the tree while recording.
@@ -308,6 +308,7 @@ Safeguards stop a recording with a warning (`get_stopped_reason()`) and leave th
 ### Constants
 
 - `FILE_EXTENSION = "pbreplay"`
+- `RESTART_BACK_SECONDS = 2.0`: The tick jumping back more than this many seconds' worth (a save loaded, a rejoin) ends the recording and starts a new one, since a file's ticks only go up. Smaller jumps (a client's clock resync) are skipped until play passes them.
 - `MAGIC = "PBRP"`: The first bytes of every replay file.
 - `FORMAT_VERSION = 1`: Raised when the file's layout changes (replay spec 2); channels have their own versions.
 - `LOCAL_IDS_START = 1073741824`: Ids given to pawns that aren't networked start here, well above any entity id.

@@ -141,7 +141,7 @@ func _test_replay(manager: DiagnosticsManager) -> void:
 	recorder.folder = FOLDER
 	_clear(FOLDER.path_join("host"))
 	# Always on: a player taking a pawn offline starts a recording when none is running.
-	recorder._on_possessed(0, null) # Claude 2026-12-01: always-on moved to the recorder
+	recorder._on_possessed(PossessionCoordinator.OFFLINE_PEER, null) # Claude 2026-12-01: always-on moved to the recorder; offline is -1
 	_check(recorder.is_recording(), "a player taking a pawn offline starts a recording (always-on replays)")
 	await _frames(20)
 	push_warning("diagnostics self-test warning while recording")
