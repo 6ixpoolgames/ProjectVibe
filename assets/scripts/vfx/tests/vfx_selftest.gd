@@ -201,7 +201,8 @@ func _test_frame_rate() -> void:
 		if layer.gpu:
 			gpu_ids.append(layer.def["id"])
 	_check(gpu_ids.has("ring") and gpu_ids.has("flare") and gpu_ids.has("seal"), "the impact's sprites are GPU-driven (%s)" % [gpu_ids])
-	_check(not gpu_ids.has("shards") and not gpu_ids.has("lash_0"), "its bursts and beams stay on the CPU")
+	_check(gpu_ids.has("shards") and gpu_ids.has("embers"), "and so are its particle bursts")
+	_check(not gpu_ids.has("lash_0") and not gpu_ids.has("light"), "its beams and light stay on the CPU")
 	impact.seek(0.5)
 	var ring = impact.core.layers.filter(func(l): return l.def["id"] == "ring")[0]
 	_check(is_equal_approx(float(ring.binding.material.get_shader_parameter("u_time_base")), 0.5), "a seek tells the GPU-driven layers the new time")

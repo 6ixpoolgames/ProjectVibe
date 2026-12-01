@@ -421,29 +421,45 @@ static func _curve_function(fn_name: String, type: String, curve: Dictionary) ->
 # A layer driven on the GPU (a ProjectBase fork change; options.gpu): it works out its own time from the global effects clock
 # (clock.gd) and the start set once at play or seek, as core.apply would on the CPU: the effect's time (held on steps with a
 # frame rate), the layer's local time, its life 0..1, whether it's alive, and its opacity, size, scale and roll curves.
-const GPU_COMMON := """global uniform float mvfx_clock;
+const GPU_CLOCK := """global uniform float mvfx_clock;
 uniform float u_clock_origin = 0.0;
 uniform float u_clock_rate = 0.0;
 uniform float u_time_base = 0.0;
-uniform float u_fps = 0.0;
-uniform float u_phase = 0.0;
-uniform float u_edge_soft = 1.0;
-uniform float u_alpha_steps = 0.0;
-uniform float u_scanlines = 0.0;
+uniform float u_clock_fps = 0.0;
+uniform float u_clock_phase = 0.0;
 float mvfx_t() {
 	float t = u_time_base + (mvfx_clock - u_clock_origin) * u_clock_rate;
-	if (u_fps > 0.0) t = max((floor(t * u_fps + u_phase) - u_phase) / u_fps, 0.0);
+	if (u_clock_fps > 0.0) t = max((floor(t * u_clock_fps + u_clock_phase) - u_clock_phase) / u_clock_fps, 0.0);
 	return t;
 }
 """
 
 
+const GPU_SURFACE_UNIFORMS := """uniform float u_edge_soft = 1.0;
+uniform float u_alpha_steps = 0.0;
+uniform float u_scanlines = 0.0;
+"""
+
+
 static func _gpu_block(gpu: Dictionary) -> String:
+	var code := gpu_time_code(gpu) + GPU_SURFACE_UNIFORMS
+	code += _value_function("mvfx_size_at", "vec2", gpu.get("size", 1.0)) + "\n"
+	code += _value_function("mvfx_scale_at", "vec3", gpu.get("scale", 1.0)) + "\n"
+	code += _value_function("mvfx_rotation_at", "vec3", gpu.get("rotation", 0.0)) + "\n"
+	code += "#define u_life mvfx_u()\n"
+	code += "#define u_time %s\n" % ("(mvfx_t() - %s)" % _lit(float(gpu.start)) if gpu.looping else "mvfx_local()")
+	code += "#define u_opacity (mvfx_opacity_at(mvfx_u()) * mvfx_alive())\n"
+	return code
+
+
+## The shader code a GPU-driven layer keeps its time with (shared by sprites, shells and bursts): the clock values, the effect's
+## time, the layer's local time, life and alive window, and its opacity curve (mvfx_opacity_at).
+static func gpu_time_code(gpu: Dictionary) -> String:
 	var start := _lit(float(gpu.start))
 	var life := float(gpu.life)
 	var tail := float(gpu.get("tail", 0.0))
 	var reach := _lit(life + tail)
-	var code := GPU_COMMON
+	var code := GPU_CLOCK
 	if gpu.looping:
 		code += "float mvfx_tw() { return mod(mvfx_t(), %s); }\n" % _lit(maxf(float(gpu.duration), 0.0001))
 	else:
@@ -454,12 +470,6 @@ static func _gpu_block(gpu: Dictionary) -> String:
 	code += "float mvfx_u() { return %s; }\n" % ("1.0" if life <= 0.0 else "clamp(mvfx_local() / %s, 0.0, 1.0)" % _lit(life))
 	code += CURVE_EASE + "\n"
 	code += _value_function("mvfx_opacity_at", "float", gpu.get("opacity", 1.0)) + "\n"
-	code += _value_function("mvfx_size_at", "vec2", gpu.get("size", 1.0)) + "\n"
-	code += _value_function("mvfx_scale_at", "vec3", gpu.get("scale", 1.0)) + "\n"
-	code += _value_function("mvfx_rotation_at", "vec3", gpu.get("rotation", 0.0)) + "\n"
-	code += "#define u_life mvfx_u()\n"
-	code += "#define u_time %s\n" % ("(mvfx_t() - %s)" % start if gpu.looping else "mvfx_local()")
-	code += "#define u_opacity (mvfx_opacity_at(mvfx_u()) * mvfx_alive())\n"
 	return code
 
 

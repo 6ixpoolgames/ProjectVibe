@@ -299,15 +299,11 @@ func process(delta: float) -> void:
 	Clock.advance(delta)
 	if not built:
 		return
-	# The GPU-driven layers keep their own time from the clock; if it and the effect's time have parted (the speed changed,
-	# the clock wrapped, a frame was missed), they're told again.
 	if _gpu_layers < 0:
 		_gpu_layers = 0
 		for layer in layers:
 			if layer.gpu:
 				_gpu_layers += 1
-	if _gpu_layers > 0 and absf(_gpu_base + (Clock.value - _gpu_origin) * _gpu_rate - time) > 0.002:
-		_gpu_sync()
 	if not playing:
 		if _stale and not _culled():
 			apply(time)
@@ -329,6 +325,10 @@ func process(delta: float) -> void:
 		if autofree:
 			host.queue_free()
 		return
+	# The GPU-driven layers keep their own time from the clock; if it and the effect's time have parted (the speed changed,
+	# the clock wrapped, a frame was missed), they're told again. Checked once both have moved on this frame.
+	if _gpu_layers > 0 and absf(_gpu_base + (Clock.value - _gpu_origin) * _gpu_rate - time) > 0.002:
+		_gpu_sync()
 	var drawn := _stepped(time)
 	# Held: this frame shows the last step. Points that moved or follow a node (a hand) still redraw, at the held time, so the
 	# effect keeps up with what it's on while its animation steps.
@@ -420,6 +420,8 @@ func apply(t: float) -> void:
 				layer.set_alive(true)
 				layer.apply(0.0, 0.0, 0.0)
 				layer.gpu_sync(_gpu_origin, _gpu_base, _gpu_rate, frame_rate, _frame_phase)
+			elif layer.has_method("gpu_refresh"):
+				layer.gpu_refresh()
 			continue
 		if _skip_world and not layer.covers_screen():
 			continue

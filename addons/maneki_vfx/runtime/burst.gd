@@ -937,7 +937,7 @@ func build(parent: Node) -> void:
 
 	var has_mesh := def.has("mesh") and float(def.get("ribbon", 0.0)) <= 0.0
 	material = ShaderMaterial.new()
-	material.shader = shader_for(ctx.space, def.get("blend", "add"), {
+	var shader_options := {
 		"child": parent_layer != null,
 		"depth": has_mesh and def.get("blend", "add") == "mix",
 		"anchor": anchor_path != null,
@@ -945,7 +945,13 @@ func build(parent: Node) -> void:
 		"behind": leaves_behind(),
 		"backing": float(def.get("backing", 0.0)),
 		"keep_hue": def.get("keep_hue", false),
-	})
+	}
+	var gpu_options := _burst_gpu_options()
+	gpu = not gpu_options.is_empty()
+	if gpu:
+		material.shader = _made("gpu_shader", func(): return Binding.shader_for(_gpu_shader_code(shader_code(ctx.space, def.get("blend", "add"), shader_options), gpu_options)))
+	else:
+		material.shader = shader_for(ctx.space, def.get("blend", "add"), shader_options)
 
 	multimesh = MultiMesh.new()
 	if float(def.get("ribbon", 0.0)) > 0.0:
@@ -1208,7 +1214,66 @@ func _instance() -> float:
 	return 0.0 if n == 0 else fposmod(float(n) * 0.6180339887498949, 1.0) * 97.0
 
 
+# What the shader needs to drive this burst on the GPU (a ProjectBase fork change), or {} if it can't: 3D, a plain time
+# (core.gpu_allowed), not following, spanning, emitting from an anchor or leaving a wake, no parent or children, no sustain
+# mode, no position, rotation or scale curve, and its emission and opacity plain numbers or curves of them.
+func _burst_gpu_options() -> Dictionary:
+	if not is_3d or not ctx.gpu_allowed() or parent_layer != null or orphan or anchor_path != null or leaves_behind():
+		return {}
+	if sustain_mode != "" or _children_life > 0.0 or def.has("follow") or def.has("span") or def.has("_style"):
+		return {}
+	for k in ["position", "rotation", "scale"]:
+		if Values.is_curve(def.get(k)):
+			return {}
+	for k in ["emission", "opacity"]:
+		if def.has(k) and not Compiler.gpu_value_ok(def[k]):
+			return {}
+	var looping: bool = continuous and ctx.spec.get("loop", false)
+	return {"start": float(def.get("start", 0.0)), "life": float(def.get("life", 0.0)), "tail": tail(), "looping": looping,
+		"duration": ctx.duration(), "end": ctx._end, "opacity": def.get("opacity", 1), "emission": def.get("emission", 2)}
+
+
+# The burst's shader with its clock, emission and opacity worked out on the GPU instead of set each frame.
+func _gpu_shader_code(code: String, gpu_options: Dictionary) -> String:
+	var start := Compiler._lit(float(gpu_options.start))
+	var clock := "(mvfx_t() - %s)" % start if gpu_options.looping else "mvfx_local()"
+	var head := Compiler.gpu_time_code(gpu_options)
+	head += Compiler._value_function("mvfx_emission_at", "float", gpu_options.emission) + "\n"
+	head += "uniform float u_emission_k = 1.0;\n"
+	head += "#define u_t %s\n" % clock
+	head += "#define u_emission (mvfx_emission_at(mvfx_u()) * u_emission_k)\n"
+	head += "#define u_opacity (mvfx_opacity_at(mvfx_u()) * mvfx_alive())\n"
+	# Matched without line endings: the shader text keeps the source file's (CRLF on a Windows checkout).
+	code = code.replace("uniform float u_emission = 1.0;", "").replace("uniform float u_opacity = 1.0;", "")
+	return code.replace("uniform float u_t;", head)
+
+
+func gpu_sync(origin: float, base: float, rate: float, fps: float, phase: float) -> void:
+	_put("u_clock_origin", origin)
+	_put("u_time_base", base)
+	_put("u_clock_rate", rate)
+	_put("u_clock_fps", fps)
+	_put("u_clock_phase", phase)
+
+
+## A GPU-driven burst still needs its gravity turned into its own space when the effect turns (it follows a pawn's facing).
+func gpu_refresh() -> void:
+	if _gravity == Vector3.ZERO or not (node as Node3D).is_inside_tree():
+		return
+	frame_gravity = (node as Node3D).global_transform.basis.inverse() * _gravity
+	_put("u_gravity", frame_gravity)
+
+
 func apply(u: float, time: float, abs_time: float) -> void:
+	if gpu:
+		# Placed once: everything but its clock, emission and opacity, which its shader keeps.
+		_place(0.0)
+		gpu_refresh()
+		_put("u_ground", _ground_plane())
+		_put("u_instance_seed", _instance())
+		_put("u_origin", origin)
+		_put("u_emission_k", float(ctx.style.get("emission_scale", 1.0)))
+		return
 	if parent_layer == null and float(def.get("life", 0.0)) <= 0.0 and _children_life > 0.0:
 		u = Style.warp(clampf(time / max_life, 0.0, 1.0), ctx.style)
 	_place(clampf(u, 0.0, 1.0))

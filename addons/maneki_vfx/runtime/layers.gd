@@ -170,8 +170,8 @@ class Base extends RefCounted:
 		binding.put("u_clock_origin", origin)
 		binding.put("u_time_base", base)
 		binding.put("u_clock_rate", rate)
-		binding.put("u_fps", fps)
-		binding.put("u_phase", phase)
+		binding.put("u_clock_fps", fps)
+		binding.put("u_clock_phase", phase)
 
 	func _made(part: String, maker: Callable):
 		return ctx.made("%d.%s" % [order, part], maker)
