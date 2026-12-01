@@ -22,6 +22,8 @@ Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; 
 
 - **Life curves compiled into shaders (route B, step 1):** a material value that is a curve of plain numbers (float or vec2) over the layer's life is compiled into the generated shader as a function of `u_life` (`shader_compiler.gd`: `_curve_function`, `CURVE_EASE` matching `Values.ease_fn`), under a macro with the uniform's old name, so node code is unchanged. The CPU no longer evaluates and uploads it each redraw. An emission curve keeps the style's scale as `u_emission_k`, set once. Colour curves stay uniforms (the palette is applied later). Changed: `runtime/shader_compiler.gd`, `runtime/material_binding.gd`.
 
+- **Beams in C++** (gameplay-net, the VFX split's part A: the CPU work the shader move leaves): `beam.gd` builds its strip and its jagged lines with `VfxStrips` (native/src/vfx/) when the library is there, and keeps its GDScript as the twin (`_displace_gd`, `_build_gd`; `Beam.use_native` off compares). The same numbers; a forked jagged beam's per-frame rebuild went from 670 to 28 us. Test: `assets/scripts/vfx/tests/vfx_native_selftest`. Changed: `runtime/beam.gd`.
+
 The rest of the fork work list is in the proposal, §8.
 
 The examples include screen flashes, hit stop and shake, which the house rules forbid. They're starting points, not house effects.

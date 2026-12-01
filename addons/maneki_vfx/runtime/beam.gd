@@ -6,6 +6,19 @@ const Rand := preload("rand.gd")
 
 const SHAPES := ["straight", "sag", "jagged"]
 
+## The C++ VfxStrips (native/src/vfx/), or null without the library: then the GDScript below does the same, step for step (its twin;
+## assets/scripts/vfx/tests/vfx_native_selftest compares them). Set use_native off to compare or measure.
+static var use_native := true
+static var _native = null
+static var _native_checked := false
+
+
+static func _strips():
+	if not _native_checked:
+		_native_checked = true
+		_native = ClassDB.instantiate(&"VfxStrips") if ClassDB.class_exists(&"VfxStrips") else null
+	return _native if use_native else null
+
 var mesh: ArrayMesh
 var _drawn = null
 var _flat_along = null
@@ -111,7 +124,7 @@ func _jagged(a: Vector3, b: Vector3, u: float, clock: float) -> Array:
 	var levels := clampi(int(def.get("detail", 5)), 1, 8)
 	var rough := float(def.get("roughness", 0.55))
 	var jitter := Values.f(def.get("jitter", 0.15), u)
-	var main := _displace(a, b, jitter * length, levels, rough, seed * 2 + 1, strike)
+	var main: Variant = _displace(a, b, jitter * length, levels, rough, seed * 2 + 1, strike) # an Array, or packed from C++
 	var lines := [{"pts": main, "u0": 0.0, "u1": 1.0, "scale": 1.0, "taper": false}]
 	var forks := int(def.get("branches", 0))
 	if forks <= 0 or main.size() < 3 or length <= 0.0:
@@ -134,7 +147,7 @@ func _jagged(a: Vector3, b: Vector3, u: float, clock: float) -> Array:
 			var d2 := Vector2(dir.x, dir.y).rotated(turn)
 			dir = Vector3(d2.x, d2.y, 0.0)
 		var flen := fork_part * length * (0.6 + 0.4 * Rand.rand01(fseed, strike, 4))
-		var pts := _displace(start, start + dir * flen, jitter * flen, maxi(levels - 1, 1), rough, fseed, strike)
+		var pts: Variant = _displace(start, start + dir * flen, jitter * flen, maxi(levels - 1, 1), rough, fseed, strike)
 		var u0 := float(at) / float(main.size() - 1)
 		lines.append({"pts": pts, "u0": u0, "u1": minf(u0 + flen / length, 1.0), "scale": fork_width, "taper": true})
 	return lines
@@ -146,7 +159,15 @@ func _across(dir: Vector3) -> Array:
 	return [e1, dir.cross(e1).normalized()]
 
 
-func _displace(a: Vector3, b: Vector3, amp: float, levels: int, rough: float, seed: int, strike: int) -> Array[Vector3]:
+func _displace(a: Vector3, b: Vector3, amp: float, levels: int, rough: float, seed: int, strike: int) -> Variant:
+	var native = _strips()
+	if native:
+		return native.displace(a, b, amp, levels, rough, seed, strike, is_3d) # a PackedVector3Array, indexed as the Array is
+	return _displace_gd(a, b, amp, levels, rough, seed, strike)
+
+
+## The GDScript twin of VfxStrips.displace.
+func _displace_gd(a: Vector3, b: Vector3, amp: float, levels: int, rough: float, seed: int, strike: int) -> Array[Vector3]:
 	var axis := b - a
 	var e1 := Vector3.ZERO
 	var e2 := Vector3.ZERO
@@ -187,6 +208,37 @@ func _draw(lines: Array, u: float) -> void:
 		if cam != null and node.is_inside_tree():
 			cam_local = (node as Node3D).global_transform.affine_inverse() * cam.global_position
 			facing = true
+	var arrays_out := build_arrays(lines, width, along if is_nan(_flat_along) else _flat_along, cam_local, facing)
+	mesh.clear_surfaces()
+	if (arrays_out[2] as PackedVector2Array).is_empty():
+		return
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = arrays_out[0]
+	arrays[Mesh.ARRAY_TEX_UV] = arrays_out[2]
+	arrays[Mesh.ARRAY_INDEX] = arrays_out[3]
+	if is_3d:
+		arrays[Mesh.ARRAY_NORMAL] = arrays_out[1]
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+
+
+## The strip's mesh arrays, [vertices, normals, uvs, indices], for these lines ([points, u0, u1, scale, taper] dictionaries): C++
+## (VfxStrips.build) when the library is there, else the GDScript twin. along: the width-along curve, or a number when it's flat.
+func build_arrays(lines: Array, width: float, along: Variant, cam_local: Vector3, facing: bool) -> Array:
+	var native = _strips()
+	if native:
+		var packed := []
+		for line in lines:
+			var pts: Variant = line["pts"]
+			packed.append([pts if pts is PackedVector3Array else PackedVector3Array(pts), float(line["u0"]), float(line["u1"]),
+				float(line["scale"]), bool(line["taper"])])
+		return native.build(packed, width, along, cam_local, facing, is_3d)
+	return _build_gd(lines, width, along, cam_local, facing)
+
+
+## The GDScript twin of VfxStrips.build.
+func _build_gd(lines: Array, width: float, along: Variant, cam_local: Vector3, facing: bool) -> Array:
+	var flat := not (along is Dictionary)
 	var v3 := PackedVector3Array()
 	var n3 := PackedVector3Array()
 	var v2 := PackedVector2Array()
@@ -219,7 +271,7 @@ func _draw(lines: Array, u: float) -> void:
 			last_side = side
 			var s: float = dist[i] / total
 			var gu := lerpf(float(line["u0"]), float(line["u1"]), s)
-			var half: float = width * 0.5 * float(line["scale"]) * (_flat_along if not is_nan(_flat_along) else Values.f(along, gu)) * (lerpf(1.0, 0.25, s) if line["taper"] else 1.0)
+			var half: float = width * 0.5 * float(line["scale"]) * (float(along) if flat else Values.f(along, gu)) * (lerpf(1.0, 0.25, s) if line["taper"] else 1.0)
 			if is_3d:
 				v3.append(p - side * half)
 				v3.append(p + side * half)
@@ -233,14 +285,4 @@ func _draw(lines: Array, u: float) -> void:
 			uvs.append(Vector2(gu, 1.0))
 		for k in Meshes._strip_indices(count):
 			idx.append(k + base)
-	mesh.clear_surfaces()
-	if uvs.is_empty():
-		return
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = v3 if is_3d else v2
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = idx
-	if is_3d:
-		arrays[Mesh.ARRAY_NORMAL] = n3
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return [v3 if is_3d else v2, n3, uvs, idx]

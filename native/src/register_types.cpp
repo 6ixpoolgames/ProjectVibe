@@ -16,6 +16,7 @@
 #include "crowd_batch.h" // the crowd mover's batch in C++
 #include "ai_decider.h" // AI behaviour decisions in C++, scaling spec 6.2
 #include "visual_placement.h" // every pawn's Visual placed between ticks, in one call a frame
+#include "vfx/vfx_strips.h" // the effects runtime's beam strips and jagged lines
 
 #include <gdextension_interface.h>
 #include <godot_cpp/classes/engine.hpp>
@@ -46,6 +47,7 @@ static void initialize_navcore(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(CrowdBatch); // after the scheduler and the geometry it uses
 	GDREGISTER_CLASS(AIDecider);
 	GDREGISTER_CLASS(VisualPlacement);
+	GDREGISTER_CLASS(VfxStrips);
 	g_nav_server = memnew(NavServer);
 	Engine::get_singleton()->register_singleton("NavServer", g_nav_server);
 }

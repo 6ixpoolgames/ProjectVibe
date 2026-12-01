@@ -26,7 +26,8 @@ if recast_env.get("is_msvc", False):
 else:
     recast_env.Append(CCFLAGS=["-include", stable_qsort_header])
 recast_objects = [recast_env.SharedObject(source) for source in Glob(recast + "Recast/Source/*.cpp") + Glob(recast + "Detour/Source/*.cpp")]
-sources = Glob("src/*.cpp") + recast_objects
+# src/vfx/: the effects runtime's C++ (the VFX split, 2026-12-02: gameplay-net ports what stays on the CPU).
+sources = Glob("src/*.cpp") + Glob("src/vfx/*.cpp") + recast_objects
 
 library = env.SharedLibrary(
     "../bin/navcore{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
