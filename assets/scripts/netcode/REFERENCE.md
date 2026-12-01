@@ -5,7 +5,9 @@
 Every class in `assets/scripts/netcode/`, from its doc comments. The overview is in [README.md](README.md).
 
 - [LagCompensation](#lagcompensation)
+- [NetChannels](#netchannels)
 - [NetClock](#netclock)
+- [NetConnections](#netconnections)
 - [NetDeltas](#netdeltas)
 - [NetPackets](#netpackets)
 - [NetRelevancy](#netrelevancy)
@@ -39,6 +41,30 @@ Design: netcode spec 9.
 - `melee_spheres(shooter: NetworkEntity, centres: Vector3[], radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once.
 - `would_rewind(shooter: NetworkEntity, view_ticks_behind: float) -> bool` *(static)*: True if a check for this shooter would move other entities back first; if not, it can use where pawns are now (as MeleeSweepStep does).
 
+## NetChannels
+
+`res://assets/scripts/netcode/NetChannels.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Named message channels besides entity state: world messages (the server to every client, reliable and in order, delivered at the start of a tick, with a catch-up for a client that joins later: terrain edits) and client messages (a client to the server: a possession request). A channel's name is the same on every machine. [`NetworkSessionSingleton`](../singletons/REFERENCE.md#networksessionsingleton) owns one of these and keeps the public calls. Split out of the session.
+
+### Settings and properties
+
+- `session: NetworkSessionSingleton` = `null`: The session it works for.
+- `world_inbox: PackedByteArray[]` = `[]`: World messages arrived, delivered at the start of the next tick.
+
+### Functions
+
+- `register_world_channel(channel: String, receive: Callable, catch_up: Callable = Callable()) -> void`: Sets up a channel. receive(bytes) runs on clients. catch_up() runs on the server when a client joins, and returns the bytes to send it, or empty for nothing.
+- `unregister_world_channel(channel: String) -> void`: Removes a channel set up with `register_world_channel()`.
+- `send_world_message(channel: String, bytes: PackedByteArray) -> void`: Server: sends bytes to every client on a channel. Does nothing anywhere else.
+- `send_world_catch_up(peer: int) -> void`
+- `on_world_message(peer: int, bytes: PackedByteArray) -> void`: Only a server sends these, so anyone else sending one is misbehaving.
+- `deliver_world_messages() -> void`
+- `register_client_channel(channel: String, receive: Callable) -> void`: Sets up a channel. receive(peer, bytes) runs on the server.
+- `unregister_client_channel(channel: String) -> void`: Removes a channel set up with `register_client_channel()`.
+- `send_to_server(channel: String, bytes: PackedByteArray) -> void`: Client: sends bytes to the server on a channel. Does nothing anywhere else.
+- `on_client_message(peer: int, bytes: PackedByteArray) -> void`
+
 ## NetClock
 
 `res://assets/scripts/netcode/NetClock.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
@@ -66,6 +92,25 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 - `get_lead_ticks(tick_usec: float, margin_ticks: int, from_lowest: bool = false) -> int`: How many ticks ahead of the server a client should run: half the round trip plus `margin_ticks`.
   
   `from_lowest` uses the fastest ping instead of the average, since time dilation adds whatever more is needed.
+
+## NetConnections
+
+`res://assets/scripts/netcode/NetConnections.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The server's guard on its connections and every machine's link statistics: packet and byte limits per client, flood disconnects, dropping clients that never finish the handshake, and each connection's numbers (round trip, loss, bytes) for diagnostics (netcode spec 19). Its settings are [`NetworkSessionSingleton`](../singletons/REFERENCE.md#networksessionsingleton)'s, which owns one of these. Split out of the session.
+
+### Settings and properties
+
+- `session: NetworkSessionSingleton` = `null`: The session it works for.
+- `links: Dictionary` = `{}`: Each connection's last known numbers, peer -> {"connected_usec", "heard_usec", "rtt_ms", "loss_percent", "reason"}, kept so they can still be reported once the connection has gone. On a client the one link is peer 1.
+
+### Functions
+
+- `within_limits(peer: int, bytes: PackedByteArray) -> bool`: Server: may this client send this packet now? Until it has passed the handshake, it may only send the packet that does that. Every packet counts against the per-second limits, pings included.
+- `drop_silent_peers() -> void`: A client that connected but never finished the handshake, or was refused and stayed.
+- `new_link() -> Dictionary`: A new connection's numbers.
+- `check(now: int) -> void`: Every LINK_CHECK_INTERVAL_USEC, each connection's round trip and packet loss as ENet measures them, kept because ENet can't be asked once a connection has gone. Skipped when the peer isn't an ENetMultiplayerPeer (a test's own kind).
+- `get_stats() -> Dictionary`: Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms", "loss_percent"}. On a client the one connection is peer 1, the server. Diagnostics shows these in its summaries.
 
 ## NetDeltas
 
@@ -182,6 +227,16 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 ### Settings and properties
 
 - `session: NetworkSessionSingleton` = `null`: The session it works for.
+- `newest_snapshot_tick: int` = `-1`: The newest snapshot tick any part arrived for; -1 before the first.
+- `parts_got: Dictionary` = `{}`: Which parts of the newest snapshot have come (part -> true), so a duplicate is read once.
+- `acks_to_send: Dictionary` = `{}`: The parts read since the last ACK went, tick -> PartsRead, sent at the end of the tick. Parts are acknowledged one by one because a large snapshot almost never arrives whole (netcode spec 11.4.1).
+- `newest_read_tick: int` = `-1`: The newest tick with any part read, which input packets carry for lag compensation.
+- `baselines: Dictionary` = `{}`: Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against. Separate from the TickStateComponent's history, which a respawn clears.
+- `reconcile_values: Dictionary` = `{}`: Entity id -> {"state", "input", "custom"} from the newest snapshot, for the entities this client predicts (`reconcile()`).
+- `reconcile_tick: int` = `-1`: The tick those values are for; -1 with nothing to reconcile.
+- `last_snapshot_usec: int` = `0`: When and for which tick the last snapshot arrived, and how unevenly they arrive (a slow average, microseconds).
+- `last_snapshot_tick: int` = `-1`
+- `snapshot_jitter_usec: float` = `0.0`
 
 ### Functions
 
@@ -207,6 +262,8 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 ### Settings and properties
 
 - `session: NetworkSessionSingleton` = `null`: The session it works for.
+- `extras_sent: Dictionary` = `{}`: Entity id -> its sync and custom lists as last sent.
+- `extras_changed_at: Dictionary` = `{}`: Entity id -> the snapshot tick those last changed: an entity is left out of a snapshot only if they didn't change since its baseline.
 
 ### Functions
 

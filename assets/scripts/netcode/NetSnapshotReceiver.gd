@@ -8,6 +8,27 @@ extends RefCounted
 ## The session it works for.
 var session: NetworkSessionSingleton = null
 
+## The newest snapshot tick any part arrived for; -1 before the first.
+var newest_snapshot_tick := -1
+## Which parts of the newest snapshot have come (part -> true), so a duplicate is read once.
+var parts_got: Dictionary = {}
+## The parts read since the last ACK went, tick -> PartsRead, sent at the end of the tick. Parts are acknowledged one by one because a
+## large snapshot almost never arrives whole (netcode spec 11.4.1).
+var acks_to_send: Dictionary = {}
+## The newest tick with any part read, which input packets carry for lag compensation.
+var newest_read_tick := -1
+## Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against.
+## Separate from the TickStateComponent's history, which a respawn clears.
+var baselines: Dictionary = {}
+## Entity id -> {"state", "input", "custom"} from the newest snapshot, for the entities this client predicts ([method reconcile]).
+var reconcile_values: Dictionary = {}
+## The tick those values are for; -1 with nothing to reconcile.
+var reconcile_tick := -1
+## When and for which tick the last snapshot arrived, and how unevenly they arrive (a slow average, microseconds).
+var last_snapshot_usec := 0
+var last_snapshot_tick := -1
+var snapshot_jitter_usec := 0.0
+
 
 func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
@@ -34,17 +55,17 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	var part_count := buffer.get_u8()
 	var count := buffer.get_u16()
 	# A snapshot comes in parts with the same tick, so only an older tick is out of date.
-	if tick < session._newest_snapshot_tick or part >= part_count:
+	if tick < newest_snapshot_tick or part >= part_count:
 		return # arrived out of order; a newer one already replaced it
 	# The header above stays in GDScript, and the entities are read in one call.
 	var parsed: Variant = session._codec.read_world(bytes, buffer.get_position(), count) if session._codec != null else NetPackets.read_world(buffer, count)
 	if parsed == null:
 		session.stats["bad_packets"] += 1
 		return
-	if tick > session._newest_snapshot_tick:
+	if tick > newest_snapshot_tick:
 		# The first part of a new snapshot: what the header says applies once per snapshot.
 		note_timing(tick)
-		session._newest_snapshot_tick = tick
+		newest_snapshot_tick = tick
 		if missed > session._missed_inputs:
 			session._missed_rose_usec = Time.get_ticks_usec()
 		session._missed_inputs = missed
@@ -53,14 +74,14 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		apply_server_features(server_features)
 		session.server_load_percent = load_percent
 		session.server_load_step = load_step
-		session._reconcile_values.clear()
-		session._parts_got.clear()
-	if session._parts_got.has(part):
+		reconcile_values.clear()
+		parts_got.clear()
+	if parts_got.has(part):
 		return # a duplicate
-	session._parts_got[part] = true
+	parts_got[part] = true
 	session.stats["snapshot_parts_received"] += 1
 	session.stats["snapshot_bytes_received"] += bytes.size() # snapshots only, for their average size
-	session._reconcile_tick = tick # per part, so a part that comes after this tick's reconcile is still checked
+	reconcile_tick = tick # per part, so a part that comes after this tick's reconcile is still checked
 	var all_read := true # every entity in this part read, so it can be acknowledged
 	for item: Array in parsed:
 		var entity_id: int = item[0] & ~session.DELTA_ID_BIT
@@ -87,7 +108,7 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		# at once. Only entities this client predicts need the dictionary, for reconciling.
 		entity.state.receive_authoritative_values(tick, state_list) # an empty list is fine: nothing that tick
 		if not entity.follows_snapshots():
-			session._reconcile_values[entity_id] = {"state": entity.state.state_values_to_dictionary(state_list), "input": entity.state.input_values_to_dictionary(item[3]), "custom": item[4]}
+			reconcile_values[entity_id] = {"state": entity.state.state_values_to_dictionary(state_list), "input": entity.state.input_values_to_dictionary(item[3]), "custom": item[4]}
 	# Every entity in it read: this part goes in the next ACK.
 	if all_read:
 		note_part_read(tick, part, part_count)
@@ -108,20 +129,20 @@ func rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Varia
 
 ## Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
 func keep_baseline(entity_id: int, tick: int, values: Array) -> void:
-	var ring: NetworkSessionSingleton.BaselineRing = session._baselines.get(entity_id)
+	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null:
 		ring = NetworkSessionSingleton.BaselineRing.new()
 		ring.ticks.resize(session.BASELINE_RING)
 		ring.ticks.fill(-1)
 		ring.lists.resize(session.BASELINE_RING)
-		session._baselines[entity_id] = ring
+		baselines[entity_id] = ring
 	var slot := tick % session.BASELINE_RING
 	ring.ticks[slot] = tick
 	ring.lists[slot] = values
 
 
 func baseline_at(entity_id: int, tick: int) -> Variant:
-	var ring: NetworkSessionSingleton.BaselineRing = session._baselines.get(entity_id)
+	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null or tick < 0 or ring.ticks[tick % session.BASELINE_RING] != tick:
 		return null
 	return ring.lists[tick % session.BASELINE_RING]
@@ -148,24 +169,24 @@ func lists_fit(entity: NetworkEntity, item: Array) -> bool:
 
 ## Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
 func reconcile() -> void:
-	if session._reconcile_tick < 0 or not session.reconciliation_enabled:
-		session._reconcile_tick = -1
+	if reconcile_tick < 0 or not session.reconciliation_enabled:
+		reconcile_tick = -1
 		return
-	var tick := session._reconcile_tick
-	session._reconcile_tick = -1
+	var tick := reconcile_tick
+	reconcile_tick = -1
 	var corrected := false
 	var before: Dictionary = {}
 	# In entity order, not the order the snapshot listed them: the result never depends on how a packet was put together.
-	var reconciled: Array = session._reconcile_values.keys()
+	var reconciled: Array = reconcile_values.keys()
 	reconciled.sort()
 	for entity_id: int in reconciled:
 		var entity: NetworkEntity = session.get_entity(entity_id)
 		if entity == null:
 			continue
-		var values: Dictionary = session._reconcile_values[entity_id]["state"]
-		var custom: Array = session._reconcile_values[entity_id]["custom"]
+		var values: Dictionary = reconcile_values[entity_id]["state"]
+		var custom: Array = reconcile_values[entity_id]["custom"]
 		if entity.role == NetworkEntity.Role.REMOTE_PREDICTED:
-			entity.state.hold_input_from(tick, session._reconcile_values[entity_id]["input"])
+			entity.state.hold_input_from(tick, reconcile_values[entity_id]["input"])
 		if entity.state.matches_state(tick, values, custom):
 			continue
 		if not entity.state.has_state(tick) and tick >= session._driver.tick:
@@ -191,15 +212,15 @@ func reconcile() -> void:
 			session.stats["jump_worst"] = maxf(session.stats["jump_worst"], jump.length())
 			if session.correction_smoothing_enabled:
 				entity.tell_corrected(jump)
-	session._reconcile_values.clear()
+	reconcile_values.clear()
 
 
 ## Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first),
 ## then per tick its tick u32, part count u8 and a bit per part (1: read, every entity in it). Unreliable: a lost ACK only keeps older baselines in use.
 func send_acks() -> void:
-	if session._acks_to_send.is_empty():
+	if acks_to_send.is_empty():
 		return
-	var ticks: Array = session._acks_to_send.keys()
+	var ticks: Array = acks_to_send.keys()
 	ticks.sort()
 	ticks.reverse()
 	ticks = ticks.slice(0, session.MAX_ACK_ENTRIES)
@@ -207,26 +228,26 @@ func send_acks() -> void:
 	buffer.put_u8(NetPackets.Type.ACK)
 	buffer.put_u8(ticks.size())
 	for tick: int in ticks:
-		var entry: NetworkSessionSingleton.PartsRead = session._acks_to_send[tick]
+		var entry: NetworkSessionSingleton.PartsRead = acks_to_send[tick]
 		buffer.put_u32(tick)
 		buffer.put_u8(entry.part_count)
 		buffer.put_data(entry.bits)
-	session._acks_to_send.clear()
+	acks_to_send.clear()
 	session._send(1, buffer.data_array, false)
 
 
 ## Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
 func note_part_read(tick: int, part: int, part_count: int) -> void:
-	if not session._acks_to_send.has(tick):
+	if not acks_to_send.has(tick):
 		var entry := NetworkSessionSingleton.PartsRead.new()
 		entry.part_count = part_count
 		entry.bits.resize(ceili(part_count / 8.0))
 		entry.bits.fill(0)
-		session._acks_to_send[tick] = entry
-	var read: NetworkSessionSingleton.PartsRead = session._acks_to_send[tick]
+		acks_to_send[tick] = entry
+	var read: NetworkSessionSingleton.PartsRead = acks_to_send[tick]
 	@warning_ignore("integer_division") # whole numbers on purpose: which byte
 	read.bits[part / 8] |= 1 << (part % 8)
-	session._newest_read_tick = maxi(session._newest_read_tick, tick)
+	newest_read_tick = maxi(newest_read_tick, tick)
 
 
 ## Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
@@ -244,16 +265,16 @@ func apply_server_features(mask: int) -> void:
 ## Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every
 ## remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
 func move_remote_entities() -> void:
-	if session._newest_snapshot_tick < 0:
+	if newest_snapshot_tick < 0:
 		return
-	var target: float = session._newest_snapshot_tick - interpolation_ticks()
+	var target: float = newest_snapshot_tick - interpolation_ticks()
 	if not session.interpolation_enabled:
-		session.render_tick = float(session._newest_snapshot_tick)
+		session.render_tick = float(newest_snapshot_tick)
 	elif session.render_tick < 0.0 or absf(session.render_tick - target) > 30.0:
 		session.render_tick = target
 	else:
 		session.render_tick += 1.0 + clampf((target - session.render_tick) * 0.1, -0.1, 0.1)
-	if session.interpolation_enabled and session.render_tick > session._newest_snapshot_tick:
+	if session.interpolation_enabled and session.render_tick > newest_snapshot_tick:
 		session.stats["interpolation_underruns"] += 1
 	for entity: NetworkEntity in session.get_entities():
 		if entity.follows_snapshots():
@@ -267,15 +288,15 @@ func interpolation_ticks() -> float:
 	var base := session.interpolation_seconds * rate
 	if not session.adaptive_interpolation_enabled:
 		return base
-	var jitter_ticks := session._snapshot_jitter_usec / session._tick_usec()
+	var jitter_ticks := snapshot_jitter_usec / session._tick_usec()
 	return clampf(base + 2.0 * jitter_ticks, base, maxf(base, session.max_interpolation_seconds * rate))
 
 
 ## How unevenly snapshots are arriving, as a slow average of how far each is from when it was expected.
 func note_timing(tick: int) -> void:
 	var now := Time.get_ticks_usec()
-	if session._last_snapshot_usec > 0 and tick > session._last_snapshot_tick:
-		var expected := (tick - session._last_snapshot_tick) * session._tick_usec()
-		session._snapshot_jitter_usec = lerpf(session._snapshot_jitter_usec, absf((now - session._last_snapshot_usec) - expected), 0.05)
-	session._last_snapshot_usec = now
-	session._last_snapshot_tick = tick
+	if last_snapshot_usec > 0 and tick > last_snapshot_tick:
+		var expected := (tick - last_snapshot_tick) * session._tick_usec()
+		snapshot_jitter_usec = lerpf(snapshot_jitter_usec, absf((now - last_snapshot_usec) - expected), 0.05)
+	last_snapshot_usec = now
+	last_snapshot_tick = tick

@@ -57,10 +57,10 @@ func _test_world_messages_end_with_the_session() -> void:
 	var session: NetworkSessionSingleton = NetworkSession
 	session._mode = NetworkSessionSingleton.Mode.CLIENT # pretend, so the message is accepted the way a client accepts it
 	var message := PackedByteArray([NetPackets.Type.WORLD_MESSAGE, 1, 2, 3, 4, 9])
-	session._on_world_message(1, message)
-	_check(session._world_inbox.size() == 1, "(a world message from the server is waiting)")
+	session.channels.on_world_message(1, message)
+	_check(session.channels.world_inbox.size() == 1, "(a world message from the server is waiting)")
 	session.leave()
-	_check(session._world_inbox.is_empty(), "leaving the session throws away world messages still waiting")
+	_check(session.channels.world_inbox.is_empty(), "leaving the session throws away world messages still waiting")
 	_check(not session.is_client() and not session.is_server(), "(and the session is offline again)")
 
 
@@ -186,12 +186,12 @@ func _test_acknowledgements() -> void:
 	_check(session.snapshot_sender.margins_to_report(sender, now + 200) == PackedInt32Array([NetworkSessionSingleton.NO_MARGIN, NetworkSessionSingleton.NO_MARGIN]) and sender.margins.is_empty(),
 		"timing report: one whose inputs stopped is told nothing, and its old margins are dropped")
 	# The client side: parts read are gathered into one ACK a tick.
-	session._acks_to_send.clear()
+	session.snapshot_receiver.acks_to_send.clear()
 	session.snapshot_receiver.note_part_read(300, 0, 10)
 	session.snapshot_receiver.note_part_read(300, 9, 10)
-	var entry: NetworkSessionSingleton.PartsRead = session._acks_to_send.get(300)
+	var entry: NetworkSessionSingleton.PartsRead = session.snapshot_receiver.acks_to_send.get(300)
 	_check(entry != null and entry.part_count == 10 and entry.bits == PackedByteArray([1, 2]), "a client notes each part it read as a bit (%s)" % (str(entry.bits) if entry else "none"))
-	session._acks_to_send.clear()
+	session.snapshot_receiver.acks_to_send.clear()
 	session._peers.erase(998)
 	session.leave()
 
@@ -305,7 +305,7 @@ func _test_delta_round_trip() -> void:
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, [second - first, 0, 1 << 3, 9]) == null, "delta: a change to an entry past the end of the list: refused")
 	var gone: Array = decode.call(session.snapshot_sender.entity_bytes(entity, second, first - 5000, none)[0])
 	_check(gone.size() > 1 and not (gone[0] & NetworkSessionSingleton.DELTA_ID_BIT), "delta: a baseline tick the server no longer has: sent in full instead")
-	session._baselines.erase(9003)
+	session.snapshot_receiver.baselines.erase(9003)
 	root.free()
 
 
@@ -486,17 +486,17 @@ func _test_flood_disconnects() -> void:
 	var now_second := Time.get_ticks_msec() / 1000
 	info.limit_second = now_second
 	info.limit_packets = 0
-	_check(session._within_limits(peer, packet) and not session._within_limits(peer, packet), "flood: over the limit, a packet is dropped")
+	_check(session.connections.within_limits(peer, packet) and not session.connections.within_limits(peer, packet), "flood: over the limit, a packet is dropped")
 	_check(session._peers.has(peer), "flood: one second over doesn't disconnect")
 	# The next second begins: the one before was over, so two in a row once this one goes over too.
 	info.limit_second = now_second - 1
 	info.over_limit_this_second = true
 	info.seconds_over_limit = 1
 	var disconnects: int = session.stats["flood_disconnects"]
-	session._within_limits(peer, packet)
-	session._within_limits(peer, packet)
+	session.connections.within_limits(peer, packet)
+	session.connections.within_limits(peer, packet)
 	# Claude 2026-11-30 (code review H14): its record stays until ENet reports it gone, so it's cleaned up as anyone; its packets are ignored.
-	_check(info.dropping and session.stats["flood_disconnects"] == disconnects + 1 and not session._within_limits(peer, packet),
+	_check(info.dropping and session.stats["flood_disconnects"] == disconnects + 1 and not session.connections.within_limits(peer, packet),
 		"flood: over for two seconds in a row, it's disconnected, and its packets are ignored until it's gone")
 	session._peers.erase(peer)
 	session.max_packets_per_second = limit

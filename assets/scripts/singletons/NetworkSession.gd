@@ -15,10 +15,8 @@
 ## Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and the rules: singletons/README.md.
 extends Node
 class_name NetworkSessionSingleton
-# REFACTOR: one class doing many jobs, about 2000 lines: the connection and handshake, the entity list and spawning, the clock and
-# time dilation, inputs, encoding and acknowledging snapshots (deltas, parts), reconciliation, interpolation, world and client
-# channels, and connection statistics. Helpers with one job each (a snapshot sender and receiver, a clock, the channels) would be
-# easier to read, test and extend; the autoload would keep the public API (reusable, extensible). See netcode/CHANGELOG.md.
+# REFACTOR: still two jobs that could be helpers like the others (NetRelevancy, the snapshot sender and receiver, NetConnections,
+# NetChannels): the clock with time dilation, and a client's inputs with the server's reading of them. See netcode/CHANGELOG.md.
 
 ## Server: hosting has started.
 signal hosted
@@ -314,9 +312,6 @@ var _entity_list_dirty := true
 var _next_entity_id := 1
 var _peers: Dictionary = {}          # server: peer -> PeerRecord
 var _inbox: Array = []               # [peer, bytes] waiting for the next tick
-var _world_channels := {} # channel name's hash -> {"receive": Callable, "catch_up": Callable}
-var _world_inbox: Array[PackedByteArray] = []
-var _client_channels := {} # channel name's hash -> Callable(peer, bytes)
 var _schema_warned := {} # entity types already warned about a schema mismatch, so it's said once each
 var _inbox_counts: Dictionary = {}   # peer -> how many of those are theirs
 var _codec: Object = null             # NetCodec, or null to use NetPackets
@@ -325,18 +320,6 @@ var _hash_is_cached := false
 var _clock := NetClock.new()
 var _clock_ready := false
 var _next_ping_usec := 0
-var _newest_snapshot_tick := -1
-# Client: which parts of the newest snapshot have come (part -> true), so a duplicate is read once.
-var _parts_got: Dictionary = {}
-# Client: the parts read since the last ACK went, tick -> PartsRead, sent at the end of the tick; and the newest tick with any part
-# read, which input packets carry for lag compensation. Parts are acknowledged one by one because a large snapshot almost never
-# arrives whole (netcode spec 11.4.1).
-var _acks_to_send: Dictionary = {}
-var _newest_read_tick := -1
-# Client: entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists), what the server sent for it, to decode deltas
-# against. Separate from the TickStateComponent's history, which a respawn clears.
-var _baselines: Dictionary = {}
-var _reconcile_values: Dictionary = {} # entity id -> {"state": Dictionary, "input": Dictionary} for the newest snapshot
 ## Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
 var relevancy: NetRelevancy = null
 ## Client: the spawns waiting to be built, a few a frame.
@@ -345,22 +328,16 @@ var spawn_queue: NetSpawnQueue = null
 var snapshot_sender: NetSnapshotSender = null
 ## Client: reads snapshots, acknowledges them, reconciles its own entities and places remote ones.
 var snapshot_receiver: NetSnapshotReceiver = null
+## Server: packet limits, flood disconnects and silent clients; every machine: link statistics.
+var connections: NetConnections = null
+## World and client message channels.
+var channels: NetChannels = null
 var _server_pace := 1.0 # client: how fast the server's ticks really go (NetClock.get_pace); part of the driver's tick_factor
 var _dilation_factor := 1.0 # client: time dilation's part of the driver's tick_factor (set_tick_factor)
-var _reconcile_tick := -1
 var _input_margin := NO_MARGIN         # client: the worst margin the server last reported
 var _missed_inputs := 0                # client: how many of its inputs the server has lacked
 var _missed_rose_usec := -1            # client: when that count last went up (get_input_redundancy)
-var _extras_sent := {}                 # server: entity id -> its sync and custom lists as last sent
-var _extras_changed_at := {}           # server: entity id -> the snapshot tick those last changed
 var _last_feedback_usec := 0
-var _last_snapshot_usec := 0
-var _last_snapshot_tick := -1
-var _snapshot_jitter_usec := 0.0
-# Each connection's last known numbers, peer -> {"connected_usec", "heard_usec", "rtt_ms", "loss_percent", "reason"}, kept so they
-# can still be reported once the connection has gone. On a client the one link is peer 1.
-var _links: Dictionary = {}
-var _next_link_check_usec := 0
 # Why this game is about to call leave(), when it knows; leave() reports it and clears it.
 var _ending_reason := ""
 ## How often each connection's round trip and packet loss are read from ENet, in microseconds.
@@ -372,6 +349,8 @@ func _init() -> void:
 	spawn_queue = NetSpawnQueue.new(self)
 	snapshot_sender = NetSnapshotSender.new(self)
 	snapshot_receiver = NetSnapshotReceiver.new(self)
+	connections = NetConnections.new(self)
+	channels = NetChannels.new(self)
 
 
 func _ready() -> void:
@@ -419,8 +398,8 @@ func _pump() -> void:
 		if _clock_ready and now - _last_feedback_usec > 500000:
 			set_tick_factor(1.0)
 	if _mode == Mode.SERVER:
-		_drop_silent_peers()
-	_check_links(now)
+		connections.drop_silent_peers()
+	connections.check(now)
 
 
 # --- Connecting --------------------------------------------------------------------------------
@@ -472,7 +451,7 @@ func join(address: String, port: int) -> Error:
 	_set_compression(peer)
 	multiplayer.multiplayer_peer = peer
 	_mode = Mode.CLIENT
-	_links[1] = _new_link() # the server's connection, from the moment of trying
+	connections.links[1] = connections.new_link() # the server's connection, from the moment of trying
 	_driver.active = false # nothing ticks until the clock is set
 	return OK
 
@@ -492,11 +471,11 @@ func leave() -> void:
 	if was_online:
 		var reason := _ending_reason if _ending_reason != "" else "this game left the session"
 		if _mode == Mode.CLIENT:
-			connection_ended.emit(1, reason, _link_details(1))
+			connection_ended.emit(1, reason, connections._link_details(1))
 		else:
 			connection_ended.emit(0, reason, {})
 	_ending_reason = ""
-	_links.clear()
+	connections.links.clear()
 	for entity_id: int in _entities.keys():
 		_remove_entity(entity_id)
 	_entities.clear()
@@ -504,21 +483,21 @@ func leave() -> void:
 	_peers.clear()
 	_inbox.clear()
 	_inbox_counts.clear()
-	_world_inbox.clear() # world messages from the last session mustn't reach the next one
-	_reconcile_values.clear()
+	channels.world_inbox.clear() # world messages from the last session mustn't reach the next one
+	snapshot_receiver.reconcile_values.clear()
 	spawn_queue.clear()
 	_schema_warned.clear() # a new session warns afresh
-	_reconcile_tick = -1
+	snapshot_receiver.reconcile_tick = -1
 	_clock.reset()
 	_server_pace = 1.0 # a new connection starts at the server's tick rate
 	_clock_ready = false
-	_newest_snapshot_tick = -1
+	snapshot_receiver.newest_snapshot_tick = -1
 	server_load_percent = -1
 	server_load_step = -1
-	_parts_got.clear()
-	_acks_to_send.clear()
-	_newest_read_tick = -1
-	_baselines.clear()
+	snapshot_receiver.parts_got.clear()
+	snapshot_receiver.acks_to_send.clear()
+	snapshot_receiver.newest_read_tick = -1
+	snapshot_receiver.baselines.clear()
 	render_tick = -1.0
 	_next_entity_id = 1
 	if packet_filter:
@@ -526,9 +505,9 @@ func leave() -> void:
 	_input_margin = NO_MARGIN
 	_missed_inputs = 0
 	_last_feedback_usec = 0
-	_last_snapshot_usec = 0
-	_last_snapshot_tick = -1
-	_snapshot_jitter_usec = 0.0
+	snapshot_receiver.last_snapshot_usec = 0
+	snapshot_receiver.last_snapshot_tick = -1
+	snapshot_receiver.snapshot_jitter_usec = 0.0
 	if _driver:
 		_driver.tick_factor = 1.0
 	if multiplayer.multiplayer_peer and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
@@ -560,7 +539,7 @@ func get_match_options() -> PackedStringArray:
 ## Client: the tick of the newest snapshot that has arrived, -1 before any. How fast it climbs is how fast the server is really
 ## ticking, which the samples' status line shows.
 func get_newest_snapshot_tick() -> int:
-	return _newest_snapshot_tick
+	return snapshot_receiver.newest_snapshot_tick
 
 
 ## True on a client, from join until it leaves.
@@ -919,9 +898,9 @@ func refresh_entities() -> void:
 
 func _forget_entity(entity_id: int) -> void:
 	_entities.erase(entity_id)
-	_baselines.erase(entity_id)
-	_extras_sent.erase(entity_id)
-	_extras_changed_at.erase(entity_id)
+	snapshot_receiver.baselines.erase(entity_id)
+	snapshot_sender.extras_sent.erase(entity_id)
+	snapshot_sender.extras_changed_at.erase(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
 		info.baselines.erase(entity_id)
 		info.simulates.erase(entity_id)
@@ -985,60 +964,17 @@ func _on_packet(peer: int, bytes: PackedByteArray) -> void:
 	# The biggest packet so far, and when this peer was last heard from (before any limit drops it: a peer over the limit is still
 	# talking).
 	stats["largest_packet_received"] = maxi(stats["largest_packet_received"], bytes.size())
-	if _links.has(peer):
-		_links[peer]["heard_usec"] = Time.get_ticks_usec()
+	if connections.links.has(peer):
+		connections.links[peer]["heard_usec"] = Time.get_ticks_usec()
 	if bytes.is_empty():
 		stats["bad_packets"] += 1
 		return
 	# Before anything else, so what's over the limit costs next to nothing.
-	if _mode == Mode.SERVER and not _within_limits(peer, bytes):
+	if _mode == Mode.SERVER and not connections.within_limits(peer, bytes):
 		stats["packets_over_limit"] += 1
 		return
 	if packet_filter == null or not packet_filter.hold_incoming(peer, bytes):
 		handle_packet(peer, bytes, true)
-
-
-## Server: may this client send this packet now? Until it has passed the handshake, it may only send the packet that does that.
-## Every packet counts against the per-second limits, pings included.
-func _within_limits(peer: int, bytes: PackedByteArray) -> bool:
-	if not _peers.has(peer):
-		return false
-	var info: PeerRecord = _peers[peer]
-	if info.dropping:
-		return false
-	if not info.welcomed and int(bytes[0]) != NetPackets.Type.HELLO:
-		return false
-	var oversized := max_packet_bytes > 0 and bytes.size() > max_packet_bytes
-	@warning_ignore("integer_division") # whole numbers on purpose
-	var second := Time.get_ticks_msec() / 1000
-	if int(info.limit_second) != second:
-		# A new second: one over a limit counts towards a disconnect, a clean one starts the count again.
-		info.seconds_over_limit = info.seconds_over_limit + 1 if info.over_limit_this_second and second == int(info.limit_second) + 1 \
-			else (1 if info.over_limit_this_second else 0)
-		info.over_limit_this_second = false
-		info.limit_second = second
-		info.limit_packets = 0
-		info.limit_bytes = 0
-	info.limit_packets += 1
-	info.limit_bytes += bytes.size()
-	var within := not oversized and (max_packets_per_second <= 0 or int(info.limit_packets) <= max_packets_per_second) \
-		and (max_bytes_per_second <= 0 or int(info.limit_bytes) <= max_bytes_per_second)
-	if not within:
-		info.over_limit_this_second = true
-		if flood_disconnect_seconds > 0 and info.seconds_over_limit >= flood_disconnect_seconds:
-			_disconnect_flooding(peer)
-	return within
-
-
-# A client over the packet limits for flood_disconnect_seconds in a row: disconnected. Its record stays until ENet reports it gone, so
-# _on_peer_disconnected cleans up as for anyone (its leave signals, its entities despawned); meanwhile its packets are ignored.
-func _disconnect_flooding(peer: int) -> void:
-	stats["flood_disconnects"] = int(stats.get("flood_disconnects", 0)) + 1
-	(_peers[peer] as PeerRecord).dropping = true
-	if _links.has(peer):
-		_links[peer]["reason"] = "dropped: over the packet limits for %d s" % flood_disconnect_seconds
-	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
-		multiplayer.multiplayer_peer.disconnect_peer(peer)
 
 
 ## Acts on one arrived packet, after [member packet_filter]. NetDebugModule hands it to its fake network to deliver what it held back.
@@ -1059,11 +995,11 @@ func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
 		NetPackets.Type.DESPAWN:
 			_on_despawn(peer, bytes)
 		NetPackets.Type.WORLD_MESSAGE:
-			_on_world_message(peer, bytes)
+			channels.on_world_message(peer, bytes)
 		NetPackets.Type.OWNER_CHANGED:
 			_on_owner_changed(peer, bytes)
 		NetPackets.Type.CLIENT_MESSAGE:
-			_on_client_message(peer, bytes)
+			channels.on_client_message(peer, bytes)
 		NetPackets.Type.ACK:
 			snapshot_sender.on_ack(peer, bytes)
 		NetPackets.Type.VIEW:
@@ -1089,7 +1025,7 @@ func _on_peer_connected(peer: int) -> void:
 	_configure_throttle(peer)
 	if _mode == Mode.SERVER:
 		_peers[peer] = _new_peer(false) # PeerRecord holds everything the server keeps about it
-		_links[peer] = _new_link()
+		connections.links[peer] = connections.new_link()
 
 
 # ENet's packet throttle for this connection ([member enet_throttle]): left as ENet sets it, or held at its top so it never drops
@@ -1106,10 +1042,10 @@ func _configure_throttle(peer: int) -> void:
 func _on_peer_disconnected(peer: int) -> void:
 	# Reported first, including a peer _drop_silent_peers already removed from _peers. ENet can't tell a
 	# client closing the connection from one that stopped answering; seconds_since_heard in the details can.
-	if _mode == Mode.SERVER and _links.has(peer):
-		var given: String = _links[peer]["reason"]
-		connection_ended.emit(peer, given if given != "" else "the client closed the connection or stopped answering", _link_details(peer))
-		_links.erase(peer)
+	if _mode == Mode.SERVER and connections.links.has(peer):
+		var given: String = connections.links[peer]["reason"]
+		connection_ended.emit(peer, given if given != "" else "the client closed the connection or stopped answering", connections._link_details(peer))
+		connections.links.erase(peer)
 	if _mode != Mode.SERVER or not _peers.has(peer):
 		return
 	var welcomed: bool = _peers[peer].welcomed
@@ -1174,7 +1110,7 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 	for entity: NetworkEntity in get_entities():
 		if entity.is_replicated and relevancy.relevant_to(peer, record, entity, false):
 			record.waiting[entity.entity_id] = true
-	_send_world_catch_up(peer)
+	channels.send_world_catch_up(peer)
 	player_connected.emit(peer)
 
 
@@ -1199,65 +1135,6 @@ func _on_refused(peer: int, bytes: PackedByteArray) -> void:
 	_ending_reason = "refused: " + reason
 	leave()
 	refused.emit(reason)
-
-
-## A client that connected but never finished the handshake, or was refused and stayed.
-func _drop_silent_peers() -> void:
-	var now := Time.get_ticks_usec()
-	for peer: int in _peers.keys():
-		var info: PeerRecord = _peers[peer]
-		if not info.welcomed and now - int(info.connected_at) > int(HANDSHAKE_TIMEOUT * 1000000.0):
-			_peers.erase(peer)
-			if _links.has(peer): # reported when ENet says it's gone
-				_links[peer]["reason"] = "dropped: no handshake within %.0f s" % HANDSHAKE_TIMEOUT
-			if multiplayer.multiplayer_peer:
-				multiplayer.multiplayer_peer.disconnect_peer(peer)
-
-
-# REFACTOR: a Dictionary read by string keys, where the server's other per-client record is a class (PeerRecord). A small LinkRecord
-# class would catch a mistyped key when the script loads (reusable). See netcode/CHANGELOG.md.
-## A new connection's numbers.
-func _new_link() -> Dictionary:
-	var now := Time.get_ticks_usec()
-	return {"connected_usec": now, "heard_usec": now, "rtt_ms": -1, "loss_percent": -1.0, "reason": ""}
-
-
-## Every LINK_CHECK_INTERVAL_USEC, each connection's round trip and packet loss as ENet measures them, kept because ENet can't be asked
-## once a connection has gone. Skipped when the peer isn't an ENetMultiplayerPeer (a test's own kind).
-func _check_links(now: int) -> void:
-	if now < _next_link_check_usec or _links.is_empty():
-		return
-	_next_link_check_usec = now + LINK_CHECK_INTERVAL_USEC
-	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	if enet == null:
-		return
-	var connected := multiplayer.get_peers() # asked first: ENet complains about a peer it no longer has
-	for peer: int in _links:
-		if not connected.has(peer):
-			continue
-		var connection := enet.get_peer(peer)
-		if connection == null:
-			continue
-		_links[peer]["rtt_ms"] = int(connection.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
-		_links[peer]["loss_percent"] = 100.0 * connection.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / ENetPacketPeer.PACKET_LOSS_SCALE
-
-
-## Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms",
-## "loss_percent"}. On a client the one connection is peer 1, the server. Diagnostics shows these in its summaries.
-func get_link_stats() -> Dictionary:
-	var out := {}
-	for peer: int in _links:
-		out[peer] = _link_details(peer)
-	return out
-
-
-func _link_details(peer: int) -> Dictionary:
-	var link: Dictionary = _links.get(peer, {})
-	if link.is_empty():
-		return {}
-	var now := Time.get_ticks_usec()
-	return {"seconds_connected": (now - int(link["connected_usec"])) / 1000000.0, "seconds_since_heard": (now - int(link["heard_usec"])) / 1000000.0,
-		"rtt_ms": link["rtt_ms"], "loss_percent": link["loss_percent"]}
 
 
 # --- Clock -------------------------------------------------------------------------------------
@@ -1390,102 +1267,9 @@ func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
 # For changes to the world that aren't entities (terrain edits). The server sends reliably and in order, and each client gets them at the
 # start of a tick. A channel's name is the same on every machine; one nobody registered is ignored.
 
-## Sets up a channel. receive(bytes) runs on clients. catch_up() runs on the server when a client joins, and returns the bytes
-## to send it, or empty for nothing.
-func register_world_channel(channel: String, receive: Callable, catch_up: Callable = Callable()) -> void:
-	_world_channels[hash(channel)] = {"receive": receive, "catch_up": catch_up}
-
-
-## Removes a channel set up with [method register_world_channel].
-func unregister_world_channel(channel: String) -> void:
-	_world_channels.erase(hash(channel))
-
-
-## Server: sends bytes to every client on a channel. Does nothing anywhere else.
-func send_world_message(channel: String, bytes: PackedByteArray) -> void:
-	if _mode != Mode.SERVER:
-		return
-	var packet := _world_packet(hash(channel), bytes)
-	for peer: int in _peers:
-		if _peers[peer].welcomed:
-			_send(peer, packet, true)
-
-
-func _world_packet(channel_hash: int, bytes: PackedByteArray) -> PackedByteArray:
-	var buffer := NetPackets.new_buffer()
-	buffer.put_u8(NetPackets.Type.WORLD_MESSAGE)
-	buffer.put_u32(channel_hash)
-	buffer.put_data(bytes)
-	return buffer.data_array
-
-
-func _send_world_catch_up(peer: int) -> void:
-	for channel_hash: int in _world_channels:
-		var catch_up: Callable = _world_channels[channel_hash]["catch_up"]
-		if catch_up.is_valid():
-			var bytes: PackedByteArray = catch_up.call()
-			if not bytes.is_empty():
-				_send(peer, _world_packet(channel_hash, bytes), true)
-
-
-## Only a server sends these, so anyone else sending one is misbehaving.
-func _on_world_message(peer: int, bytes: PackedByteArray) -> void:
-	if _mode != Mode.CLIENT or peer != 1 or bytes.size() < 5:
-		stats["bad_packets"] += 1
-		return
-	_world_inbox.append(bytes)
-
-
-func _deliver_world_messages() -> void:
-	if _world_inbox.is_empty():
-		return
-	var waiting := _world_inbox
-	_world_inbox = []
-	for bytes: PackedByteArray in waiting:
-		var buffer := NetPackets.reader(bytes)
-		buffer.get_u8()
-		var channel: Dictionary = _world_channels.get(buffer.get_u32(), {})
-		if not channel.is_empty() and channel["receive"].is_valid():
-			channel["receive"].call(bytes.slice(5))
-
-
 # --- Client messages ---------------------------------------------------------------------------
 # The other direction: a client asks the server for something, so the session needn't know what. Reliable and in order, handled as they
 # arrive. A client can send anything, so whatever receives these has to check it.
-
-## Sets up a channel. receive(peer, bytes) runs on the server.
-func register_client_channel(channel: String, receive: Callable) -> void:
-	_client_channels[hash(channel)] = receive
-
-
-## Removes a channel set up with [method register_client_channel].
-func unregister_client_channel(channel: String) -> void:
-	_client_channels.erase(hash(channel))
-
-
-## Client: sends bytes to the server on a channel. Does nothing anywhere else.
-func send_to_server(channel: String, bytes: PackedByteArray) -> void:
-	if _mode != Mode.CLIENT:
-		return
-	var buffer := NetPackets.new_buffer()
-	buffer.put_u8(NetPackets.Type.CLIENT_MESSAGE)
-	buffer.put_u32(hash(channel))
-	buffer.put_data(bytes)
-	_send(1, buffer.data_array, true)
-
-
-func _on_client_message(peer: int, bytes: PackedByteArray) -> void:
-	if _mode != Mode.SERVER or not _peers.has(peer) or not _peers[peer].welcomed or bytes.size() < 5:
-		stats["bad_packets"] += 1
-		return
-	var buffer := NetPackets.reader(bytes)
-	buffer.get_u8()
-	var receive: Callable = _client_channels.get(buffer.get_u32(), Callable())
-	if receive.is_valid():
-		receive.call(peer, bytes.slice(5))
-	else:
-		stats["bad_packets"] += 1
-
 
 # --- Once per tick -----------------------------------------------------------------------------
 
@@ -1494,7 +1278,7 @@ func _on_before_tick(_dt: float, tick: int) -> void:
 		return
 	var profiling: bool = _driver.profile_enabled
 	var mark := Time.get_ticks_usec() if profiling else 0
-	_deliver_world_messages() # first, so a snapshot after it is read in the world it describes
+	channels.deliver_world_messages() # first, so a snapshot after it is read in the world it describes
 	var waiting := _inbox
 	_inbox = []
 	_inbox_counts.clear()
@@ -1566,7 +1350,7 @@ func _send_inputs(tick: int) -> void:
 		buffer.put_u32(tick)
 		# The newest snapshot this client has read any of, for lag compensation (how far back it can be seeing). Delta baselines come
 		# from ACK packets. -1 if none yet.
-		buffer.put_32(_newest_read_tick)
+		buffer.put_32(snapshot_receiver.newest_read_tick)
 		var count := 0
 		for t in range(tick, tick - mini(get_input_redundancy(), MAX_INPUTS_PER_PACKET), -1):
 			if entity.state.get_input_values(t).is_empty():
@@ -1750,3 +1534,43 @@ func set_tick_factor(factor: float) -> void:
 	_driver.tick_factor = factor * _server_pace
 	stats["speed_lowest"] = minf(stats["speed_lowest"], factor)
 	stats["speed_highest"] = maxf(stats["speed_highest"], factor)
+
+
+# --- Calls other systems make, kept here (each forwards to the helper that does the work) ---------------------------------------
+
+
+## Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms",
+## "loss_percent"}. On a client the one connection is peer 1, the server. Diagnostics shows these in its summaries.
+func get_link_stats() -> Dictionary:
+	return connections.get_stats()
+
+
+## Sets up a channel. receive(bytes) runs on clients. catch_up() runs on the server when a client joins, and returns the bytes
+## to send it, or empty for nothing.
+func register_world_channel(channel: String, receive: Callable, catch_up: Callable = Callable()) -> void:
+	channels.register_world_channel(channel, receive, catch_up)
+
+
+## Removes a channel set up with [method register_world_channel].
+func unregister_world_channel(channel: String) -> void:
+	channels.unregister_world_channel(channel)
+
+
+## Server: sends bytes to every client on a channel. Does nothing anywhere else.
+func send_world_message(channel: String, bytes: PackedByteArray) -> void:
+	channels.send_world_message(channel, bytes)
+
+
+## Sets up a channel. receive(peer, bytes) runs on the server.
+func register_client_channel(channel: String, receive: Callable) -> void:
+	channels.register_client_channel(channel, receive)
+
+
+## Removes a channel set up with [method register_client_channel].
+func unregister_client_channel(channel: String) -> void:
+	channels.unregister_client_channel(channel)
+
+
+## Client: sends bytes to the server on a channel. Does nothing anywhere else.
+func send_to_server(channel: String, bytes: PackedByteArray) -> void:
+	channels.send_to_server(channel, bytes)

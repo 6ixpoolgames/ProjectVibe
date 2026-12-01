@@ -229,6 +229,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `spawn_queue: NetSpawnQueue` = `null`: Client: the spawns waiting to be built, a few a frame.
 - `snapshot_sender: NetSnapshotSender` = `null`: Server: builds and sends each client's snapshots, and reads their acknowledgements.
 - `snapshot_receiver: NetSnapshotReceiver` = `null`: Client: reads snapshots, acknowledges them, reconciles its own entities and places remote ones.
+- `connections: NetConnections` = `null`: Server: packet limits, flood disconnects and silent clients; every machine: link statistics.
+- `channels: NetChannels` = `null`: World and client message channels.
 
 ### Signals
 
@@ -316,20 +318,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `refresh_entities() -> void`: A switch changed: every entity works out its role again. NetDebugModule calls it after a feature switch, and a client after the server's features arrive.
 - `send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void`: Sends bytes straight away, past `packet_filter`. NetDebugModule hands it to its fake network to send what it held back.
 - `_on_packet(peer: int, bytes: PackedByteArray) -> void`: Everything arriving comes through here. Connection packets act at once. Inputs and snapshots wait for the next tick, so they're applied at a fixed point in the tick's order.
-- `_within_limits(peer: int, bytes: PackedByteArray) -> bool`: Server: may this client send this packet now? Until it has passed the handshake, it may only send the packet that does that. Every packet counts against the per-second limits, pings included.
 - `handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void`: Acts on one arrived packet, after `packet_filter`. NetDebugModule hands it to its fake network to deliver what it held back.
-- `_drop_silent_peers() -> void`: A client that connected but never finished the handshake, or was refused and stayed.
-- `_new_link() -> Dictionary`: A new connection's numbers.
-- `_check_links(now: int) -> void`: Every LINK_CHECK_INTERVAL_USEC, each connection's round trip and packet loss as ENet measures them, kept because ENet can't be asked once a connection has gone. Skipped when the peer isn't an ENetMultiplayerPeer (a test's own kind).
-- `get_link_stats() -> Dictionary`: Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms", "loss_percent"}. On a client the one connection is peer 1, the server. Diagnostics shows these in its summaries.
 - `_jump_back_if_drifted() -> void`: Client: jumps the tick back to its target if it has drifted too far. Checked every frame, so a client that froze is back on time at once. The clock goes by the fastest recent ping, so a lag spike doesn't look like falling behind.
-- `register_world_channel(channel: String, receive: Callable, catch_up: Callable = Callable()) -> void`: Sets up a channel. receive(bytes) runs on clients. catch_up() runs on the server when a client joins, and returns the bytes to send it, or empty for nothing.
-- `unregister_world_channel(channel: String) -> void`: Removes a channel set up with `register_world_channel()`.
-- `send_world_message(channel: String, bytes: PackedByteArray) -> void`: Server: sends bytes to every client on a channel. Does nothing anywhere else.
-- `_on_world_message(peer: int, bytes: PackedByteArray) -> void`: Only a server sends these, so anyone else sending one is misbehaving.
-- `register_client_channel(channel: String, receive: Callable) -> void`: Sets up a channel. receive(peer, bytes) runs on the server.
-- `unregister_client_channel(channel: String) -> void`: Removes a channel set up with `register_client_channel()`.
-- `send_to_server(channel: String, bytes: PackedByteArray) -> void`: Client: sends bytes to the server on a channel. Does nothing anywhere else.
 - `_profile_part(part: StringName, mark: int) -> int`: Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.
 - `get_snapshot_interval() -> int`: Ticks between snapshots: a server sends one when the tick is a multiple of this. 1 without a tick driver.
 - `_send_inputs(tick: int) -> void`: Client: sends this tick's input for each entity it controls, plus a few past ones in case some were lost.
@@ -345,6 +335,13 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `peer_waiting_count(peer: int) -> int`: Server: how many entities this client is still to be told of.
 - `_update_dilation(margin: int, margin_long: int) -> void`: Client: the server said how early our inputs arrived, at worst, over the last half second and the last 5. Too close over the short one: speed up, more the further out. Plenty to spare over the long one: slow down. Else normal speed; late costs inputs, early only a little.
 - `set_tick_factor(factor: float) -> void`: Client: sets how fast its ticks run compared to normal (time dilation), and notes the extremes in stats. NetDebugModule calls it too, to go back to normal speed. The server's own pace (`NetClock.get_pace()`) multiplies it, so a client keeps step with a server that can't keep real time instead of running ahead of it.
+- `get_link_stats() -> Dictionary`: Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms", "loss_percent"}. On a client the one connection is peer 1, the server. Diagnostics shows these in its summaries.
+- `register_world_channel(channel: String, receive: Callable, catch_up: Callable = Callable()) -> void`: Sets up a channel. receive(bytes) runs on clients. catch_up() runs on the server when a client joins, and returns the bytes to send it, or empty for nothing.
+- `unregister_world_channel(channel: String) -> void`: Removes a channel set up with `register_world_channel()`.
+- `send_world_message(channel: String, bytes: PackedByteArray) -> void`: Server: sends bytes to every client on a channel. Does nothing anywhere else.
+- `register_client_channel(channel: String, receive: Callable) -> void`: Sets up a channel. receive(peer, bytes) runs on the server.
+- `unregister_client_channel(channel: String) -> void`: Removes a channel set up with `register_client_channel()`.
+- `send_to_server(channel: String, bytes: PackedByteArray) -> void`: Client: sends bytes to the server on a channel. Does nothing anywhere else.
 
 ## TickDriverSingleton
 

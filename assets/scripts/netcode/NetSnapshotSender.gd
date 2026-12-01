@@ -8,6 +8,11 @@ extends RefCounted
 ## The session it works for.
 var session: NetworkSessionSingleton = null
 
+## Entity id -> its sync and custom lists as last sent.
+var extras_sent := {}
+## Entity id -> the snapshot tick those last changed: an entity is left out of a snapshot only if they didn't change since its baseline.
+var extras_changed_at := {}
+
 
 func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
@@ -37,10 +42,10 @@ func send(tick: int) -> void:
 	# client's snapshot only if these didn't change since its baseline either.
 	for entity: NetworkEntity in in_snapshot:
 		var extras := [entity.state.get_sync_values(), entity.state.get_custom_values(tick)]
-		var sent: Variant = session._extras_sent.get(entity.entity_id)
+		var sent: Variant = extras_sent.get(entity.entity_id)
 		if sent == null or sent != extras:
-			session._extras_sent[entity.entity_id] = extras
-			session._extras_changed_at[entity.entity_id] = tick
+			extras_sent[entity.entity_id] = extras
+			extras_changed_at[entity.entity_id] = tick
 	# Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is "in full". Holds [bytes, unchanged].
 	var encoded: Dictionary = {}
 	session.stats["snapshots_encoded"] += 1
@@ -77,7 +82,7 @@ func send(tick: int) -> void:
 			var made: Array = encoded[key]
 			# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
 			if made[1] and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
-					and int(session._extras_changed_at.get(entity.entity_id, tick)) <= baseline:
+					and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
 				session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + 1
 				continue
 			chunks.append(made[0])

@@ -400,16 +400,16 @@ func _test_offline() -> void:
 
 	var base_ticks: float = session.interpolation_seconds * driver.get_tick_rate()
 	var top_ticks: float = session.max_interpolation_seconds * driver.get_tick_rate()
-	session._snapshot_jitter_usec = 0.0
+	session.snapshot_receiver.snapshot_jitter_usec = 0.0
 	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), base_ticks), "adaptive interpolation: with no jitter, it draws the normal distance back")
-	session._snapshot_jitter_usec = 1000000.0 / driver.get_tick_rate()
+	session.snapshot_receiver.snapshot_jitter_usec = 1000000.0 / driver.get_tick_rate()
 	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), base_ticks + 2.0), "adaptive interpolation: with jitter, further back")
-	session._snapshot_jitter_usec = 10000000.0
+	session.snapshot_receiver.snapshot_jitter_usec = 10000000.0
 	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), top_ticks), "adaptive interpolation: never past its limit")
 	session.adaptive_interpolation_enabled = false
 	_check(is_equal_approx(session.snapshot_receiver.interpolation_ticks(), base_ticks), "adaptive interpolation: off, it stays at the normal distance")
 	session.adaptive_interpolation_enabled = true
-	session._snapshot_jitter_usec = 0.0
+	session.snapshot_receiver.snapshot_jitter_usec = 0.0
 
 	var factor_before: float = driver.tick_factor
 	session._update_dilation(5, NetworkSessionSingleton.NO_MARGIN)
@@ -454,7 +454,7 @@ func _test_offline() -> void:
 	session.max_packets_per_second = 5
 	var allowed := 0
 	for i in 200:
-		if session._within_limits(77, ping):
+		if session.connections.within_limits(77, ping):
 			allowed += 1
 	_check(allowed >= 5 and allowed < 200, "limits: packets past the rate are dropped (%d of 200 got through)" % allowed)
 	session.max_packets_per_second = 0
@@ -462,18 +462,18 @@ func _test_offline() -> void:
 	session._peers[77].limit_second = -1
 	allowed = 0
 	for i in 200:
-		if session._within_limits(77, ping):
+		if session.connections.within_limits(77, ping):
 			allowed += 1
 	_check(allowed >= 10 and allowed < 200, "limits: so are bytes past the rate (%d of 200 got through)" % allowed)
 	session.max_bytes_per_second = 0
 	var oversized := PackedByteArray()
 	oversized.resize(session.max_packet_bytes + 1)
 	oversized[0] = NetPackets.Type.INPUT
-	_check(not session._within_limits(77, oversized), "limits: so is a packet over the size limit")
-	_check(not session._within_limits(12345, ping), "limits: so is anything from a peer the server doesn't know")
+	_check(not session.connections.within_limits(77, oversized), "limits: so is a packet over the size limit")
+	_check(not session.connections.within_limits(12345, ping), "limits: so is anything from a peer the server doesn't know")
 	session._peers[77].welcomed = false
-	_check(not session._within_limits(77, ping), "limits: before the handshake, a client can't send anything else")
-	_check(session._within_limits(77, PackedByteArray([NetPackets.Type.HELLO])), "limits: except the packet that starts the handshake")
+	_check(not session.connections.within_limits(77, ping), "limits: before the handshake, a client can't send anything else")
+	_check(session.connections.within_limits(77, PackedByteArray([NetPackets.Type.HELLO])), "limits: except the packet that starts the handshake")
 	session._peers[77].welcomed = true
 	session.max_packets_per_second = limits_before[0]
 	session.max_bytes_per_second = limits_before[1]
@@ -484,17 +484,17 @@ func _test_offline() -> void:
 	debug.allow_debug_commands = true
 	var switch_packet := _client_message(NetDebugModule.CHANNEL, debug.switch_message("lag_compensation_enabled", false))
 	session._peers[77].welcomed = false
-	session._on_client_message(77, switch_packet)
+	session.channels.on_client_message(77, switch_packet)
 	_check(session.lag_compensation_enabled, "switches: a client that hasn't passed the handshake can't change anything")
 	session._peers[77].welcomed = true
-	session._on_client_message(77, switch_packet)
+	session.channels.on_client_message(77, switch_packet)
 	_check(not session.lag_compensation_enabled, "switches: one that has can, if allowed")
 	debug.allow_debug_commands = false
 	session.lag_compensation_enabled = true
 	var bad_before: int = session.stats["bad_packets"]
-	session._on_client_message(77, switch_packet)
+	session.channels.on_client_message(77, switch_packet)
 	_check(session.lag_compensation_enabled and session.stats["bad_packets"] == bad_before + 1, "switches: if not allowed, it's a bad packet")
-	session._on_client_message(77, _client_message("no such channel", PackedByteArray([1])))
+	session.channels.on_client_message(77, _client_message("no such channel", PackedByteArray([1])))
 	_check(session.stats["bad_packets"] == bad_before + 2, "client messages: an unknown channel is a bad packet")
 	debug.allow_debug_commands = true
 	session.lag_compensation_enabled = true
@@ -504,7 +504,7 @@ func _test_offline() -> void:
 	# Claude 2026-11-19: state is recorded every tick everywhere now, in the state store (state store spec 9), so a server's state has
 	# every tick, not only snapshot ticks.
 	_check(target.state.has_state(TickDriver.tick) and target.state.has_state(TickDriver.tick - 1), "state saving: a server records every tick, in the store")
-	session._on_client_message(77, _client_message(NetDebugModule.CHANNEL, debug.switch_message("default_predicted", true)))
+	session.channels.on_client_message(77, _client_message(NetDebugModule.CHANNEL, debug.switch_message("default_predicted", true)))
 	_check(not target.state.skip_input_capture, "input saving: unless clients are predicting, even when switched on live")
 	session.default_predicted = false
 	debug.allow_debug_commands = false
