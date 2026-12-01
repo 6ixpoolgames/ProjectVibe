@@ -31,6 +31,8 @@ Every skeleton that shares clips is imported with a **bone map** onto Godot's `S
 | `ual_humanoid.tres` | The library's Unreal-mannequin names (`pelvis`, `spine_01`, `thigh_l`, ...) | |
 | `vroid_humanoid.tres` | Characters on our VRoid base (`J_Bip_*`): the courier, Nightshade | Their sockets (`palm_r`, `head_top`, ...) and physics bones (`J_Sec_*`) aren't in the profile, so they keep their own names |
 
+**The library's import settings are committed** (`UAL1_Standard.glb.import`, added with `git add -f`), though the project ignores `.import` files: its bone map lives there, and without it the library imports with its own bone names and retargets onto nothing. Commit a character's `.import` the same way when it joins.
+
 **A new character on the VRoid base:** in its `.glb.import`, set its skeleton's `retarget/bone_map` to `vroid_humanoid.tres`. That's a `_subresources` entry: `"PATH:<root>/Armature_003/Skeleton3D": {"retarget/bone_map": Resource("res://assets/3d/animations/bone_maps/vroid_humanoid.tres")}`.
 
 **Seeing it work:** `assets/scenes/samples/character_retarget_sample.tscn` plays the library's clips on the courier and Nightshade side by side. Their exports aren't committed (they're art's), so copy them into `assets/vfx/samples/characters/` first. The rigs are made by `tools/blender_pipeline/courier/rig/` in the art workspace.

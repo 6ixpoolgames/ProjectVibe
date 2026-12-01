@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 317 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 318 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
