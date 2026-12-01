@@ -11,7 +11,7 @@ func _ready() -> void:
 	await get_tree().process_frame
 	_check(NetworkSession.get_node_or_null(^"NetMonitors") == null, "without the editor's debugger attached, the session doesn't add them")
 	# Claude 2026-11-16 (wider audit): the session finds the script by its file and calls on() like this (NetworkSession._ready).
-	var by_path: Variant = (load(NetworkSessionSingleton.NET_MONITORS_SCRIPT) as GDScript).call(&"on", NetworkSession)
+	var by_path: Variant = (load(DiagnosticsManager.NET_MONITORS_SCRIPT) as GDScript).call(&"on", NetworkSession)
 	_check(by_path is NetMonitors, "the session's way of adding them, by the script's file, works")
 	var monitors := NetMonitors.on(NetworkSession)
 	_check(NetMonitors.on(NetworkSession) == monitors, "on() finds the one it added instead of adding another")

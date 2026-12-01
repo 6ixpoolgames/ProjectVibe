@@ -61,7 +61,7 @@ class FrameGraph extends Control:
 				draw_rect(Rect2(x, y - length, bar, length), part[1])
 				y -= length
 			x += bar
-		for line: Array in [[1000.0 / 60.0, Color(0.4, 1.0, 0.4, 0.8)], [1000.0 / 30.0, Color(1.0, 0.35, 0.35, 0.8)]]:
+		for line: Array in [[manager.late_frame_ms, Color(0.4, 1.0, 0.4, 0.8)], [manager.very_late_frame_ms, Color(1.0, 0.35, 0.35, 0.8)]]:
 			var at: float = height - line[0] / SCALE_MS * height
 			draw_line(Vector2(0, at), Vector2(size.x, at), line[1], 1.0)
 
@@ -185,14 +185,6 @@ func toggle(key: Key) -> void:
 func inspect(pawn: Pawn) -> void:
 	_inspected = pawn
 	_refresh_left = 0.0
-
-
-## The text a panel shows now, for tests.
-# REFACTOR: only tests read it (diagnostics/CHANGELOG.md).
-func get_text(key: Key) -> String:
-	var content: Control = _panels[key][1]
-	var label: Label = content if content is Label else content.get_child(0)
-	return label.text
 
 
 # REFACTOR: the diagnostics keys are fixed keycodes here, not input actions, so they can't be rebound or listed with the game's own

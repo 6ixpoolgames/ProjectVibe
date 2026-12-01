@@ -31,11 +31,8 @@ var _cache_order: Array[int] = []
 
 
 # The base's channels, diagnostics included, so any recording made by the base reads in full.
-# REFACTOR: the same list of base channels as ReplayRecorder._init, written out twice (the recorder's leaves out diagnostics). One list
-# on ReplayChannel is one place to add a channel. Extensible. See CHANGELOG.md.
 func _init() -> void:
-	for channel: ReplayChannel in [ReplayMotionChannel.new(), ReplayInputChannel.new(), ReplaySpawnChannel.new(),
-			ReplayWorldChannel.new(), ReplayGameplayChannel.new(), ReplayDiagnosticsChannel.new(), ReplayColumnChannel.new()]:
+	for channel in ReplayChannel.base_channels(true):
 		_channels[channel.channel_id] = channel
 
 
@@ -112,6 +109,11 @@ func is_cut_short() -> bool:
 ## How many whole blocks the file holds.
 func get_block_count() -> int:
 	return _blocks.size()
+
+
+## A block's first and last tick, [code][first, last][/code], in file order (0 to [method get_block_count] - 1).
+func get_block_ticks(index: int) -> PackedInt32Array:
+	return PackedInt32Array([_blocks[index][0], _blocks[index][1]])
 
 
 ## The first tick recorded, or -1 for an empty recording.

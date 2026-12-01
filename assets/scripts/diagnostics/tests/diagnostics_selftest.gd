@@ -141,7 +141,7 @@ func _test_replay(manager: DiagnosticsManager) -> void:
 	recorder.folder = FOLDER
 	_clear(FOLDER.path_join("host"))
 	# Always on: a player taking a pawn offline starts a recording when none is running.
-	manager._on_possessed(0, null)
+	recorder._on_possessed(0, null) # Claude 2026-12-01: always-on moved to the recorder
 	_check(recorder.is_recording(), "a player taking a pawn offline starts a recording (always-on replays)")
 	await _frames(20)
 	push_warning("diagnostics self-test warning while recording")
@@ -177,10 +177,10 @@ func _test_panels(manager: DiagnosticsManager, pawn: Pawn) -> void:
 	panels.inspect(pawn)
 	panels._refresh_left = 0.0
 	panels._process(0.0)
-	_check(panels.is_shown(KEY_F4) and panels.get_text(KEY_F4).contains("F4 timings") and panels.get_text(KEY_F4).contains("ms/frame"), # Claude 2026-11-20: any scope rows, since which ones make the list varies (the move check pushed pawn.abilities out)
+	_check(panels.is_shown(KEY_F4) and _panel_text(panels, KEY_F4).contains("F4 timings") and _panel_text(panels, KEY_F4).contains("ms/frame"), # Claude 2026-11-20: any scope rows, since which ones make the list varies (the move check pushed pawn.abilities out)
 		"F4 shows the timings, scopes included")
-	_check(panels.get_text(KEY_F7).contains("Inspected") and panels.get_text(KEY_F7).contains("running:"), "F7 shows the inspected pawn")
-	_check(panels.get_text(KEY_F6).contains("spikes") and panels.get_text(KEY_F8).contains("x10"), "F6 shows spikes, and F8 the warnings with counts")
+	_check(_panel_text(panels, KEY_F7).contains("Inspected") and _panel_text(panels, KEY_F7).contains("running:"), "F7 shows the inspected pawn")
+	_check(_panel_text(panels, KEY_F6).contains("spikes") and _panel_text(panels, KEY_F8).contains("x10"), "F6 shows spikes, and F8 the warnings with counts")
 	panels.toggle(KEY_F4)
 	_check(not panels.is_shown(KEY_F4), "a key hides its panel again")
 	# Claude 2026-11-17: F9, the nav view (its drawing is checked in nav_debug_view_selftest).
@@ -197,7 +197,7 @@ func _test_panels(manager: DiagnosticsManager, pawn: Pawn) -> void:
 	panels._unhandled_input(shift_f1)
 	panels._refresh_left = 0.0
 	panels._process(0.0)
-	var bindings := panels.get_text(DiagnosticsPanels.BINDINGS_PANEL)
+	var bindings := _panel_text(panels, DiagnosticsPanels.BINDINGS_PANEL)
 	_check(panels.is_shown(DiagnosticsPanels.BINDINGS_PANEL) and panels.is_shown(KEY_F1) == f1_was_shown,
 		"Shift+F1 shows the key bindings, leaving F1's panel as it was")
 	_check(bindings.contains("move_forward") and not bindings.contains("ui_accept") and bindings.contains("Godot's own ui_"),
@@ -226,3 +226,10 @@ func _clear(path: String) -> void:
 func _finish() -> void:
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+# The text a panel shows now (its _panels: key -> [panel, content], the content a Label or holding one first).
+func _panel_text(panels: DiagnosticsPanels, key: Key) -> String:
+	var content: Control = panels._panels[key][1]
+	var label: Label = content if content is Label else content.get_child(0)
+	return label.text

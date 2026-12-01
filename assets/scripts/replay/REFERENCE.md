@@ -39,7 +39,8 @@ To add a kind of data, extend this (or [`ReplayEntityChannel`](#replayentitychan
 
 ### Functions
 
-- `begin(for_recorder: ReplayRecorder) -> void`: Recording starts. Connect to what this channel listens to.
+- `base_channels(with_diagnostics: bool) -> ReplayChannel[]` *(static)*: Recording starts. Connect to what this channel listens to. A new copy of each of the base's channels, in id order: motion, input, spawn, world, gameplay, and the column channel, with diagnostics only if `with_diagnostics` (the recorder leaves it to [`DiagnosticsManager`](../diagnostics/REFERENCE.md#diagnosticsmanager), which adds it when the game has it; a reader reads it whenever it's there). The one list of base channels: a new one is added here.
+- `begin(for_recorder: ReplayRecorder) -> void`
 - `end() -> void`: Recording stops. Disconnect what begin connected.
 - `pawn_added(_pawn: Pawn, _id: int) -> void`: A pawn entered the tree while recording, with its replay id.
 - `pawn_removed(_pawn: Pawn, _id: int) -> void`: A pawn left the tree while recording.
@@ -49,7 +50,7 @@ To add a kind of data, extend this (or [`ReplayEntityChannel`](#replayentitychan
 
 ## ReplayColumnChannel
 
-`res://assets/scripts/replay/ReplayColumnChannel.gd`, extends [`ReplayChannel`](#replaychannel)
+`res://assets/scripts/replay/ReplayColumnChannel.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
 Replay channel 7, "columns": each pawn's recorded values, field by field, whatever they are (step 8c of docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md).
 
@@ -115,7 +116,7 @@ Reading: `state["frames"]` holds this tick's frames as such records. Design: dia
 
 ## ReplayEntityChannel
 
-`res://assets/scripts/replay/ReplayEntityChannel.gd`, extends [`ReplayChannel`](#replaychannel)
+`res://assets/scripts/replay/ReplayEntityChannel.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
 A replay channel with one record per pawn (replay spec section 3).
 
@@ -135,7 +136,7 @@ Each tick it writes the pawns whose record changed since they were last written,
 
 ## ReplayEventChannel
 
-`res://assets/scripts/replay/ReplayEventChannel.gd`, extends [`ReplayChannel`](#replaychannel)
+`res://assets/scripts/replay/ReplayEventChannel.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
 A replay channel of events: things that happen at a moment (replay spec section 3).
 
@@ -254,6 +255,10 @@ Design: replay spec 2.
 
 - `blocks_cached: int` = `4`: How many decoded blocks are kept, so stepping back and forth doesn't decode one twice.
 
+### Constants
+
+- `MAX_BLOCK_BYTES = 67108864`: The largest block a file may claim once decompressed: past it the file counts as cut short (a corrupt one could claim 4 GB).
+
 ### Functions
 
 - `add_channel(channel: ReplayChannel) -> void`: Adds a game's own channel class, so its data is read too. Before open().
@@ -261,6 +266,7 @@ Design: replay spec 2.
 - `get_header() -> Dictionary`: The file's header: tick_rate, first_tick, role, started, game, block_seconds, channels, format.
 - `is_cut_short() -> bool`: True if the file ends partway through a block, as one from a game that crashed or was killed does.
 - `get_block_count() -> int`: How many whole blocks the file holds.
+- `get_block_ticks(index: int) -> PackedInt32Array`: A block's first and last tick, `[first, last]`, in file order (0 to `get_block_count()` - 1).
 - `get_first_tick() -> int`: The first tick recorded, or -1 for an empty recording.
 - `get_last_tick() -> int`: The last tick recorded, or -1 for an empty recording.
 - `get_ticks() -> int[]`: Every tick recorded, in order. Usually every tick from first to last, but a client's ticks can jump.
@@ -274,7 +280,7 @@ Design: replay spec 2.
 
 Records every pawn, every tick, to a replay file.
 
-A GameMode module (`GameMode.replay_recorder`) that records nothing until `start_recording()` is called when play starts (the samples do; [`DiagnosticsManager`](../diagnostics/REFERENCE.md#diagnosticsmanager) does if none is running). Once a tick (`TickDriver.after_tick`, which never fires during a rollback replay) it gives new pawns a replay id and has each channel write its bytes into the current block; every `block_seconds` the block, opening with a keyframe, goes to the [`ReplayWriter`](#replaywriter). A game adds its own channels with `add_channel()` before recording starts.
+A GameMode module (`GameMode.replay_recorder`) that records nothing until `start_recording()` is called when play starts (the samples do), or, with `always_on`, starts itself when play starts and none is running. Once a tick (`TickDriver.after_tick`, which never fires during a rollback replay) it gives new pawns a replay id and has each channel write its bytes into the current block; every `block_seconds` the block, opening with a keyframe, goes to the [`ReplayWriter`](#replaywriter). A game adds its own channels with `add_channel()` before recording starts.
 
 Files: `<folder>/<role>/<date>_<time>.pbreplay`, role "host" (also offline) or "client"; a run with no display uses `<folder>/headless/<role>`. Only the newest `keep_recordings` per folder are kept.
 
@@ -283,6 +289,7 @@ Safeguards stop a recording with a warning (`get_stopped_reason()`) and leave th
 ### Settings and properties
 
 - `enabled: bool` = `true`: Off: `start_recording()` does nothing.
+- `always_on: bool` = `true`: On, a recording starts by itself when play starts and none is running: offline when the local player first possesses a pawn, and on hosting or joining (diagnostics v0: replays always on). A game that starts its own (the samples do) is left alone.
 - `folder: String` = `"user://replays"`: Where recordings go. Each role gets a folder of its own inside it.
 - `headless_runs_apart: bool` = `true`: On, a run with no display (a test, a dedicated server) records into folder/headless/<role> instead, with its own `keep_recordings`.
 - `keep_recordings: int` = `100`: Recordings kept per role's folder; older ones are deleted when a new one starts. 0 keeps all, and skips `max_folder_megabytes` too.
@@ -308,10 +315,12 @@ Safeguards stop a recording with a warning (`get_stopped_reason()`) and leave th
 ### Functions
 
 - `get_match_options() -> PackedStringArray`: The settings a start menu may offer (GameModeModule.get_match_options): whether this match is recorded.
+- `wait_for_writes() -> void`: Waits until every stopped recording's file is completely written. For a tool or test that reads a file right after stopping.
+- `is_writing() -> bool`: True while a stopped recording's last blocks are still being written.
 - `add_channel(channel: ReplayChannel) -> void`: Adds a channel before recording starts. Its id must be unused: 1 to 99 are the base's (6 is diagnostics), a game's own use 100+.
 - `get_channels() -> ReplayChannel[]`: The channels, in the order they're written.
 - `start_recording(role: String) -> int`: Starts recording to a new file, after stopping any running one. `role` ("host", also offline, or "client") picks the folder. Returns the error if the file can't be made.
-- `stop_recording() -> void`: Stops recording: writes the block so far, closes the file and stops the writer's thread.
+- `stop_recording(wait: bool = false) -> void`: Stops recording: hands the block so far to the writer, which writes what's queued and closes the file on its own thread. The game doesn't wait for it (on a slow disk that was up to `max_queued_blocks` blocks, a stall), unless `wait`: then it returns once the file is complete. `wait_for_writes()` waits later.
 - `is_recording() -> bool`: True while a recording is running.
 - `get_stopped_reason() -> String`: Why a safeguard stopped the last recording, or "" if `stop_recording()` did or it is still running.
 - `get_recording_path() -> String`: The file being recorded, or the last one recorded.
@@ -353,6 +362,8 @@ Runs `replay_viewer.tscn`. Nothing is simulated; it only shows what was recorded
 
 - `file_path: String` = `""`: The recording to open. Empty: the command line's --file=, else the newest recording.
 - `replays_folder: String` = `"user://replays"`: The folder the newest recording is looked for in.
+- `late_frame_ms: float` = `20.0`: The strip shows a frame slower than this many milliseconds orange, and slower than `very_late_frame_ms` red, with a line at each. When the game has a [`DiagnosticsManager`](../diagnostics/REFERENCE.md#diagnosticsmanager), its settings of the same names are used instead.
+- `very_late_frame_ms: float` = `34.0`: See `late_frame_ms`.
 
 ### Constants
 
@@ -363,8 +374,6 @@ Runs `replay_viewer.tscn`. Nothing is simulated; it only shows what was recorded
 
 - `show_tick(tick: int) -> void`: Shows the nearest recorded tick at or before this one.
 - `get_shown_tick() -> int`: The tick shown now.
-- `get_visible_ghost_count() -> int`
-- `get_reader() -> ReplayReader`: The reader behind the viewer, for tests.
 
 ## ReplayWorldChannel
 
@@ -401,6 +410,7 @@ var writer := ReplayWriter.new()
 writer.open(path, header_bytes)  # writes the header at once, then starts the thread
 writer.push_block(raw_bytes)     # from the main thread; false if refused
 writer.close()                   # writes what's left, then waits for the thread
+writer.close_later()             # or: the thread writes what's left and closes the file; nothing waits (is_finished, finish)
 ```
 
 Design: replay spec 1 and 2.
@@ -414,8 +424,11 @@ Design: replay spec 1 and 2.
 
 - `open(path: String, header: PackedByteArray) -> int`: Creates the file (replacing one at that path), writes the header and starts the thread. Returns the error if the file can't be made.
 - `push_block(raw: PackedByteArray) -> bool`: Queues a finished block and returns at once. False if refused: not open, a write already failed, or `max_queued_blocks` waiting.
-- `close() -> void`: Writes every queued block, closes the file and stops the thread. Safe to call twice.
-- `is_open() -> bool`: True between `open()` and `close()`.
+- `close() -> void`: Writes every queued block, closes the file and stops the thread, waiting for all of it. Safe to call twice.
+- `close_later() -> void`: Asks the thread to write what's queued, close the file and stop, and returns at once: on a slow disk, up to `max_queued_blocks` blocks are still to write, which waiting for would stall the game. `is_finished()` says when it's done; `finish()` waits for it (instant once it's done) and must be called before the writer is dropped. Without a thread, it closes now.
+- `is_finished() -> bool`: True once nothing more will be written: the file is closed (or was never open).
+- `finish() -> void`: Waits for the thread to finish writing and closing (instant if it has), and frees it. Safe to call twice.
+- `is_open() -> bool`: True between `open()` and `close()` (or `close_later()`).
 - `get_error() -> int`: The first error writing hit, or OK.
 - `get_blocks_written() -> int`: Blocks written so far. Read from the main thread while the writer runs, so it may be a block behind.
 - `get_bytes_written() -> int`: The file's size so far, header included (may be a block behind).

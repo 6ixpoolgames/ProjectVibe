@@ -26,6 +26,18 @@ var recorder: ReplayRecorder = null
 
 
 ## Recording starts. Connect to what this channel listens to.
+## A new copy of each of the base's channels, in id order: motion, input, spawn, world, gameplay, and the column channel, with
+## diagnostics only if [param with_diagnostics] (the recorder leaves it to [DiagnosticsManager], which adds it when the game has it;
+## a reader reads it whenever it's there). The one list of base channels: a new one is added here.
+static func base_channels(with_diagnostics: bool) -> Array[ReplayChannel]:
+	var out: Array[ReplayChannel] = [ReplayMotionChannel.new(), ReplayInputChannel.new(), ReplaySpawnChannel.new(),
+		ReplayWorldChannel.new(), ReplayGameplayChannel.new()]
+	if with_diagnostics:
+		out.append(ReplayDiagnosticsChannel.new())
+	out.append(ReplayColumnChannel.new())
+	return out
+
+
 func begin(for_recorder: ReplayRecorder) -> void:
 	recorder = for_recorder
 

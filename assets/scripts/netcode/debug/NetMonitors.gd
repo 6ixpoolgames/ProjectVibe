@@ -2,7 +2,7 @@
 ## The netcode's numbers as graphs in Godot's debugger (debug code).
 ##
 ## Run the game from the editor and open Debugger > Monitors: they are under "Net", live while host and clients run. Nothing is drawn
-## in the game. An optional child of the session, added when the editor's debugger is attached; elsewhere: [code]NetMonitors.on(NetworkSession)[/code].
+## in the game. An optional child of the session, added by DiagnosticsManager when the editor's debugger is attached; elsewhere: [code]NetMonitors.on(NetworkSession)[/code].
 ## It only reads (TickDriver.after_rollback, the session's getters and stats). Rates are per second, worked out once a second; a
 ## client-only number is 0 on the server and offline.
 ## [br]Monitors: Ping (ms), Lead (ticks), View behind (ticks), Tick speed (time dilation, 1 is normal), Rollbacks per second, Ticks

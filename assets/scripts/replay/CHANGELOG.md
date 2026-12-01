@@ -12,13 +12,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| Test-only reads | `ReplayViewer.get_visible_ghost_count`, `get_reader` | Only `replay_selftest` calls them; a test helper in `tests/` keeps them out of the shipping class | S |
-| One list of the base's channels | `ReplayRecorder._init`, `ReplayReader._init` | The same list is written out twice (the recorder's without diagnostics, which `DiagnosticsManager` adds). One static list on `ReplayChannel` is one place to add a base channel | S |
-| A public way to read a block's ticks | `ReplayViewer._fill_strip` | The viewer reads `ReplayReader._blocks`, the reader's private data. A `get_block_ticks(index)` keeps the reader free to change how it stores blocks | S |
 | An index of blocks | `ReplayReader.open` | Opening reads the whole file into memory and decompresses every block once just to learn its ticks. At mass-battle sizes (about 160 MB an hour) a long recording is slow to open and heavy to hold; an index (at the end of the file, or a block header outside the compression) would fix both | M |
 
 ## 2026-12-01
 
+- **Small refactors, replay batch.** `ReplayChannel.base_channels(with_diagnostics)` is the one list of the base's channels (the recorder leaves diagnostics to `DiagnosticsManager`, the reader reads it). `ReplayReader.get_block_ticks(index)` replaces the viewer reading the reader's blocks. `ReplayViewer.get_visible_ghost_count` and `get_reader` moved into `replay_selftest`. `ReplayRecorder.always_on` (on by default) starts a recording when play starts and none is running, which `DiagnosticsManager` did, so a game without that module still gets one. The viewer's strip colours follow `late_frame_ms` and `very_late_frame_ms`.
 - **Stopping a recording no longer stalls the game** (the external code review's M7; the owner: "that sounds bad"). `stop_recording` waited on the main thread for the writer to write everything queued, up to `max_queued_blocks` (60) blocks on a slow disk, which is exactly when the safeguard stops a recording. Now the writer writes what's left and closes the file on its own thread (`ReplayWriter.close_later`, `is_finished`, `finish`); the recorder frees each finished writer from `_process`. `stop_recording(true)` and `wait_for_writes()` wait for code that reads the file next (two tests and `mass_battle_measure`); quitting and removing the module wait too, so a file is always complete. `replay_selftest` checks closing returns at once with blocks still queued.
 ## 2026-11-30
 

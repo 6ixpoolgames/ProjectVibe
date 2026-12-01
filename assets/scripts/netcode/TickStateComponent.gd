@@ -427,7 +427,7 @@ func _rollback_simulate(dt: float, tick: int) -> void:
 
 ## Makes the physics world see where this body is right now, so several ticks in one frame (a replay) don't collide with stale positions.
 ## [br]A moved body reaches the collision world only at the next physics step; a static body's position applies at once, so it's static for this call.
-func _sync_collision() -> void:
+func sync_collision() -> void:
 	# Not yet (netcode spec section 17): rigid bodies get flipped too.
 	if not (_root is PhysicsBody3D) or not _root.is_inside_tree():
 		return
@@ -444,7 +444,7 @@ func _rollback_finished() -> void:
 		return
 	_apply(_states, _live_values)
 	_forget_follow() # written here, not by following, so the follow cache can't be trusted
-	_sync_collision()
+	sync_collision()
 
 
 ## True in FOLLOW_SERVER mode. The driver asks this and [method wants_to_join_rollback] of each following entity, so far-off ones cost nothing.

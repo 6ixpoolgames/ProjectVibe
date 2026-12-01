@@ -12,13 +12,12 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| A test-only read | `DiagnosticsPanels.get_text` | Only tests call it; a test helper in `tests/` keeps it out of the shipping class | S |
-| Network stats named twice | `DiagnosticsManager._net_summary` | Reads `net_snapshots_encoded`, `net_snapshot_bytes`, `net_corrections` and others by name, so renaming one in `NetworkSession` breaks the summary without an error; work from `NetworkSession.COUNTING_STATS` | S |
 | Split the manager | `DiagnosticsManager` | One 700-line class measures frames, writes the session log, takes captures, feeds the editor's monitors, starts recordings and sets the window title. A session log writer and a capture taker of their own would each be easier to read and to swap | M |
-| Always-on recordings belong to the recorder | `DiagnosticsManager._on_possessed`, `_set_role` | A replay rule living in diagnostics: a game without the manager gets no always-on recordings. An `always_on` setting on `ReplayRecorder` keeps the rule with the recorder | S |
-| The window title in shipped games | `DiagnosticsManager._update_title` | A debugging convenience (role and process id, to tell instances apart) that also renames a release build's window, since diagnostics ship. A setting, or debug builds only, keeps a game's own title | S |
 | The diagnostics keys are fixed | `DiagnosticsPanels._unhandled_input` | F1 to F12 are physical keycodes, so they can't be rebound and aren't in Godot's InputMap with the game's bindings. Input actions (`debug_*`, in `project.godot`) make them rebindable and listed with the rest; game input already goes through InputMap | S |
-| "Late" and "very late" as settings | `DiagnosticsManager._summary`; the F4 panel's text; `replay/ReplayViewer`'s strip colours | Fixed at 20 and 34 ms (60 and 30 fps) in three places, while spikes follow the tick rate and `spike_over_budget`. A game aiming at another frame rate can't set them | S |
+
+## 2026-12-01
+
+- **Small refactors, diagnostics batch.** "Late" and "very late" are settings (`late_frame_ms`, 20, and `very_late_frame_ms`, 34); the F4 graph draws its lines there and the replay viewer's strip takes them from the module (it had 17.5). The window title is a setting (`title_with_role`) and only changes in debug builds. Always-on recordings moved to `ReplayRecorder.always_on`. The network summary's counters are listed (`SUMMARY_COUNTERS`) and checked against `NetworkSession.COUNTING_STATS` at start, so a rename says so. `DiagnosticsPanels.get_text` moved into `diagnostics_selftest`. The debugger graphs (`NetMonitors`) are added from here now, not by the session.
 
 ## 2026-11-30
 

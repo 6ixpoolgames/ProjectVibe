@@ -1077,7 +1077,7 @@ func _test_two_bodies() -> void:
 	await _two_bodies_only_a_predicted()
 
 
-## A moved body normally reaches the collision world only at the next physics step. _sync_collision must beat that.
+## A moved body normally reaches the collision world only at the next physics step. sync_collision must beat that.
 func _test_sync_reaches_collision_world() -> void:
 	var world := Node3D.new()
 	add_child(world)
@@ -1091,10 +1091,10 @@ func _test_sync_reaches_collision_world() -> void:
 	var state: TickStateComponent = pawn.get_node("TickState")
 	var started := Time.get_ticks_usec()
 	for i in 100:
-		state._sync_collision()
-	print("        _sync_collision costs about %.1f microseconds per call" % ((Time.get_ticks_usec() - started) / 100.0))
-	_check(space.intersect_point(query).size() == 1, "_sync_collision: the collision world sees the moved body straight away")
-	_check(PhysicsServer3D.body_get_mode(pawn.get_rid()) == PhysicsServer3D.BODY_MODE_KINEMATIC, "_sync_collision: the body's mode is restored")
+		state.sync_collision()
+	print("        sync_collision costs about %.1f microseconds per call" % ((Time.get_ticks_usec() - started) / 100.0))
+	_check(space.intersect_point(query).size() == 1, "sync_collision: the collision world sees the moved body straight away")
+	_check(PhysicsServer3D.body_get_mode(pawn.get_rid()) == PhysicsServer3D.BODY_MODE_KINEMATIC, "sync_collision: the body's mode is restored")
 	world.queue_free()
 	await _frames(2)
 
@@ -1189,7 +1189,7 @@ func _measure_estimates(paths: Array, extra_ticks: Array, caps: Array, window: i
 				for from in range(oldest, now):
 					if option_name == "drawn":
 						b.position = expected_b[from - 6]["position"]
-						state_b._sync_collision()
+						state_b.sync_collision()
 					else:
 						state_b.clear_authoritative_state()
 						state_b.receive_authoritative_state(from, expected_b[from])

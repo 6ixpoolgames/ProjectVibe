@@ -64,10 +64,9 @@ var state: TickStateComponent = null
 var last_input_tick: int = -1
 var missed_inputs: int = 0
 
-## Ticks of positions kept for lag compensation (about 1 s).
-const HIT_HISTORY_SIZE := 64
-# REFACTOR: a fixed 64 ticks, while how far back lag compensation goes is a setting (NetworkSession.rewind_cap_seconds). A cap above
-# about 1 s, or a higher tick rate, finds no record and silently rewinds nothing (designer friendly). See CHANGELOG.md.
+## The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap
+## ([member NetworkSessionSingleton.rewind_cap_seconds]) at the tick rate when the entity is ready, and never smaller than this.
+const HIT_HISTORY_MIN := 16
 var _driver: Node = null
 var _root: Node = null
 var _hit_ticks := PackedInt64Array()
@@ -109,9 +108,10 @@ func _ready() -> void:
 	_root = get_parent()
 	if state == null:
 		state = _find_state()
-	_hit_ticks.resize(HIT_HISTORY_SIZE)
+	var size := _hit_history_size()
+	_hit_ticks.resize(size)
 	_hit_ticks.fill(-1)
-	_hit_positions.resize(HIT_HISTORY_SIZE)
+	_hit_positions.resize(size)
 	_apply_role_to_driver()
 
 
@@ -224,7 +224,7 @@ func _tick_input(dt: float, tick: int) -> void:
 func _tick_record(tick: int) -> void:
 	if role != Role.AUTHORITY or not (_root is Node3D):
 		return
-	var slot := tick % HIT_HISTORY_SIZE
+	var slot := tick % _hit_ticks.size()
 	_hit_ticks[slot] = tick
 	_hit_positions[slot] = _root.global_position
 
@@ -277,9 +277,8 @@ func rewind_to(view_tick: float) -> bool:
 		position = position.lerp(found_after, view_tick - before)
 	_live_position = _root.global_position
 	_root.global_position = position
-	# REFACTOR: calls TickStateComponent's private _sync_collision, here and in restore_after_rewind; make it public. See CHANGELOG.md.
 	if state:
-		state._sync_collision()
+		state.sync_collision()
 	return true
 
 
@@ -287,13 +286,22 @@ func rewind_to(view_tick: float) -> bool:
 func restore_after_rewind() -> void:
 	_root.global_position = _live_position
 	if state:
-		state._sync_collision()
+		state.sync_collision()
+
+
+# Ticks of positions to keep: the rewind cap at the tick rate, two over for interpolating past the cap's edge. A cap of a second
+# at 60 ticks is 62. Sized once, at ready: the server sets its tick rate before entities spawn.
+func _hit_history_size() -> int:
+	var session := get_node_or_null("/root/NetworkSession") as NetworkSessionSingleton
+	if session == null or _driver == null:
+		return HIT_HISTORY_MIN
+	return maxi(HIT_HISTORY_MIN, ceili(session.rewind_cap_seconds * float(_driver.get_tick_rate())) + 2)
 
 
 func _hit_position_at(tick: int) -> Variant:
 	if tick < 0 or _hit_ticks.is_empty():
 		return null
-	var slot := tick % HIT_HISTORY_SIZE
+	var slot := tick % _hit_ticks.size()
 	if _hit_ticks[slot] == tick:
 		return _hit_positions[slot]
 	return null

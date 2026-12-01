@@ -8,7 +8,7 @@
 ## together. Its parts: physics (the frame's physics steps, stamped by a helper that runs first), scripts (every node's
 ## [code]_process[/code], ending with this module, which runs last) and the rest (drawing the last frame, waiting for the screen).
 ## Alongside: [TickDriver]'s phases, every [PerfScopes] timing, render CPU and GPU time, draw calls, and memory, object, node and
-## orphan counts. Always-on recordings: it starts a replay when play starts and none is running.
+## orphan counts. Always-on recordings are the replay recorder's ([member ReplayRecorder.always_on]); this adds its channel to them.
 ## [codeblock]
 ## var manager := GameMode.get_module(DiagnosticsManager)
 ## manager.get_summary(5.0)   # averages over the last 5 seconds; keys in the diagnostics README
@@ -20,6 +20,25 @@
 class_name DiagnosticsManager
 extends GameModeModule
 
+## The netcode's debugger graphs (netcode/debug/NetMonitors.gd), added while the editor's debugger is attached; loaded only if
+## the file is there.
+const NET_MONITORS_SCRIPT := "res://assets/scripts/netcode/debug/NetMonitors.gd"
+## The session counters the network summary reads (each as "net_<name>"); each must be in NetworkSession.COUNTING_STATS.
+const SUMMARY_COUNTERS: Array[String] = ["bytes_sent", "bytes_received", "snapshots_encoded", "snapshots_received", "snapshots_sent",
+	"snapshot_bytes", "snapshot_bytes_received", "corrections", "resyncs", "interpolation_underruns"]
+## [member late_frame_ms]'s default: a missed 1/60 s, allowing for a millisecond of jitter either side.
+const LATE_FRAME_MS := 20.0
+## [member very_late_frame_ms]'s default: a missed 1/30 s.
+const VERY_LATE_FRAME_MS := 34.0
+
+## A frame slower than this, in milliseconds, is late: the summaries' "late" share (over_60_percent) and the F4 graph's green line.
+## Set it from the frame rate a game aims at (20 for 60 fps); the replay viewer's strip takes it from here too.
+@export_range(1.0, 1000.0, 0.5, "or_greater", "suffix:ms") var late_frame_ms := LATE_FRAME_MS
+## A frame slower than this is very late: the "very late" share (over_30_percent) and the F4 graph's red line (34 for 30 fps).
+@export_range(1.0, 1000.0, 0.5, "or_greater", "suffix:ms") var very_late_frame_ms := VERY_LATE_FRAME_MS
+## On, the window's title says the role and process id ("Name - host, process 1234"), to tell instances on one machine apart. Only in
+## debug builds, so a shipped game keeps its own title.
+@export var title_with_role := true
 ## Frames kept in memory for the live views (60 s at 60 fps, 15 s at 240); the replay keeps the whole session. Changing it while
 ## running starts the history afresh.
 @export_range(60, 100000, 1, "or_greater") var history_frames := 3600:
@@ -106,9 +125,16 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 	_session = get_node_or_null("/root/NetworkSession")
 	if _session: # the counters the session publishes, and their record keys
 		_net_counters.assign(NetworkSessionSingleton.COUNTING_STATS)
+		for counter in SUMMARY_COUNTERS: # a renamed counter says so here, instead of the summary reading nothing
+			if not _net_counters.has(counter):
+				push_error("[DiagnosticsManager] NetworkSession.COUNTING_STATS has no '%s', which the network summary reads" % counter)
 		for counter in _net_counters:
 			_net_keys.append("net_" + counter)
 	_make_history()
+	# The netcode's graphs in the editor's Debugger > Monitors, only while that debugger is attached. Loaded by file, not class name, so a
+	# game exported without netcode/debug/ still loads this script. Deferred, so it runs after this frame's setup.
+	if _session and EngineDebugger.is_active() and ResourceLoader.exists(NET_MONITORS_SCRIPT):
+		(load(NET_MONITORS_SCRIPT) as GDScript).call_deferred(&"on", _session)
 	PerfScopes.enabled = true
 	if _driver:
 		_driver.profile_enabled = true
@@ -132,9 +158,6 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 	# The replay recorder is a module too; it may come before or after this one.
 	game_mode.module_added.connect(_on_other_module)
 	_hook_recorder(game_mode.replay_recorder)
-	var possession: PossessionCoordinator = game_mode.possession_coordinator
-	if possession:
-		possession.possessed.connect(_on_possessed)
 	if _session:
 		_session.hosted.connect(func() -> void: _set_role("host"))
 		_session.joined.connect(func() -> void: _set_role("client"))
@@ -339,11 +362,9 @@ func _summary(seconds: float) -> Dictionary:
 				sums[keys[k]] += history.value(key_columns[k], age)
 		var frame_ms := history.value(frame_ms_at, age)
 		worst = maxf(worst, frame_ms)
-		# REFACTOR: "late" and "very late" are fixed at 20 and 34 ms (60 and 30 fps), while spikes follow the tick rate and
-		# spike_over_budget; the panels and the replay viewer's strip repeat them. Designer friendly. See CHANGELOG.md.
-		if frame_ms > 20.0: # late: a missed 1/60 s, allowing for a millisecond of jitter either side
+		if frame_ms > late_frame_ms:
 			over_60 += 1
-		if frame_ms > 34.0:
+		if frame_ms > very_late_frame_ms:
 			over_30 += 1
 		var frame_scopes := history.scopes(age)
 		for scope: StringName in frame_scopes:
@@ -500,8 +521,6 @@ static func _animation_usec(scopes: Dictionary) -> float:
 
 # The network part of a summary, from the frames' counts over span seconds and the connections' latest numbers. Snapshots a second
 # are those encoded on a server, received on a client; their average size counts like with like (sent and its bytes, or received and its).
-# REFACTOR: reads NetworkSession's counting stats by name, so a rename there breaks this quietly; working from
-# NetworkSession.COUNTING_STATS would keep the names in one place (diagnostics/CHANGELOG.md).
 func _net_summary(sums: Dictionary, span: float) -> Dictionary:
 	var server: bool = _session.is_server()
 	var snapshots: float = sums.net_snapshots_encoded if server else sums.net_snapshots_received
@@ -571,32 +590,15 @@ func _hook_recorder(recorder: ReplayRecorder) -> void:
 	recorder.add_channel(_channel) # warns and does nothing if it's already recording; the next recording has it
 
 
-# Always-on recordings: a game that starts without starting one gets one. The samples start theirs themselves.
-# REFACTOR: a replay rule living in diagnostics: a game without DiagnosticsManager gets no always-on recordings. Reusable. See CHANGELOG.md.
-func _on_possessed(peer: int, _pawn: Pawn) -> void:
-	if _session and _session.is_connected_to_session():
-		return # hosting and joining are handled by their own signals
-	if peer == 0 and _recorder and not _recorder.is_recording():
-		_recorder.start_recording("host")
-
-
 func _set_role(role: String) -> void:
 	_role = role
 	_write_line("[role] %s" % role)
 	_update_title()
-	if _recorder == null:
-		return
-	if role == "offline":
-		return # the session ended; the recorder is stopped by whoever started it, or carries on offline
-	if not _recorder.is_recording():
-		_recorder.start_recording(role)
 
 
-# The window's title says the role and process id, to tell instances on one machine apart.
-# REFACTOR: also renames a shipped game's window ("Name - offline, process 1234"), since diagnostics ship in release builds. Designer
-# friendly. See CHANGELOG.md.
+# The window's title says the role and process id, to tell instances on one machine apart (title_with_role).
 func _update_title() -> void:
-	if RunEnvironment.is_headless():
+	if RunEnvironment.is_headless() or not title_with_role or not OS.is_debug_build():
 		return
 	var base: String = ProjectSettings.get_setting("application/config/name", "Game")
 	DisplayServer.window_set_title("%s - %s, process %d" % [base, _role, OS.get_process_id()])

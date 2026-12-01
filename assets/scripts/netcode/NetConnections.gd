@@ -8,8 +8,24 @@ extends RefCounted
 ## The session it works for.
 var session: NetworkSessionSingleton = null
 
-## Each connection's last known numbers, peer -> {"connected_usec", "heard_usec", "rtt_ms", "loss_percent", "reason"}, kept so they
-## can still be reported once the connection has gone. On a client the one link is peer 1.
+## One connection's last known numbers.
+class LinkRecord:
+	## When it connected, and when a packet last came from it (Time.get_ticks_usec).
+	var connected_usec := 0
+	var heard_usec := 0
+	## Round trip and packet loss as ENet last measured them; -1 before the first check.
+	var rtt_ms := -1
+	var loss_percent := -1.0
+	## Why the server dropped it, if it did ("" otherwise), reported when ENet says it's gone.
+	var reason := ""
+
+	func _init() -> void:
+		connected_usec = Time.get_ticks_usec()
+		heard_usec = connected_usec
+
+
+## Each connection's last known numbers, peer -> [LinkRecord], kept so they can still be reported once the connection has gone. On a
+## client the one link is peer 1.
 var links: Dictionary = {}
 var _next_link_check_usec := 0
 
@@ -56,7 +72,7 @@ func _disconnect_flooding(peer: int) -> void:
 	session.stats["flood_disconnects"] = int(session.stats.get("flood_disconnects", 0)) + 1
 	(session._peers[peer] as NetworkSessionSingleton.PeerRecord).dropping = true
 	if links.has(peer):
-		links[peer]["reason"] = "dropped: over the packet limits for %d s" % session.flood_disconnect_seconds
+		links[peer].reason = "dropped: over the packet limits for %d s" % session.flood_disconnect_seconds
 	if session.multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 		session.multiplayer.multiplayer_peer.disconnect_peer(peer)
 
@@ -69,17 +85,14 @@ func drop_silent_peers() -> void:
 		if not info.welcomed and now - int(info.connected_at) > int(session.HANDSHAKE_TIMEOUT * 1000000.0):
 			session._peers.erase(peer)
 			if links.has(peer): # reported when ENet says it's gone
-				links[peer]["reason"] = "dropped: no handshake within %.0f s" % session.HANDSHAKE_TIMEOUT
+				links[peer].reason = "dropped: no handshake within %.0f s" % session.HANDSHAKE_TIMEOUT
 			if session.multiplayer.multiplayer_peer:
 				session.multiplayer.multiplayer_peer.disconnect_peer(peer)
 
 
-# REFACTOR: a Dictionary read by string keys, where the server's other per-client record is a class (NetworkSessionSingleton.PeerRecord). A small LinkRecord
-# class would catch a mistyped key when the script loads (reusable). See netcode/CHANGELOG.md.
 ## A new connection's numbers.
-func new_link() -> Dictionary:
-	var now := Time.get_ticks_usec()
-	return {"connected_usec": now, "heard_usec": now, "rtt_ms": -1, "loss_percent": -1.0, "reason": ""}
+func new_link() -> LinkRecord:
+	return LinkRecord.new()
 
 
 ## Every LINK_CHECK_INTERVAL_USEC, each connection's round trip and packet loss as ENet measures them, kept because ENet can't be asked
@@ -98,8 +111,8 @@ func check(now: int) -> void:
 		var connection := enet.get_peer(peer)
 		if connection == null:
 			continue
-		links[peer]["rtt_ms"] = int(connection.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
-		links[peer]["loss_percent"] = 100.0 * connection.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / ENetPacketPeer.PACKET_LOSS_SCALE
+		links[peer].rtt_ms = int(connection.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))
+		links[peer].loss_percent = 100.0 * connection.get_statistic(ENetPacketPeer.PEER_PACKET_LOSS) / ENetPacketPeer.PACKET_LOSS_SCALE
 
 
 ## Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms",
@@ -112,9 +125,9 @@ func get_stats() -> Dictionary:
 
 
 func _link_details(peer: int) -> Dictionary:
-	var link: Dictionary = links.get(peer, {})
-	if link.is_empty():
+	var link: LinkRecord = links.get(peer)
+	if link == null:
 		return {}
 	var now := Time.get_ticks_usec()
-	return {"seconds_connected": (now - int(link["connected_usec"])) / 1000000.0, "seconds_since_heard": (now - int(link["heard_usec"])) / 1000000.0,
-		"rtt_ms": link["rtt_ms"], "loss_percent": link["loss_percent"]}
+	return {"seconds_connected": (now - link.connected_usec) / 1000000.0, "seconds_since_heard": (now - link.heard_usec) / 1000000.0,
+		"rtt_ms": link.rtt_ms, "loss_percent": link.loss_percent}

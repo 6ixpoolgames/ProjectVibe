@@ -404,15 +404,15 @@ func _test_viewer(path: String, reader: ReplayReader) -> void:
 	viewer.file_path = path
 	add_child(viewer)
 	await get_tree().process_frame
-	_check(viewer.get_reader() != null, "the viewer opens the recording")
+	_check(viewer._reader != null, "the viewer opens the recording")
 	var middle := floori((reader.get_first_tick() + reader.get_last_tick()) / 2.0)
 	viewer.show_tick(middle)
 	var want := 0
 	for id: int in reader.get_frame(middle).pawns:
 		if reader.get_frame(middle).pawns[id].motion != null:
 			want += 1
-	_check(viewer.get_shown_tick() == reader.get_frame(middle).tick and viewer.get_visible_ghost_count() == want,
-		"and shows a ghost for each pawn at a tick (%d of %d)" % [viewer.get_visible_ghost_count(), want])
+	_check(viewer.get_shown_tick() == reader.get_frame(middle).tick and _visible_ghosts(viewer) == want,
+		"and shows a ghost for each pawn at a tick (%d of %d)" % [_visible_ghosts(viewer), want])
 	viewer.show_tick(reader.get_last_tick())
 	_check(viewer.get_shown_tick() == reader.get_last_tick(), "and can jump to the end")
 	# Claude 2026-11-28 (step 8c): the selected pawn's recorded fields are listed, with no viewer code of their own.
@@ -468,3 +468,12 @@ func _ticks(count: int) -> void:
 func _finish() -> void:
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+# How many of the viewer's ghosts are visible now (its _ghosts: replay id -> [body, label]).
+func _visible_ghosts(viewer: ReplayViewer) -> int:
+	var count := 0
+	for id: int in viewer._ghosts:
+		if viewer._ghosts[id][0].visible:
+			count += 1
+	return count

@@ -129,7 +129,7 @@ Measures every frame, keeps the history, spikes and session log, feeds the repla
 
 A GameMode module listed in the project setting `project_base/game_mode/modules` (the base never names it). It ships in release builds for bug reports, so the setting's `.release` override lists it too; a game can leave it out of either.
 
-A frame is timed from the end of the last frame's scripts to the end of this one's, so a slow frame's time and breakdown stay together. Its parts: physics (the frame's physics steps, stamped by a helper that runs first), scripts (every node's `_process`, ending with this module, which runs last) and the rest (drawing the last frame, waiting for the screen). Alongside: [`TickDriver`](https://docs.godotengine.org/en/stable/classes/class_tickdriver.html)'s phases, every [`PerfScopes`](#perfscopes) timing, render CPU and GPU time, draw calls, and memory, object, node and orphan counts. Always-on recordings: it starts a replay when play starts and none is running.
+A frame is timed from the end of the last frame's scripts to the end of this one's, so a slow frame's time and breakdown stay together. Its parts: physics (the frame's physics steps, stamped by a helper that runs first), scripts (every node's `_process`, ending with this module, which runs last) and the rest (drawing the last frame, waiting for the screen). Alongside: [`TickDriver`](https://docs.godotengine.org/en/stable/classes/class_tickdriver.html)'s phases, every [`PerfScopes`](#perfscopes) timing, render CPU and GPU time, draw calls, and memory, object, node and orphan counts. Always-on recordings are the replay recorder's (`ReplayRecorder.always_on`); this adds its channel to them.
 
 ```gdscript
 var manager := GameMode.get_module(DiagnosticsManager)
@@ -141,6 +141,9 @@ Design: diagnostics spec.
 
 ### Settings and properties
 
+- `late_frame_ms: float` = `20.0`: A frame slower than this, in milliseconds, is late: the summaries' "late" share (over_60_percent) and the F4 graph's green line. Set it from the frame rate a game aims at (20 for 60 fps); the replay viewer's strip takes it from here too.
+- `very_late_frame_ms: float` = `34.0`: A frame slower than this is very late: the "very late" share (over_30_percent) and the F4 graph's red line (34 for 30 fps).
+- `title_with_role: bool` = `true`: On, the window's title says the role and process id ("Name - host, process 1234"), to tell instances on one machine apart. Only in debug builds, so a shipped game keeps its own title.
 - `history_frames: int` = `3600`: Frames kept in memory for the live views (60 s at 60 fps, 15 s at 240); the replay keeps the whole session. Changing it while running starts the history afresh.
 - `spike_over_budget: float` = `1.2`: A frame is a spike when it takes longer than the tick's budget times this (1.2: over 20 ms at 60 ticks a second). Not lower: with vsync, ordinary frames jitter a millisecond.
 - `spikes_kept: int` = `50`: How many spikes are kept, newest last.
@@ -150,6 +153,13 @@ Design: diagnostics spec.
 - `headless_runs_apart: bool` = `true`: On, a run with no display (a test, a dedicated server) writes into folder/headless instead, with its own `logs_kept`.
 - `logs_kept: int` = `30`: Session logs kept; the oldest are deleted when a session starts.
 - `check_moves: bool` = `true`: On: after each tick, in every build, warns about any entity that moved further than its velocity explains ([`MoveSanityCheck`](#movesanitycheck)).
+
+### Constants
+
+- `NET_MONITORS_SCRIPT = "res://assets/scripts/netcode/debug/NetMonitors.gd"`: The netcode's debugger graphs (netcode/debug/NetMonitors.gd), added while the editor's debugger is attached; loaded only if the file is there.
+- `SUMMARY_COUNTERS = Array[String](["bytes_sent", "bytes_received", "snapshots_encoded", "snapshots_received", "snapshots_sent", "snapshot_bytes", "snapshot_bytes_received", "corrections", "resyncs", "interpolation_underruns"])`: The session counters the network summary reads (each as "net_<name>"); each must be in NetworkSession.COUNTING_STATS.
+- `LATE_FRAME_MS = 20.0`: `late_frame_ms`'s default: a missed 1/60 s, allowing for a millisecond of jitter either side.
+- `VERY_LATE_FRAME_MS = 34.0`: `very_late_frame_ms`'s default: a missed 1/30 s.
 
 ### Functions
 
@@ -195,7 +205,6 @@ A small fixed-width font in two columns so they never overlap: F1, Shift+F1, F2 
 - `is_shown(key: int) -> bool`: True while a panel is shown.
 - `toggle(key: int) -> void`: Does what its key does: shows or hides a panel or a view, captures (F12), or moves the AI's decisions to GDScript and back (F10).
 - `inspect(pawn: Pawn) -> void`: The pawn the inspector shows.
-- `get_text(key: int) -> String`
 
 ## MoveSanityCheck
 

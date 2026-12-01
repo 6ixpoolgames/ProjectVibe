@@ -102,13 +102,13 @@ The server's guard on its connections and every machine's link statistics: packe
 ### Settings and properties
 
 - `session: NetworkSessionSingleton` = `null`: The session it works for.
-- `links: Dictionary` = `{}`: Each connection's last known numbers, peer -> {"connected_usec", "heard_usec", "rtt_ms", "loss_percent", "reason"}, kept so they can still be reported once the connection has gone. On a client the one link is peer 1.
+- `links: Dictionary` = `{}`: Each connection's last known numbers, peer -> [`LinkRecord`](https://docs.godotengine.org/en/stable/classes/class_linkrecord.html), kept so they can still be reported once the connection has gone. On a client the one link is peer 1.
 
 ### Functions
 
 - `within_limits(peer: int, bytes: PackedByteArray) -> bool`: Server: may this client send this packet now? Until it has passed the handshake, it may only send the packet that does that. Every packet counts against the per-second limits, pings included.
 - `drop_silent_peers() -> void`: A client that connected but never finished the handshake, or was refused and stayed.
-- `new_link() -> Dictionary`: A new connection's numbers.
+- `new_link() -> NetConnections.LinkRecord`: A new connection's numbers.
 - `check(now: int) -> void`: Every LINK_CHECK_INTERVAL_USEC, each connection's round trip and packet loss as ENet measures them, kept because ENet can't be asked once a connection has gone. Skipped when the peer isn't an ENetMultiplayerPeer (a test's own kind).
 - `get_stats() -> Dictionary`: Each connection's last known numbers, peer -> {"seconds_connected", "seconds_since_heard", "rtt_ms", "loss_percent"}. On a client the one connection is peer 1, the server. Diagnostics shows these in its summaries.
 
@@ -341,7 +341,7 @@ Design: netcode spec 7, 10, 13.
 - `Role.REMOTE_FOLLOWING = 2`
 - `Role.REMOTE_PREDICTED = 3`
 - `Role.LOCAL_UNPREDICTED = 4`
-- `HIT_HISTORY_SIZE = 64`: Ticks of positions kept for lag compensation (about 1 s).
+- `HIT_HISTORY_MIN = 16`: The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap (`NetworkSessionSingleton.rewind_cap_seconds`) at the tick rate when the entity is ready, and never smaller than this.
 
 ### Functions
 
@@ -476,7 +476,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `_rollback_after_load(tick: int) -> void`: Rollback step 1b, once everything is loaded and in the collision world.
 - `_rollback_input(tick: int) -> void`: Rollback step 2, per replayed tick: put back what the entity wanted that tick.
 - `_rollback_simulate(dt: float, tick: int) -> void`: Rollback step 3, per replayed tick: run the entity's normal simulation again.
-- `_sync_collision() -> void`: Makes the physics world see where this body is right now, so several ticks in one frame (a replay) don't collide with stale positions.
+- `sync_collision() -> void`: Makes the physics world see where this body is right now, so several ticks in one frame (a replay) don't collide with stale positions.
   
   A moved body reaches the collision world only at the next physics step; a static body's position applies at once, so it's static for this call.
 - `_rollback_finished() -> void`: Rollback's last step: a following entity gets back what it had before the replay, and its collision position follows.

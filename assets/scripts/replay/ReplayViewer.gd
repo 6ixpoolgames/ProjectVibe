@@ -13,6 +13,11 @@ extends Node3D
 @export_file("*.pbreplay") var file_path := ""
 ## The folder the newest recording is looked for in.
 @export var replays_folder := "user://replays"
+## The strip shows a frame slower than this many milliseconds orange, and slower than [member very_late_frame_ms] red, with a line at
+## each. When the game has a [DiagnosticsManager], its settings of the same names are used instead.
+@export_range(1.0, 1000.0, 0.5, "or_greater", "suffix:ms") var late_frame_ms := DiagnosticsManager.LATE_FRAME_MS
+## See [member late_frame_ms].
+@export_range(1.0, 1000.0, 0.5, "or_greater", "suffix:ms") var very_late_frame_ms := DiagnosticsManager.VERY_LATE_FRAME_MS
 
 const TEAM_COLOURS: Array[Color] = [Color(0.35, 0.65, 1.0), Color(1.0, 0.35, 0.3), Color(0.4, 0.5, 1.0), Color(0.5, 0.9, 0.4),
 	Color(1.0, 0.8, 0.3)]
@@ -43,6 +48,11 @@ var _strip_next_block := 0 # the next block to read for the strip
 
 
 func _ready() -> void:
+	var game_mode := get_node_or_null("/root/GameMode") as GameModeSingleton
+	var diagnostics := game_mode.get_module(DiagnosticsManager) as DiagnosticsManager if game_mode else null
+	if diagnostics:
+		late_frame_ms = diagnostics.late_frame_ms
+		very_late_frame_ms = diagnostics.very_late_frame_ms
 	_build_scene()
 	var path := _choose_file()
 	if path == "":
@@ -76,21 +86,6 @@ func show_tick(tick: int) -> void:
 ## The tick shown now.
 func get_shown_tick() -> int:
 	return _shown_tick
-
-
-## How many ghosts are visible now, for tests.
-# REFACTOR: this and get_reader are read only by replay_selftest (replay/CHANGELOG.md).
-func get_visible_ghost_count() -> int:
-	var count := 0
-	for id: int in _ghosts:
-		if _ghosts[id][0].visible:
-			count += 1
-	return count
-
-
-## The reader behind the viewer, for tests.
-func get_reader() -> ReplayReader:
-	return _reader
 
 
 func _process(delta: float) -> void:
@@ -463,8 +458,6 @@ func _build_scene() -> void:
 
 
 # Reads a few blocks' diagnostics a frame into the strip's columns, until the whole recording is in.
-# REFACTOR: reads the reader's private _blocks for each block's first and last tick. A public ReplayReader.get_block_ticks(index)
-# would keep the reader's insides its own. Extensible. See CHANGELOG.md.
 func _fill_strip() -> void:
 	if _strip == null:
 		return
@@ -473,8 +466,9 @@ func _fill_strip() -> void:
 	var blocks := _reader.get_block_count()
 	var read := 0
 	while _strip_next_block < blocks and read < 8:
-		var from: int = _reader._blocks[_strip_next_block][0]
-		var to: int = _reader._blocks[_strip_next_block][1]
+		var ticks := _reader.get_block_ticks(_strip_next_block)
+		var from: int = ticks[0]
+		var to: int = ticks[1]
 		for entry: Array in _reader.get_diagnostics(from, to):
 			var column := clampi(int(float(entry[0] - first) / span * (_strip_values.size() - 1)), 0, _strip_values.size() - 1)
 			_strip_values[column] = maxf(_strip_values[column], float(entry[1].frame_ms))
@@ -494,10 +488,10 @@ func _draw_strip() -> void:
 		if value < 0.0:
 			continue
 		any = true
-		var colour := Color(0.35, 0.6, 1.0) if value <= 17.5 else (Color(1.0, 0.65, 0.25) if value <= 34.0 else Color(1.0, 0.3, 0.3))
+		var colour := Color(0.35, 0.6, 1.0) if value <= late_frame_ms else (Color(1.0, 0.65, 0.25) if value <= very_late_frame_ms else Color(1.0, 0.3, 0.3))
 		var height := minf(value / scale_ms, 1.0) * size.y
 		_strip.draw_rect(Rect2(i * width, size.y - height, maxf(width, 1.0), height), colour)
-	for line: float in [1000.0 / 60.0, 1000.0 / 30.0]:
+	for line: float in [late_frame_ms, very_late_frame_ms]:
 		var at := size.y - line / scale_ms * size.y
 		_strip.draw_line(Vector2(0, at), Vector2(size.x, at), Color(1, 1, 1, 0.35))
 	if _reader and any:

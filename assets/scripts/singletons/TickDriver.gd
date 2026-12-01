@@ -263,7 +263,7 @@ func _phases_of(o: Object) -> int:
 		phases |= _PHASE_CAPTURE
 	if o.has_method(&"_rollback_load") and o.has_method(&"_rollback_input") and o.has_method(&"_rollback_simulate") and o.has_method(&"_tick_record"):
 		phases |= _PHASE_PREDICTED
-	if o.has_method(&"_sync_collision"):
+	if o.has_method(&"sync_collision"):
 		phases |= _PHASE_SYNCING
 	if o.has_method(&"_tick_simulate"):
 		phases |= _PHASE_SIMULATE
@@ -417,9 +417,9 @@ func rollback(from_tick: int) -> bool:
 	# itself, so the usual client replay of just its own pawn skips this and pays nothing.
 	var to_sync: Array = []
 	if loaded.size() > 1:
-		to_sync = loaded.filter(func(p): return p.has_method(&"_sync_collision"))
+		to_sync = loaded.filter(func(p): return p.has_method(&"sync_collision"))
 	for p in to_sync:
-		p._sync_collision()
+		p.sync_collision()
 	for p in loaded:
 		if is_instance_valid(p) and p.has_method(&"_rollback_after_load"):
 			p._rollback_after_load(from_tick)
@@ -447,7 +447,7 @@ func rollback(from_tick: int) -> bool:
 		_commit_entities(t, handles)
 		for p in to_sync:
 			if is_instance_valid(p):
-				p._sync_collision()
+				p.sync_collision()
 	tick = real_tick
 	# Lets following entities go back to what they had before the replay.
 	for p in loaded:
@@ -539,7 +539,7 @@ func _sync_collision_world() -> void:
 	for p in _syncing:
 		# Following entities don't move during simulation, and this runs when the machine is already behind, so a swarm mustn't add to it.
 		if is_instance_valid(p) and not (p.has_method(&"is_following_server") and p.is_following_server()):
-			p._sync_collision()
+			p.sync_collision()
 
 
 ## Empties the timing record. See [member profile_enabled].

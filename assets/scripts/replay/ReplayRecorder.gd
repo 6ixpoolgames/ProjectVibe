@@ -2,7 +2,7 @@
 ## Records every pawn, every tick, to a replay file.
 ##
 ## A GameMode module ([code]GameMode.replay_recorder[/code]) that records nothing until [method start_recording] is called when play
-## starts (the samples do; [DiagnosticsManager] does if none is running). Once a tick ([signal TickDriver.after_tick], which never
+## starts (the samples do), or, with [member always_on], starts itself when play starts and none is running. Once a tick ([signal TickDriver.after_tick], which never
 ## fires during a rollback replay) it gives new pawns a replay id and has each channel write its bytes into the current block; every
 ## [member block_seconds] the block, opening with a keyframe, goes to the [ReplayWriter]. A game adds its own channels with
 ## [method add_channel] before recording starts.
@@ -31,6 +31,9 @@ const LOCAL_IDS_START := 1 << 30
 
 ## Off: [method start_recording] does nothing.
 @export var enabled := true
+## On, a recording starts by itself when play starts and none is running: offline when the local player first possesses a pawn, and
+## on hosting or joining (diagnostics v0: replays always on). A game that starts its own (the samples do) is left alone.
+@export var always_on := true
 ## Where recordings go. Each role gets a folder of its own inside it.
 @export var folder := "user://replays"
 ## On, a run with no display (a test, a dedicated server) records into folder/headless/<role> instead, with its own [member keep_recordings].
@@ -57,6 +60,7 @@ var _recording := false
 var _path := ""
 var _writer: ReplayWriter = null
 var _driver: Node = null
+var _session: Node = null
 var _ids := {} # pawn instance id -> replay id
 var _arrived: Array = [] # pawns that entered the tree since last tick, handed to the channels at the next tick
 var _next_local_id := LOCAL_IDS_START
@@ -79,16 +83,30 @@ func _init() -> void:
 	set_process(false)
 	set_physics_process(false)
 	# The base's channels; diagnostics (6) is added by DiagnosticsManager when the game has it.
-	# REFACTOR: the same list of base channels as ReplayReader._init, written out twice. One list on ReplayChannel is one place to add
-	# a channel. Extensible. See CHANGELOG.md.
-	for channel: ReplayChannel in [ReplayMotionChannel.new(), ReplayInputChannel.new(), ReplaySpawnChannel.new(),
-			ReplayWorldChannel.new(), ReplayGameplayChannel.new(), ReplayColumnChannel.new()]:
-		_channels.append(channel)
+	_channels.append_array(ReplayChannel.base_channels(false))
 
 
 func _on_module_added(game_mode: GameModeSingleton) -> void:
 	game_mode.replay_recorder = self
 	_driver = get_node_or_null("/root/TickDriver")
+	_session = get_node_or_null("/root/NetworkSession")
+	var possession: PossessionCoordinator = game_mode.possession_coordinator
+	if possession:
+		possession.possessed.connect(_on_possessed)
+	if _session:
+		_session.hosted.connect(_start_always_on.bind("host"))
+		_session.joined.connect(_start_always_on.bind("client"))
+
+
+# Always on, offline: the local player's first possession starts play. Hosting and joining have their own signals.
+func _on_possessed(peer: int, _pawn: Pawn) -> void:
+	if peer == 0 and not (_session and _session.is_connected_to_session()):
+		_start_always_on("host")
+
+
+func _start_always_on(role: String) -> void:
+	if always_on and not _recording:
+		start_recording(role)
 
 
 func _on_module_removed(game_mode: GameModeSingleton) -> void:

@@ -178,16 +178,14 @@ const UNIT_TYPE := "unit"
 ## Where spawned entities go. Defaults to the current scene.
 var world_root: Node = null
 ## Which address the server listens on. "*" is all of them.
-var bind_address: String = "*"
-# REFACTOR: the three packet limits below and bind_address are plain vars, not exports like the settings above, so a designer can't
-# set them without code (designer friendly). See netcode/CHANGELOG.md.
+@export var bind_address: String = "*"
 ## Server: most packets one client may send a second, so a broken or hostile client can't bury the server. Over it, [member max_bytes_per_second]
 ## or [member max_packet_bytes], packets are dropped and counted in stats (0: no limit). A pawn costs a client about 60 packets and 6 KB a second.
-var max_packets_per_second: int = 2000
+@export_range(0, 100000, 1, "or_greater") var max_packets_per_second: int = 2000
 ## Server: the most bytes one client may send a second. See [member max_packets_per_second].
-var max_bytes_per_second: int = 256 * 1024
+@export_range(0, 16777216, 1, "or_greater", "suffix:B") var max_bytes_per_second: int = 256 * 1024
 ## Server: the largest packet a client may send. See [member max_packets_per_second].
-var max_packet_bytes: int = 64 * 1024
+@export_range(0, 16777216, 1, "or_greater", "suffix:B") var max_packet_bytes: int = 64 * 1024
 ## Something that can hold packets back on their way out and in, or null, which is normal. NetDebugModule fills it with its fake
 ## network. It has hold_outgoing(peer, bytes, reliable), hold_incoming(peer, bytes), release_due(now_usec) and clear().
 var packet_filter: Object = null
@@ -244,11 +242,6 @@ const DELTA_MASK_BITS := NetDeltas.MASK_BITS
 const DELTA_MAX_BASELINE_AGE := 48
 ## How many ticks of received state a client keeps per entity, for decoding deltas.
 const BASELINE_RING := 64
-# REFACTOR: a base autoload naming a file in netcode/debug/; docs/TEST_AND_DEBUG_CODE.md says a base class should never name a debug
-# class (production kept apart from debug code). NetMonitors could attach itself instead, from an editor-only plugin or a
-# DiagnosticsManager-style module. See netcode/CHANGELOG.md.
-## The debugger graphs' script, loaded only if it's there (see _ready).
-const NET_MONITORS_SCRIPT := "res://assets/scripts/netcode/debug/NetMonitors.gd"
 ## The most ticks one ACK packet may name. A client sends at most this many, and the server refuses a packet claiming more, so one
 ## packet can't make it walk through a long made-up list.
 const MAX_ACK_ENTRIES := 8
@@ -317,6 +310,7 @@ var _inbox_counts: Dictionary = {}   # peer -> how many of those are theirs
 var _codec: Object = null             # NetCodec, or null to use NetPackets
 var _cached_hash := 0                # content_hash is costly and a client can ask for it, so it's kept
 var _hash_is_cached := false
+var _content_hash_parts := {}        # name -> Callable returning a String, in the order added (add_content_hash_part)
 var _clock := NetClock.new()
 var _clock_ready := false
 var _next_ping_usec := 0
@@ -351,6 +345,9 @@ func _init() -> void:
 	snapshot_receiver = NetSnapshotReceiver.new(self)
 	connections = NetConnections.new(self)
 	channels = NetChannels.new(self)
+	add_content_hash_part("tags", func() -> String: return str(TagRegistry.content_hash())) # every category's tags, navigation's included
+	# The named actions in bit order, so peers agree on what each input bit means even when a build id replaces the file part.
+	add_content_hash_part("input_actions", func() -> String: return ",".join(InputActions.get_actions()))
 
 
 func _ready() -> void:
@@ -370,10 +367,6 @@ func _ready() -> void:
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 	(multiplayer as SceneMultiplayer).peer_packet.connect(_on_packet)
 	(multiplayer as SceneMultiplayer).server_relay = false
-	# The netcode's graphs in the editor's Debugger > Monitors, only while that debugger is attached. Loaded by file, not class name, so a
-	# game exported without netcode/debug/ still loads this script. Deferred, so it runs after this frame's setup.
-	if EngineDebugger.is_active() and ResourceLoader.exists(NET_MONITORS_SCRIPT):
-		(load(NET_MONITORS_SCRIPT) as GDScript).call_deferred(&"on", self)
 
 
 func _process(_delta: float) -> void:
@@ -403,6 +396,14 @@ func _pump() -> void:
 
 
 # --- Connecting --------------------------------------------------------------------------------
+
+## Adds a table a server and its clients must agree on to [method content_hash], so the handshake refuses a client whose copy differs: a
+## game's own item or recipe list, say. [param part] returns the table as a String (a hash of it is fine). Add it on every machine, before
+## hosting or joining; adding a name again replaces its part. The base adds "tags" and "input_actions".
+func add_content_hash_part(part_name: String, part: Callable) -> void:
+	_content_hash_parts[part_name] = part
+	_hash_is_cached = false
+
 
 ## Adds a type of entity that can be spawned. Every machine must add the same ones.
 func register_type(type_name: String, scene: PackedScene) -> void:
@@ -611,17 +612,15 @@ func limit_view_ticks_behind(peer: int, claimed: float, tick: int) -> float:
 
 
 ## A number that's the same on two machines only if they run the same content; the handshake refuses a client whose differs. It covers the
-## packet format, tag sets, input actions, engine build, physics settings, entity schemas, and the game's files (or [constant BUILD_ID_SETTING] if set).
+## packet format, the tables added with [method add_content_hash_part] (tag sets and input actions, and a game's own), engine build, physics
+## settings, entity schemas, and the game's files (or [constant BUILD_ID_SETTING] if set).
 func content_hash() -> int:
 	if _hash_is_cached:
 		return _cached_hash
-	# REFACTOR: the netcode names other systems' tables here (TagRegistry, InputActions). A list that systems add their own part to
-	# would let a game's own table join the check without editing the session (extensible). See netcode/CHANGELOG.md.
 	var parts := PackedStringArray()
 	parts.append(str(NetPackets.PROTOCOL_VERSION))
-	parts.append(str(TagRegistry.content_hash())) # every category's tags, navigation's included
-	# The named actions in bit order, so peers agree on what each input bit means even when a build id replaces the file part below.
-	parts.append(",".join(InputActions.get_actions()))
+	for part_name: String in _content_hash_parts: # in the order added, the same on every machine
+		parts.append(part_name + "=" + str((_content_hash_parts[part_name] as Callable).call()))
 	parts.append(String(Engine.get_version_info()["hash"]))
 	# The tick rate isn't part of this. The server chooses it for the match and hands it over in WELCOME, but the hash is checked
 	# before that, so a client started at the default rate must still match a 30-tick server.
@@ -965,7 +964,7 @@ func _on_packet(peer: int, bytes: PackedByteArray) -> void:
 	# talking).
 	stats["largest_packet_received"] = maxi(stats["largest_packet_received"], bytes.size())
 	if connections.links.has(peer):
-		connections.links[peer]["heard_usec"] = Time.get_ticks_usec()
+		(connections.links[peer] as NetConnections.LinkRecord).heard_usec = Time.get_ticks_usec()
 	if bytes.is_empty():
 		stats["bad_packets"] += 1
 		return
@@ -1043,7 +1042,7 @@ func _on_peer_disconnected(peer: int) -> void:
 	# Reported first, including a peer _drop_silent_peers already removed from _peers. ENet can't tell a
 	# client closing the connection from one that stopped answering; seconds_since_heard in the details can.
 	if _mode == Mode.SERVER and connections.links.has(peer):
-		var given: String = connections.links[peer]["reason"]
+		var given: String = (connections.links[peer] as NetConnections.LinkRecord).reason
 		connection_ended.emit(peer, given if given != "" else "the client closed the connection or stopped answering", connections._link_details(peer))
 		connections.links.erase(peer)
 	if _mode != Mode.SERVER or not _peers.has(peer):
