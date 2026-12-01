@@ -242,7 +242,7 @@ sidecar("eldritch_blast_bolt", {
     "clips": [[0.0, "CastMissile"]], "clip_at": RELEASE})
 
 def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=40,
-                      grow=0.3, delay=0.02, rate=48.0, hot=2.5):
+                      grow=0.3, delay=0.18, rate=52.0, hot=2.5):
     """A ring of runes that grows from size_from to size_to (the sprite's width, metres) over the first grow of its life, then
     holds, while runes are typed round it, typewriter fashion, from the first moment. The runes keep their size in the world (the
     band is band metres tall), so the count round the ring follows its circumference. It starts empty; after delay (a part of the life)
@@ -301,7 +301,7 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
 # --- Part 3: the impact -------------------------------------------------------------------------------------------------------------
 
 arc_ends = [[0.7, 0.35, 0.2], [-0.6, 0.5, -0.3], [0.2, -0.4, 0.65], [-0.3, -0.2, -0.75], [0.1, 0.8, 0.1]]
-effect("eldritch_blast_hit", 1.35,
+effect("eldritch_blast_hit", 1.5,
        "Eldritch blast, part 3 of 3: the impact, at the effect's origin (spawn it where the bolt ended). A magenta flare and a "
        "shock ring that, once open, has runes typed into it one at a time, the infernal seal burning out where it struck, shards flung out, viscous tendrils lashing out for a moment and a wisp "
        "of void smoke. Written by make_eldritch_blast.py.",
@@ -316,7 +316,7 @@ effect("eldritch_blast_hit", 1.35,
                 {"id": "body", "op": "math", "fn": "max", "a": "g", "b": "star"},
                 {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.5, "$accent"], [1, "$core"]]},
             ], "color": "ramp", "alpha": "body", "emission": {"curve": [[0, 6], [1, 2]]}}},
-           growing_rune_ring("ring", 1.3, 0.5, 1.9, rate=48.0),
+           growing_rune_ring("ring", 1.45, 0.5, 1.9, rate=52.0),
            {"id": "seal", "type": "sprite", "role": "core", "start": 0.02, "life": 0.34,
             "opacity": {"curve": [[0, 1], [0.5, 0.8], [1, 0]]},
             "comment": "The seal stamped where it struck, burning away from the edge in.",

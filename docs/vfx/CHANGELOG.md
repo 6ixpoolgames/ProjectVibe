@@ -25,7 +25,7 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
   - **The bolt is an elongated teardrop:** a beam from `tail` to `head`, shaped in its material, with a round hot head tapering back to a point and always lying along the flight. The bolt scene keeps `tail` 0.6 m back and `tail_far` 1.4 m back.
   - **Smoother tendrils:** they're thinner and dimmer so the drop reads, and kept off the ribbon's edges, where they had run flat and turned sharp corners.
 - **Fourth pass:**
-  - **Typewriter runes:** the impact's ring opens empty over its first 30%, then holds. From the first moment, runes are stamped one at a time round the ring, 48 a second, never ahead of the open space. Each lands white-hot and cools to violet over the next few. The impact now lasts 1.35 s.
+  - **Typewriter runes:** the impact's ring opens empty over its first 30%, then holds. Once it's about 85% open (18% into its life), runes are stamped one at a time round the ring, 52 a second, never ahead of the open space. Each lands white-hot and cools to violet over the next few. The impact now lasts 1.5 s.
   - **More particles:** 60 bigger, longer-lived shards, and 56 embers that drift up and flicker out.
 
 ## 2026-12-01: the base abilities' effects
