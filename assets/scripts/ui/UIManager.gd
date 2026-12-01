@@ -59,8 +59,13 @@ var debug_keys := DebugKeys.new()
 var last_sound := &""
 ## Auto-sizes and aligns the text of every button in the UI's screens, by the skin's settings.
 var text_fit := UITextFit.new()
-var _sound_player: AudioStreamPlayer = null
-var _project_scale_mode := -1 # the window's stretch mode from the project, kept to go back to from manual scaling
+var _sound_player: AudioStreamPlayer = null # the one that played last
+var _sound_players: Array[AudioStreamPlayer] = []
+var _next_sound_player := 0
+var _project_scale_mode := -1
+var _cursor_held := false # the cursor is shown for open screens
+var _mode_before := Input.MOUSE_MODE_VISIBLE # the game's mouse mode to give back when they close
+var _game_mode := Input.MOUSE_MODE_VISIBLE # the game's mouse mode, as last seen with no such screen open # the window's stretch mode from the project, kept to go back to from manual scaling
 var _hovered_button: BaseButton = null
 
 
@@ -68,6 +73,7 @@ func _ready() -> void:
 	# Menus work while the game is paused.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().node_added.connect(_on_node_added)
+	get_tree().scene_changed.connect(close_all)
 	preset = UIPreset.new()
 	set_player_settings(UIPlayerSettings.load_settings(player_settings_path))
 
@@ -113,6 +119,7 @@ func restyle() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_cursor()
 	var viewport := get_viewport()
 	var hovered: Control = viewport.call(&"gui_get_hovered_control") if viewport and viewport.has_method(&"gui_get_hovered_control") else null
 	update_tooltip(hovered, viewport.get_mouse_position() if viewport else Vector2.ZERO, delta)
@@ -147,6 +154,39 @@ func _apply_scale() -> void:
 	root.content_scale_factor = player_settings.ui_scale
 
 
+## True while an open screen wants the mouse cursor ([member UIScreen.shows_cursor]): a menu, a dialog, a window.
+func wants_cursor() -> bool:
+	for screen in _open:
+		if screen.shows_cursor and screen.visible:
+			return true
+	return false
+
+
+# Shows the cursor while a screen wants it, and gives the game back its mouse mode after. It runs each frame, so a game that
+# captures the mouse while a menu is open (possessing a pawn, say) is corrected at once, and that capture is what comes back.
+# The mode given back is the one seen the frame before the first screen opened: a key that freed the mouse as it opened the menu
+# (Escape) doesn't count, so Resume returns to mouse-look.
+func _update_cursor() -> void:
+	if wants_cursor():
+		if not _cursor_held:
+			_cursor_held = true
+			_mode_before = _game_mode
+		elif Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+			_mode_before = Input.mouse_mode # the game asked for this meanwhile
+		if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	if _cursor_held:
+		_cursor_held = false
+		Input.mouse_mode = _mode_before
+	_game_mode = Input.mouse_mode
+
+
+## The game's mouse mode the UI gives back when the last screen wanting the cursor closes, or the game's own now when none is open.
+func mouse_mode_after_menus() -> Input.MouseMode:
+	return _mode_before if _cursor_held else Input.mouse_mode
+
+
 # Every button that joins one of the UI's layers gets its text fitted and aligned.
 func _on_node_added(node: Node) -> void:
 	var button := node as Button
@@ -165,11 +205,15 @@ func play_sound(kind: StringName) -> bool:
 	var stream: AudioStream = skin.get(String(kind) + "_sound")
 	if stream == null:
 		return false
-	if _sound_player == null:
-		_sound_player = AudioStreamPlayer.new()
-		_sound_player.name = "Sounds"
-		_sound_player.max_polyphony = 4
-		add_child(_sound_player)
+	# A few players taking turns: setting a playing player's stream stops it, so one player cut each sound off with the next.
+	if _sound_players.is_empty():
+		for i in 4:
+			var player := AudioStreamPlayer.new()
+			player.name = "Sounds" if i == 0 else "Sounds%d" % i
+			add_child(player)
+			_sound_players.append(player)
+	_sound_player = _sound_players[_next_sound_player]
+	_next_sound_player = (_next_sound_player + 1) % _sound_players.size()
 	_sound_player.bus = AudioBuses.name_or_master(AudioBuses.UI)
 	_sound_player.volume_db = skin.sound_volume_db
 	_sound_player.stream = stream
@@ -265,7 +309,13 @@ func layer_fade(layer: UILayers.Layer) -> float:
 func open(screen_name: StringName, view_model: Variant = null) -> UIScreen:
 	var already := get_screen(screen_name)
 	if already:
-		bring_to_front(already)
+		if already.layer == UILayers.Layer.MENUS:
+			# A menu lower in the stack (the pause menu, from options): back to it, closing the menus above it, as Back would.
+			for screen in _open.duplicate():
+				if screen != already and screen.layer == UILayers.Layer.MENUS and _open.find(screen) > _open.find(already):
+					close(screen)
+		else:
+			bring_to_front(already)
 		return already
 	var scene := preset.scene_for(screen_name)
 	var screen := scene.instantiate() as UIScreen if scene else null
@@ -282,16 +332,37 @@ func open_screen(screen: UIScreen, view_model: Variant = null, screen_name := &"
 	screen.view_model = view_model
 	_roots[screen.layer].add_child(screen)
 	_open.append(screen)
+	# A screen freed or taken out any other way than close() is forgotten too, so it never holds the pause or the input.
+	screen.tree_exited.connect(_on_screen_gone.bind(screen), CONNECT_ONE_SHOT)
 	screen._on_opened()
 	if screen.first_focus:
 		_focus_later(screen.first_focus)
 	_update_pause()
 	_show_top_menu()
+	_update_cursor()
 	if screen.layer in ANIMATED_LAYERS:
 		_play_open_transition(screen)
 		play_sound(&"open")
 	screen_opened.emit(screen)
 	return screen
+
+
+## Closes every open screen: a scene change does this, as the screens belonged to the scene that opened them (the pause menu's
+## Quit to the title, say). The HUD opens again on its next use.
+func close_all() -> void:
+	for screen in _open.duplicate():
+		close(screen)
+
+
+# A screen that left the tree without close() (freed directly, or its layer emptied): forget it as close() would.
+func _on_screen_gone(screen: UIScreen) -> void:
+	if not _open.has(screen):
+		return # close() took it out first
+	_open.erase(screen)
+	_update_pause()
+	_show_top_menu()
+	_update_cursor()
+	screen_closed.emit(screen)
 
 
 ## Closes a screen, given itself or its name. False if it isn't open.
@@ -307,6 +378,7 @@ func close(target: Variant) -> bool:
 		play_sound(&"close")
 	_update_pause()
 	_show_top_menu()
+	_update_cursor()
 	var top := top_screen()
 	if top and top.first_focus:
 		_focus_later(top.first_focus)
@@ -395,7 +467,7 @@ func window_at(point: Vector2) -> UIWindow:
 
 ## Where the window named [param screen_name] was last left (position and size), or an empty rectangle if it never was.
 func window_placement(screen_name: StringName) -> Rect2:
-	return _layout().get_value("windows", String(screen_name), Rect2())
+	return SettingsFileReader.rect(_layout(), "windows", String(screen_name), Rect2())
 
 
 ## Remembers where the window named [param screen_name] is, for the next time it opens, and saves it.
@@ -500,6 +572,9 @@ func _ensure_layers() -> void:
 
 ## Moves an open screen in front of the others on its layer (and newest, for Back).
 func bring_to_front(screen: UIScreen) -> void:
+	for other in _open:
+		if other.layer > screen.layer and other.input_mode == UIScreen.InputMode.UI_ONLY and other.visible:
+			return # a menu or dialog above it has the input: it stays where it is
 	_open.erase(screen)
 	_open.append(screen)
 	screen.get_parent().move_child(screen, -1)

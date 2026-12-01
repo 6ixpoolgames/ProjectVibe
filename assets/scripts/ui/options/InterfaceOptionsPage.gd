@@ -17,7 +17,8 @@ func _build() -> void:
 	var settings := UIManager.player_settings
 	# While dragging, the scale applies only when the slider is let go: rescaling mid-drag would move the slider under the pointer.
 	var apply_unless_dragging := func(value: float) -> void:
-		if not _dragging:
+		# A press on the track then a drag starts no drag signal until it moves, so a held mouse button counts as dragging too.
+		if not _dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			settings.ui_scale = value
 	var as_percent := func(value: float) -> String: return "%d%%" % roundi(value * 100.0)
 	var scale_slider := add_slider("UI scale", "How big menus, windows and text are. 100% fits a 1280 × 720 screen; larger is easier to read.",

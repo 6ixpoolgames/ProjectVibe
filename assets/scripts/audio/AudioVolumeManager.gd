@@ -11,13 +11,12 @@ extends GameModeModule
 const _OFFSET := &"_audio_volume_db"     # the volume change applied to a player now
 const _DRY := &"_audio_volume_dry"       # its own filter settings, kept while it's muffled: [cutoff, db]
 const _MUFFLE := &"_audio_volume_muffle" # how muffled it is now, 0 to 1
+const _WHERE := &"_audio_volume_where"   # [the position it was last looked up at, the volume found there]
+## A sound that has moved less than this (metres) since its volume was last looked up keeps it, saving a physics query.
+const LOOKUP_MOVE := 0.25
 
 ## The volume the listener is in, or null outdoors.
 var listener_volume: AudioVolume = null
-
-
-func _ready() -> void:
-	process_mode = Node.PROCESS_MODE_ALWAYS
 
 
 ## The volume [param point] is in: of those it's inside, the one with the highest priority. Null outside all of them.
@@ -48,11 +47,23 @@ func _physics_process(delta: float) -> void:
 		if player == null or not player.is_inside_tree():
 			continue
 		if not player.playing:
-			forget(player) # between sounds: a pooled player's next sound starts clean
+			clear(player) # between sounds: its next starts at its own volume and filter
 			continue
-		_muffle(player, volume_at(player.global_position) if ear else listener_volume, delta)
+		_muffle(player, _volume_of(player) if ear else listener_volume, delta)
 	for node in get_tree().get_nodes_in_group(AudioVolume.AMBIENCE_GROUP):
 		_fade_ambience(node as AudioVolume, delta)
+
+
+# A sound's volume, looked up again only once it has moved (most sounds stand still while they play).
+func _volume_of(player: AudioStreamPlayer3D) -> AudioVolume:
+	var at := player.global_position
+	var where: Array = player.get_meta(_WHERE, [])
+	if not where.is_empty() and (where[0] as Vector3).distance_squared_to(at) < LOOKUP_MOVE * LOOKUP_MOVE \
+			and (where[1] == null or is_instance_valid(where[1])):
+		return where[1]
+	var volume := volume_at(at)
+	player.set_meta(_WHERE, [at, volume])
+	return volume
 
 
 ## How muffled a sound in [param sound_volume] is to a listener in [param ear_volume]: the volume change (dB) and the low-pass
@@ -99,10 +110,19 @@ func _muffle(player: AudioStreamPlayer3D, sound_volume: AudioVolume, delta: floa
 		player.remove_meta(_DRY)
 
 
-## Forgets what it changed on [param player]: for a pooled player starting a new sound, whose volume and filter are set afresh.
-static func forget(player: Node) -> void:
-	for key in [_OFFSET, _DRY, _MUFFLE]:
-		player.remove_meta(key)
+## Undoes what it changed on [param player] (its volume and filter) and forgets it: between sounds, so a player that plays again,
+## pooled or a game's own, starts clean rather than muffled a little more each time.
+static func clear(player: Node) -> void:
+	var spatial := player as AudioStreamPlayer3D
+	if spatial == null:
+		return
+	spatial.volume_db -= float(spatial.get_meta(_OFFSET, 0.0))
+	if spatial.has_meta(_DRY):
+		var dry: Array = spatial.get_meta(_DRY)
+		spatial.attenuation_filter_cutoff_hz = dry[0]
+		spatial.attenuation_filter_db = dry[1]
+	for key in [_OFFSET, _DRY, _MUFFLE, _WHERE]:
+		spatial.remove_meta(key)
 
 
 func _fade_ambience(volume: AudioVolume, delta: float) -> void:

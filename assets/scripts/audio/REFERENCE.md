@@ -21,9 +21,7 @@ Every class in `assets/scripts/audio/`, from its doc comments. The overview is i
 
 The project's audio buses by name, and the few things code does with them: find one, and set its volume.
 
-The buses themselves are in `res://default_bus_layout.tres` (made by `tools/audio/make_bus_layout.gd`, then
-edited in the editor's Audio panel). Godot plays a sound whose bus doesn't exist on Master without a word, so
-`index_or_master()` warns once per missing name, and a typo shows up.
+The buses themselves are in `res://default_bus_layout.tres` (made by `tools/audio/make_bus_layout.gd`, then edited in the editor's Audio panel). Godot plays a sound whose bus doesn't exist on Master without a word, so `index_or_master()` warns once per missing name, and a typo shows up.
 
 ### Constants
 
@@ -88,17 +86,13 @@ The player's volumes, one per bus (Master, Music, SFX, Voice), from 0 (silent) t
 `res://assets/scripts/audio/AudioVolume.gd`, extends [`Area3D`](https://docs.godotengine.org/en/stable/classes/class_area3d.html)
 
 A space that sounds different (Unreal's Audio Volume): a house, a hall, a cave. Give it a collision shape covering the space.
+**Reverb:** sounds inside it send a share to a shared reverb bus (Room, Hall or Cave), through Godot's area reverb, keeping their own bus and volume setting.
 
-**Reverb:** sounds inside it send a share to a shared reverb bus (Room, Hall or Cave), through Godot's area reverb, keeping
-their own bus and volume setting.
-
-**Interior settings:** when the listener and a sound are on different sides of its boundary, the sound is quieter and muffled:
-the street from inside a house, the house from the street. [`AudioVolumeManager`](#audiovolumemanager) applies them.
+**Interior settings:** when the listener and a sound are on different sides of its boundary, the sound is quieter and muffled: the street from inside a house, the house from the street. [`AudioVolumeManager`](#audiovolumemanager) applies them.
 
 **Ambience:** an optional loop (room tone, wind) that fades in while the listener is inside.
 
-Where volumes overlap, the one with the highest `Area3D.priority` counts, as in Unreal. It sits on its own physics layer
-(`LAYER`), so nothing else's queries meet it.
+Where volumes overlap, the one with the highest `Area3D.priority` counts, as in Unreal. It sits on its own physics layer (`LAYER`), so nothing else's queries meet it.
 
 ### Settings and properties
 
@@ -127,45 +121,35 @@ Where volumes overlap, the one with the highest `Area3D.priority` counts, as in 
 
 ### Functions
 
-- `heed(player: AudioStreamPlayer3D) -> void` *(static)*: Makes `player` heed audio volumes: their reverb and interior settings. [`SoundManager`](#soundmanager) and a placed dialogue voice call it
-  for their players.
+- `heed(player: AudioStreamPlayer3D) -> void` *(static)*: Makes `player` heed audio volumes: their reverb and interior settings. [`SoundManager`](#soundmanager) and a placed dialogue voice call it for their players.
 
 ## AudioVolumeManager
 
 `res://assets/scripts/audio/AudioVolumeManager.gd`, extends [`GameModeModule`](../game_mode/REFERENCE.md#gamemodemodule)
 
 Applies [`AudioVolume`](#audiovolume)s' interior settings and ambience, which Godot doesn't do itself (it does their reverb). A module of GameMode.
-
-Each physics frame it finds the volume the listener (the current camera) is in, and the one each sound in the world is in
-(`AudioVolume.SOUNDS_GROUP`); where they differ, the sound is quieter and muffled, fading in and out over the volume's
-crossfade time. The listener's volume's ambience fades in, the others' out. The muffling is a change to the player's volume and
-its low-pass filter, undone when it's no longer needed.
+Each physics frame it finds the volume the listener (the current camera) is in, and the one each sound in the world is in (`AudioVolume.SOUNDS_GROUP`); where they differ, the sound is quieter and muffled, fading in and out over the volume's crossfade time. The listener's volume's ambience fades in, the others' out. The muffling is a change to the player's volume and its low-pass filter, undone when it's no longer needed.
 
 ### Settings and properties
 
 - `listener_volume: AudioVolume` = `null`: The volume the listener is in, or null outdoors.
 
+### Constants
+
+- `LOOKUP_MOVE = 0.25`: A sound that has moved less than this (metres) since its volume was last looked up keeps it, saving a physics query.
+
 ### Functions
 
 - `volume_at(point: Vector3) -> AudioVolume`: The volume `point` is in: of those it's inside, the one with the highest priority. Null outside all of them.
-- `muffling(sound_volume: AudioVolume, ear_volume: AudioVolume) -> Vector2` *(static)*: How muffled a sound in `sound_volume` is to a listener in `ear_volume`: the volume change (dB) and the low-pass
-  cutoff (Hz), or [0, 0] when they're in the same place. Across two volumes, the sound's interior and the listener's exterior settings
-  add up.
-- `forget(player: Node) -> void` *(static)*: Forgets what it changed on `player`: for a pooled player starting a new sound, whose volume and filter are set afresh.
+- `muffling(sound_volume: AudioVolume, ear_volume: AudioVolume) -> Vector2` *(static)*: How muffled a sound in `sound_volume` is to a listener in `ear_volume`: the volume change (dB) and the low-pass cutoff (Hz), or [0, 0] when they're in the same place. Across two volumes, the sound's interior and the listener's exterior settings add up.
+- `clear(player: Node) -> void` *(static)*: Undoes what it changed on `player` (its volume and filter) and forgets it: between sounds, so a player that plays again, pooled or a game's own, starts clean rather than muffled a little more each time.
 
 ## PawnAudio
 
 `res://assets/scripts/audio/PawnAudio.gd`, extends [`GameModeModule`](../game_mode/REFERENCE.md#gamemodemodule)
 
-Plays each pawn's sounds ([`PawnSounds`](#pawnsounds)) through the [`SoundManager`](#soundmanager): its abilities as they start, being hit, dying, and footsteps.
-A module of GameMode; it needs a SoundManager too.
-
-It only listens and watches. Abilities: `AbilityManager.ability_started` on every pawn, which every machine sees (a client
-for its own pawn's prediction and others' from snapshots); starts re-run while the tick driver re-simulates after a rollback are
-skipped, and so is a start already heard (the same ability and tick), so a corrected prediction doesn't play twice. Hits and
-deaths: from the pawn's state, which every machine has, since a hit is decided on the server only: Health going down is a hit,
-becoming dead a death. Footsteps: how far a pawn's visual moves on the ground. State and footsteps are watched only for pawns
-within `watch_range` of the listener.
+Plays each pawn's sounds ([`PawnSounds`](#pawnsounds)) through the [`SoundManager`](#soundmanager): its abilities as they start, being hit, dying, and footsteps. A module of GameMode; it needs a SoundManager too.
+It only listens and watches. Abilities: `AbilityManager.ability_started` on every pawn, which every machine sees (a client for its own pawn's prediction and others' from snapshots); starts re-run while the tick driver re-simulates after a rollback are skipped, and so is a start already heard (the same ability and tick), so a corrected prediction doesn't play twice. Hits and deaths: from the pawn's state, which every machine has, since a hit is decided on the server only: Health going down is a hit, becoming dead a death. Footsteps: how far a pawn's visual moves on the ground. State and footsteps are watched only for pawns within `watch_range` of the listener.
 
 ### Settings and properties
 
@@ -175,17 +159,14 @@ within `watch_range` of the listener.
 ### Functions
 
 - `play_for_ability(pawn: Node3D, ability: Node) -> int`: Plays the sound `ability` starting on `pawn` makes, by its name, if it has one.
-- `state_sound(entry: Dictionary, health: float, dead: bool) -> SoundDefinition`: What a pawn's state change sounds like, noting the new state: the death sound as it becomes dead, the hit sound as its Health
-  goes down while alive, else null.
-- `step(entry: Dictionary, moved: float, on_ground: bool, delta: float) -> bool`: Adds `moved` metres to a pawn's walk; true when it's walked a stride and a footstep is due. Standing still, airborne or
-  slower than the footstep speed, it walks nothing (and the next step comes a stride after it moves again).
+- `state_sound(entry: Dictionary, health: float, dead: bool) -> SoundDefinition`: What a pawn's state change sounds like, noting the new state: the death sound as it becomes dead, the hit sound as its Health goes down while alive, else null.
+- `step(entry: Dictionary, moved: float, on_ground: bool, delta: float) -> bool`: Adds `moved` metres to a pawn's walk; true when it's walked a stride and a footstep is due. Standing still, airborne or slower than the footstep speed, it walks nothing (and the next step comes a stride after it moves again).
 
 ## PawnSounds
 
 `res://assets/scripts/audio/PawnSounds.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-What a pawn sounds like: a sound per ability (by the ability's node name, as in the pawn scene: MeleeAttack, Jump, Dash), and for
-being hit, dying and footsteps. [`PawnAudio`](#pawnaudio) plays it for every pawn. Data, so a game swaps the whole set.
+What a pawn sounds like: a sound per ability (by the ability's node name, as in the pawn scene: MeleeAttack, Jump, Dash), and for being hit, dying and footsteps. [`PawnAudio`](#pawnaudio) plays it for every pawn. Data, so a game swaps the whole set.
 
 ### Settings and properties
 
@@ -261,11 +242,7 @@ SoundManager.of(get_tree()).play_at(swing, pawn.global_position)
 `res://assets/scripts/audio/SoundManager.gd`, extends [`GameModeModule`](../game_mode/REFERENCE.md#gamemodemodule)
 
 Plays [`SoundDefinition`](#sounddefinition)s: in the world at a point, following a node, or flat. A module of GameMode, found with `of()`.
-
-Players come from a pool, so a play costs no new node. Each definition's group caps how many play at once, stealing the oldest or
-farthest past the cap; sounds out of earshot of the listener (the current camera) aren't played at all; `max_voices` caps
-everything. Sound is presentation only: nothing here is in the state store, replicated or rolled back, and its randomness is its
-own, so the game plays out the same with or without it.
+Players come from a pool, so a play costs no new node. Each definition's group caps how many play at once, stealing the oldest or farthest past the cap; sounds out of earshot of the listener (the current camera) aren't played at all; `max_voices` caps everything. Sound is presentation only: nothing here is in the state store, replicated or rolled back, and its randomness is its own, so the game plays out the same with or without it.
 
 ```gdscript
 var sounds := SoundManager.of(get_tree())

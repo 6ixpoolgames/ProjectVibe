@@ -8,8 +8,12 @@ Dialogue is this folder: lines, their markup, the reveal schedule, and later the
 
 None.
 
-## 2026-12-01
+## 2026-12-02
 
+- **Fixes from the code review:** the dialogue settings file is read through `SettingsFileReader` (a wrong type was a script error), and `text_speed` is kept from 0.25 to 8 (0 was instant text, which `instant_text` is for).
+
+## 2026-12-01
+- **The cursor:** a dialogue screen that stops play shows the mouse cursor (`UIScreen.shows_cursor`, set with `blocks_game`); dialogue beside play leaves the game its mouse.
 - **The voice in the world** (audio spec 3.2; the owner's go-ahead for the next audio step). `DialogueVoice.speaker_node`: with a speaker set, the voice plays from a 3D player at its mouth (`mouth_offset`), fading by the voice attenuation preset (`attenuation`, `SoundAttenuation`) and quieter and duller from behind (`facing_cone`, `behind_db`); with none, flat as before. Decided as each line starts, as the voice's stream renders live. `DialogueScreen.say(lines, from)` sets it. `hud_test_sample`: T makes the nearest goblin talk. A placed voice heeds audio volumes (a room's reverb, muffled through its walls).
 
 ## 2026-11-30

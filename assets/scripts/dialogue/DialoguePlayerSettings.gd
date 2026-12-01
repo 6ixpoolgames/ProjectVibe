@@ -11,7 +11,13 @@ extends Resource
 static var path := "user://dialogue_settings.cfg"
 
 ## How fast text reveals, on top of everything else (2 is twice as fast).
-@export_range(0.25, 4.0, 0.05, "or_greater") var text_speed := 1.0
+@export_range(0.25, 4.0, 0.05, "or_greater") var text_speed := 1.0:
+	set(value):
+		if is_finite(value):
+			text_speed = clampf(value, TEXT_SPEED_MIN, TEXT_SPEED_MAX) # 0 would be instant text; instant_text is for that
+## The slowest and fastest text speeds a player can set.
+const TEXT_SPEED_MIN := 0.25
+const TEXT_SPEED_MAX := 8.0
 ## Every line shows whole at once.
 @export var instant_text := false
 ## The mumble voice on or off.
@@ -41,7 +47,7 @@ static func load_settings() -> DialoguePlayerSettings:
 	var settings := DialoguePlayerSettings.new()
 	var file := ConfigFile.new()
 	if file.load(path) == OK:
-		settings.text_speed = file.get_value("dialogue", "text_speed", 1.0)
-		settings.instant_text = file.get_value("dialogue", "instant_text", false)
-		settings.voice_on = file.get_value("dialogue", "voice_on", true)
+		settings.text_speed = SettingsFileReader.number(file, "dialogue", "text_speed", 1.0, TEXT_SPEED_MIN, TEXT_SPEED_MAX)
+		settings.instant_text = SettingsFileReader.flag(file, "dialogue", "instant_text", false)
+		settings.voice_on = SettingsFileReader.flag(file, "dialogue", "voice_on", true)
 	return settings

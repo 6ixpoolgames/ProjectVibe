@@ -148,6 +148,11 @@ Every box uses `shared()` unless it's given its own. The voice's volume is the V
 - `instant_text: bool` = `false`: Every line shows whole at once.
 - `voice_on: bool` = `true`: The mumble voice on or off.
 
+### Constants
+
+- `TEXT_SPEED_MIN = 0.25`: The slowest and fastest text speeds a player can set.
+- `TEXT_SPEED_MAX = 8.0`
+
 ### Functions
 
 - `shared() -> DialoguePlayerSettings` *(static)*: The settings every box uses unless it's given its own: the player's, loaded from `path` the first time.
@@ -173,9 +178,7 @@ The defaults read like an unhurried speaker. The player's text speed setting sca
 
 `res://assets/scripts/dialogue/DialogueScreen.gd`, extends [`UIScreen`](../ui/REFERENCE.md#uiscreen)
 
-The dialogue box as a screen of the UI framework: it opens on the HUD layer through [`UIManagerSingleton`](../ui/REFERENCE.md#uimanagersingleton), sits at the bottom of the
-screen, grows upward to fit its text, takes its look from the skin, and pauses with the game. It closes itself when its lines are
-done.
+The dialogue box as a screen of the UI framework: it opens on the HUD layer through [`UIManagerSingleton`](../ui/REFERENCE.md#uimanagersingleton), sits at the bottom of the screen, grows upward to fit its text, takes its look from the skin, and pauses with the game. It closes itself when its lines are done.
 
 ```gdscript
 DialogueScreen.say([DialogueLine.make("Hello.", mira), DialogueLine.make("Bye!", mira)])
@@ -192,8 +195,7 @@ The preset's name for it is `dialogue`, so a game can give it its own scene.
 
 ### Functions
 
-- `say(lines: DialogueLine[], from: Node3D = null) -> DialogueScreen` *(static)*: Opens the dialogue screen (or uses the open one) and plays `lines`. `from`: the character speaking, which the voice
-  comes from in the world (`DialogueVoice.speaker_node`); null, it plays flat. The screen, for its signals.
+- `say(lines: DialogueLine[], from: Node3D = null) -> DialogueScreen` *(static)*: Opens the dialogue screen (or uses the open one) and plays `lines`. `from`: the character speaking, which the voice comes from in the world (`DialogueVoice.speaker_node`); null, it plays flat. The screen, for its signals.
 
 ## DialogueSpeaker
 
@@ -290,31 +292,23 @@ A character appears, then the next waits one letter's time (`1 / characters_per_
 
 The dialogue voice: speaks the line a [`DialogueTextRevealer`](#dialoguetextrevealer) is revealing, in the speaker's [`VoiceProfile`](#voiceprofile), on the Voice bus.
 
-When a line starts it splits it into syllables ([`SyllableSplitter`](#syllablesplitter)) and works out their events ([`VoiceScheduler`](#voicescheduler)); each frame it
-hands the [`VoiceSynth`](#voicesynth) the events the line's clock is about to reach, and keeps the audio a little ahead (`lead_seconds`).
-It follows the clock, not the reveal signals, so the voice never piles up:
+When a line starts it splits it into syllables ([`SyllableSplitter`](#syllablesplitter)) and works out their events ([`VoiceScheduler`](#voicescheduler)); each frame it hands the [`VoiceSynth`](#voicesynth) the events the line's clock is about to reach, and keeps the audio a little ahead (`lead_seconds`). It follows the clock, not the reveal signals, so the voice never piles up:
 - a skip fades the voice out and drops the rest of the line;
-- of several syllables passed in one frame (fast-forward, a slow frame), only the latest sounds, and the rate cap holds in real
-seconds, so fast-forwarding never crams;
+- of several syllables passed in one frame (fast-forward, a slow frame), only the latest sounds, and the rate cap holds in real seconds, so fast-forwarding never crams;
 - one syllable sounds at a time, and a new line fades the last one's tail out first.
 
 A line with no speaker, a speaker with `DialogueSpeaker.has_voice` off, or the player's voice off, is silent.
-
-In the world: with `speaker_node` set (the character talking), the voice comes from it, fading with distance
-(`attenuation`) and quieter and duller from behind (`facing_cone`); a game sets it as a conversation starts. Empty,
-it plays flat, as narration does. Which of the two is decided as each line starts.
+In the world: with `speaker_node` set (the character talking), the voice comes from it, fading with distance (`attenuation`) and quieter and duller from behind (`facing_cone`); a game sets it as a conversation starts. Empty, it plays flat, as narration does. Which of the two is decided as each line starts.
 
 ### Settings and properties
 
 - `revealer: DialogueTextRevealer`: The revealer whose lines it speaks.
-- `lead_seconds: float` = `0.06`: How far ahead the audio is rendered, in seconds: the voice's delay behind the text. Lower is tighter, but too low can stutter
-  on a slow frame.
+- `lead_seconds: float` = `0.06`: How far ahead the audio is rendered, in seconds: the voice's delay behind the text. Lower is tighter, but too low can stutter on a slow frame.
 - `mix_rate: float` = `22050.0`: The frames a second it renders at.
 - `speaker_node: Node3D`: The character speaking, whose position and facing the voice comes from. Empty: the voice plays flat (narration, a radio).
 - `attenuation: SoundAttenuation`: How the voice fades with distance from its speaker. Empty: the base's voice preset (`VOICE_ATTENUATION`).
 - `mouth_offset: Vector3` = `Vector3(0, 1.6, 0)`: Where on the speaker the voice comes from (its mouth), from its origin, in its own space.
-- `facing_cone: float` = `120.0`: How wide a cone in front of the speaker hears the voice in full, in degrees; outside it, it's quieter and duller. 180 or more:
-  the same all round.
+- `facing_cone: float` = `120.0`: How wide a cone in front of the speaker hears the voice in full, in degrees; outside it, it's quieter and duller. 180 or more: the same all round.
 - `behind_db: float` = `-10.0`: How much quieter (dB, as a low-pass) the voice is outside the facing cone.
 - `synth: VoiceSynth`: The synthesizer making its sound.
 - `events: VoiceEvent[]` = `[]`: The line's voice events, in order.
@@ -333,11 +327,8 @@ it plays flat, as narration does. Which of the two is decided as each line start
 
 - `is_placed() -> bool`: True while the voice comes from a speaker in the world.
 - `stop_voice() -> void`: Fades the voice out and drops the rest of the line. A skip, a stopped box, or a new line does this.
-- `reschedule() -> void`: Works out the rest of the line's voice again from the profile as it is now, so a change to it is heard mid-line (a voice
-  tuner calls this as its sliders move). The tone's own settings (waveform, vowels, consonants, vibrato, volume) are read as each
-  sound is made and need no call; pitch and the speech melody are planned when the line starts, so they need this.
-- `schedule_notes(delta: float, play_frame: int) -> void`: Queues the syllables the line's clock is about to reach. `play_frame` is the synthesizer frame being heard now;
-  `delta` the frame's length, which sets how late a syllable may be and still sound. What `_process()` does each frame.
+- `reschedule() -> void`: Works out the rest of the line's voice again from the profile as it is now, so a change to it is heard mid-line (a voice tuner calls this as its sliders move). The tone's own settings (waveform, vowels, consonants, vibrato, volume) are read as each sound is made and need no call; pitch and the speech melody are planned when the line starts, so they need this.
+- `schedule_notes(delta: float, play_frame: int) -> void`: Queues the syllables the line's clock is about to reach. `play_frame` is the synthesizer frame being heard now; `delta` the frame's length, which sets how late a syllable may be and still sound. What `_process()` does each frame.
 
 ## SyllableSplitter
 

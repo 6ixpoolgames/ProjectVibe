@@ -120,6 +120,29 @@ func _test_muffling_a_sound() -> void:
 	_check_near(player.attenuation_filter_cutoff_hz, dry_cutoff, 0.5, "and its own filter")
 	sounds.stop(id)
 	_check(not player.has_meta(&"_audio_volume_db"), "a player handed back is clean for its next sound")
+	# A game's own player that heeds volumes and plays again: its volume comes back each time, not lower and lower.
+	var own := AudioStreamPlayer3D.new()
+	own.stream = _silence(0.15)
+	own.volume_db = -3.0
+	camera.get_parent().add_child(own)
+	AudioVolume.heed(own)
+	own.global_position = Vector3(20, 1, 0)
+	camera.global_position = Vector3(0, 1.5, 0) # inside: it's muffled
+	var while_playing: Array[float] = []
+	for round in 3:
+		own.play()
+		for i in 30:
+			await get_tree().physics_frame
+		while_playing.append(own.volume_db)
+		# Until it's done: the audio runs in real time, faster than the test's frames.
+		while own.playing:
+			OS.delay_msec(20)
+			await get_tree().physics_frame
+		await get_tree().physics_frame
+	_check(while_playing.all(func(db: float) -> bool: return is_equal_approx(snappedf(db, 0.01), -11.0)),
+		"a game's own player muffled each time it plays is muffled once, not more each time (%s)" % [while_playing])
+	_check_near(own.volume_db, -3.0, 0.05, "and between plays it's back to its own volume")
+	own.queue_free()
 
 
 func _test_ambience() -> void:

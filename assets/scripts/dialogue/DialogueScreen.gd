@@ -18,6 +18,7 @@ extends UIScreen
 	set(value):
 		blocks_game = value
 		input_mode = InputMode.UI_ONLY if value else InputMode.GAME_AND_UI
+		shows_cursor = value # dialogue beside play leaves the game its mouse
 ## Close once the last line is done.
 @export var close_when_done := true
 

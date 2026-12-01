@@ -1,7 +1,8 @@
 # Written by Claude (claude-opus-5-5), 2026-11-30: headless self-test for UI framework step 7 (docs/ui/UI_V0_PROPOSAL.md 4.5, 4.7):
 # the HUD (opened by UIManager.hud(), beside play), its screen regions (each in its place, panels stacking in order, none
 # overlapping at several window sizes), the stat bar (value, readout, low colour, the trail catching up), debug keys (InputMap
-# actions, clashes found) and world labels.
+# actions, clashes found), world labels, floating combat text (placing, merging, heals, expiry, the cap), nameplates (when they
+# show, distance, behind the camera, highlight) and PawnWorldHUD's heavy hits and names.
 # Exits 0 on success, 1 on failure. Run from the project folder:
 #   godot --headless --path . "res://assets/scripts/ui/tests/ui_hud_selftest.tscn"
 extends SelfTest
@@ -14,6 +15,9 @@ func _ready() -> void:
 	_test_stat_bar()
 	_test_debug_keys()
 	_test_world_labels()
+	await _test_combat_text()
+	await _test_nameplates()
+	_test_pawn_world_hud()
 	UIManager.close(&"hud")
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -114,3 +118,100 @@ func _test_world_labels() -> void:
 	_check(label.outline_size > 0 and is_equal_approx(label.position.y, 2.2), "outlined, above its owner")
 	_check_near(label.visibility_range_end, WorldLabels.HIDE_BEYOND, 0.001, "and hides past a distance")
 	label.free()
+
+
+# A camera looking down -Z from the origin, for projecting world points.
+func _camera() -> Camera3D:
+	var world := get_node_or_null(^"World") as Node3D
+	if world == null:
+		world = Node3D.new()
+		world.name = "World"
+		add_child(world)
+		var camera := Camera3D.new()
+		world.add_child(camera)
+		camera.make_current()
+	return get_viewport().get_camera_3d()
+
+
+func _test_combat_text() -> void:
+	var camera := _camera()
+	var text := FloatingCombatText.new()
+	UIManager.hud().add_child(text)
+	var target := Node.new()
+	var label := text.show_number(Vector3(0, 0, -5), 12, FloatingCombatText.Kind.DAMAGE, target)
+	await get_tree().process_frame
+	var centre := camera.unproject_position(Vector3(0, 0, -5))
+	_check(label.visible and label.get_global_rect().grow(80).has_point(centre), "a number shows where it was asked, on screen")
+	_check(label.theme_type_variation == UISkin.COMBAT_DAMAGE and label.text == "12", "as a damage number, in the damage style")
+	text.show_number(Vector3(0, 0, -5), 8, FloatingCombatText.Kind.DAMAGE, target)
+	_check(text.shown_count() == 1 and label.text == "20", "hits on the same target in quick succession add up into one")
+	text.show_number(Vector3(0, 0, -5), 5, FloatingCombatText.Kind.HEAL, target)
+	_check(text.shown_count() == 2 and text.shown_texts()[1] == "+5", "a heal shows apart, with a plus")
+	text.show_text(Vector3(0, 0, -5), "Blocked")
+	_check(text.shown_texts()[2] == "Blocked", "and words")
+	text.max_shown = 3
+	text.show_number(Vector3(1, 0, -5), 1, FloatingCombatText.Kind.DAMAGE)
+	_check_equal(text.shown_count(), 3, "never more than max_shown at once")
+	text.lifetime = 0.2
+	OS.delay_msec(250) # its clock is real time
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check_equal(text.shown_count(), 0, "and each goes once its time is up")
+	var labels := text.get_child_count()
+	text.show_number(Vector3(0, 0, -5), 3)
+	_check_equal(text.get_child_count(), labels, "spent labels are used again")
+	text.queue_free()
+	target.free()
+
+
+func _test_nameplates() -> void:
+	var camera := _camera()
+	var plates := Nameplates.new()
+	UIManager.hud().add_child(plates)
+	var goblin := Node3D.new()
+	_camera().get_parent().add_child(goblin)
+	goblin.global_position = Vector3(0, 0, -8)
+	plates.track(goblin, "Goblin", Vector3.UP * 2.0)
+	plates.set_health(goblin, 100, 100)
+	await get_tree().process_frame
+	_check(plates.is_tracked(goblin) and not plates.is_showing(goblin), "a plate on an unhurt character hides until it's hurt")
+	plates.set_health(goblin, 60, 100)
+	await get_tree().process_frame
+	_check(plates.is_showing(goblin), "and shows once it is")
+	goblin.global_position = Vector3(0, 0, -80)
+	await get_tree().process_frame
+	_check(not plates.is_showing(goblin), "past its distance it hides")
+	goblin.global_position = Vector3(0, 0, 8)
+	await get_tree().process_frame
+	_check(not plates.is_showing(goblin), "and behind the camera")
+	goblin.global_position = Vector3(0, 0, -8)
+	plates.set_health(goblin, 100, 100)
+	plates.set_highlighted(goblin, true)
+	await get_tree().process_frame
+	_check(plates.is_showing(goblin), "a highlighted one shows whatever its Health")
+	goblin.queue_free()
+	await get_tree().process_frame
+	_check_equal(plates.tracked_count(), 0, "a character leaving takes its plate with it")
+	plates.queue_free()
+	camera.get_parent().queue_free()
+
+
+func _test_pawn_world_hud() -> void:
+	var world_hud := PawnWorldHUD.new()
+	GameMode.add_module(world_hud)
+	var target := Node.new()
+	world_hud.report_change(target, Vector3(0, 0, -5), -10, 100)
+	world_hud.report_change(target, Vector3(0, 0, -5), -40, 100)
+	world_hud.report_change(target, Vector3(0, 0, -5), 15, 100)
+	var kinds := PackedStringArray()
+	for label in world_hud.combat_text.get_children():
+		if (label as Label).visible:
+			kinds.append(String((label as Label).theme_type_variation))
+	_check(kinds == PackedStringArray([UISkin.COMBAT_DAMAGE, UISkin.COMBAT_CRITICAL, UISkin.COMBAT_HEAL]),
+		"PawnWorldHUD: a small hit, a heavy one (a quarter of its Health or more), a heal (%s)" % [kinds])
+	var pawn_like := Node3D.new()
+	pawn_like.name = "Goblin12"
+	_check_equal(PawnWorldHUD.display_name(pawn_like), "Goblin", "a nameplate's name drops the numbers Godot adds")
+	pawn_like.free()
+	target.free()
+	GameMode.remove_module(world_hud)

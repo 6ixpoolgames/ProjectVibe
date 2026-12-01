@@ -16,8 +16,7 @@ extends GameModeModule
 ## Pawns farther than this from the listener (metres) aren't watched for hits, deaths and footsteps: they'd be culled anyway.
 @export_range(5.0, 200.0, 1.0, "suffix:m") var watch_range := 40.0
 
-var _pawns := {} # instance id -> {pawn, last (Vector3), walked (float)}
-var _heard := {} # ability instance id -> the start tick last played
+var _pawns := {} # instance id -> {pawn, last (Vector3), walked, health, dead, heard (ability instance id -> start tick), away}
 
 
 func _on_module_added(_game_mode: GameModeSingleton) -> void:
@@ -43,7 +42,7 @@ func _watch(pawn: Pawn) -> void:
 	if not is_instance_valid(pawn) or _pawns.has(pawn.get_instance_id()):
 		return
 	_pawns[pawn.get_instance_id()] = {"pawn": pawn, "last": pawn.global_position, "walked": 0.0, "health": _health(pawn),
-		"dead": pawn.is_dead()}
+		"dead": pawn.is_dead(), "heard": {}, "away": false}
 	if pawn.ability_manager:
 		pawn.ability_manager.ability_started.connect(_on_ability_started.bind(pawn))
 	pawn.tree_exiting.connect(func() -> void: _pawns.erase(pawn.get_instance_id()))
@@ -52,12 +51,16 @@ func _watch(pawn: Pawn) -> void:
 func _on_ability_started(ability: AbilityBase, pawn: Pawn) -> void:
 	if sounds == null or _resimulating():
 		return
+	var entry: Dictionary = _pawns.get(pawn.get_instance_id(), {})
+	if entry.is_empty():
+		return
+	var heard: Dictionary = entry["heard"] # kept with the pawn, so it goes when the pawn does
 	var key := ability.get_instance_id()
 	# An instant ability (no duration) keeps no start tick: the tick now stands for it.
 	var stamp: int = ability.started_at if ability.is_running_timed() else _tick()
-	if _heard.get(key, -2) == stamp:
+	if heard.get(key, -2) == stamp:
 		return # heard already: a prediction corrected, or a snapshot repeating it
-	_heard[key] = stamp
+	heard[key] = stamp
 	play_for_ability(pawn, ability)
 
 
@@ -75,16 +78,27 @@ func _process(_delta: float) -> void:
 		return
 	var manager := SoundManager.of(get_tree())
 	var ear := manager.listener() if manager else null
+	var reach := watch_range * watch_range
 	for entry: Dictionary in _pawns.values():
 		var pawn: Pawn = entry["pawn"]
 		if not is_instance_valid(pawn):
 			continue
+		# The range check first, on the pawn itself: the rest is per pawn per frame, and most pawns are out of earshot.
+		if ear == null or ear.global_position.distance_squared_to(pawn.global_position) > reach:
+			entry["away"] = true
+			continue
 		var at := _sound_spot(pawn).global_position
+		if entry["away"]:
+			# Back in range: start from its state now, so what happened while away isn't heard all at once.
+			entry["away"] = false
+			entry["last"] = at
+			entry["walked"] = 0.0
+			entry["health"] = _health(pawn)
+			entry["dead"] = pawn.is_dead()
+			continue
 		var moved := Vector2(at.x - entry["last"].x, at.z - entry["last"].z).length()
 		entry["last"] = at
 		var change := state_sound(entry, _health(pawn), pawn.is_dead())
-		if ear == null or ear.global_position.distance_to(at) > watch_range:
-			continue
 		if change:
 			manager.play_on(change, _sound_spot(pawn))
 		if sounds.footstep and step(entry, moved, pawn.grounded and not pawn.is_dead(), _delta):

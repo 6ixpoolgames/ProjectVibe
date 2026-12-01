@@ -57,4 +57,6 @@ func answer(index: int) -> void:
 func _on_closed() -> void:
 	if not _answered:
 		_answered = true
-		chosen.emit.call_deferred(_cancel)
+		# At once: a deferred call never runs, as the dialog is freed first, and an await on it would wait for ever. It's only queued
+		# for freeing here, so its signal still reaches whoever waits.
+		chosen.emit(_cancel)

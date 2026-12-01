@@ -8,7 +8,7 @@
 #     player start, removed when they leave. Goblins still fight whoever is nearest.
 #   - The HUD, on every machine, for the pawn this machine's player has: Health (StatBar), the abilities that answer to a key with
 #     their key and a cooldown sweep (ItemSlots on an InventoryViewModel), the nearest goblin's Health at the top, goblins slain, a
-#     red flash when hurt and a notice on dying. A name and Health over each goblin (WorldLabels).
+#     red flash when hurt and a notice on dying. Nameplates over the goblins and floating damage and heal numbers (PawnWorldHUD).
 #   - The arena's debug readouts and status lines are off; F3 brings them back.
 #   - Sound: a SoundManager and PawnAudio with the placeholder set (assets/audio/placeholder): swings, hits, deaths, jumps, dashes and
 #     footsteps, placed in the world, on every machine.
@@ -25,7 +25,7 @@ const HIDDEN_ACTIONS: Array[StringName] = [&"kill_self"]
 const GLYPHS := {&"primary": "sword", &"secondary": "flame", &"special": "flame", &"jump": "star", &"dash": "arrow", &"sprint": "spiral"}
 
 var _enemy_spawners := {} # peer -> PawnSpawner (server or offline)
-var _labels := {} # Pawn -> Label3D over each goblin
+var _labels := {} # the goblins, as keys (their plates and numbers are PawnWorldHUD's)
 var _slain := 0
 var _dead_seen := {} # instance ids of goblins already counted as slain
 
@@ -86,6 +86,11 @@ func _add_sound() -> void:
 		manager.name = "SoundManager"
 		GameMode.add_module(manager)
 		_added_modules.append(manager)
+	if GameMode.get_module(PawnWorldHUD) == null:
+		var world_hud := PawnWorldHUD.new()
+		world_hud.name = "PawnWorldHUD"
+		GameMode.add_module(world_hud)
+		_added_modules.append(world_hud)
 	if GameMode.get_module(PawnAudio) == null:
 		var audio := PawnAudio.new()
 		audio.name = "PawnAudio"
@@ -275,8 +280,9 @@ func _build_hud() -> void:
 	UIManager.hud().move_child(_flash, 0)
 	_hint = Label.new()
 	_hint.theme_type_variation = UISkin.HUD_SMALL
-	_hint.text = "Esc: menu    T: the nearest goblin talks    Tab: possess a goblin    U: let go and fly    F3: debug readouts"
-	regions.add(_hint, ScreenRegions.Region.TOP_LEFT)
+	_hint.text = "Esc: menu    T: the nearest goblin talks\nTab: possess a goblin    U: let go and fly    F3: debug readouts"
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	regions.add(_hint, ScreenRegions.Region.TOP_RIGHT, 1) # under the slain count: the top centre is the target's, the bottom the hotbar's
 	_slain_label = Label.new()
 	_slain_label.theme_type_variation = UISkin.HUD_TEXT
 	regions.add(_slain_label, ScreenRegions.Region.TOP_RIGHT)
@@ -412,9 +418,7 @@ func _on_entity_spawned(entity: NetworkEntity) -> void:
 	var pawn := entity.get_parent() as Pawn
 	if pawn == null or not _is_npc(pawn):
 		return
-	var label := WorldLabels.make(_display_name(pawn), 2.3)
-	pawn.add_child(label)
-	_labels[pawn] = label
+	_labels[pawn] = true
 	pawn.tree_exiting.connect(func() -> void: _labels.erase(pawn))
 
 
@@ -423,17 +427,9 @@ func _update_labels() -> void:
 		if not is_instance_valid(pawn):
 			_labels.erase(pawn)
 			continue
-		var label: Label3D = _labels[pawn]
-		var health := pawn.status_manager.get_stat(StatusManager.HEALTH) if pawn.status_manager else null
-		if pawn.is_dead():
-			label.visible = false
-			if not _dead_seen.has(pawn.get_instance_id()):
-				_dead_seen[pawn.get_instance_id()] = true
-				_slain += 1
-			continue
-		label.visible = true
-		if health:
-			label.text = "%s\n%d / %d" % [_display_name(pawn), roundi(health.current), roundi(health.value)]
+		if pawn.is_dead() and not _dead_seen.has(pawn.get_instance_id()):
+			_dead_seen[pawn.get_instance_id()] = true
+			_slain += 1
 
 
 func _display_name(pawn: Pawn) -> String:

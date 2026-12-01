@@ -31,7 +31,7 @@ func volume(bus: StringName) -> float:
 
 ## Sets a bus's volume, 0 to 1, and applies it at once.
 func set_volume(bus: StringName, value: float) -> void:
-	volumes[bus] = clampf(value, 0.0, 1.0)
+	volumes[bus] = clampf(value, 0.0, 1.0) if is_finite(value) else volumes.get(bus, 1.0)
 	AudioBuses.set_volume_linear(bus, volumes[bus])
 
 
@@ -55,5 +55,5 @@ static func load_settings() -> AudioPlayerSettings:
 	var file := ConfigFile.new()
 	if file.load(path) == OK and file.has_section("volumes"):
 		for key in file.get_section_keys("volumes"):
-			settings.volumes[StringName(key)] = clampf(file.get_value("volumes", key, 1.0), 0.0, 1.0)
+			settings.volumes[StringName(key)] = SettingsFileReader.number(file, "volumes", key, 1.0, 0.0, 1.0)
 	return settings

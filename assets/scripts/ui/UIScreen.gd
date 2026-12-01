@@ -21,6 +21,10 @@ enum InputMode {
 @export var pauses_game := false
 ## Back (Escape) closes it. Off for a dialog that must be answered.
 @export var closes_on_back := true
+## The mouse cursor shows while it's open, freed from the game's mouse-look, and the game's mouse comes back when the last such
+## screen closes ([method UIManagerSingleton.wants_cursor]). Off for what sits beside play: the HUD, dialogue the player walks
+## through.
+@export var shows_cursor := true
 ## The control that gets keyboard focus when it opens. Empty: none.
 @export var first_focus: Control
 

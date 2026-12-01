@@ -9,6 +9,19 @@ UI is this folder: the UI framework (`UIManager`, screens, skins, player setting
 
 None.
 
+## 2026-12-02
+
+- **Fixes from the code review** (`docs/reviews/CODE_REVIEW_2026-12-02.md`, ui-dialogue's section and "Fix first" #4):
+  - A screen freed or taken out without `close()` stayed in `UIManager`'s list, so the game stayed paused with input blocked, reading a freed screen. Screens are forgotten as they leave the tree, and a scene change closes every screen (`close_all`), as they belonged to the scene that opened them.
+  - Player settings and the window layout file were trusted: a wrong type was a script error, and `scale = nan` passed the clamp and was saved back. `SettingsFileReader` reads them (wrong types and non-finite numbers give the default, numbers clamped), and the setters refuse NaN and infinity.
+  - A confirm dialog closed by Back sent its answer deferred, after it was freed, so an `await` on it could wait for ever: it answers at once.
+  - Reopening a menu lower in the stack (the pause menu from options) goes back to it, closing the menus above, as Back would. A click on a window under a dialog doesn't reorder it. UI sounds take turns on four players (one player cut each sound off). The scale slider applies once a press on its track is let go.
+  - `PawnWorldHUD` checks range before its per-pawn work, and a pawn coming back into range starts from its Health then.
+
+## 2026-12-01
+- **The cursor on menus** (the owner: "We need mouse on menus"). Nothing showed the cursor when a menu opened during mouse-look, so a menu (the pause menu, the goblin's dialogue) could open with the cursor still captured. `UIScreen.shows_cursor` (on by default; off for the HUD and for dialogue beside play) and `UIManager.wants_cursor()`: while such a screen is open the cursor shows, and the game's mouse mode comes back when the last one closes: the mode from the frame before the first opened, so Escape then Resume returns to mouse-look; a capture by the game while a menu is open is put off until it closes. Checked in a window (headless can't capture).
+- **Combat info on the HUD** (the owner: HUD and game information next, damage numbers first). `FloatingCombatText` (numbers and words rising off a point in the world, drifting apart, popping and fading; hits on one target in quick succession add up; pooled; damage, critical, heal and info styles), `Nameplates` (a name and Health bar over characters, shown always, once hurt, or highlighted; hidden by distance and behind the camera; shrinking with distance) and `PawnWorldHUD` (a GameMode module feeding both from Health changes every machine sees: heavy hits of a quarter of Health or more in the critical style; no plate on the player's own pawn; revival isn't a heal). `UISkin`: the Combat text group (damage, critical and heal colours, size) and the four `COMBAT_*` label styles. `hud_test_sample` uses PawnWorldHUD instead of its 3D labels; its key hint sits at the top right.
+
 ## 2026-11-30
 
 - **The HUD test has sound:** it adds a SoundManager and PawnAudio with the placeholder set (audio/CHANGELOG.md).

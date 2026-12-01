@@ -41,6 +41,8 @@ UIManager (autoload)  ── preset: UIPreset (the game's skin and screens by na
 - **`UILayers`**: the layers and their canvas layer values.
 
 **Look**
+- **HUD over the world:** `FloatingCombatText` (damage and heal numbers rising off whoever took them; quick hits add up), `Nameplates` (names and Health bars over characters, shown when hurt or picked out) and `PawnWorldHUD`, a GameMode module that feeds both from pawns' Health on every machine.
+- **The cursor:** a screen with `shows_cursor` (the default; not the HUD or dialogue beside play) shows the mouse cursor while open; the game's mouse mode (mouse-look) comes back when the last one closes. Games needn't free or capture the mouse for menus.
 - **`UIButton`**: a button with the text settings in the inspector (fixed size and width, text group), for buttons placed in scenes.
 - **`UITextFit`**: auto-size button text. A button too narrow for its text gets smaller text, and buttons of a group (siblings, or a named group) share the size the tightest needs, so buttons of a kind read alike. It runs on every button in the UI's screens.
 - **`UISkin`**: the look as settings, built into the theme every screen uses: fonts and sizes by role (`Body`, `Small`, `Heading`, `Mono`), colours, shapes (corners rounded or bevelled, borders, button slant, shadow), rarity colours, art (nine-slice panel, button and tab frames, each drawn at a set share of its image size so high-resolution art matches the trim around it, and a window overlay); buttons used as tabs take the `Tab` and `TabSelected` variations, sounds (hover, click, open, close, error), the open transition, and a hand-made theme laid over it all. Toggle graphics are drawn in its colours.

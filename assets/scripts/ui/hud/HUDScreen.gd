@@ -13,6 +13,7 @@ func _init() -> void:
 	layer = UILayers.Layer.HUD
 	input_mode = InputMode.GAME_AND_UI
 	closes_on_back = false
+	shows_cursor = false # beside play: the game keeps its mouse
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	regions = ScreenRegions.new()

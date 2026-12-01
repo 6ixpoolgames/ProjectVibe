@@ -18,6 +18,11 @@ const MONO := &"Mono"
 ## game is [constant HUD_SMALL].
 const HUD_TEXT := &"HudText"
 const HUD_SMALL := &"HudSmall"
+## Floating combat text by kind ([FloatingCombatText]): damage, a critical (or heavy) hit, a heal, and words ("Blocked").
+const COMBAT_DAMAGE := &"CombatDamage"
+const COMBAT_CRITICAL := &"CombatCritical"
+const COMBAT_HEAL := &"CombatHeal"
+const COMBAT_INFO := &"CombatInfo"
 ## The backdrop behind a menu: a [Panel] with this variation darkens the game under it.
 const DIM := &"Dim"
 ## A window's parts ([UIWindow]): its frame (a [PanelContainer]), title (a [Label]), close button (a [Button]) and resize grip (a
@@ -108,6 +113,16 @@ enum CornerStyle { ROUNDED, BEVELLED }
 	Color(0.7, 0.45, 0.95), Color(1.0, 0.6, 0.2)])
 ## An item slot's background.
 @export var slot_color := Color(0.07, 0.08, 0.1, 0.9)
+
+@export_group("Combat text")
+## Damage numbers' colour.
+@export var damage_color := Color(1.0, 0.92, 0.8)
+## Critical (or heavy) hits' colour; they're bigger too.
+@export var critical_color := Color(1.0, 0.55, 0.15)
+## Heals' colour.
+@export var heal_color := Color(0.45, 1.0, 0.45)
+## Damage numbers' size, in pixels; criticals are a third bigger, words smaller.
+@export_range(8, 72, 1) var combat_text_size := 24
 
 @export_group("Art")
 ## A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
@@ -269,6 +284,16 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opac
 		theme.set_constant(&"outline_size", variation, maxi(roundi(body_size / 4.5), 3))
 		theme.set_color(&"font_outline_color", variation, Color(0, 0, 0, 0.85))
 	theme.set_font_size(&"font_size", HUD_SMALL, small_size)
+	var combat := {COMBAT_DAMAGE: [damage_color, combat_text_size], COMBAT_CRITICAL: [critical_color, roundi(combat_text_size * 1.33)],
+		COMBAT_HEAL: [heal_color, combat_text_size], COMBAT_INFO: [muted_text_color.lerp(text_color, 0.5), roundi(combat_text_size * 0.75)]}
+	for variation in combat:
+		theme.set_type_variation(variation, &"Label")
+		theme.set_color(&"font_color", variation, combat[variation][0])
+		theme.set_font_size(&"font_size", variation, combat[variation][1])
+		theme.set_constant(&"outline_size", variation, maxi(roundi(combat[variation][1] / 4.0), 3))
+		theme.set_color(&"font_outline_color", variation, Color(0, 0, 0, 0.9))
+		if heading_font:
+			theme.set_font(&"font", variation, heading_font)
 	theme.set_type_variation(MONO, &"Label")
 	theme.set_font(&"font", MONO, mono)
 	theme.set_font_size(&"font_size", MONO, mono_size)

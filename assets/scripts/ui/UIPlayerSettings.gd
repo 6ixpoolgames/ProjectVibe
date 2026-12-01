@@ -24,6 +24,8 @@ const OPACITY_MIN := 0.2
 ## How big the UI is: 1 is its size at 1280 × 720 scaled to the window, 2 twice that.
 @export_range(0.75, 2.0, 0.05) var ui_scale := 1.0:
 	set(value):
+		if not is_finite(value):
+			return # clampf keeps NaN, which would break the UI and be saved back
 		var clamped := clampf(value, SCALE_MIN, SCALE_MAX)
 		if not is_equal_approx(clamped, ui_scale):
 			ui_scale = clamped
@@ -31,6 +33,8 @@ const OPACITY_MIN := 0.2
 ## How solid the UI's backgrounds are (panels, windows, the dialogue box), from see-through (0.2) to solid (1). Text stays solid.
 @export_range(0.2, 1.0, 0.05) var panel_opacity := 1.0:
 	set(value):
+		if not is_finite(value):
+			return
 		var clamped := clampf(value, OPACITY_MIN, 1.0)
 		if not is_equal_approx(clamped, panel_opacity):
 			panel_opacity = clamped
@@ -45,6 +49,8 @@ const OPACITY_MIN := 0.2
 ## How dark the backdrop behind menus is, as a share of the skin's (0: none, the game shows through clearly; 1: the skin's).
 @export_range(0.0, 1.0, 0.05) var backdrop_opacity := 1.0:
 	set(value):
+		if not is_finite(value):
+			return
 		var clamped := clampf(value, 0.0, 1.0)
 		if not is_equal_approx(clamped, backdrop_opacity):
 			backdrop_opacity = clamped
@@ -80,10 +86,10 @@ static func load_settings(path := PATH) -> UIPlayerSettings:
 	var settings := UIPlayerSettings.new()
 	var file := ConfigFile.new()
 	if file.load(path) == OK:
-		settings.ui_scale = file.get_value("ui", "scale", 1.0)
-		settings.font = maxi(UIFont.keys().find(file.get_value("ui", "font", "SKIN")), 0) as UIFont
-		settings.panel_opacity = file.get_value("ui", "panel_opacity", 1.0)
-		settings.fade_text_too = file.get_value("ui", "fade_text_too", false)
-		settings.backdrop_opacity = file.get_value("ui", "backdrop_opacity", 1.0)
-		settings.scale_with_window = file.get_value("ui", "scale_with_window", true)
+		settings.ui_scale = SettingsFileReader.number(file, "ui", "scale", 1.0, SCALE_MIN, SCALE_MAX)
+		settings.font = maxi(UIFont.keys().find(SettingsFileReader.text(file, "ui", "font", "SKIN")), 0) as UIFont
+		settings.panel_opacity = SettingsFileReader.number(file, "ui", "panel_opacity", 1.0, OPACITY_MIN, 1.0)
+		settings.fade_text_too = SettingsFileReader.flag(file, "ui", "fade_text_too", false)
+		settings.backdrop_opacity = SettingsFileReader.number(file, "ui", "backdrop_opacity", 1.0, 0.0, 1.0)
+		settings.scale_with_window = SettingsFileReader.flag(file, "ui", "scale_with_window", true)
 	return settings

@@ -38,7 +38,8 @@ static func of(tree: SceneTree) -> SoundManager:
 
 func _ready() -> void:
 	_random.randomize()
-	process_mode = Node.PROCESS_MODE_ALWAYS
+	# Pausable (GameMode's default): its sounds are the game's, so they pause with it under the pause menu, as the dialogue voice
+	# does. A networked game never pauses for the UI, so its sounds play on there. The UI's own sounds are UIManager's.
 
 
 ## Plays [param definition] in the world at [param position] (flat if it has no attenuation). Its id, or 0 if it didn't play.
@@ -192,7 +193,7 @@ func _release(index: int) -> void:
 	var player: Node = voice["player"]
 	player.call(&"stop")
 	player.set(&"stream", null)
-	AudioVolumeManager.forget(player)
+	AudioVolumeManager.clear(player)
 	if player is AudioStreamPlayer3D:
 		_free_3d.append(player)
 	else:

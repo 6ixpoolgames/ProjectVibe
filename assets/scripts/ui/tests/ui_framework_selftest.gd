@@ -35,6 +35,8 @@ func _ready() -> void:
 	await _test_dialogue_screen()
 	await _test_layout()
 	await _test_text_fit()
+	_test_cursor()
+	await _test_review_fixes()
 	_close_all()
 	for path in [SETTINGS_PATH, LAYOUT_PATH, AUDIO_PATH, DIALOGUE_PATH]:
 		DirAccess.remove_absolute(path)
@@ -145,6 +147,102 @@ func _test_text_fit() -> void:
 	settings.scale_with_window = true
 	_check(get_tree().root.content_scale_mode != Window.CONTENT_SCALE_MODE_DISABLED, "and back to scaling with the window")
 	UIManager.close(screen)
+
+
+# The cursor: menus want it, the HUD and dialogue beside play don't. (Headless Godot can't capture the mouse, so this checks which
+# screens want it; the mode itself is seen in a window.)
+func _test_cursor() -> void:
+	_close_all()
+	_check(not UIManager.wants_cursor(), "with nothing open the game keeps its mouse")
+	UIManager.hud()
+	_check(not UIManager.wants_cursor(), "nor with the HUD, beside play")
+	var menu := UIManager.open(&"pause_menu")
+	_check(UIManager.wants_cursor(), "a menu shows the cursor")
+	UIManager.close(menu)
+	_check(not UIManager.wants_cursor(), "and gives it back when it closes")
+	var talk := UIManager.open(&"dialogue") as DialogueScreen
+	_check(talk != null and UIManager.wants_cursor(), "dialogue that stops play shows it")
+	talk.blocks_game = false
+	_check(not UIManager.wants_cursor(), "dialogue beside play doesn't")
+	UIManager.close(talk)
+	_close_all()
+
+
+# The code review of 2026-12-02: screens gone without close(), reopening a lower menu, clicks under a modal, UI sounds taking
+# turns, settings files that aren't trusted, and a cancelled confirm dialog's answer.
+func _test_review_fixes() -> void:
+	_close_all()
+	# A screen freed directly is forgotten: no pause, no blocked input, no freed screen read.
+	var stray := _screen("Stray", UILayers.Layer.MENUS)
+	stray.pauses_game = true
+	UIManager.open_screen(stray)
+	_check(get_tree().paused and UIManager.blocks_game_input(), "a pausing menu pauses and takes the input")
+	stray.get_parent().remove_child(stray)
+	stray.free()
+	_check(not get_tree().paused and not UIManager.blocks_game_input() and UIManager.open_screens().is_empty(),
+		"freed without close(), it's forgotten: the game plays on")
+	# close_all (what a scene change does).
+	UIManager.open(&"pause_menu")
+	UIManager.hud()
+	UIManager.close_all()
+	_check(UIManager.open_screens().is_empty() and not get_tree().paused, "close_all closes everything (a scene change)")
+	# Reopening a menu lower in the stack goes back to it.
+	UIManager.open(&"pause_menu")
+	UIManager.open(&"options_menu")
+	UIManager.open(&"pause_menu")
+	_check(UIManager.is_open(&"pause_menu") and not UIManager.is_open(&"options_menu") and UIManager.top_screen().screen_name == &"pause_menu",
+		"reopening the pause menu from options goes back to it, closing options")
+	_close_all()
+	# A click on a window under a dialog doesn't move it.
+	var window_a := _screen("WindowA", UILayers.Layer.WINDOWS, UIScreen.InputMode.GAME_AND_UI)
+	var window_b := _screen("WindowB", UILayers.Layer.WINDOWS, UIScreen.InputMode.GAME_AND_UI)
+	UIManager.open_screen(window_a)
+	UIManager.open_screen(window_b)
+	var dialog := UIManager.confirm("Sure?", "Really.")
+	UIManager.bring_to_front(window_a)
+	var order := UIManager.open_screens()
+	_check(order.find(window_a) < order.find(window_b), "a window under a dialog isn't brought to the front")
+	# A cancelled dialog answers at once, so an await on it ends.
+	var answers: Array[int] = []
+	dialog.chosen.connect(func(index: int) -> void: answers.append(index))
+	UIManager.back()
+	_check(answers == [1], "Back on a confirm dialog answers its cancel choice at once (%s)" % [answers])
+	_close_all()
+	# UI sounds take turns on several players.
+	var skin := UISkin.new()
+	skin.click_sound = AudioStreamWAV.new()
+	skin.hover_sound = AudioStreamWAV.new()
+	var preset := UIPreset.new()
+	preset.skin = skin
+	UIManager.apply_preset(preset)
+	UIManager.play_sound(&"click")
+	var first := UIManager.get_node_or_null(^"Sounds") as AudioStreamPlayer
+	UIManager.play_sound(&"hover")
+	_check(first != null and first.stream == skin.click_sound, "a UI sound isn't cut off by the next (another player takes it)")
+	UIManager.apply_preset(null)
+	# Settings files aren't trusted.
+	var path := "user://ui_settings_review_test.cfg"
+	var file := ConfigFile.new()
+	file.set_value("ui", "scale", NAN)
+	file.set_value("ui", "panel_opacity", "solid")
+	file.set_value("ui", "fade_text_too", 3)
+	file.set_value("ui", "font", 7)
+	file.set_value("ui", "backdrop_opacity", INF)
+	file.save(path)
+	var loaded := UIPlayerSettings.load_settings(path)
+	_check(loaded.ui_scale == 1.0 and loaded.panel_opacity == 1.0 and not loaded.fade_text_too and loaded.font == UIPlayerSettings.UIFont.SKIN
+		and loaded.backdrop_opacity == 1.0, "a damaged UI settings file gives the defaults, not a broken UI or a script error")
+	DirAccess.remove_absolute(path)
+	var settings := UIPlayerSettings.new()
+	settings.ui_scale = NAN
+	_check_equal(settings.ui_scale, 1.0, "a scale of NaN is refused, never saved back")
+	var talk := DialoguePlayerSettings.new()
+	talk.text_speed = 0.0
+	_check_equal(talk.text_speed, DialoguePlayerSettings.TEXT_SPEED_MIN, "a text speed of 0 is the slowest, not instant")
+	var file_values := ConfigFile.new()
+	file_values.set_value("windows", "w", "nonsense")
+	_check(SettingsFileReader.rect(file_values, "windows", "w", Rect2()) == Rect2(), "a window placement that isn't a rectangle is ignored")
+	await get_tree().process_frame
 
 
 func _close_all() -> void:

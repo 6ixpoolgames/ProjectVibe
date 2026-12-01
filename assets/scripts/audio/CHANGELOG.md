@@ -8,8 +8,11 @@ Audio is the project's bus layout (`res://default_bus_layout.tres`) and `AudioBu
 
 None.
 
-## 2026-12-01
+## 2026-12-02
 
+- **Fixes from the code review** (`docs/reviews/CODE_REVIEW_2026-12-02.md`): a game's own player that heeds audio volumes and plays again was muffled a little more each time: `AudioVolumeManager.clear` (was `forget`) undoes the volume and filter between sounds. World sounds played on under the pause menu (the SoundManager ran while paused): they pause with the game now, as the dialogue voice does. `PawnAudio` checks range before its per-pawn work, keeps what it has heard with each pawn (it was never pruned), and a pawn coming back into range starts from its state then. Sound volumes are looked up again only once a sound has moved (a physics query per sound per frame before). The audio volume settings file is read through `SettingsFileReader`.
+
+## 2026-12-01
 - **Rooms** (audio spec 3.3; the owner: proceed with rooms). `AudioVolume` (an Area3D: reverb through Godot's area reverb, interior settings both ways, an ambience loop, priority where volumes overlap, its own physics layer 20) and `AudioVolumeManager` (a GameMode module: finds the listener's and each sound's volume each physics frame, muffles sounds across a boundary by their player's volume and low-pass, and fades ambiences). Three reverb buses, Room, Hall and Cave, wet only (`default_bus_layout.tres` now has eight buses; `AudioBuses.ROOM`, `HALL`, `CAVE`). The sound manager's placed players and a placed dialogue voice heed volumes; a pooled player is handed back clean. Placeholder room tone, wind and a bird's chirp. `audio_rooms_sample`, a house in a field. `audio_volume_selftest`.
 
 ## 2026-11-30
