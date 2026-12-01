@@ -46,9 +46,26 @@ func _init() -> void:
 
 	_add_bus(&"UI")
 
+	# Reverb: shared buses sounds send a share to inside an AudioVolume (Godot's area reverb), wet only, so the dry sound stays on
+	# its own bus and its volume setting. Three spaces: a room, a hall, a cave.
+	_add_reverb(&"Room", 0.35, 0.55, 15.0, 0.55)
+	_add_reverb(&"Hall", 0.8, 0.35, 45.0, 0.6)
+	_add_reverb(&"Cave", 0.92, 0.15, 70.0, 0.65)
+
 	var error := ResourceSaver.save(AudioServer.generate_bus_layout(), LAYOUT_PATH)
 	print("make_bus_layout: %s %s (%d buses)" % ["wrote" if error == OK else "FAILED to write", LAYOUT_PATH, AudioServer.bus_count])
 	quit(0 if error == OK else 1)
+
+
+func _add_reverb(bus_name: StringName, room_size: float, damping: float, predelay_ms: float, wet: float) -> void:
+	var index := _add_bus(bus_name)
+	var reverb := AudioEffectReverb.new()
+	reverb.room_size = room_size
+	reverb.damping = damping
+	reverb.predelay_msec = predelay_ms
+	reverb.dry = 0.0
+	reverb.wet = wet
+	AudioServer.add_bus_effect(index, reverb)
 
 
 func _add_bus(bus_name: StringName) -> int:

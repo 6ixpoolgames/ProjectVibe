@@ -4,6 +4,7 @@
 ## done.
 ## [codeblock]
 ## DialogueScreen.say([DialogueLine.make("Hello.", mira), DialogueLine.make("Bye!", mira)])
+## DialogueScreen.say(lines, mira_pawn)   # the voice comes from Mira in the world
 ## [/codeblock]
 ## The preset's name for it is [code]dialogue[/code], so a game can give it its own scene.
 class_name DialogueScreen
@@ -35,9 +36,12 @@ func _ready() -> void:
 			close())
 
 
-## Opens the dialogue screen (or uses the open one) and plays [param lines]. The screen, for its signals.
-static func say(lines: Array[DialogueLine]) -> DialogueScreen:
+## Opens the dialogue screen (or uses the open one) and plays [param lines]. [param from]: the character speaking, which the voice
+## comes from in the world ([member DialogueVoice.speaker_node]); null, it plays flat. The screen, for its signals.
+static func say(lines: Array[DialogueLine], from: Node3D = null) -> DialogueScreen:
 	var screen := UIManager.open(&"dialogue") as DialogueScreen
 	if screen:
+		if screen.box.voice:
+			screen.box.voice.speaker_node = from
 		screen.box.show_lines(lines)
 	return screen

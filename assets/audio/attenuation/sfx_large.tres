@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="SoundAttenuation" format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundAttenuation.gd" id="1_isghn"]
+
+[resource]
+script = ExtResource("1_isghn")
+full_volume_distance = 6.0
+max_distance = 80.0
+air_db = -8.0

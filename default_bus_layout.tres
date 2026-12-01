@@ -1,4 +1,4 @@
-[gd_resource type="AudioBusLayout" format=3 uid="uid://cnr3t1686l7lx"]
+[gd_resource type="AudioBusLayout" format=3]
 
 [sub_resource type="AudioEffectHardLimiter" id="AudioEffectHardLimiter_j3pel"]
 
@@ -16,6 +16,26 @@ threshold = -18.0
 ratio = 3.0
 attack_us = 10000.0
 release_ms = 150.0
+
+[sub_resource type="AudioEffectReverb" id="AudioEffectReverb_cenje"]
+predelay_msec = 15.0
+room_size = 0.35
+damping = 0.55
+dry = 0.0
+wet = 0.55
+
+[sub_resource type="AudioEffectReverb" id="AudioEffectReverb_dqt2m"]
+predelay_msec = 45.0
+damping = 0.35
+dry = 0.0
+wet = 0.6
+
+[sub_resource type="AudioEffectReverb" id="AudioEffectReverb_7kkex"]
+predelay_msec = 70.0
+room_size = 0.92
+damping = 0.15
+dry = 0.0
+wet = 0.65
 
 [resource]
 bus/0/effect/0/effect = SubResource("AudioEffectHardLimiter_j3pel")
@@ -50,3 +70,27 @@ bus/4/mute = false
 bus/4/bypass_fx = false
 bus/4/volume_db = 0.0
 bus/4/send = &"Master"
+bus/5/name = &"Room"
+bus/5/solo = false
+bus/5/mute = false
+bus/5/bypass_fx = false
+bus/5/volume_db = 0.0
+bus/5/send = &"Master"
+bus/5/effect/0/effect = SubResource("AudioEffectReverb_cenje")
+bus/5/effect/0/enabled = true
+bus/6/name = &"Hall"
+bus/6/solo = false
+bus/6/mute = false
+bus/6/bypass_fx = false
+bus/6/volume_db = 0.0
+bus/6/send = &"Master"
+bus/6/effect/0/effect = SubResource("AudioEffectReverb_dqt2m")
+bus/6/effect/0/enabled = true
+bus/7/name = &"Cave"
+bus/7/solo = false
+bus/7/mute = false
+bus/7/bypass_fx = false
+bus/7/volume_db = 0.0
+bus/7/send = &"Master"
+bus/7/effect/0/effect = SubResource("AudioEffectReverb_7kkex")
+bus/7/effect/0/enabled = true

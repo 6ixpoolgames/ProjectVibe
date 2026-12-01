@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/sfx_small.tres" id="1_ylgar"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_r2tnc"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/footstep_0.wav" id="3_ouqw3"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/footstep_1.wav" id="4_2hqbq"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/footstep_2.wav" id="5_xs6uy"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/footstep_3.wav" id="6_sw4md"]
+
+[resource]
+script = ExtResource("2_r2tnc")
+streams = Array[AudioStream]([ExtResource("3_ouqw3"), ExtResource("4_2hqbq"), ExtResource("5_xs6uy"), ExtResource("6_sw4md")])
+volume_db = -14.0
+attenuation = ExtResource("1_ylgar")
+group = &"footsteps"
+max_voices = 10

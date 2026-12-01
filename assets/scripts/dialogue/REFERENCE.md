@@ -31,13 +31,9 @@ Every class in `assets/scripts/dialogue/`, from its doc comments. The overview i
 
 `res://assets/scripts/dialogue/DialogueBox.gd`, extends [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)
 
-The default dialogue box: the speaker's name, the line revealed letter by letter, and a marker once it's done. Plays a queue of
-lines, advanced by the player.
+The default dialogue box: the speaker's name, the line revealed letter by letter, and a marker once it's done. Plays a queue of lines, advanced by the player.
 
-Advancing works as most games do: a tap while a line reveals shows the rest of it at once, and a tap once it's done moves to the
-next. Holding the button fast-forwards instead (`hold_to_fast_forward`). The box drives its [`DialogueTextRevealer`](#dialoguetextrevealer)'s clock
-itself, so the two always move together. Its look is a plain panel, built to be restyled (dialogue_box.tscn); a game wanting a
-different layout can make its own box around a [`DialogueTextRevealer`](#dialoguetextrevealer).
+Advancing works as most games do: a tap while a line reveals shows the rest of it at once, and a tap once it's done moves to the next. Holding the button fast-forwards instead (`hold_to_fast_forward`). The box drives its [`DialogueTextRevealer`](#dialoguetextrevealer)'s clock itself, so the two always move together. Its look is a plain panel, built to be restyled (dialogue_box.tscn); a game wanting a different layout can make its own box around a [`DialogueTextRevealer`](#dialoguetextrevealer).
 
 ### Settings and properties
 
@@ -70,11 +66,9 @@ different layout can make its own box around a [`DialogueTextRevealer`](#dialogu
 - `is_active() -> bool`: True while there's a line on show.
 - `current_line() -> DialogueLine`: The line on show, or null.
 - `advance_time(seconds: float) -> void`: Moves the box and its line on by `seconds`: what each frame does.
-- `press_advance() -> void`: What pressing the advance button does: while revealing, shows the rest (or, with `hold_to_fast_forward`, waits to see if
-  it's a tap or a hold); once done, moves to the next line. For a game's own input, call this and `release_advance()`.
+- `press_advance() -> void`: What pressing the advance button does: while revealing, shows the rest (or, with `hold_to_fast_forward`, waits to see if it's a tap or a hold); once done, moves to the next line. For a game's own input, call this and `release_advance()`.
 - `release_advance() -> void`: What letting go of the advance button does: a tap shows the rest of the line; a hold stops fast-forwarding.
-- `fit_height() -> void`: Grows the box to fit its line, up to `max_height_share` of the screen; past that the text scrolls. Runs as each line starts
-  and when the screen's size changes.
+- `fit_height() -> void`: Grows the box to fit its line, up to `max_height_share` of the screen; past that the text scrolls. Runs as each line starts and when the screen's size changes.
 
 ## DialogueLine
 
@@ -179,10 +173,13 @@ The defaults read like an unhurried speaker. The player's text speed setting sca
 
 `res://assets/scripts/dialogue/DialogueScreen.gd`, extends [`UIScreen`](../ui/REFERENCE.md#uiscreen)
 
-The dialogue box as a screen of the UI framework: it opens on the HUD layer through [`UIManagerSingleton`](../ui/REFERENCE.md#uimanagersingleton), sits at the bottom of the screen, grows upward to fit its text, takes its look from the skin, and pauses with the game. It closes itself when its lines are done.
+The dialogue box as a screen of the UI framework: it opens on the HUD layer through [`UIManagerSingleton`](../ui/REFERENCE.md#uimanagersingleton), sits at the bottom of the
+screen, grows upward to fit its text, takes its look from the skin, and pauses with the game. It closes itself when its lines are
+done.
 
 ```gdscript
 DialogueScreen.say([DialogueLine.make("Hello.", mira), DialogueLine.make("Bye!", mira)])
+DialogueScreen.say(lines, mira_pawn)   # the voice comes from Mira in the world
 ```
 
 The preset's name for it is `dialogue`, so a game can give it its own scene.
@@ -195,7 +192,8 @@ The preset's name for it is `dialogue`, so a game can give it its own scene.
 
 ### Functions
 
-- `say(lines: DialogueLine[]) -> DialogueScreen` *(static)*: Opens the dialogue screen (or uses the open one) and plays `lines`. The screen, for its signals.
+- `say(lines: DialogueLine[], from: Node3D = null) -> DialogueScreen` *(static)*: Opens the dialogue screen (or uses the open one) and plays `lines`. `from`: the character speaking, which the voice
+  comes from in the world (`DialogueVoice.speaker_node`); null, it plays flat. The screen, for its signals.
 
 ## DialogueSpeaker
 
@@ -302,23 +300,38 @@ seconds, so fast-forwarding never crams;
 
 A line with no speaker, a speaker with `DialogueSpeaker.has_voice` off, or the player's voice off, is silent.
 
+In the world: with `speaker_node` set (the character talking), the voice comes from it, fading with distance
+(`attenuation`) and quieter and duller from behind (`facing_cone`); a game sets it as a conversation starts. Empty,
+it plays flat, as narration does. Which of the two is decided as each line starts.
+
 ### Settings and properties
 
 - `revealer: DialogueTextRevealer`: The revealer whose lines it speaks.
 - `lead_seconds: float` = `0.06`: How far ahead the audio is rendered, in seconds: the voice's delay behind the text. Lower is tighter, but too low can stutter
   on a slow frame.
 - `mix_rate: float` = `22050.0`: The frames a second it renders at.
+- `speaker_node: Node3D`: The character speaking, whose position and facing the voice comes from. Empty: the voice plays flat (narration, a radio).
+- `attenuation: SoundAttenuation`: How the voice fades with distance from its speaker. Empty: the base's voice preset (`VOICE_ATTENUATION`).
+- `mouth_offset: Vector3` = `Vector3(0, 1.6, 0)`: Where on the speaker the voice comes from (its mouth), from its origin, in its own space.
+- `facing_cone: float` = `120.0`: How wide a cone in front of the speaker hears the voice in full, in degrees; outside it, it's quieter and duller. 180 or more:
+  the same all round.
+- `behind_db: float` = `-10.0`: How much quieter (dB, as a low-pass) the voice is outside the facing cone.
 - `synth: VoiceSynth`: The synthesizer making its sound.
 - `events: VoiceEvent[]` = `[]`: The line's voice events, in order.
 - `profile: VoiceProfile` = `null`: The voice the line is spoken in, or null when silent.
-- `player: AudioStreamPlayer`: The player its sound comes out of.
+- `player: Node`: The player its sound comes out of: an [`AudioStreamPlayer`](https://docs.godotengine.org/en/stable/classes/class_audiostreamplayer.html) (flat) or an [`AudioStreamPlayer3D`](https://docs.godotengine.org/en/stable/classes/class_audiostreamplayer3d.html) (from its speaker).
 
 ### Signals
 
 - `syllable_started(event: VoiceEvent, start_frame: int, end_frame: int)`: A syllable was queued to sound, from `start_frame` to `end_frame` of the synthesizer's frames: for mouth movement.
 
+### Constants
+
+- `VOICE_ATTENUATION = "res://assets/audio/attenuation/voice.tres"`: The voice preset used when `attenuation` is empty.
+
 ### Functions
 
+- `is_placed() -> bool`: True while the voice comes from a speaker in the world.
 - `stop_voice() -> void`: Fades the voice out and drops the rest of the line. A skip, a stopped box, or a new line does this.
 - `reschedule() -> void`: Works out the rest of the line's voice again from the profile as it is now, so a change to it is heard mid-line (a voice
   tuner calls this as its sliders move). The tone's own settings (waveform, vowels, consonants, vibrato, volume) are read as each

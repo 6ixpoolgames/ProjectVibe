@@ -2,13 +2,19 @@
 
 # Audio changelog
 
-Audio is the project's bus layout (`res://default_bus_layout.tres`) and `AudioBuses`. Overview: [README.md](README.md). Design: [dialogue proposal](../../../docs/dialogue/DIALOGUE_PROPOSAL.md) 5.6.
+Audio is the project's bus layout (`res://default_bus_layout.tres`) and `AudioBuses`, sound playback (`SoundDefinition`, `SoundAttenuation`, `SoundManager`, `PawnSounds`, `PawnAudio`), and rooms (`AudioVolume`, `AudioVolumeManager`). Overview: [README.md](README.md). Design: [dialogue proposal](../../../docs/dialogue/DIALOGUE_PROPOSAL.md) 5.6.
 
 ## Refactor candidates
 
 None.
 
+## 2026-12-01
+
+- **Rooms** (audio spec 3.3; the owner: proceed with rooms). `AudioVolume` (an Area3D: reverb through Godot's area reverb, interior settings both ways, an ambience loop, priority where volumes overlap, its own physics layer 20) and `AudioVolumeManager` (a GameMode module: finds the listener's and each sound's volume each physics frame, muffles sounds across a boundary by their player's volume and low-pass, and fades ambiences). Three reverb buses, Room, Hall and Cave, wet only (`default_bus_layout.tres` now has eight buses; `AudioBuses.ROOM`, `HALL`, `CAVE`). The sound manager's placed players and a placed dialogue voice heed volumes; a pooled player is handed back clean. Placeholder room tone, wind and a bird's chirp. `audio_rooms_sample`, a house in a field. `audio_volume_selftest`.
+
 ## 2026-11-30
+
+- **Sound playback, first pieces** (the owner: hook up audio, starting with sound definitions and a sound manager, then sounds in the HUD test, with generated placeholders; the audio spec's build order changed to put them first). `SoundDefinition`, `SoundAttenuation` (four presets), `SoundManager` (a GameMode module: pooled players, culling out of earshot, concurrency groups with stealing, a repeat guard, sounds following nodes), `PawnSounds` and `PawnAudio` (a GameMode module: abilities by name from `ability_started`, skipping re-simulation and starts already heard; hits and deaths from Health and death state, since hits are server-side; footsteps by stride). Placeholder sounds synthesised by `tools/audio/make_placeholder_sounds.gd`. `hud_test_sample` uses them. A sound's player is released on its finished signal, not on "not playing": a 3D player starts on the next physics step. Under `--fixed-fps`, a run that quits mid-sound reports the stopped playbacks leaked (the audio thread hasn't had real time to drop them); the test waits for it, and real-time play isn't affected.
 
 - **A fifth bus, `UI`** (`AudioBuses.UI`): the interface's sounds (the skin's hover, click, open, close and error), with its own volume on the Audio page. `make_bus_layout.gd` adds it too.
 - **`AudioPlayerSettings` and `AudioOptionsPage`**: the player's volume per bus (Master, Music, SFX, Voice), saved in `user://audio_settings.cfg`, set from Options > Audio.

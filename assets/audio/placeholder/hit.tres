@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/sfx_large.tres" id="1_k7bot"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_qanhc"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/hit_0.wav" id="3_kkhq8"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/hit_1.wav" id="4_rl8wk"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/hit_2.wav" id="5_d7jcu"]
+
+[resource]
+script = ExtResource("2_qanhc")
+streams = Array[AudioStream]([ExtResource("3_kkhq8"), ExtResource("4_rl8wk"), ExtResource("5_d7jcu")])
+volume_db = -2.0
+attenuation = ExtResource("1_k7bot")
+group = &"hits"
+max_voices = 10

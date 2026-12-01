@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/voice.tres" id="1_kxb56"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_yw2o6"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/death.wav" id="3_el7ml"]
+
+[resource]
+script = ExtResource("2_yw2o6")
+streams = Array[AudioStream]([ExtResource("3_el7ml")])
+volume_db = -3.0
+attenuation = ExtResource("1_kxb56")
+group = &"deaths"
+max_voices = 4

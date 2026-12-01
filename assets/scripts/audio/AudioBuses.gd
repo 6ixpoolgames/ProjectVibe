@@ -17,6 +17,10 @@ const SFX := &"SFX"
 const VOICE := &"Voice"
 ## The interface's own sounds: hovers, clicks, menus opening.
 const UI := &"UI"
+## Reverb for small rooms, big halls and caves: an [AudioVolume] sends a share of the sounds inside it to one. Wet only.
+const ROOM := &"Room"
+const HALL := &"Hall"
+const CAVE := &"Cave"
 
 # Bus names already warned about, so each is said once.
 static var _warned := {}

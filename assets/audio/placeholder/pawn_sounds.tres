@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="PawnSounds" format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="1_hwruv"]
+[ext_resource type="Resource" path="res://assets/audio/placeholder/swing.tres" id="2_b0232"]
+[ext_resource type="Resource" path="res://assets/audio/placeholder/jump.tres" id="3_j5867"]
+[ext_resource type="Resource" path="res://assets/audio/placeholder/dash.tres" id="4_7vx4h"]
+[ext_resource type="Resource" path="res://assets/audio/placeholder/death.tres" id="5_wyaho"]
+[ext_resource type="Resource" path="res://assets/audio/placeholder/footstep.tres" id="6_wuyri"]
+[ext_resource type="Resource" path="res://assets/audio/placeholder/hit.tres" id="7_n7pkt"]
+[ext_resource type="Script" path="res://assets/scripts/audio/PawnSounds.gd" id="8_ll2b0"]
+
+[resource]
+script = ExtResource("8_ll2b0")
+abilities = Dictionary[StringName, ExtResource("1_hwruv")]({
+&"Dash": ExtResource("4_7vx4h"),
+&"FinisherSwing": ExtResource("2_b0232"),
+&"HeavyAttack": ExtResource("2_b0232"),
+&"HeavySmash": ExtResource("2_b0232"),
+&"Jump": ExtResource("3_j5867"),
+&"MeleeAttack": ExtResource("2_b0232"),
+&"SecondSwing": ExtResource("2_b0232")
+})
+hit = ExtResource("7_n7pkt")
+death = ExtResource("5_wyaho")
+footstep = ExtResource("6_wuyri")

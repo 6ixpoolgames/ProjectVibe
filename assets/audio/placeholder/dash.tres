@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/sfx_small.tres" id="1_d3f1c"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_5pi6k"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/dash.wav" id="3_bdjs1"]
+
+[resource]
+script = ExtResource("2_5pi6k")
+streams = Array[AudioStream]([ExtResource("3_bdjs1")])
+volume_db = -5.0
+attenuation = ExtResource("1_d3f1c")
+group = &"movement"
+max_voices = 8

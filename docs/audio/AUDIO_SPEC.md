@@ -1,4 +1,4 @@
-# Audio Spec v0.1 (draft: proposed, nothing agreed or built)
+# Audio Spec v0.2 (partly built: 3.6 and 3.7 first, by the owner's call)
 
 *Written by Claude (claude-opus-5-5, dialogue-ui), 2026-11-30, after the owner asked how Godot handles directional sound and indoor vs outdoor sound. The owner asked for it as a spec to pick up from later. Every design choice below is a proposal until the owner agrees it.*
 
@@ -65,19 +65,22 @@ Unreal's Sound Concurrency: at most N sounds of a group at once (`footsteps` 8, 
 
 One listener per player: their camera (`camera/` already has one camera per player). Split screen, with several listeners, needs checking in Godot 4.7 before it's promised. Audio is presentation only: positions come from the visuals, not the simulation; nothing is in the state store or replicated.
 
-## 4. Build order (proposed)
+## 4. Build order
 
-1. `SoundAttenuation` presets and the dialogue voice in the world (3.1, 3.2): small, and dialogue gets better at once.
-2. `AudioVolume` with reverb buses and interior settings (3.3), and a sample: a house in a field, walk in and out.
-3. `AudioOcclusion` (3.4), in the same sample.
-4. `AudioMix` states (3.5).
-5. Concurrency and `SoundDefinition` (3.6, 3.7), then gameplay hooks, agreed with gameplay-net.
+Changed 2026-11-30 (the owner: hook up audio now): sound definitions and gameplay sounds first, so the game is heard.
+
+1. **Built 2026-11-30:** `SoundDefinition`, `SoundAttenuation` presets, `SoundManager` (pooling, concurrency, culling), and pawns' sounds (`PawnSounds`, `PawnAudio`) from signals and state gameplay already has, so no gameplay code changed; synthesised placeholders; in `hud_test_sample`. See the audio README.
+2. **Built 2026-12-01:** the dialogue voice in the world (3.2): `DialogueVoice.speaker_node`, `DialogueScreen.say(lines, from)`; T in `hud_test_sample`.
+3. **Built 2026-12-01:** `AudioVolume` with reverb buses, interior settings and ambience (3.3), `AudioVolumeManager`, and `audio_rooms_sample`, a house in a field.
+4. `AudioOcclusion` (3.4), in the same sample.
+5. `AudioMix` states (3.5), and music.
+6. Sounds in data gameplay owns (an ability definition naming its sound, a hit's impact sound by material), agreed with gameplay-net.
 
 Testing, as for dialogue while it touches no other system: its own self-tests only (owner, 2026-11-30). Once it hooks into gameplay, the usual policy.
 
 ## 5. Open questions
 
-1. **Does the owner want this now, or after UI v0?** The roadmap lists UI v0 (readable text and panels). The dialogue instance's next area is "UI and the systems around it, like sound".
+1. ~~Now or after UI v0?~~ Now (2026-11-30), after the UI polish.
 2. **Our own pieces, or FMOD/Wwise later?** A sound engine brings snapshots, concurrency, occlusion hooks and a designer tool, but also a licence, a separate tool, and less control from code. Recommendation: our own small pieces now (this spec), and revisit if a game needs more.
 3. **HRTF (headphone 3D)?** Recommendation: not in t0; Steam Audio's Godot bindings are a later option.
 4. **Physics mask for occlusion:** a new physics layer named for walls that block sound means editing `project.godot` (shared: claim first).

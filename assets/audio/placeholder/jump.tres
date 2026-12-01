@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/sfx_small.tres" id="1_1xk7g"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_1qb3p"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/jump.wav" id="3_uk7jk"]
+
+[resource]
+script = ExtResource("2_1qb3p")
+streams = Array[AudioStream]([ExtResource("3_uk7jk")])
+volume_db = -8.0
+attenuation = ExtResource("1_1xk7g")
+group = &"movement"
+max_voices = 8

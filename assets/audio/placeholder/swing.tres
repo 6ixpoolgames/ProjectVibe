@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/sfx_small.tres" id="1_okxw3"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_6bd6a"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/swing_0.wav" id="3_lfxt2"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/swing_1.wav" id="4_72u6a"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/swing_2.wav" id="5_6udpr"]
+
+[resource]
+script = ExtResource("2_6bd6a")
+streams = Array[AudioStream]([ExtResource("3_lfxt2"), ExtResource("4_72u6a"), ExtResource("5_6udpr")])
+volume_db = -4.0
+attenuation = ExtResource("1_okxw3")
+group = &"swings"
+max_voices = 8

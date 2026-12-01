@@ -18,6 +18,7 @@ func _ready() -> void:
 	_test_voice_in_box()
 	_test_reschedule()
 	_test_silent_speakers()
+	_test_voice_in_the_world()
 	_report_cost()
 	await _let_audio_settle()
 	_finish()
@@ -134,6 +135,29 @@ func _rig(profile: VoiceProfile) -> Rig:
 	rig.box.set_meta(&"speaker", speaker)
 	rig.voice.syllable_started.connect(func(_event: VoiceEvent, start: int, end: int) -> void: rig.spans.append(Vector2i(start, end)))
 	return rig
+
+
+# The voice from a speaker in the world: a placed player at its mouth, fading with the voice preset, quieter behind; flat again
+# with no speaker. Decided as each line starts.
+func _test_voice_in_the_world() -> void:
+	var rig := _rig(VoiceProfile.new())
+	var speaker := Node3D.new()
+	add_child(speaker)
+	speaker.global_position = Vector3(4, 0, -2)
+	rig.box.voice.speaker_node = speaker
+	rig.box.show_line(_line(rig, "Over here."))
+	var voice := rig.box.voice
+	var spatial := voice.player as AudioStreamPlayer3D
+	_check(voice.is_placed() and spatial != null, "with a speaker node, the voice plays from the world")
+	_check(spatial != null and spatial.global_position.is_equal_approx(Vector3(4, 1.6, -2)), "at the speaker's mouth")
+	var preset := load(DialogueVoice.VOICE_ATTENUATION) as SoundAttenuation
+	_check(spatial != null and preset != null and is_equal_approx(spatial.max_distance, preset.max_distance), "fading as the voice preset says")
+	_check(spatial != null and spatial.emission_angle_enabled, "quieter from behind")
+	voice.speaker_node = null
+	rig.box.show_line(_line(rig, "And now the narrator."))
+	_check(not voice.is_placed() and voice.player is AudioStreamPlayer, "with none, flat again, from the next line")
+	speaker.queue_free()
+	rig.box.queue_free()
 
 
 func _line(rig: Rig, text: String) -> DialogueLine:

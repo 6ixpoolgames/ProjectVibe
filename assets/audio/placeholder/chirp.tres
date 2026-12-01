@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="SoundDefinition" format=3]
+
+[ext_resource type="Resource" path="res://assets/audio/attenuation/sfx_large.tres" id="1_aie2k"]
+[ext_resource type="Script" path="res://assets/scripts/audio/SoundDefinition.gd" id="2_c6vb3"]
+[ext_resource type="AudioStream" path="res://assets/audio/placeholder/chirp.wav" id="3_ei4hj"]
+
+[resource]
+script = ExtResource("2_c6vb3")
+streams = Array[AudioStream]([ExtResource("3_ei4hj")])
+volume_db = -6.0
+attenuation = ExtResource("1_aie2k")
+group = &"birds"
+max_voices = 4

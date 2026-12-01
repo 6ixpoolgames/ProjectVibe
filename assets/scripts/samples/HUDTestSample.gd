@@ -10,9 +10,13 @@
 #     their key and a cooldown sweep (ItemSlots on an InventoryViewModel), the nearest goblin's Health at the top, goblins slain, a
 #     red flash when hurt and a notice on dying. A name and Health over each goblin (WorldLabels).
 #   - The arena's debug readouts and status lines are off; F3 brings them back.
+#   - Sound: a SoundManager and PawnAudio with the placeholder set (assets/audio/placeholder): swings, hits, deaths, jumps, dashes and
+#     footsteps, placed in the world, on every machine.
+#   - T: the nearest goblin talks, its voice coming from where it stands (the dialogue voice in the world): walk round it, or away.
 extends "res://assets/scripts/samples/ArenaSample.gd"
 
 const START_MENU := &"hud_test_start_menu"
+const PAWN_SOUNDS := "res://assets/audio/placeholder/pawn_sounds.tres"
 ## How far from the player start each player's goblin spawner stands, in metres.
 const ENEMY_RING := 16.0
 ## Abilities that don't belong on the hotbar.
@@ -41,10 +45,12 @@ var _hotbar_box: HBoxContainer
 var _hotbar_abilities: Array[AbilityBase] = []
 var _last_health := -1.0
 var _hud_pawn: Pawn = null
+var _added_modules: Array[GameModeModule] = [] # the sound modules this level added, removed when it closes
 
 
 func _ready() -> void:
 	super()
+	_add_sound()
 	_show_readouts = false
 	_debug_draw.visible = false
 	_menu.hide()
@@ -64,10 +70,28 @@ func _process(delta: float) -> void:
 
 func _exit_tree() -> void:
 	super()
+	for module in _added_modules:
+		if is_instance_valid(module):
+			GameMode.remove_module(module)
 	UIManager.close(START_MENU) # takes the match options out of it first (see _show_start_menu)
 	UIManager.close(&"hud")
 	if is_instance_valid(_options) and _options.get_parent() == null:
 		_options.free()
+
+
+# The game's sound for this level: a SoundManager, and pawns' sounds from the placeholder set (unless the game has its own).
+func _add_sound() -> void:
+	if GameMode.get_module(SoundManager) == null:
+		var manager := SoundManager.new()
+		manager.name = "SoundManager"
+		GameMode.add_module(manager)
+		_added_modules.append(manager)
+	if GameMode.get_module(PawnAudio) == null:
+		var audio := PawnAudio.new()
+		audio.name = "PawnAudio"
+		audio.sounds = load(PAWN_SOUNDS)
+		GameMode.add_module(audio)
+		_added_modules.append(audio)
 
 
 # --- Starting: the arena's, with the start menu closed and a goblin spawner per player ---
@@ -251,7 +275,7 @@ func _build_hud() -> void:
 	UIManager.hud().move_child(_flash, 0)
 	_hint = Label.new()
 	_hint.theme_type_variation = UISkin.HUD_SMALL
-	_hint.text = "Esc: menu    Tab: possess a goblin    U: let go and fly    F3: debug readouts"
+	_hint.text = "Esc: menu    T: the nearest goblin talks    Tab: possess a goblin    U: let go and fly    F3: debug readouts"
 	regions.add(_hint, ScreenRegions.Region.TOP_LEFT)
 	_slain_label = Label.new()
 	_slain_label.theme_type_variation = UISkin.HUD_TEXT
@@ -414,6 +438,32 @@ func _update_labels() -> void:
 
 func _display_name(pawn: Pawn) -> String:
 	return "Goblin" if _is_npc(pawn) else String(pawn.name)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key and key.pressed and not key.echo and key.physical_keycode == KEY_T:
+		_goblin_talks()
+		return
+	super(event)
+
+
+# The nearest goblin says something, its voice placed at it.
+func _goblin_talks() -> void:
+	var pawn := GameMode.possession_coordinator.get_pawn_of() if GameMode.possession_coordinator else null
+	var nearest: Pawn = null
+	for other: Pawn in _labels:
+		if is_instance_valid(other) and not other.is_dead() and pawn and (nearest == null or
+				other.global_position.distance_squared_to(pawn.global_position) < nearest.global_position.distance_squared_to(pawn.global_position)):
+			nearest = other
+	if nearest == null:
+		return
+	var goblin := DialogueSpeaker.make("Goblin", Color(0.9, 0.45, 0.35))
+	goblin.voice = VoiceProfile.new()
+	goblin.voice.base_pitch_hz = 150.0
+	var lines: Array[DialogueLine] = [DialogueLine.make("Oi! You there. This is our hill, and nobody walks on it without paying.", goblin),
+		DialogueLine.make("Turn round and I'll still be shouting. Walk off and you'll barely hear me.", goblin)]
+	DialogueScreen.say(lines, nearest)
 
 
 func _keys_text() -> String:

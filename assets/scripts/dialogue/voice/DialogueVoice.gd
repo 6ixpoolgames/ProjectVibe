@@ -9,6 +9,10 @@
 ## seconds, so fast-forwarding never crams;[br]
 ## - one syllable sounds at a time, and a new line fades the last one's tail out first.[br]
 ## A line with no speaker, a speaker with [member DialogueSpeaker.has_voice] off, or the player's voice off, is silent.
+## [br][br]
+## In the world: with [member speaker_node] set (the character talking), the voice comes from it, fading with distance
+## ([member attenuation]) and quieter and duller from behind ([member facing_cone]); a game sets it as a conversation starts. Empty,
+## it plays flat, as narration does. Which of the two is decided as each line starts.
 class_name DialogueVoice
 extends Node
 
@@ -22,6 +26,20 @@ signal syllable_started(event: VoiceEvent, start_frame: int, end_frame: int)
 @export_range(0.02, 0.25, 0.005, "suffix:s") var lead_seconds := 0.06
 ## The frames a second it renders at.
 @export_range(8000.0, 48000.0, 1.0, "suffix:Hz") var mix_rate := 22050.0
+## The character speaking, whose position and facing the voice comes from. Empty: the voice plays flat (narration, a radio).
+@export var speaker_node: Node3D
+## How the voice fades with distance from its speaker. Empty: the base's voice preset ([constant VOICE_ATTENUATION]).
+@export var attenuation: SoundAttenuation
+## Where on the speaker the voice comes from (its mouth), from its origin, in its own space.
+@export var mouth_offset := Vector3(0.0, 1.6, 0.0)
+## How wide a cone in front of the speaker hears the voice in full, in degrees; outside it, it's quieter and duller. 180 or more:
+## the same all round.
+@export_range(1.0, 360.0, 1.0, "suffix:°") var facing_cone := 120.0
+## How much quieter (dB, as a low-pass) the voice is outside the facing cone.
+@export_range(-40.0, 0.0, 0.5, "suffix:dB") var behind_db := -10.0
+
+## The voice preset used when [member attenuation] is empty.
+const VOICE_ATTENUATION := "res://assets/audio/attenuation/voice.tres"
 
 ## The synthesizer making its sound.
 var synth: VoiceSynth
@@ -29,8 +47,8 @@ var synth: VoiceSynth
 var events: Array[VoiceEvent] = []
 ## The voice the line is spoken in, or null when silent.
 var profile: VoiceProfile = null
-## The player its sound comes out of.
-var player: AudioStreamPlayer
+## The player its sound comes out of: an [AudioStreamPlayer] (flat) or an [AudioStreamPlayer3D] (from its speaker).
+var player: Node
 
 var _next := 0
 var _last_note_frame := -1000000000
@@ -42,16 +60,7 @@ func _ready() -> void:
 	# After the box has moved its revealer's clock on this frame.
 	process_priority = 10
 	synth = VoiceSynth.new(null, mix_rate)
-	var generator := AudioStreamGenerator.new()
-	generator.mix_rate = mix_rate
-	generator.buffer_length = maxf(0.25, lead_seconds * 3.0)
-	player = AudioStreamPlayer.new()
-	player.stream = generator
-	player.bus = AudioBuses.name_or_master(AudioBuses.VOICE)
-	add_child(player)
-	player.play()
-	_playback = player.get_stream_playback() as AudioStreamGeneratorPlayback
-	_capacity = _playback.get_frames_available() if _playback else 0
+	_use_player(false)
 	if revealer:
 		revealer.line_started.connect(_on_line_started)
 		revealer.reveal_skipped.connect(stop_voice)
@@ -61,10 +70,54 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	_playback = null
 	if player:
-		player.stop()
+		player.call(&"stop")
+
+
+## True while the voice comes from a speaker in the world.
+func is_placed() -> bool:
+	return player is AudioStreamPlayer3D
+
+
+# Plays through a flat or a placed player, making a new one when that changes (at a line's start: the generator's queued audio
+# goes with the old one). Its stream renders live, so the player keeps playing between lines.
+func _use_player(placed: bool) -> void:
+	if player and is_placed() == placed:
+		return
+	if player:
+		player.call(&"stop")
+		player.queue_free()
+	var generator := AudioStreamGenerator.new()
+	generator.mix_rate = mix_rate
+	generator.buffer_length = maxf(0.25, lead_seconds * 3.0)
+	player = AudioStreamPlayer3D.new() if placed else AudioStreamPlayer.new()
+	player.name = "Player"
+	player.set(&"stream", generator)
+	player.set(&"bus", AudioBuses.name_or_master(AudioBuses.VOICE))
+	add_child(player)
+	if placed:
+		var spatial := player as AudioStreamPlayer3D
+		var fade: SoundAttenuation = attenuation if attenuation else load(VOICE_ATTENUATION) as SoundAttenuation
+		if fade:
+			fade.apply(spatial)
+		spatial.emission_angle_enabled = facing_cone < 180.0
+		spatial.emission_angle_degrees = clampf(facing_cone / 2.0, 0.1, 90.0)
+		spatial.emission_angle_filter_attenuation_db = behind_db
+		AudioVolume.heed(spatial) # a voice in a room echoes, and is muffled through its walls
+		_follow_speaker()
+	player.call(&"play")
+	_playback = player.call(&"get_stream_playback") as AudioStreamGeneratorPlayback
+	_capacity = _playback.get_frames_available() if _playback else 0
+
+
+# A placed voice sits at its speaker's mouth, facing the way it faces (a node's front is -Z, as the player's cone is).
+func _follow_speaker() -> void:
+	var spatial := player as AudioStreamPlayer3D
+	if spatial and is_instance_valid(speaker_node) and speaker_node.is_inside_tree():
+		spatial.global_transform = Transform3D(speaker_node.global_basis.orthonormalized(), speaker_node.global_transform * mouth_offset)
 
 
 func _process(delta: float) -> void:
+	_follow_speaker()
 	var filled := _capacity - _playback.get_frames_available() if _playback else 0
 	schedule_notes(delta, synth.frame - filled)
 	if _playback:
@@ -133,6 +186,7 @@ func _on_line_started(line: DialogueLine) -> void:
 	if profile == null or not revealer.player_settings_in_use().voice_on:
 		profile = null
 		return
+	_use_player(is_instance_valid(speaker_node))
 	synth.set_profile(profile)
-	player.bus = AudioBuses.name_or_master(profile.bus)
+	player.set(&"bus", AudioBuses.name_or_master(profile.bus))
 	events = VoiceScheduler.schedule_events(SyllableSplitter.split(revealer.parsed), revealer.schedule, profile)

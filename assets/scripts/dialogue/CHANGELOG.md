@@ -8,6 +8,10 @@ Dialogue is this folder: lines, their markup, the reveal schedule, and later the
 
 None.
 
+## 2026-12-01
+
+- **The voice in the world** (audio spec 3.2; the owner's go-ahead for the next audio step). `DialogueVoice.speaker_node`: with a speaker set, the voice plays from a 3D player at its mouth (`mouth_offset`), fading by the voice attenuation preset (`attenuation`, `SoundAttenuation`) and quieter and duller from behind (`facing_cone`, `behind_db`); with none, flat as before. Decided as each line starts, as the voice's stream renders live. `DialogueScreen.say(lines, from)` sets it. `hud_test_sample`: T makes the nearest goblin talk. A placed voice heeds audio volumes (a room's reverb, muffled through its walls).
+
 ## 2026-11-30
 
 - **The dialogue sample on the UI framework** (the owner's requests: the box overflowed, the tuner wasn't live, no tooltips, not using the game's UI). `DialogueScreen` (the box as a HUD screen, pausing with the game, closing itself; the preset's `dialogue`). The box grows to fit its line up to a share of the screen, then scrolls following the reveal; it lays out the whole line before revealing it (`visible_characters_behavior`), so words don't jump lines and the box doesn't grow line by line; its look is the skin's (no fixed font sizes). `DialogueVoice.reschedule()`. `DialoguePlayerSettings` saved to the user folder, with `DialogueOptionsPage`; its voice volume and `apply_audio` moved to the Audio page (`AudioPlayerSettings`). The sample's panels are windows with tooltips on every control.
