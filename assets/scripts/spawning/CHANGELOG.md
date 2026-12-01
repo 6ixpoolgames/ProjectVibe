@@ -11,8 +11,11 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| One shared "is the ground loaded here" check | `PawnSpawner._ground_loaded()` | A copy of AIActivationManager's rule; the two could drift apart | S |
 
+
+## 2026-12-01
+
+- **One "is the ground loaded here" rule:** `TerrainGenerator.ground_loaded_around(terrains, position, margin)`, used by `PawnSpawner._ground_loaded` and `SignificanceManager`, which each had a copy.
 
 ## 2026-11-30
 

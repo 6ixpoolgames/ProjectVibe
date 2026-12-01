@@ -526,7 +526,7 @@ func _get_cpp_batch() -> Object:
 		return null
 	if _cpp_batch == null:
 		_cpp_batch = ClassDB.instantiate(&"CrowdBatch")
-		var nav: Object = Engine.get_singleton(&"NavServer") if Engine.has_singleton(&"NavServer") else null
+		var nav: Object = Nav.server()
 		_cpp_batch.setup(TickJobs.get_scheduler(), SightGeometryFeeder.get_geometry(), nav)
 	return _cpp_batch
 

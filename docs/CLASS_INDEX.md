@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 312 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 313 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -164,6 +164,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [MoveSanityCheck](../assets/scripts/diagnostics/REFERENCE.md#movesanitycheck) | [diagnostics](../assets/scripts/diagnostics/README.md) | RefCounted | Warns when an entity moved further in a tick than its velocity explains: something set its position instead of moving it or calling [method Pawn.teleport]. |
 | [MoveStep](../assets/scripts/steps/REFERENCE.md#movestep) | [steps](../assets/scripts/steps/README.md) | InputStep | The base of steps that walk the pawn along a nav path: holds a [PathFollower] and writes its direction into the host's input. |
 | [MoveToStep](../assets/scripts/steps/REFERENCE.md#movetostep) | [steps](../assets/scripts/steps/README.md) | MoveStep | Walks the pawn to a point along a nav path: done on arriving, failed when there's no way there (pawn spec 16.7's MoveTo). |
+| [Nav](../assets/scripts/navigation/REFERENCE.md#nav) | [navigation](../assets/scripts/navigation/README.md) | RefCounted | The one way to reach the C++ nav library's [code]NavServer[/code] singleton. |
 | [NavArea](../assets/scripts/navigation/REFERENCE.md#navarea) | [navigation](../assets/scripts/navigation/README.md) | NavMarker | A volume that changes how nav treats the ground in it (nav spec 21.3). |
 | [NavDebugView](../assets/scripts/diagnostics/REFERENCE.md#navdebugview) | [diagnostics](../assets/scripts/diagnostics/README.md) | Node3D | A debug view of navigation: the live nav mesh, the nav links and the nav markers, on F9. |
 | [NavLink](../assets/scripts/navigation/REFERENCE.md#navlink) | [navigation](../assets/scripts/navigation/README.md) | NavMarker | A connection nav can't walk across: an off-mesh link (nav spec 21.3). |

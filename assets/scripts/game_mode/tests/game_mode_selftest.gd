@@ -133,6 +133,9 @@ func _test_match_options() -> void:
 
 
 func _test_bad_settings() -> void:
+	# Claude 2026-12-01: the fallback list and the project's setting are one list in two places; this keeps them alike.
+	_check(Array(ProjectSettings.get_setting(GameModeSingleton.MODULES_SETTING, [])) == Array(GameModeSingleton.DEFAULT_MODULES),
+		"DEFAULT_MODULES matches the project's modules setting")
 	# Claude 2026-11-08: the "not a module" example was GlobalTools.gd, which moved to assets/legacy/. InputCommand is a
 	# plain tier 0 data script, so the test no longer leans on legacy code.
 	ProjectSettings.set_setting(GameModeSingleton.MODULES_SETTING, ["res://no/such/script.gd", "res://assets/scripts/controllers/InputCommand.gd"])

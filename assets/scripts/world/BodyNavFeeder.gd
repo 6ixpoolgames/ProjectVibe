@@ -25,7 +25,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	var nav := _get_nav()
+	var nav := Nav.server()
 	if nav and _submitted:
 		nav.remove_mesh(_layer, _mesh_id())
 	_submitted = false
@@ -33,7 +33,7 @@ func _exit_tree() -> void:
 
 ## Sends the body's boxes to nav again, from where the body is now. The nav tiles under it rebuild over the next few ticks.
 func refresh() -> void:
-	var nav := _get_nav()
+	var nav := Nav.server()
 	if nav == null or _body == null:
 		return
 	if _layer < 0:
@@ -81,6 +81,4 @@ func _mesh_id() -> int:
 	return _body.get_instance_id()
 
 
-# The NavServer singleton, or null without the C++ library. Untyped, because the class only exists when the library loads.
-static func _get_nav() -> Object:
-	return Engine.get_singleton(&"NavServer") if Engine.has_singleton(&"NavServer") else null
+

@@ -8,8 +8,6 @@
 ## [member step_host], which writes the move while it runs. To drive it from a script, extend it and override the _read functions.
 ## [br]Spectating ([method start_spectating], a FreeFlyCamera): the player README.
 ## Design: pawn spec 5, 6.2, 8.18.
-# REFACTOR: the InputMap names for moving, the wheel and the mouse buttons (move_left, scrollWheel_up, left_click, middleMouse_button)
-# are written in the code, unlike action_keys; settings would let a designer remap them without code. See CHANGELOG.md.
 class_name PlayerController
 extends ControllerBase
 
@@ -41,6 +39,20 @@ enum LookMode {
 @export var fly_up_key: StringName = &"move_jump"
 ## The key that flies the spectator straight down: crouch by default.
 @export var fly_down_key: StringName = &"move_crouch"
+@export_group("Input names")
+## The InputMap actions for walking left, right, forward and back. Missing ones: the player doesn't walk.
+@export var move_left_key: StringName = &"move_left"
+@export var move_right_key: StringName = &"move_right"
+@export var move_forward_key: StringName = &"move_forward"
+@export var move_backward_key: StringName = &"move_backward"
+## The actions that zoom the camera in and out a step (the mouse wheel by default).
+@export var zoom_in_key: StringName = &"scrollWheel_up"
+@export var zoom_out_key: StringName = &"scrollWheel_down"
+## The action that walks to the clicked spot, with [member click_to_move] on.
+@export var click_to_move_key: StringName = &"left_click"
+## The action that resets the zoom while spectating (the middle mouse button by default).
+@export var reset_zoom_key: StringName = &"middleMouse_button"
+@export_group("")
 
 ## The real camera. It holds where it is while there's no view to follow.
 var camera: PlayerCamera = null
@@ -299,18 +311,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		var sensitivity := mouse_sensitivity / (_spectator.get_zoom() if _spectating and is_instance_valid(_spectator) else 1.0)
 		look_yaw = wrapf(look_yaw - event.relative.x * sensitivity, -PI, PI)
 		look_pitch -= event.relative.y * sensitivity
-	elif event.is_action_pressed(&"scrollWheel_up", false, true) if InputMap.has_action(&"scrollWheel_up") else false:
+	elif event.is_action_pressed(zoom_in_key, false, true) if InputMap.has_action(zoom_in_key) else false:
 		_zoom_steps -= 1.0
-	elif event.is_action_pressed(&"scrollWheel_down", false, true) if InputMap.has_action(&"scrollWheel_down") else false:
+	elif event.is_action_pressed(zoom_out_key, false, true) if InputMap.has_action(zoom_out_key) else false:
 		_zoom_steps += 1.0
 	elif event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed:
 		# So a player can always get the mouse back.
 		_show_mouse()
-	elif click_to_move and is_instance_valid(pawn) and InputMap.has_action(&"left_click") and event.is_action_pressed(&"left_click"):
+	elif click_to_move and is_instance_valid(pawn) and InputMap.has_action(click_to_move_key) and event.is_action_pressed(click_to_move_key):
 		var hit := world_cursor.query_now()
 		if not hit.is_empty():
 			move_to(hit["position"]) # a click with no way there does nothing, rather than walking straight at it
-	elif _spectating and is_instance_valid(_spectator) and InputMap.has_action(&"middleMouse_button") and event.is_action_pressed(&"middleMouse_button"):
+	elif _spectating and is_instance_valid(_spectator) and InputMap.has_action(reset_zoom_key) and event.is_action_pressed(reset_zoom_key):
 		_spectator.reset_zoom() # spectating, the middle mouse button resets the zoom
 		_capture_mouse()
 	elif event is InputEventMouseButton and event.pressed and (is_instance_valid(pawn) or _spectating):
@@ -322,9 +334,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ## Which way to go, with X to the right and Y backward, up to length 1.
 func _read_move() -> Vector2:
-	if not _has_actions([&"move_left", &"move_right", &"move_forward", &"move_backward"]):
+	if not _has_actions([move_left_key, move_right_key, move_forward_key, move_backward_key]):
 		return Vector2.ZERO
-	return Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_backward")
+	return Input.get_vector(move_left_key, move_right_key, move_forward_key, move_backward_key)
 
 
 ## True while the key for this named action is down.

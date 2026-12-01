@@ -169,15 +169,6 @@ func _manager() -> SpawnManager:
 	return manager
 
 
-# The rule SignificanceManager uses: every chunk within the margin is built. No terrain: always loaded.
-# REFACTOR: a copy of SignificanceManager's rule; one shared "is the ground loaded here" check would keep them alike (duplicated
-# logic). See CHANGELOG.md.
+# The rule SignificanceManager uses (TerrainGenerator.ground_loaded_around). No terrain: always loaded.
 func _ground_loaded() -> bool:
-	var terrains := get_tree().get_nodes_in_group(TerrainGenerator.GROUP)
-	if terrains.is_empty():
-		return true
-	for node in terrains:
-		var terrain := node as TerrainGenerator
-		if terrain and terrain.has_ground_around(global_position, loaded_margin):
-			return true
-	return false
+	return TerrainGenerator.ground_loaded_around(get_tree().get_nodes_in_group(TerrainGenerator.GROUP), global_position, loaded_margin)

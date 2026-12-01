@@ -9,7 +9,7 @@ Every class in `assets/scripts/player/`, from its doc comments. The overview is 
 
 ## PlayerController
 
-`res://assets/scripts/player/PlayerController.gd`, extends [`ControllerBase`](../controllers/REFERENCE.md#controllerbase)
+`res://assets/scripts/player/PlayerController.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
 
 One player's controls: reads their devices, aims their camera, and gives their pawn input.
 
@@ -28,6 +28,14 @@ Spectating (`start_spectating()`, a FreeFlyCamera): the player README. Design: p
 - `spectator_scene: PackedScene`: The free-flying camera used while spectating (start_spectating()). Its root must be a FreeFlyCamera. Empty: a FreeFlyCamera with its default settings.
 - `fly_up_key: StringName` = `&"move_jump"`: The key (InputMap action) that flies the spectator straight up: jump by default, so flying matches walking.
 - `fly_down_key: StringName` = `&"move_crouch"`: The key that flies the spectator straight down: crouch by default.
+- `move_left_key: StringName` = `&"move_left"`: The InputMap actions for walking left, right, forward and back. Missing ones: the player doesn't walk.
+- `move_right_key: StringName` = `&"move_right"`
+- `move_forward_key: StringName` = `&"move_forward"`
+- `move_backward_key: StringName` = `&"move_backward"`
+- `zoom_in_key: StringName` = `&"scrollWheel_up"`: The actions that zoom the camera in and out a step (the mouse wheel by default).
+- `zoom_out_key: StringName` = `&"scrollWheel_down"`
+- `click_to_move_key: StringName` = `&"left_click"`: The action that walks to the clicked spot, with `click_to_move` on.
+- `reset_zoom_key: StringName` = `&"middleMouse_button"`: The action that resets the zoom while spectating (the middle mouse button by default).
 - `camera: PlayerCamera` = `null`: The real camera. It holds where it is while there's no view to follow.
 - `world_cursor: WorldCursor` = `null`: What the mouse or crosshair points at. It's off until something asks it.
 - `look_yaw: float` = `0.0`: Where the player is looking, sideways, in radians.

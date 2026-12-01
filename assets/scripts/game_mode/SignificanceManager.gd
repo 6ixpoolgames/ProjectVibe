@@ -280,12 +280,7 @@ func _find_viewers() -> void:
 
 ## True if some terrain has all the chunks around this position, or if there are no terrains to ask.
 func _has_ground_around(at: Vector3) -> bool:
-	if _terrains.is_empty():
-		return true
-	for terrain in _terrains:
-		if is_instance_valid(terrain) and terrain.has_ground_around(at, edge_margin):
-			return true
-	return false
+	return TerrainGenerator.ground_loaded_around(_terrains, at, edge_margin)
 
 
 ## Finds the terrains again, and listens for chunks going away on any new ones.

@@ -241,9 +241,20 @@ func has_chunk(key: Vector2i) -> bool:
 	return _points.has(key) and not _building.has(key)
 
 
+## The one "is the ground loaded here" rule: true if any of these terrains has every chunk within [param margin] metres of the
+## position built, or if there are none (a level with no terrain always has its ground). SignificanceManager and PawnSpawner use it.
+static func ground_loaded_around(terrains: Array, world_position: Vector3, margin: float) -> bool:
+	if terrains.is_empty():
+		return true
+	for node: Object in terrains:
+		var terrain := node as TerrainGenerator
+		if is_instance_valid(terrain) and terrain.has_ground_around(world_position, margin):
+			return true
+	return false
+
+
 ## True if every chunk within margin metres of this position is completely built. Quick, because AI checks it often:
 ## a position in the middle of a chunk only needs that one chunk.
-# SignificanceManager uses it.
 func has_ground_around(world_position: Vector3, margin: float) -> bool:
 	var origin := _terrain_origin()
 	var x := (world_position.x - origin.x) / chunk_size

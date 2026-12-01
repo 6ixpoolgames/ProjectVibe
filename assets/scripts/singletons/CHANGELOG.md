@@ -12,13 +12,13 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| A test-only swap | `TickDriver.replace_store` | Only `tick_state_selftest` calls it, to compare the C++ store with its twin; a test helper keeps it out of the shipping autoload | S |
 | One timing tool | `profile_enabled`, `profile`, `_profile_phase()` in `TickDriver.gd` | A second way of timing work beside diagnostics' `PerfScopes`, with its own names and its own switch | S |
 | The match seed reaches clients | `GameMode.match_seed` | Nothing sends it to clients yet, so a networked game that changes it must set the same value on every machine itself (pawn spec 16.10 step 1 left it for later) | S |
 
 
 ## 2026-12-01
 
+- **`TickDriver.replace_store` isn't test-only:** the driver makes its first store with it, so the refactor row was wrong and is gone; its doc says both uses.
 - **For loading saves** (save/load step 1): `NetworkSession.restore_entity` (an entity under a given id), `remove_all_entities`, `get_next_entity_id` / `set_next_entity_id` and `has_clients`; `TickDriver.commit_now` records every entity's row for a tick outside a tick.
 ## 2026-11-30
 

@@ -12,9 +12,12 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| One shared way to reach `NavServer` | `_nav_server()` in `NavigationManager`, `NavLinkModule`; `_get_nav()` in `world/BodyNavFeeder`; `diagnostics/NavDebugView`; four places in `world/TerrainNavFeeder`; `movement/CrowdMover._get_cpp_batch` | The same "is the C++ library loaded" lookup is written out several times. One static helper (on a small `Nav` class, say) is one place to change and to read | S |
 | Move `TerrainSettings` out of navigation | `TerrainSettings.gd` | It describes a terrain (where it is, its chunk size), so it belongs in `terrain/` or `world/`; names and folders should say what things are | S |
 | Move `NavMarkerDebugModule` to `diagnostics/` | `modules/NavMarkerDebugModule.gd` | A debug tool in a production folder. `diagnostics/NavDebugView` already uses it; the two sample scenes that place it would follow | S |
+
+## 2026-12-01
+
+- **One way to reach NavServer:** `Nav.server()` (new, `navigation/Nav.gd`) replaces the lookups written out in `PathFollower`, `NavLinkModule`, `world/BodyNavFeeder`, `world/TerrainNavFeeder` (four places), `diagnostics/NavDebugView` and `movement/CrowdMover`. Tests keep their own checks.
 
 ## 2026-11-27
 

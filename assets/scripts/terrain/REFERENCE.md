@@ -131,7 +131,8 @@ It knows nothing about nav building, networks or streaming, so it works with or 
 - `start_empty() -> void`
 - `chunk_of(world_position: Vector3) -> Vector2i`: Which chunk a position in the world is over.
 - `has_chunk(key: Vector2i) -> bool`: True once a chunk is completely built, including its collision. A chunk that's partly built doesn't count.
-- `has_ground_around(world_position: Vector3, margin: float) -> bool`
+- `ground_loaded_around(terrains: Array, world_position: Vector3, margin: float) -> bool` *(static)*: The one "is the ground loaded here" rule: true if any of these terrains has every chunk within `margin` metres of the position built, or if there are none (a level with no terrain always has its ground). SignificanceManager and PawnSpawner use it.
+- `has_ground_around(world_position: Vector3, margin: float) -> bool`: True if every chunk within margin metres of this position is completely built. Quick, because AI checks it often: a position in the middle of a chunk only needs that one chunk.
 - `get_loaded_chunks() -> Vector2i[]`: Every completely built chunk.
 - `build_chunk_step(key: Vector2i, hold: bool = false) -> bool`
 - `load_chunk(key: Vector2i) -> void`: Builds a chunk completely, right now, and publishes it; a held chunk (`build_chunk_step()`) is finished and published. Simple, but building takes several milliseconds, so it can show up as a stutter.

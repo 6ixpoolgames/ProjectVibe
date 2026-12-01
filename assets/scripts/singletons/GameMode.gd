@@ -22,9 +22,8 @@ signal module_removed(module: GameModeModule)
 
 ## The project setting that lists the modules to start, as script paths.
 const MODULES_SETTING := "project_base/game_mode/modules"
-# REFACTOR: DEFAULT_MODULES is a second copy of the project setting's list, and it has drifted (the setting also starts
-# DiagnosticsManager). One list, in one place, is easier for a designer to keep right. See game_mode/CHANGELOG.md.
-## The modules started when the project setting isn't there, in this order.
+## The modules started when the project setting isn't there, in this order. The same list as the project's own setting, which
+## game_mode_selftest checks, so a module added to one is added to the other.
 const DEFAULT_MODULES: Array[String] = [
 	"res://assets/scripts/game_mode/PawnInitializer.gd", # first, so it's ready before any pawn arrives
 	"res://assets/scripts/game_mode/PossessionCoordinator.gd",
@@ -33,6 +32,7 @@ const DEFAULT_MODULES: Array[String] = [
 	"res://assets/scripts/replay/ReplayRecorder.gd", # records nothing until the game starts a recording
 	"res://assets/scripts/game_mode/TeamRegistry.gd",
 	"res://assets/scripts/movement/CrowdMover.gd", # does nothing until an AI pawn walks
+	"res://assets/scripts/diagnostics/DiagnosticsManager.gd", # frame timings, the session log, panels
 ]
 
 ## The module that switches AI pawns off, or null without one. Each module fills in its own line when it starts.

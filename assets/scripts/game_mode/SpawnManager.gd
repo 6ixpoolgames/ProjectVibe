@@ -54,6 +54,7 @@ var _team_of_type := {} # type name -> team, read once from its scene
 # tick don't try the same spots.
 var _roll_count := 0
 var _claimed: Array = [] # [tick, feet position] of each spot handed out lately (claim_ticks)
+var _free_query: PhysicsShapeQueryParameters3D = null # _is_free's sphere query
 var _counted_tick := -1 # the tick _spawned_in_tick counts for
 var _spawned_in_tick := 0
 
@@ -283,14 +284,13 @@ func _is_free(world_node: Node3D, feet: Vector3) -> bool:
 	for claim: Array in _claimed:
 		if (claim[1] as Vector3).distance_to(feet) < clearance_radius * 2.0:
 			return false
-	# REFACTOR: a new shape and query for every spot tried. Made once and reused, a wave of spawns would allocate nothing (efficient).
-	var sphere := SphereShape3D.new()
-	sphere.radius = clearance_radius
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
-	query.transform = Transform3D(Basis.IDENTITY, feet + Vector3(0.0, 0.9, 0.0)) # about a pawn's middle
-	query.collision_mask = pawn_layers
-	return world_node.get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+	if _free_query == null: # made once and reused, so a wave of spawns allocates nothing
+		_free_query = PhysicsShapeQueryParameters3D.new()
+		_free_query.shape = SphereShape3D.new()
+	(_free_query.shape as SphereShape3D).radius = clearance_radius
+	_free_query.transform = Transform3D(Basis.IDENTITY, feet + Vector3(0.0, 0.9, 0.0)) # about a pawn's middle
+	_free_query.collision_mask = pawn_layers
+	return world_node.get_world_3d().direct_space_state.intersect_shape(_free_query, 1).is_empty()
 
 
 ## Remembers a spot a pawn was just put on, for claim_ticks ticks (see the README).

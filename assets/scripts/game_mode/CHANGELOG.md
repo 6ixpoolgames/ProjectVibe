@@ -12,10 +12,12 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| One list of default modules | `DEFAULT_MODULES` in `singletons/GameMode.gd` | A second copy of the project setting's list, and it has drifted: the setting also starts `DiagnosticsManager`. One list in one place is easier for a designer to keep right | S |
 | Modules name themselves on GameMode | the module lines (`spawn_manager`, `crowd_mover`...) in `singletons/GameMode.gd` | The autoload names every base module, from three folders, so adding one to the base means editing the autoload. Modules registering their own name, with `get_module` for the rest, would keep the autoload universal | M |
-| Reuse the free-spot query | `_is_free()` in `SpawnManager.gd` | A new shape and query object for every spot tried; made once and reused, a wave of spawns would allocate nothing | S |
 
+
+## 2026-12-01
+
+- **Small refactors, game mode batch.** `GameMode.DEFAULT_MODULES` lists `DiagnosticsManager` too, so it matches the project's modules setting again, and `game_mode_selftest` checks the two stay alike. `SpawnManager._is_free` makes its sphere query once and reuses it, so a wave of spawns allocates nothing.
 
 ## 2026-11-30
 

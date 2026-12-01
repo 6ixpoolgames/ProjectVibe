@@ -11,7 +11,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| Settings for the InputMap names | `PlayerController` (`move_left`..., `scrollWheel_up`, `left_click`, `middleMouse_button`) | Written in the code, unlike `action_keys`; a designer can't remap them without code | S |
+
+## 2026-12-01
+
+- **Input names are settings:** `PlayerController`'s walking, zoom, click-to-move and reset-zoom actions are exports (the "Input names" group: `move_left_key`... `reset_zoom_key`), with the old names as defaults.
 
 ## 2026-11-25
 

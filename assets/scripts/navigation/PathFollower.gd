@@ -105,7 +105,7 @@ func stop() -> void:
 # Drops the path and any queued search, leaving the end reason alone.
 func _clear() -> void:
 	if _path_request != 0: # a queued search nobody wants any more
-		var nav := _nav_server()
+		var nav := Nav.server()
 		if nav:
 			nav.cancel_path(_path_request)
 		_path_request = 0
@@ -134,7 +134,7 @@ func get_move_direction() -> Vector3:
 			return Vector3.ZERO
 		if _path_request != 0:
 			# A queued path comes as a dictionary once it's found.
-			var nav := _nav_server()
+			var nav := Nav.server()
 			var found: Dictionary = nav.take_path_result(_path_request) if nav else {}
 			if not found.is_empty():
 				_path_request = 0
@@ -271,7 +271,7 @@ func _reached_corner(index: int, now: int) -> void:
 	_link_deadline = -1 # reaching any corner means the link before it, if any, is done
 	if index >= _link_ids.size() or _link_ids[index] == 0:
 		return
-	var nav := _nav_server()
+	var nav := Nav.server()
 	_action_to_press = nav.get_link_action(_link_ids[index]) if nav else &""
 	_link_deadline = now + TickDriver.ticks_at_rate(settings.link_timeout_ticks)
 
@@ -281,7 +281,7 @@ func _reached_corner(index: int, now: int) -> void:
 # retry keeps the give-up deadline the first try set.
 func _find_path(point: Vector3, first_try := true) -> PathState:
 	var start := pawn.global_position
-	var nav := _nav_server()
+	var nav := Nav.server()
 	if nav == null:
 		return _straight_line(start, point) # no nav library at all
 	var now: int = TickDriver.tick
@@ -344,9 +344,3 @@ func _straight_line(start: Vector3, point: Vector3) -> PathState:
 	_next_corner = 1
 	return PathState.FOLLOWING
 
-
-func _nav_server() -> Object:
-	# NavServer is an engine singleton from the navcore library; without the library there is none.
-	if Engine.has_singleton(&"NavServer"):
-		return Engine.get_singleton(&"NavServer")
-	return null

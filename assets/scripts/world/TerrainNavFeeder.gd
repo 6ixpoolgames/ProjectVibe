@@ -14,7 +14,7 @@ extends Node
 ## The terrain to feed from. If it's empty and this node's parent is a terrain, it uses the parent.
 @export var terrain: TerrainGenerator
 ## Give this a NavHooks resource to feed nav. Leave it empty to keep the terrain invisible to nav.
-# Typed as Resource instead of NavHooks, and NavServer is looked up by name below. Writing either name directly would stop this script
+# Typed as Resource instead of NavHooks, and NavServer is looked up by name (Nav.server). Writing either name directly would stop this script
 # compiling on a build without the nav DLL. This way, a game that doesn't use nav always works.
 @export_custom(PROPERTY_HINT_RESOURCE_TYPE, "NavHooks") var nav_hooks: Resource
 ## The nav system needs one tick per game tick (per physics frame without the tick driver) from somewhere. Turn this on if nothing
@@ -97,9 +97,10 @@ func refresh_now() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if tick_nav and Engine.has_singleton("NavServer") and not _on_ticks():
+	var nav := Nav.server()
+	if tick_nav and nav and not _on_ticks():
 		var started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
-		Engine.get_singleton("NavServer").tick(delta)
+		nav.tick(delta)
 		PerfScopes.end(&"nav.tick", started)
 
 
@@ -113,9 +114,9 @@ func _on_after_tick(dt: float, tick: int) -> void:
 		var refresh_started := PerfScopes.begin()
 		_update_nav_interests()
 		PerfScopes.end(&"nav.refresh", refresh_started)
-	if tick_nav and Engine.has_singleton("NavServer"):
+	var nav := Nav.server()
+	if tick_nav and nav:
 		var started := PerfScopes.begin()
-		var nav: Object = Engine.get_singleton("NavServer")
 		nav.tick(dt)
 		for tile: int in nav.get_landed_tiles():
 			LandingLog.note(LandingLog.NAV_TILE, tile, tick)
@@ -172,10 +173,10 @@ func _nav_mesh_id(key: Vector2i) -> int:
 func _connect_to_nav() -> void:
 	if nav_hooks == null:
 		return
-	if not Engine.has_singleton("NavServer"):
+	_nav = Nav.server()
+	if _nav == null:
 		push_warning("TerrainNavFeeder: nav_hooks is set, but the nav library isn't loaded. Nav won't see this terrain.")
 		return
-	_nav = Engine.get_singleton("NavServer")
 	# Mesh input, not heightmap input: nav's heightmap input needs a regular grid, and jitter moves the points off it. It also fills each
 	# column solid from the world floor, which would wipe out anything built underneath. Measured on 25 chunks of 1 m squares: the first
 	# build takes about the same as heightmap input (about 95 ms against 90 ms), and rebuilding after an edit takes about twice as long
@@ -246,9 +247,9 @@ func _update_nav_interests() -> void:
 
 
 func _remove_all_nav_interests() -> void:
-	if _nav_interests.is_empty() or not Engine.has_singleton("NavServer"):
+	var nav := Nav.server()
+	if _nav_interests.is_empty() or nav == null:
 		return
-	var nav: Object = Engine.get_singleton("NavServer")
 	for id: int in _nav_interests:
 		nav.remove_interest(_nav_interests[id])
 	_nav_interests.clear()

@@ -49,7 +49,7 @@ func _markers_removed(ids: PackedInt64Array) -> void:
 
 
 func _add_link(marker_id: int) -> void:
-	var nav := _nav_server()
+	var nav := Nav.server()
 	if nav == null or _link_ids.has(marker_id):
 		return
 	var link := NavMarkerManager.get_marker(marker_id) as NavLink
@@ -61,15 +61,8 @@ func _add_link(marker_id: int) -> void:
 func _remove_link(marker_id: int) -> void:
 	if not _link_ids.has(marker_id):
 		return
-	var nav := _nav_server()
+	var nav := Nav.server()
 	if nav:
 		nav.remove_link(_link_ids[marker_id])
 	_link_ids.erase(marker_id)
 
-
-# REFACTOR: the same lookup is written out in PathFollower, BodyNavFeeder, NavDebugView, TerrainNavFeeder (four places) and
-# CrowdMover; one shared helper would do (navigation/CHANGELOG.md).
-func _nav_server() -> Object:
-	if Engine.has_singleton(&"NavServer"):
-		return Engine.get_singleton(&"NavServer")
-	return null

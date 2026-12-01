@@ -211,9 +211,8 @@ func register(participant: Object, order: int = 0) -> void:
 	_dirty = true
 
 
-# REFACTOR: only tick_state_selftest calls it, to compare the two stores (singletons/CHANGELOG.md).
-## Swaps in a new, empty store (null: a fresh one of the kind [member use_native_store] picks), for tests comparing the two. Entities
-## already recorded stay in the old one, so call it before they arrive.
+## Swaps in a new, empty store (null: a fresh one of the kind [member use_native_store] picks). The driver makes its first store with
+## it; tests use it to compare the two kinds. Entities already recorded stay in the old one, so call it before they arrive.
 func replace_store(new_store: Object) -> void:
 	if new_store == null:
 		new_store = ClassDB.instantiate(&"StateStore") if use_native_store and ClassDB.class_exists(&"StateStore") else StateStoreGD.new()

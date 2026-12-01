@@ -39,8 +39,8 @@ func _ready() -> void:
 		set_process(false)
 		visible = false
 		return
-	if Engine.has_singleton(&"NavServer"):
-		_nav = Engine.get_singleton(&"NavServer")
+	_nav = Nav.server()
+	if _nav:
 		# Only that something changed matters, not the tiles' list.
 		_nav.tiles_changed.connect(func(_tiles: Variant) -> void: _needs_rebuild = true)
 	var mesh_material := StandardMaterial3D.new()
