@@ -15,6 +15,7 @@ Draws pawns as characters and animates them from gameplay, and gives VFX its hoo
 | `AnimationSetup` | The shared humanoid graph and its dials (art tunes these): blend times, playback matching, the upper-body bones, level of detail, shadows |
 | `ActionClip` | Which clip an action plays and how: named by an ability definition, an ability step or a status effect |
 | `AnimationPass` | Advances every animator once a frame, with level of detail by distance to the camera |
+| `CharacterSpringBones` | Spring-bone physics for a rig's hair, skirt, scarf, satchel and jiggle (its J_Sec_* bones), from VFX's sample; each part's feel is in its `KINDS` table |
 | `GameplayCues` | Where cues go out to VFX (`GameplayCues.hub().fired`), each once per key |
 
 ## How a pawn gets animated
@@ -22,8 +23,9 @@ Draws pawns as characters and animates them from gameplay, and gives VFX its hoo
 1. **A unit's look:** `PawnDefinition.look`, or its faction's `Faction.look`, names a `CharacterLook`. With none, the pawn keeps its
    toys. Two come with the base, in `resources/animation/`:
    - `mannequin_look.tres`: Quaternius's mannequin with the shared library (CC0, committed). Tests use it.
-   - `courier_look.tres`: art's rigged courier (`assets/vfx/samples/characters/courier_rig.glb`, which isn't committed: copy art's
-     export there, as for the retarget sample) with its own clips, plus the shared library.
+   - `courier_look.tres` and `nightshade_look.tres`: art's rigged characters (`assets/vfx/samples/characters/*_rig.glb`, not
+     committed: copy art's exports from `art/wip/characters/*/exports/` there, as for the retarget sample) with their own clips, plus
+     the shared library.
 
    Clips are shared through Godot's humanoid retargeting (`assets/3d/animations/README.md`). Abilities name a clip once, such as
    `CastMissile`. A look maps that name to its own clip where they differ: the mannequin plays `Spell_Simple_Shoot`.
@@ -75,7 +77,8 @@ the look's data, so the server, which draws nothing, times it the same.
 | far | 90 m | every 4 frames | walking only |
 | frozen | beyond | cues every 8 frames | the pose holds |
 
-Shadows are only cast up to `shadows_up_to` (mid by default).
+Shadows are only cast up to `shadows_up_to` (mid by default). Spring bones (`CharacterLook.spring_bones`, on by default for rigs that
+have the parts) simulate up to `spring_bones_up_to` (near by default). Further away, the bones follow the clips alone.
 
 Measured 2026-12-01: the mass battle at about 380 pawns, windowed.
 
@@ -85,6 +88,7 @@ Measured 2026-12-01: the mass battle at about 380 pawns, windowed.
 | The mannequin (1 mesh, 2 surfaces) | 1.9 to 2.0 ms | 540 | 1.6 ms |
 | The courier (25 meshes, 53 surfaces), every shadow | 2.4 to 2.8 ms | 18k | about 50 ms |
 | The courier, shadows only up to the mid tier (the default) | 2.4 to 2.6 ms | 9.5k | about 17 ms |
+| The same, with spring bones on near pawns | 2.7 to 3.1 ms | 9.5k | about 17 ms |
 
 **What it shows:**
 - Animating is cheap.

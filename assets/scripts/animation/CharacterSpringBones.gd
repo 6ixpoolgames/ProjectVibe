@@ -1,6 +1,7 @@
-# Written by Claude (claude-opus-5-5), 2026-12-01. History: vfx/CHANGELOG.md.
+# Written by Claude (claude-opus-5-5), 2026-12-01. History: animation/CHANGELOG.md (before: vfx/CHANGELOG.md).
 ## Spring-bone physics for the rigged characters (the courier, Nightshade): jiggle on the bust and backside, sway on the skirt,
-## satchel, scarf tails and hair. A starting point for the pawn's animation hooks, kept with the samples until those are built.
+## satchel, scarf tails and hair. The [PawnAnimator] adds it to a character whose look asks for it ([member CharacterLook.spring_bones])
+## and runs it on the near tier only.
 ##
 ## [method add_to] puts one [SpringBoneSimulator3D] on a character's skeleton, with a chain for every part its rig has (the rig's
 ## J_Sec_* bones, made by tools/blender_pipeline/courier/rig/rig_build.py in the art workspace), and collision shapes on the head,
@@ -46,18 +47,7 @@ static func add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D:
 	var springs := SpringBoneSimulator3D.new()
 	springs.name = "SpringBones"
 	skeleton.add_child(springs)
-	var chains: Array = []
-	for chain in CHAINS:
-		if skeleton.find_bone(chain[1]) >= 0 and skeleton.find_bone(chain[2]) >= 0:
-			chains.append(chain)
-	for sector in HAIR_SECTORS:
-		var first := "J_Sec_Hair%s1" % sector
-		if skeleton.find_bone(first) < 0:
-			continue
-		var count := 1
-		while skeleton.find_bone("J_Sec_Hair%s%d" % [sector, count + 1]) >= 0:
-			count += 1
-		chains.append(["hair_long" if count > 2 else "hair_short", first, "J_Sec_Hair%s%d" % [sector, count]])
+	var chains := chains_of(skeleton)
 	springs.set_setting_count(chains.size())
 	for i in chains.size():
 		var chain: Array = chains[i]
@@ -91,3 +81,21 @@ static func add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D:
 			capsule.set("position_offset", Vector3(0, 0.2, 0))
 			springs.add_child(capsule)
 	return springs
+
+
+## The chains this skeleton's rig has: [kind, root bone, end bone] for each part in [constant CHAINS] and each hair sector. Empty for a
+## rig with no J_Sec_* parts (the mannequin), which needs no springs.
+static func chains_of(skeleton: Skeleton3D) -> Array:
+	var chains: Array = []
+	for chain in CHAINS:
+		if skeleton.find_bone(chain[1]) >= 0 and skeleton.find_bone(chain[2]) >= 0:
+			chains.append(chain)
+	for sector in HAIR_SECTORS:
+		var first := "J_Sec_Hair%s1" % sector
+		if skeleton.find_bone(first) < 0:
+			continue
+		var count := 1
+		while skeleton.find_bone("J_Sec_Hair%s%d" % [sector, count + 1]) >= 0:
+			count += 1
+		chains.append(["hair_long" if count > 2 else "hair_short", first, "J_Sec_Hair%s%d" % [sector, count]])
+	return chains

@@ -15,6 +15,14 @@ a day, L more.
 
 ## 2026-12-01
 
+- **Spring bones on characters** (VFX's `CharacterSpringBones`, moved here from the samples now the animator takes it in, as VFX
+  planned).
+  - **What it does:** a look with `spring_bones` on (the default) gets hair, skirt, scarf, satchel and jiggle physics for the parts
+    its rig has. `CharacterSpringBones.chains_of` finds them; the mannequin has none, so it gets none.
+  - **Cost:** it simulates on near pawns only (`AnimationSetup.spring_bones_up_to`). Measured with the mass battle as couriers: the
+    pass went from about 2.5 to 2.7 to 3.1 ms.
+  - **Nightshade:** `nightshade_look.tres` added, art's rig like the courier's, not committed.
+  - **Unchanged:** `character_physics_sample` uses it as before.
 - **Animation v0 built** (the owner agreed the proposal and asked gameplay-net to build the shared state machine, leaving the tuning to
   art and VFX).
 

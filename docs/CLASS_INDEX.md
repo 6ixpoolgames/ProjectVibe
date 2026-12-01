@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 324 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 325 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -78,6 +78,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [CameraMount](../assets/scripts/camera/REFERENCE.md#cameramount) | [camera](../assets/scripts/camera/README.md) | Node3D | Where a player's camera arm attaches to a pawn, and with what settings. |
 | [CameraPreset](../assets/scripts/camera/REFERENCE.md#camerapreset) | [camera](../assets/scripts/camera/README.md) | Resource | The settings for a CameraArm, as a resource a designer can make and share. |
 | [CharacterLook](../assets/scripts/animation/REFERENCE.md#characterlook) | [animation](../assets/scripts/animation/README.md) | Resource | What a character looks like and how its clips fit: the model, its clips' ground speeds and markers, its sockets and its height. |
+| [CharacterSpringBones](../assets/scripts/animation/REFERENCE.md#characterspringbones) | [animation](../assets/scripts/animation/README.md) | RefCounted | Spring-bone physics for the rigged characters (the courier, Nightshade): jiggle on the bust and backside, sway on the skirt, satchel, scarf tails and hair. The [PawnAnimator] adds it to a character whose look asks for it ([member CharacterLook.spring_bones]) and runs it on the near tier only. |
 | [ChunkStreamer](../assets/scripts/streaming/REFERENCE.md#chunkstreamer) | [streaming](../assets/scripts/streaming/README.md) | Node | Loads terrain chunks around every streaming source, and unloads the ones nothing needs any more, without stalling the game. |
 | [ConfirmDialog](../assets/scripts/ui/REFERENCE.md#confirmdialog) | [ui](../assets/scripts/ui/README.md) | UIScreen | A question on the Modal layer that must be answered before anything below takes input: a title, a text and a row of choices. Made by [method UIManagerSingleton.confirm]; Back (Escape) picks its cancel choice. It closes itself once answered. |
 | [ControllerBase](../assets/scripts/controllers/REFERENCE.md#controllerbase) | [controllers](../assets/scripts/controllers/README.md) | Node | The base class every controller shares: PlayerController and AIController extend it. |

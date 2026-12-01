@@ -45,6 +45,10 @@ extends Resource
 ## {&"CastMissile": {&"release": 0.367}}. Markers in the clips themselves add to these.
 @export var markers: Dictionary = {}
 
+## On: hair, skirts, scarves and jiggle swing with spring-bone physics ([CharacterSpringBones]), for the parts the rig has (its J_Sec_*
+## bones), on near pawns only ([member AnimationSetup.spring_bones_up_to]). A rig with none gets nothing.
+@export var spring_bones := true
+
 @export_group("Paper doll")
 ## More meshes put on the character's skeleton: scenes holding MeshInstance3Ds skinned to the same rig (an outfit, hair, a hat).
 @export var parts: Array[PackedScene] = []

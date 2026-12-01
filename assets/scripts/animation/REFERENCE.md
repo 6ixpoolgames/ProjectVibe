@@ -8,6 +8,7 @@ Every class in `assets/scripts/animation/`, from its doc comments. The overview 
 - [AnimationPass](#animationpass)
 - [AnimationSetup](#animationsetup)
 - [CharacterLook](#characterlook)
+- [CharacterSpringBones](#characterspringbones)
 - [GameplayCues](#gameplaycues)
 - [PawnAnimator](#pawnanimator)
 
@@ -93,6 +94,7 @@ Each layer is blended in by the animator over its clip's blend times. `tree_root
 - `far_every_frames: int` = `4`
 - `frozen_every_frames: int` = `8`: A pawn this far or further still works out its cues this often, in frames, though its pose holds.
 - `shadows_up_to: int` = `1`: Characters cast shadows only on these tiers and nearer: a character is many meshes, each drawn again for every shadow, so far shadows cost the most drawing for the least seen. Mid by default.
+- `spring_bones_up_to: int` = `0`: Spring bones (hair, skirts) simulate only on these tiers and nearer; further, the bones follow the clips alone. Near by default: they cost a little each and are only seen up close.
 - `tree_root: AnimationRootNode`: A graph made in the editor, used instead of the built one. It must have the same parameter names (see the class description).
 
 ### Constants
@@ -130,6 +132,7 @@ Markers (named times in a clip, such as release or foot_l) come from the clips t
 - `looping_clips: StringName[]` = `[...]`: The clips that loop (the export doesn't say).
 - `fall_clip: StringName` = `&""`: For jumping and falling, if the character has them: the clip held while in the air. Empty: walking pauses in the air.
 - `markers: Dictionary` = `{}`: Markers by clip (this character's names), for clips that don't carry their own: clip name -> {marker name: seconds}, such as {&"CastMissile": {&"release": 0.367}}. Markers in the clips themselves add to these.
+- `spring_bones: bool` = `true`: On: hair, skirts, scarves and jiggle swing with spring-bone physics ([`CharacterSpringBones`](#characterspringbones)), for the parts the rig has (its J_Sec_* bones), on near pawns only (`AnimationSetup.spring_bones_up_to`). A rig with none gets nothing.
 - `parts: PackedScene[]` = `[]`: More meshes put on the character's skeleton: scenes holding MeshInstance3Ds skinned to the same rig (an outfit, hair, a hat).
 - `hidden_meshes: StringName[]` = `[]`: Meshes of the model to hide, by node name (the outfit a part replaces).
 - `socket_bones: Dictionary[StringName, StringName]` = `{...}`: Sockets the rig doesn't have yet, socket name -> the bone standing in for it. A socket bone of the socket's own name, when the rig has one, wins. The names are VFX's (docs/vfx/VFX_STANDARDS.md section 4); the bones are the humanoid profile's, which a retargeted skeleton has.
@@ -142,6 +145,32 @@ Markers (named times in a clip, such as release or foot_l) come from the clips t
 - `clip_markers(clip: StringName) -> Dictionary`: A clip's markers (by the name an ability gives it), {name: seconds}: `markers` first, then any in the clip. Empty with none.
 - `marker_time(clip: StringName, marker: StringName) -> float`: When a marker comes in a clip (by the name an ability gives it), in seconds, or -1 if it has none of that name. A server reads it to time a step (`AbilityStep.length_from_marker`): give such markers in `markers`, so the model needn't be loaded there.
 - `of_pawn(pawn: Pawn) -> CharacterLook` *(static)*: The look a pawn is drawn with: its faction's, else its unit definition's, else null (the toys).
+
+## CharacterSpringBones
+
+`res://assets/scripts/animation/CharacterSpringBones.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Spring-bone physics for the rigged characters (the courier, Nightshade): jiggle on the bust and backside, sway on the skirt, satchel, scarf tails and hair. The [`PawnAnimator`](#pawnanimator) adds it to a character whose look asks for it (`CharacterLook.spring_bones`) and runs it on the near tier only.
+
+`add_to()` puts one [`SpringBoneSimulator3D`](https://docs.godotengine.org/en/stable/classes/class_springbonesimulator3d.html) on a character's skeleton, with a chain for every part its rig has (the rig's J_Sec_* bones, made by tools/blender_pipeline/courier/rig/rig_build.py in the art workspace), and collision shapes on the head, chest and thighs so hair and skirts don't pass through the body. Each kind of part has its own feel (`KINDS`).
+
+```gdscript
+var springs := CharacterSpringBones.add_to(skeleton)   # after the character is in the tree
+springs.active = false                                  # off: the bones follow the animation only
+```
+
+### Constants
+
+- `KINDS = {"hair_long": [0.65, 0.35, 0.8, 0.025], "hair_short": [1.2, 0.4, 0.4, 0.02], "jiggle": [1.6, 0.14, 0.0, 0.0], "satchel": [0.55, 0.22, 2.0, 0.05], "scarf": [0.45, 0.3, 1.2, 0.02], "skirt": [1.1, 0.35, 0.6, 0.03]}`: How each kind of part moves: [stiffness, drag, gravity (m/s^2, down), radius (m) for collisions]. Stiffness pulls a bone back to where the animation puts it; drag slows it; together they set how bouncy it is. Jiggle is stiff with little drag: quick and springy.
+- `CHAINS = [["jiggle", "J_Sec_L_Bust1", "J_Sec_L_Bust2"], ["jiggle", "J_Sec_R_Bust1", "J_Sec_R_Bust2"], ["jiggle", "J_Sec_L_Butt1", "J_Sec_L_Butt1"], ["jiggle", "J_Sec_R_Butt1", "J_Sec_R_Butt1"], ["skirt", "J_Sec_L_SkirtFront", "J_Sec_L_SkirtFront_end"], ["skirt", "J_Sec_R_SkirtFront", "J_Sec_R_SkirtFront_end"], ["skirt", "J_Sec_L_SkirtSide", "J_Sec_L_SkirtSide_end"], ["skirt", "J_Sec_R_SkirtSide", "J_Sec_R_SkirtSide_end"], ["skirt", "J_Sec_L_SkirtBack", "J_Sec_L_SkirtBack_end"], ["skirt", "J_Sec_R_SkirtBack", "J_Sec_R_SkirtBack_end"], ["satchel", "J_Sec_Satchel1", "J_Sec_Satchel2"], ["scarf", "J_Sec_L_ScarfTail1", "J_Sec_L_ScarfTail3"], ["scarf", "J_Sec_R_ScarfTail1", "J_Sec_R_ScarfTail3"]]`: Chains: [kind, root bone, end bone]; an end that's the root's own last bone is extended by its length. Bones a rig doesn't have are skipped, so one list serves every character on the base.
+- `HAIR_SECTORS = ["Front", "FrontLeft", "Left", "BackLeft", "Back", "BackRight", "Right", "FrontRight"]`
+- `BODY_SPHERES = [["Head", 0.095, Vector3(0, 0.07, 0)], ["UpperChest", 0.11, Vector3(0, 0.02, 0)], ["Neck", 0.06, Vector3(0, 0, 0)], ["Spine", 0.115, Vector3(0, 0, 0)], ["Hips", 0.13, Vector3(0, 0.03, 0)]]`: Collision shapes: [bone, radius, offset from the bone (m, the bone's space)]. Spheres down the head, neck, chest, spine and hips (a scarf or long hair swinging forward on a stop stays outside the body), capsules on the thighs.
+- `THIGHS = [["LeftUpperLeg", 0.075], ["RightUpperLeg", 0.075]]`
+
+### Functions
+
+- `add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D` *(static)*: Adds the physics to `skeleton` and returns it. Call it once the character is in the tree.
+- `chains_of(skeleton: Skeleton3D) -> Array` *(static)*: The chains this skeleton's rig has: [kind, root bone, end bone] for each part in `CHAINS` and each hair sector. Empty for a rig with no J_Sec_* parts (the mannequin), which needs no springs.
 
 ## GameplayCues
 
@@ -210,6 +239,7 @@ Visual only: changes nothing simulated; with no display it builds nothing and ne
 - `upper_time: float` = `0.0`
 - `held_action: ActionClip` = `null`: The held pose a status effect gives, or null.
 - `_by_pawn: Dictionary` = `{}`: The animators by pawn instance id, for `of()`.
+- `springs: SpringBoneSimulator3D` = `null`: The character's spring-bone physics (hair, skirts), or null: [`CharacterSpringBones`](#characterspringbones).
 - `pending_seconds: float` = `0.0`: Seconds this animator has waited since its last update, kept by the [`AnimationPass`](#animationpass).
 - `stagger: int` = `0`: Spreads updates of animators on the same tier over different frames.
 

@@ -83,6 +83,8 @@ var _has_air := false
 var _delta := 0.0 # this update's seconds
 var _meshes: Array[GeometryInstance3D] = [] # the character's meshes, for switching shadows by tier
 var _shadows_on := true
+## The character's spring-bone physics (hair, skirts), or null: [CharacterSpringBones].
+var springs: SpringBoneSimulator3D = null
 ## Seconds this animator has waited since its last update, kept by the [AnimationPass].
 var pending_seconds := 0.0
 ## Spreads updates of animators on the same tier over different frames.
@@ -124,6 +126,8 @@ func update(delta: float, at_tier: Tier) -> void:
 	_delta = delta
 	if not _meshes.is_empty() and (int(tier) <= setup.shadows_up_to) != _shadows_on:
 		_set_shadows(not _shadows_on)
+	if springs and (int(tier) <= setup.spring_bones_up_to) != springs.active:
+		springs.active = int(tier) <= setup.spring_bones_up_to
 	_read_movement(delta)
 	_read_actions()
 	_read_status()
@@ -236,6 +240,8 @@ func _build_character() -> void:
 	tree.add_animation_library(&"", library)
 	tree.tree_root = setup.root_for(current_look, skeleton)
 	tree.active = true
+	if current_look.spring_bones and not CharacterSpringBones.chains_of(skeleton).is_empty():
+		springs = CharacterSpringBones.add_to(skeleton)
 	if hides_toys:
 		_hide_toys()
 

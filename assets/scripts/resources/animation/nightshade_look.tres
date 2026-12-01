@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="CharacterLook" format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/animation/CharacterLook.gd" id="1_look"]
+[ext_resource type="PackedScene" path="res://assets/vfx/samples/characters/nightshade_rig.glb" id="2_model"]
+[ext_resource type="PackedScene" path="res://assets/3d/animations/quaternius_ual/UAL1_Standard.glb" id="3_library"]
+
+[resource]
+script = ExtResource("1_look")
+scene = ExtResource("2_model")
+height = 1.72
+clip_scenes = Array[PackedScene]([ExtResource("3_library")])
+looping_clips = Array[StringName]([&"Idle", &"Walk", &"Run", &"ShieldHold"])
+markers = {
+&"CastMissile": {
+&"release": 0.3667
+}
+}

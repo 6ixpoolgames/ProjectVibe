@@ -39,6 +39,7 @@ func _ready() -> void:
 	await _test_held(courier)
 	_test_sockets(courier, toy)
 	_test_marker_step(courier)
+	_test_spring_bones(courier)
 	_test_pass()
 	RunEnvironment.visuals_without_display = false
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
@@ -203,6 +204,18 @@ func _test_marker_step(courier: Pawn) -> void:
 	_check(plain.length() == TickDriver.ticks_at_rate(10), "with no such marker, its own length_ticks")
 	step.free()
 	plain.free()
+
+
+# Claude 2026-12-01: spring bones (hair, skirts) come from the rig's J_Sec_* parts; a rig with none, the mannequin, gets none.
+func _test_spring_bones(mannequin: Pawn) -> void:
+	_check(PawnAnimator.of(mannequin).springs == null, "a rig with no J_Sec_* parts gets no spring bones")
+	var skeleton := Skeleton3D.new()
+	for bone in ["Root", "Head", "J_Sec_HairBack1", "J_Sec_HairBack2", "J_Sec_HairBack3", "J_Sec_L_SkirtFront", "J_Sec_L_SkirtFront_end"]:
+		skeleton.add_bone(bone)
+	var chains := CharacterSpringBones.chains_of(skeleton)
+	var kinds := chains.map(func(chain: Array) -> String: return chain[0])
+	_check(chains.size() == 2 and kinds.has("skirt") and kinds.has("hair_long"), "a rig's parts become chains: a skirt and a three-bone hair lock (%s)" % [kinds])
+	skeleton.free()
 
 
 func _test_pass() -> void:

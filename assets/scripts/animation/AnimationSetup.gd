@@ -44,6 +44,9 @@ const DEFAULT_PATH := "res://assets/scripts/resources/animation/humanoid_setup.t
 ## Characters cast shadows only on these tiers and nearer: a character is many meshes, each drawn again for every shadow, so far
 ## shadows cost the most drawing for the least seen. Mid by default.
 @export var shadows_up_to := 1 # PawnAnimator.Tier.MID
+## Spring bones (hair, skirts) simulate only on these tiers and nearer; further, the bones follow the clips alone. Near by default:
+## they cost a little each and are only seen up close.
+@export var spring_bones_up_to := 0 # PawnAnimator.Tier.NEAR
 @export_group("")
 ## A graph made in the editor, used instead of the built one. It must have the same parameter names (see the class description).
 @export var tree_root: AnimationRootNode
