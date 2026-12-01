@@ -89,6 +89,8 @@ var _shadows_on := true
 var springs: SpringBoneSimulator3D = null
 ## The character's foot IK (heels, feet kept on the ground), or null: [FootIK].
 var foot_ik: FootIK = null
+## The character's head look (neck, head and eyes turn where the pawn looks), or null: [HeadLook].
+var head_look: HeadLook = null
 ## Seconds this animator has waited since its last update, kept by the [AnimationPass].
 var pending_seconds := 0.0
 ## Spreads updates of animators on the same tier over different frames.
@@ -107,6 +109,7 @@ func set_look(new_look: CharacterLook) -> void:
 	tree = null
 	springs = null
 	foot_ik = null
+	head_look = null
 	_meshes.clear()
 	_sockets.clear()
 	_clips.clear()
@@ -157,6 +160,14 @@ func update(delta: float, at_tier: Tier) -> void:
 		if ik_on != foot_ik.active:
 			foot_ik.set_on(ik_on)
 		foot_ik.grounded = pawn.grounded
+	if head_look:
+		var look_on := int(tier) <= setup.ik_up_to and not dead
+		if look_on != head_look.is_on():
+			head_look.set_on(look_on)
+		if look_on:
+			# Fades out while a full-body action plays, so its own head motion shows; an upper-body one (a cast) keeps it.
+			var full_weight: float = _layers.get("full", {}).get("weight", 0.0)
+			head_look.aim(_look_direction(), 1.0 - full_weight)
 	_read_movement(delta)
 	_read_actions()
 	_read_status()
@@ -275,6 +286,8 @@ func _build_character() -> void:
 		var terrains := get_tree().get_nodes_in_group(TerrainGenerator.GROUP)
 		if foot_ik and not terrains.is_empty():
 			foot_ik.ground_height = _terrain_height.bind(terrains) # feet follow the terrain; without one, the flat floor
+	if current_look.head_look:
+		head_look = HeadLook.add_to(skeleton, character)
 	if current_look.spring_bones and not CharacterSpringBones.chains_of(skeleton).is_empty():
 		springs = CharacterSpringBones.add_to(skeleton)
 	if hides_toys:
@@ -617,6 +630,18 @@ static func _approach(value: float, target: float, delta: float, seconds: float)
 	if seconds <= 0.0:
 		return target
 	return move_toward(value, target, delta / seconds)
+
+
+# Where the pawn looks, in the world: its controller's look direction (the player's camera, the AI's look target), which is often not
+# its facing. A pawn this machine draws from snapshots uses its facing: its controller's look may not be sent here.
+func _look_direction() -> Vector3:
+	var entity := pawn.get_network_entity()
+	var manager := pawn.controller_manager
+	if manager == null or (entity and entity.follows_snapshots()):
+		return pawn.facing
+	var yaw_now := manager.look_yaw
+	var pitch_now := manager.look_pitch
+	return Vector3(-sin(yaw_now) * cos(pitch_now), sin(pitch_now), -cos(yaw_now) * cos(pitch_now))
 
 
 # The ground's height at a point, from the terrain built there (several may be loaded); NAN where none is, so the foot IK keeps the

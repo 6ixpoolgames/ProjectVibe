@@ -15,6 +15,12 @@ a day, L more.
 
 ## 2026-12-02
 
+- **Head look** (`HeadLook`). The neck, head and eyes turn where the pawn looks: three of Godot's `LookAtModifier3D`s, the neck taking
+  40% (up to 30°), the head the rest (70° from the neck, 82° from the body; 40° up and down), the eyes 25°; eased over 0.15 s; axes
+  from the rest pose, so any humanoid rig. `PawnAnimator` aims it each update at the controller's look direction (a pawn drawn from
+  snapshots: its facing), fades it out under a full-body action, and runs it on `ik_up_to` tiers, not when dead. `CharacterLook.head_look`
+  (on). Note: Godot's limit angle with symmetric limits is the whole range, so it's set to twice the turn each way.
+  `animation_selftest`: the mannequin gets one; aimed 45° aside the head faces it (0° off); aimed behind it stops at 82° (44).
 - **Foot IK on uneven ground.** On a terrain, each planted foot follows the ground under its contacts (moves by its height, tilts
   with the slope from heel to toe), and the hips drop, smoothed over `FootIK.hips_seconds` (0.08 s), by as much as the lower foot
   needs. `PawnAnimator` hands it the terrain's height (`_terrain_height`: the terrain built at that point, as `SpawnManager` picks it);

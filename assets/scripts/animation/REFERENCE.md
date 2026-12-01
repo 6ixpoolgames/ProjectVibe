@@ -11,6 +11,7 @@ Every class in `assets/scripts/animation/`, from its doc comments. The overview 
 - [CharacterSpringBones](#characterspringbones)
 - [FootIK](#footik)
 - [GameplayCues](#gameplaycues)
+- [HeadLook](#headlook)
 - [PawnAnimator](#pawnanimator)
 
 ## ActionClip
@@ -96,7 +97,7 @@ Each layer is blended in by the animator over its clip's blend times. `tree_root
 - `frozen_every_frames: int` = `8`: A pawn this far or further still works out its cues this often, in frames, though its pose holds.
 - `shadows_up_to: int` = `1`: Characters cast shadows only on these tiers and nearer: a character is many meshes, each drawn again for every shadow, so far shadows cost the most drawing for the least seen. Mid by default.
 - `spring_bones_up_to: int` = `0`: Spring bones (hair, skirts) simulate only on these tiers and nearer; further, the bones follow the clips alone. Near by default: they cost a little each and are only seen up close.
-- `ik_up_to: int` = `0`: Foot IK (heels, feet on the ground) runs only on these tiers and nearer; further, the clips' flat feet show. Near by default: it costs about 22 µs a character in GDScript (11 of them Godot's TwoBoneIK3D), measured with 300 characters.
+- `ik_up_to: int` = `0`: Foot IK (heels, feet on the ground) and the head look run only on these tiers and nearer; further, the clips' flat feet and own head show. Near by default: it costs about 22 µs a character in GDScript (11 of them Godot's TwoBoneIK3D), measured with 300 characters.
 - `tree_root: AnimationRootNode`: A graph made in the editor, used instead of the built one. It must have the same parameter names (see the class description).
 
 ### Constants
@@ -136,6 +137,7 @@ Markers (named times in a clip, such as release or foot_l) come from the clips t
 - `markers: Dictionary` = `{}`: Markers by clip (this character's names), for clips that don't carry their own: clip name -> {marker name: seconds}, such as {&"CastMissile": {&"release": 0.367}}. Markers in the clips themselves add to these.
 - `spring_bones: bool` = `true`: On: hair, skirts, scarves and jiggle swing with spring-bone physics ([`CharacterSpringBones`](#characterspringbones)), for the parts the rig has (its J_Sec_* bones), on near pawns only (`AnimationSetup.spring_bones_up_to`). A rig with none gets nothing.
 - `foot_ik: bool` = `true`: On: foot IK ([`FootIK`](#footik)) gives the character her heels in every clip (clips are flat-footed) and keeps planted feet on the ground, if the rig has the ground contacts (heel_l/r, toe_l/r); on near pawns only (`AnimationSetup.ik_up_to`). A rig without them, such as the mannequin's, gets nothing.
+- `head_look: bool` = `true`: On: the neck, head and eyes turn where the pawn looks ([`HeadLook`](#headlook)), for a rig with a neck and head; on near pawns only (`AnimationSetup.ik_up_to`).
 - `parts: PackedScene[]` = `[]`: More meshes put on the character's skeleton: scenes holding MeshInstance3Ds skinned to the same rig (an outfit, hair, a hat).
 - `hidden_meshes: StringName[]` = `[]`: Meshes of the model to hide, by node name (the outfit a part replaces).
 - `socket_bones: Dictionary[StringName, StringName]` = `{...}`: Sockets the rig doesn't have yet, socket name -> the bone standing in for it. A socket bone of the socket's own name, when the rig has one, wins. The names are VFX's (docs/vfx/VFX_STANDARDS.md section 4); the bones are the humanoid profile's, which a retargeted skeleton has.
@@ -244,6 +246,43 @@ GameplayCues.hub().fired.connect(func(cue, pawn, data): ...)
 - `fire(cue: StringName, pawn: Pawn, key: Array, data: Dictionary = {}, remember: bool = true) -> bool` *(static)*: Fires a cue for a pawn, once per key; with `remember` off, every time (no key is kept: footsteps, many a second). False if it was a repeat, or a rollback is replaying ticks, or the cue is empty.
 - `forget() -> void` *(static)*: Forgets every key, so the same cues fire again (a new match, a test).
 
+## HeadLook
+
+`res://assets/scripts/animation/HeadLook.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The head follows where the pawn looks: the neck takes part of the turn, the head the rest, and the eyes a last small part.
+
+Three of Godot's [`LookAtModifier3D`](https://docs.godotengine.org/en/stable/classes/class_lookatmodifier3d.html)s on the skeleton, nearest the body first: the neck (part of the turn, `NECK_SHARE`), the head (to the target, within `HEAD_YAW_LIMIT` side to side and `HEAD_PITCH_LIMIT` up and down) and the eyes, if the rig has them (within `EYE_LIMIT`). They all aim at one point, `aim_distance` out from the head along the look direction, and ease toward it when it moves (`EASE_SECONDS`). Each bone's forward and up axes are worked out from the rest pose (whichever of its axes points nearest the model's front and up), so any humanoid rig works without settings.
+
+The [`PawnAnimator`](#pawnanimator) adds it to a character whose look asks for it (`CharacterLook.head_look`), after the foot IK and before the spring bones (so hair swings from where the head ends up), and each update gives it the pawn's look direction and a weight: it fades out while a full-body action plays, so the clip's own head motion shows.
+
+```gdscript
+var head := HeadLook.add_to(skeleton, character)   # null for a rig without a neck and head
+head.aim(look_direction, 1.0)                       # world direction, weight
+```
+
+### Settings and properties
+
+- `aim_distance: float` = `10.0`: How far out the look's target sits, metres: far enough that the two eyes and the head aim the same way.
+- `modifiers: LookAtModifier3D[]` = `[]`: The look-at modifiers, nearest the body first.
+
+### Constants
+
+- `NECK_SHARE = 0.4`: The share of the turn the neck takes; the head does the rest.
+- `NECK_LIMIT = 30.0`: How far the neck turns at most, degrees.
+- `HEAD_YAW_LIMIT = 70.0`: How far the head turns at most from the neck, side to side and up and down, degrees. With the neck's share, the most the head turns from the body is `HEAD_YAW_LIMIT` + `NECK_SHARE` x `NECK_LIMIT`: 82 degrees side to side.
+- `HEAD_PITCH_LIMIT = 40.0`
+- `EYE_LIMIT = 25.0`: How far the eyes turn at most, degrees, after the head.
+- `EASE_SECONDS = 0.15`: How long the look takes to reach a new target, seconds.
+
+### Functions
+
+- `has_bones(skeleton: Skeleton3D) -> bool` *(static)*: True when `skeleton` has a neck and a head (retargeted humanoid names).
+- `add_to(skeleton: Skeleton3D, model: Node3D) -> HeadLook` *(static)*: Adds the look to `skeleton` (once the character is in the tree); `model` is the character's root, whose front is +Z. Returns null for a rig without a neck and head.
+- `aim(direction: Vector3, weight: float) -> void`: Aims at `direction` (world, from the head; zero: straight ahead along the model's front) with `weight` 0..1.
+- `set_on(on: bool) -> void`: Switches the look on or off (off: the clips' own head).
+- `is_on() -> bool`
+
 ## PawnAnimator
 
 `res://assets/scripts/animation/PawnAnimator.gd`, extends [`Node3D`](https://docs.godotengine.org/en/stable/classes/class_node3d.html)
@@ -282,6 +321,7 @@ Visual only: changes nothing simulated; with no display it builds nothing and ne
 - `_by_pawn: Dictionary` = `{}`: The animators by pawn instance id, for `of()`.
 - `springs: SpringBoneSimulator3D` = `null`: The character's spring-bone physics (hair, skirts), or null: [`CharacterSpringBones`](#characterspringbones).
 - `foot_ik: FootIK` = `null`: The character's foot IK (heels, feet kept on the ground), or null: [`FootIK`](#footik).
+- `head_look: HeadLook` = `null`: The character's head look (neck, head and eyes turn where the pawn looks), or null: [`HeadLook`](#headlook).
 - `pending_seconds: float` = `0.0`: Seconds this animator has waited since its last update, kept by the [`AnimationPass`](#animationpass).
 - `stagger: int` = `0`: Spreads updates of animators on the same tier over different frames.
 

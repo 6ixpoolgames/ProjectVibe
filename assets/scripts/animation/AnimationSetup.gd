@@ -47,7 +47,8 @@ const DEFAULT_PATH := "res://assets/scripts/resources/animation/humanoid_setup.t
 ## Spring bones (hair, skirts) simulate only on these tiers and nearer; further, the bones follow the clips alone. Near by default:
 ## they cost a little each and are only seen up close.
 @export var spring_bones_up_to := 0 # PawnAnimator.Tier.NEAR
-## Foot IK (heels, feet on the ground) runs only on these tiers and nearer; further, the clips' flat feet show. Near by default: it
+## Foot IK (heels, feet on the ground) and the head look run only on these tiers and nearer; further, the clips' flat feet and own
+## head show. Near by default: it
 ## costs about 22 µs a character in GDScript (11 of them Godot's TwoBoneIK3D), measured with 300 characters.
 @export var ik_up_to := 0 # PawnAnimator.Tier.NEAR
 @export_group("")

@@ -52,6 +52,9 @@ extends Resource
 ## if the rig has the ground contacts (heel_l/r, toe_l/r); on near pawns only ([member AnimationSetup.ik_up_to]). A rig without them,
 ## such as the mannequin's, gets nothing.
 @export var foot_ik := true
+## On: the neck, head and eyes turn where the pawn looks ([HeadLook]), for a rig with a neck and head; on near pawns only
+## ([member AnimationSetup.ik_up_to]).
+@export var head_look := true
 
 @export_group("Paper doll")
 ## More meshes put on the character's skeleton: scenes holding MeshInstance3Ds skinned to the same rig (an outfit, hair, a hat).

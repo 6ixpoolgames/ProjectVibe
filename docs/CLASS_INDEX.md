@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 338 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 339 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -135,6 +135,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [GraphNodeView](../assets/scripts/ui/REFERENCE.md#graphnodeview) | [ui](../assets/scripts/ui/README.md) | RefCounted | One node of a [GraphViewModel] as the UI shows it: a skill in a tree, a technology, a stop on a run's map. A game's adapter makes these from its own data. |
 | [GraphViewModel](../assets/scripts/ui/REFERENCE.md#graphviewmodel) | [ui](../assets/scripts/ui/README.md) | UIViewModel | A graph as the UI sees it: nodes ([GraphNodeView]), links between them, and points to spend. A skill tree, a tech tree, a map. [NodeGraphView] shows it. |
 | [GuardModifier](../assets/scripts/effects/REFERENCE.md#guardmodifier) | [effects](../assets/scripts/effects/README.md) | ParryModifier | Guarding: while its effect lasts, hits from the front take less damage, and a push under the threshold doesn't push. An [EffectModifier]. |
+| [HeadLook](../assets/scripts/animation/REFERENCE.md#headlook) | [animation](../assets/scripts/animation/README.md) | RefCounted | The head follows where the pawn looks: the neck takes part of the turn, the head the rest, and the eyes a last small part. |
 | [HearingSense](../assets/scripts/ai/REFERENCE.md#hearingsense) | [ai](../assets/scripts/ai/README.md) | AISenseBase | Hearing: footsteps and noises from other teams' pawns, within a range that grows with how loud they are. |
 | [HitDefinition](../assets/scripts/abilities/REFERENCE.md#hitdefinition) | [abilities](../assets/scripts/abilities/README.md) | Definition | Who a hit may hit and what it does, for a swing and a projectile alike (ability spec 13.2). |
 | [HitInfo](../assets/scripts/abilities/REFERENCE.md#hitinfo) | [abilities](../assets/scripts/abilities/README.md) | RefCounted | What one hit was, handed from the attacker to the target's [method AbilityManager.receive_hit]. |

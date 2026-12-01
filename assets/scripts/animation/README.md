@@ -17,6 +17,7 @@ Draws pawns as characters and animates them from gameplay, and gives VFX its hoo
 | `AnimationPass` | Advances every animator once a frame, with level of detail by distance to the camera |
 | `CharacterSpringBones` | Spring-bone physics for a rig's hair, skirt, scarf, satchel and jiggle (its J_Sec_* bones), from VFX's sample; each part's feel is in its `KINDS` table |
 | `FootIK` | Foot IK on the rig's ground contacts: each character's heels in every (flat-footed) clip, planted feet kept on the ground |
+| `HeadLook` | The neck, head and eyes turn where the pawn looks (Godot's `LookAtModifier3D`s), within limits, eased |
 | `GameplayCues` | Where cues go out to VFX (`GameplayCues.hub().fired`), each once per key |
 
 ## How a pawn gets animated
@@ -49,7 +50,7 @@ Action clips get their time from ticks (`ActionClip.fit`: stretched to the actio
 and replay seeking land on the right frame. A graph made in the editor can replace the built one (`AnimationSetup.tree_root`), keeping
 the parameter names.
 
-## After the graph: foot IK, then spring bones
+## After the graph: foot IK, head look, then spring bones
 
 Skeleton modifiers run after the tree, in this order:
 1. **Foot IK** (`FootIK`, on a look with `foot_ik`, the default, whose rig has the ground contacts):
@@ -66,7 +67,13 @@ Skeleton modifiers run after the tree, in this order:
      lower foot needs. Ground more than `max_step` (35 cm) from the pawn's feet is ignored (a ledge, an unbuilt chunk). No terrain: the
      flat floor through the pawn's feet.
    - **Without it** (a far pawn, or a rig without contacts such as the mannequin), the clips' flat feet show.
-2. **Spring bones** (`CharacterSpringBones`), so a skirt swings from where the legs end up.
+2. **Head look** (`HeadLook`, on a look with `head_look`, the default, whose rig has a neck and head):
+   - **What:** the neck takes 40% of the turn (up to 30°), the head the rest (up to 70° from the neck, so 82° from the body side to
+     side, 40° up and down), the eyes a last 25° if the rig has them. Each bone's axes come from the rest pose. Eased over 0.15 s.
+   - **Where it looks:** the pawn's controller's look direction (the player's camera, the AI's look target), often not its facing; a
+     pawn drawn from snapshots looks along its facing, since its controller's look may not be sent.
+   - **Actions:** it fades out while a full-body action plays (the clip's own head shows); an upper-body one, such as a cast, keeps it.
+3. **Spring bones** (`CharacterSpringBones`), so a skirt swings from where the legs end up and hair from where the head turned.
 
 ## Cues and markers (for VFX)
 

@@ -42,6 +42,7 @@ func _ready() -> void:
 	_test_marker_step(courier)
 	_test_spring_bones(courier)
 	await _test_foot_ik(courier)
+	await _test_head_look(courier)
 	_test_pass()
 	RunEnvironment.visuals_without_display = false
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
@@ -293,6 +294,38 @@ func _test_foot_ik(mannequin: Pawn) -> void:
 	skeleton.skeleton_updated.disconnect(remember)
 	skeleton.queue_free()
 	floor_node.queue_free()
+
+
+# Claude 2026-12-02: the head look. The animated pawn gets one (the mannequin has a neck and head). On a model of its own, aimed 45
+# degrees to the side the head ends up facing that way; aimed straight behind, it stops at its limit.
+func _test_head_look(mannequin: Pawn) -> void:
+	_check(PawnAnimator.of(mannequin).head_look != null, "a rig with a neck and head gets the head look")
+	var model: Node3D = (load(LOOK) as CharacterLook).scene.instantiate()
+	add_child(model)
+	var skeleton: Skeleton3D = model.find_children("*", "Skeleton3D", true, false)[0]
+	var look := HeadLook.add_to(skeleton, model)
+	var head_bone := skeleton.find_bone("Head")
+	var forward_axis := look.modifiers[1].forward_axis
+	var facing := [Vector3.ZERO]
+	var remember := func() -> void:
+		var basis := (skeleton.global_transform * skeleton.get_bone_global_pose(head_bone)).basis
+		facing[0] = (basis[forward_axis / 2] * (1.0 if forward_axis % 2 == 0 else -1.0)).normalized()
+	skeleton.skeleton_updated.connect(remember)
+	var front := model.global_basis.z.normalized()
+	var side := front.rotated(Vector3.UP, deg_to_rad(45.0))
+	for i in 40:
+		look.aim(side, 1.0)
+		await _frames(1)
+	var off := rad_to_deg(Vector3(facing[0].x, 0, facing[0].z).angle_to(side))
+	_check(off < 8.0, "aimed 45 degrees to the side, the head turns to face it (off by %.1f degrees)" % off)
+	for i in 40:
+		look.aim(-front, 1.0)
+		await _frames(1)
+	var turned := rad_to_deg(Vector3(facing[0].x, 0, facing[0].z).angle_to(front))
+	var most := HeadLook.HEAD_YAW_LIMIT + HeadLook.NECK_SHARE * HeadLook.NECK_LIMIT
+	_check(turned > most - 8.0 and turned <= most + 2.0, "aimed straight behind, it turns as far as its limit and no further (%.0f of %.0f degrees)" % [turned, most])
+	skeleton.skeleton_updated.disconnect(remember)
+	model.queue_free()
 
 
 func _test_pass() -> void:
