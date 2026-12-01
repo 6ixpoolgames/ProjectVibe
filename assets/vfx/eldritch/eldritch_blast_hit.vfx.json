@@ -213,7 +213,7 @@
      ]
     ]
    },
-   "comment": "The shock ring, written in runes: it fills with more of them as it grows, each new one sliding in at the seam.",
+   "comment": "The shock ring, written in runes: space opens as it grows, then new runes fade in one after another to fill it.",
    "rotation": {
     "curve": [
      [
@@ -428,11 +428,154 @@
       "feather_end": 0.08
      },
      {
-      "id": "ink0",
+      "id": "ru3",
+      "op": "math",
+      "fn": "multiply",
+      "a": "ru",
+      "b": 0.3333333333333333
+     },
+     {
+      "id": "rep",
+      "op": "posterize",
+      "in": "ru3",
+      "steps": 3
+     },
+     {
+      "id": "repk",
+      "op": "math",
+      "fn": "multiply",
+      "a": "rep",
+      "b": 48
+     },
+     {
+      "id": "place",
+      "op": "remap",
+      "in": "tex.b",
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       -0.5,
+       23.5
+      ]
+     },
+     {
+      "id": "k",
+      "op": "math",
+      "fn": "add",
+      "a": "repk",
+      "b": "place"
+     },
+     {
+      "id": "ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0.0,
+         11.781
+        ],
+        [
+         0.08333333333333333,
+         11.781
+        ],
+        [
+         0.16666666666666666,
+         11.781
+        ],
+        [
+         0.25,
+         14.997
+        ],
+        [
+         0.3333333333333333,
+         19.991
+        ],
+        [
+         0.4166666666666667,
+         24.527
+        ],
+        [
+         0.5,
+         28.604
+        ],
+        [
+         0.5833333333333334,
+         32.224
+        ],
+        [
+         0.6666666666666666,
+         35.385
+        ],
+        [
+         0.75,
+         38.088
+        ],
+        [
+         0.8333333333333334,
+         40.333
+        ],
+        [
+         0.9166666666666666,
+         42.12
+        ],
+        [
+         1.0,
+         43.448
+        ]
+       ]
+      },
+      "b": "k"
+     },
+     {
+      "id": "appear",
+      "op": "remap",
+      "in": "ahead",
+      "from": [
+       0.5,
+       3.5
+      ],
+      "to": [
+       0,
+       1
+      ],
+      "power": 1.6
+     },
+     {
+      "id": "rails",
+      "op": "remap",
+      "in": "tex.b",
+      "from": [
+       0.0,
+       0.012
+      ],
+      "to": [
+       1,
+       0
+      ]
+     },
+     {
+      "id": "shown",
+      "op": "math",
+      "fn": "max",
+      "a": "appear",
+      "b": "rails"
+     },
+     {
+      "id": "ink_all",
       "op": "math",
       "fn": "multiply",
       "a": "tex.r",
       "b": "inband"
+     },
+     {
+      "id": "ink0",
+      "op": "math",
+      "fn": "multiply",
+      "a": "ink_all",
+      "b": "shown"
      },
      {
       "id": "ink",
@@ -841,7 +984,7 @@
        -5.0,
        1.5
       ],
-      "octaves": 2,
+      "octaves": 1,
       "seed": 20
      },
      {
@@ -849,12 +992,12 @@
       "op": "remap",
       "in": "path",
       "from": [
-       0.25,
-       0.75
+       0.05,
+       0.95
       ],
       "to": [
-       0.2,
-       0.8
+       0.1,
+       0.9
       ]
      },
      {
@@ -1082,7 +1225,7 @@
        -5.0,
        1.5
       ],
-      "octaves": 2,
+      "octaves": 1,
       "seed": 21
      },
      {
@@ -1090,12 +1233,12 @@
       "op": "remap",
       "in": "path",
       "from": [
-       0.25,
-       0.75
+       0.05,
+       0.95
       ],
       "to": [
-       0.2,
-       0.8
+       0.1,
+       0.9
       ]
      },
      {
@@ -1322,7 +1465,7 @@
        -5.0,
        1.5
       ],
-      "octaves": 2,
+      "octaves": 1,
       "seed": 22
      },
      {
@@ -1330,12 +1473,12 @@
       "op": "remap",
       "in": "path",
       "from": [
-       0.25,
-       0.75
+       0.05,
+       0.95
       ],
       "to": [
-       0.2,
-       0.8
+       0.1,
+       0.9
       ]
      },
      {
@@ -1562,7 +1705,7 @@
        -5.0,
        1.5
       ],
-      "octaves": 2,
+      "octaves": 1,
       "seed": 23
      },
      {
@@ -1570,12 +1713,12 @@
       "op": "remap",
       "in": "path",
       "from": [
-       0.25,
-       0.75
+       0.05,
+       0.95
       ],
       "to": [
-       0.2,
-       0.8
+       0.1,
+       0.9
       ]
      },
      {
@@ -1802,7 +1945,7 @@
        -5.0,
        1.5
       ],
-      "octaves": 2,
+      "octaves": 1,
       "seed": 24
      },
      {
@@ -1810,12 +1953,12 @@
       "op": "remap",
       "in": "path",
       "from": [
-       0.25,
-       0.75
+       0.05,
+       0.95
       ],
       "to": [
-       0.2,
-       0.8
+       0.1,
+       0.9
       ]
      },
      {

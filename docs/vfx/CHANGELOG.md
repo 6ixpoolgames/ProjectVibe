@@ -20,6 +20,10 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
   - The cast's seal floats upright in front of the caster at the muzzle (1.3 m up, 0.55 m ahead, as RangedAttackDefinition fires), like the shield's ward, and turns with her. Tendrils flow into it from her palm.
   - The lightning is slick and viscous, not jagged: each tendril is one smooth filament drawn inside a wide beam. Its path across the beam is a noise along it, sampled further on in time so it writhes, and its thickness swells and thins (`viscous_material`).
   - The impact's shock ring is a band of runes (`strip_infernal.png`) that keep their size in the world, so more of them appear as it grows. Each new one slides in at the seam, where it fades in. The size, band height and rune count are sampled from one growth curve, so they stay in step.
+- **Third pass:**
+  - **Runes wait, then fade in:** the impact ring's new runes follow the opening space a fifth of its life late, and each fades in on its own, one after another. A rune is identified by its strip repeat (`posterize` of its strip u) and its place in the strip (the texture's blue channel), and it shows once a lagging count passes it.
+  - **The bolt is an elongated teardrop:** a beam from `tail` to `head`, shaped in its material, with a round hot head tapering back to a point and always lying along the flight. The bolt scene keeps `tail` 0.6 m back and `tail_far` 1.4 m back.
+  - **Smoother tendrils:** they're thinner and dimmer so the drop reads, and kept off the ribbon's edges, where they had run flat and turned sharp corners.
 
 ## 2026-12-01: the base abilities' effects
 

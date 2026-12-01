@@ -6,3 +6,5 @@
 script = ExtResource("1_fx")
 effect = "res://assets/vfx/eldritch/eldritch_blast_bolt.vfx.json"
 steer_points = true
+tail_length = 0.6
+tail_far_length = 1.4

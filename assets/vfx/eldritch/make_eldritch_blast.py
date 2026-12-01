@@ -1,7 +1,7 @@
 # Written by Claude (claude-opus-5-5), 2026-12-02. History: docs/vfx/CHANGELOG.md.
 # Writes the eldritch blast, a primary ranged attack in three parts, plus its seal texture and preview sidecars:
 #   eldritch_blast_cast  an infernal seal writes itself in the air where the bolt leaves; tendrils flow into it from the palm
-#   eldritch_blast_bolt  the projectile: a void orb with a magenta rim, a purple trail, slick viscous lightning snaking round it
+#   eldritch_blast_bolt  the projectile: an elongated teardrop of void energy, a purple trail, slick viscous lightning snaking round it
 #   eldritch_blast_hit   where it lands: a flare, a shock ring, the seal burning out, shards, tendrils lashing out, smoke
 #   python assets/vfx/eldritch/make_eldritch_blast.py
 # The eldritch family's look (VFX_STANDARDS: families differ by tint, runes and shapes): void purple with a hot magenta accent,
@@ -75,8 +75,10 @@ def viscous_material(seed, amp=0.32, thick=(0.05, 0.13), flow=-2.6, writhe=0.9, 
     grow: a curve (0..1 over the layer's life) for how far along the beam the filament has reached, for tendrils that lash out."""
     nodes = [
         # where the filament crosses the ribbon (0..1 across), and how thick it is there
-        {"id": "path", "op": "noise", "scale": [2.2, 0.001], "speed": [flow, writhe], "octaves": 2, "seed": seed},
-        {"id": "centre", "op": "remap", "in": "path", "from": [0.25, 0.75], "to": [0.5 - amp, 0.5 + amp]},
+        {"id": "path", "op": "noise", "scale": [2.2, 0.001], "speed": [flow, writhe], "octaves": 1, "seed": seed},
+        # the noise rarely nears 0 or 1, so the path stays smooth; the clamp keeps the filament off the ribbon's edges, where it
+        # would otherwise run flat along them
+        {"id": "centre", "op": "remap", "in": "path", "from": [0.05, 0.95], "to": [max(0.1, 0.5 - 1.4 * amp), min(0.9, 0.5 + 1.4 * amp)]},
         {"id": "swell", "op": "noise", "scale": [3.5, 0.001], "speed": [flow * 1.3, writhe * 0.7], "octaves": 1, "seed": seed + 50},
         {"id": "inv", "op": "remap", "in": "swell", "from": [0.2, 0.8], "to": [1 / thick[0], 1 / thick[1]]},
         # distance across from the centre line, in filament half-widths
@@ -179,7 +181,7 @@ sidecar("eldritch_blast_cast", {"comment": "Preview only (tools/vfx/preview.sh):
 effect("eldritch_blast_bolt", 0.4,
        "Eldritch blast, part 2 of 3: the bolt. It loops until the game frees it, and the game steers it by three points every "
        "frame: 'head' (where it is), 'tail' and 'tail_far' (fixed distances back along its path; VfxEffectComponent keeps them "
-       "there). A void orb with a magenta rim, a purple trail, and slick, viscous lightning snaking round the trail. "
+       "there). An elongated teardrop of void energy (its head round and hot, tapering back along the flight), a purple trail, and slick, viscous lightning snaking round the trail. "
        "Written by make_eldritch_blast.py.",
        [
            {"id": "light", "type": "light", "role": "light", "follow": "head", "color": "$primary", "range": 2.0, "attenuation": 1.5,
@@ -196,15 +198,34 @@ effect("eldritch_blast_bolt", 0.4,
                 {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "grain"},
                 {"id": "ramp", "op": "gradient_map", "in": "body", "gradient": [[0, "$secondary"], [0.7, "$primary"], [1, "$accent"]]},
             ], "color": "ramp", "alpha": "a", "emission": 2.0}},
-           tendril("arc_a", "tail_far", "head", 0.5, 1, amp=0.34, thick=(0.035, 0.1), flow=-3.0, writhe=1.2,
+           tendril("arc_a", "tail_far", "head", 0.5, 1, amp=0.36, thick=(0.025, 0.07), flow=-3.0, writhe=1.2, emission=1.9,
                    comment="Slick, viscous lightning: smooth filaments snaking round the wake, swelling and thinning as they flow back."),
-           tendril("arc_b", "tail_far", "head", 0.42, 2, amp=0.36, thick=(0.03, 0.08), flow=-3.8, writhe=1.6, emission=2.6),
-           tendril("arc_c", "tail", "head", 0.32, 3, amp=0.3, thick=(0.03, 0.07), flow=-4.5, writhe=2.0, emission=2.4),
+           tendril("arc_b", "tail_far", "head", 0.42, 2, amp=0.38, thick=(0.02, 0.06), flow=-3.8, writhe=1.6, emission=1.7),
+           tendril("arc_c", "tail_far", "tail", 0.32, 3, amp=0.34, thick=(0.02, 0.05), flow=-4.5, writhe=2.0, emission=1.6),
            dict({"id": "halo", "type": "sprite", "role": "glow", "follow": "head", "material": {"nodes": [
                {"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 0.4}], "color": "$primary", "alpha": "g",
-               "emission": 1.3}}, size=0.7),
-           dict({"id": "orb", "type": "sprite", "role": "core", "follow": "head", "comment": "The bolt itself."},
-                **orb(0.36, 4.0, spin=-540)),
+               "emission": 1.3}}, size=0.5),
+           {"id": "drop", "type": "beam", "role": "core", "from": "tail", "to": "head", "width": 0.3, "segments": 16,
+            "comment": "The bolt itself: an elongated teardrop along the flight, a round hot head tapering back to a point.",
+            "material": {"nodes": [
+                {"id": "above", "op": "math", "fn": "subtract", "a": "uv.y", "b": 0.5},
+                {"id": "below", "op": "math", "fn": "subtract", "a": 0.5, "b": "uv.y"},
+                {"id": "half", "op": "math", "fn": "max", "a": "above", "b": "below"},
+                {"id": "off", "op": "math", "fn": "multiply", "a": "half", "b": 2},
+                {"id": "taper", "op": "remap", "in": "uv.x", "from": [0, 0.78], "to": [0, 1], "power": 0.55},
+                {"id": "cap", "op": "remap", "in": "uv.x", "from": [1, 0.78], "to": [0, 1], "power": 0.4},
+                {"id": "profile", "op": "math", "fn": "min", "a": "taper", "b": "cap"},
+                {"id": "inside", "op": "math", "fn": "subtract", "a": "profile", "b": "off"},
+                {"id": "body", "op": "remap", "in": "inside", "from": [0, 0.3], "to": [0, 1], "power": 0.8},
+                {"id": "swirl", "op": "noise", "scale": [6, 2], "speed": [-9, 0], "octaves": 2, "seed": 8},
+                {"id": "grain", "op": "remap", "in": "swirl", "from": [0, 1], "to": [0.7, 1]},
+                {"id": "a", "op": "math", "fn": "multiply", "a": "body", "b": "grain"},
+                {"id": "ramp", "op": "gradient_map", "in": "inside",
+                 "gradient": [[0, "$secondary"], [0.25, "$primary"], [0.5, "$accent"], [0.85, "$core"]]},
+            ], "color": "ramp", "alpha": "a", "emission": 5.5}},
+           {"id": "nose", "type": "sprite", "role": "core", "follow": "head", "size": 0.16, "comment": "A hot point at its head.",
+            "material": {"nodes": [{"id": "g", "op": "shape", "shape": "glow", "radius": 1, "thickness": 1.4}],
+                         "color": "$core", "alpha": "g", "emission": 4.5}},
            {"id": "sparks", "type": "burst", "role": "sparks", "follow": "head", "rate": 70, "seed": 9,
             "comment": "Sparks snapping off the orb.", "emit_shape": "sphere", "emit_size": [0.08, 0, 0], "radial": 1,
             "speed": [1.5, 3.5], "drag": 6, "lifetime": [0.08, 0.16], "size": [0.01, 0.022], "stretch": 0.04, "shape": "spark",
@@ -220,11 +241,14 @@ sidecar("eldritch_blast_bolt", {
                "tail": {"of": "head", "lag": 0.04}, "tail_far": {"of": "head", "lag": 0.12}},
     "clips": [[0.0, "CastMissile"]], "clip_at": RELEASE})
 
-def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=12):
+def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_aspect=1024 / STRIP_GLYPHS / 64, keys=12,
+                      delay=0.2, fade=3.0):
     """A ring of runes that grows from size_from to size_to (the sprite's width, metres) and fills with more runes as it grows:
     the runes keep their size in the world (the band is band metres tall), so the count round the ring follows its
-    circumference, and each new rune slides in at the seam, where it fades in. Curves are sampled at keys points so the size,
-    the band and the count stay exactly in step (an ease-out growth)."""
+    circumference. Space opens first and the runes follow: rune k appears only once the count, delay (a part of the life)
+    behind the growth, has passed it, and fades in over the next fade runes' worth, one after another round the ring. A rune
+    is told apart by its strip repeat (floor of its strip u, through posterize) and its place in the strip (the texture's blue
+    channel). Curves are sampled at keys points so the size, the band and the count stay exactly in step (an ease-out growth)."""
     def size(t):
         return size_from + (size_to - size_from) * (1 - (1 - t) ** 2)
     ts = [i / keys for i in range(keys + 1)]
@@ -233,8 +257,10 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
     per_strip = {"curve": [[t, round(2 * math.pi * radius(t) / (band * glyph_aspect) / STRIP_GLYPHS, 4)] for t in ts]}
     across = {"curve": [[t, round(size(t) / 2 / band, 4)] for t in ts]}   # band heights per unit of polar radius
     ring_width = {"curve": [[t, round(band * 0.9 / (size(t) / 2), 4)] for t in ts]}
+    count = lambda t: 2 * math.pi * radius(max(t, 0.0)) / (band * glyph_aspect)
+    lagged = {"curve": [[t, round(count(t - delay), 3)] for t in ts]}
     return {"id": id_, "type": "sprite", "role": "core", "life": life, "size": size_curve,
-            "comment": "The shock ring, written in runes: it fills with more of them as it grows, each new one sliding in at the seam.",
+            "comment": "The shock ring, written in runes: space opens as it grows, then new runes fade in one after another to fill it.",
             "rotation": {"curve": [[0, [0, 0, 0]], [1, [0, 0, -40]]]}, "opacity": {"curve": [[0, 1], [0.6, 0.9], [1, 0]]},
             "material": {"nodes": [
                 {"id": "pol", "op": "polar"},
@@ -246,7 +272,18 @@ def growing_rune_ring(id_, life, size_from, size_to, ring=0.8, band=0.16, glyph_
                 {"id": "tex", "op": "texture", "uv": "ruv", "texture": "strip", "channel": "rgba"},
                 {"id": "inband", "op": "mask", "uv": "ruv", "axis": "v", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.02},
                 {"id": "seam", "op": "mask", "uv": "pol", "axis": "u", "start": 0, "end": 1, "feather_start": 0.02, "feather_end": 0.08},
-                {"id": "ink0", "op": "math", "fn": "multiply", "a": "tex.r", "b": "inband"},
+                # which rune this is round the ring, and whether the lagging count has reached it yet
+                {"id": "ru3", "op": "math", "fn": "multiply", "a": "ru", "b": 1 / 3},
+                {"id": "rep", "op": "posterize", "in": "ru3", "steps": 3},
+                {"id": "repk", "op": "math", "fn": "multiply", "a": "rep", "b": 2 * STRIP_GLYPHS},
+                {"id": "place", "op": "remap", "in": "tex.b", "from": [0, 1], "to": [-0.5, STRIP_GLYPHS - 0.5]},
+                {"id": "k", "op": "math", "fn": "add", "a": "repk", "b": "place"},
+                {"id": "ahead", "op": "math", "fn": "subtract", "a": lagged, "b": "k"},
+                {"id": "appear", "op": "remap", "in": "ahead", "from": [0.5, 0.5 + fade], "to": [0, 1], "power": 1.6},
+                {"id": "rails", "op": "remap", "in": "tex.b", "from": [0.0, 0.012], "to": [1, 0]},
+                {"id": "shown", "op": "math", "fn": "max", "a": "appear", "b": "rails"},
+                {"id": "ink_all", "op": "math", "fn": "multiply", "a": "tex.r", "b": "inband"},
+                {"id": "ink0", "op": "math", "fn": "multiply", "a": "ink_all", "b": "shown"},
                 {"id": "ink", "op": "math", "fn": "multiply", "a": "ink0", "b": "seam"},
                 {"id": "glow", "op": "shape", "shape": "ring", "radius": ring, "thickness": ring_width, "softness": 0.08},
                 {"id": "halo", "op": "math", "fn": "multiply", "a": "glow", "b": 0.18},
