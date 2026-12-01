@@ -10,7 +10,7 @@
 [ext_resource type="Resource" uid="uid://c01fre6xqoh38" path="res://assets/scripts/resources/abilities/finisher_swing.tres" id="d_finisher_swing"]
 [ext_resource type="Resource" uid="uid://4jhc8ah8jq1k" path="res://assets/scripts/resources/abilities/heavy_attack.tres" id="d_heavy_attack"]
 [ext_resource type="Resource" uid="uid://dbete4eghdf1r" path="res://assets/scripts/resources/abilities/heavy_smash.tres" id="d_heavy_smash"]
-[ext_resource type="Resource" uid="uid://bxfhtcb8d3wsl" path="res://assets/scripts/resources/abilities/bolt_attack.tres" id="d_bolt_attack"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/eldritch_blast_attack.tres" id="d_bolt_attack"]
 
 [node name="AbilityManager" instance=ExtResource("1_abilities")]
 

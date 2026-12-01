@@ -45,7 +45,7 @@ func _test_hit() -> void:
 	var target := _make_pawn(Vector3(0, 0.1, -8), 1)
 	await _ticks(10)
 	var ranged := _ranged_of(shooter)
-	_check(ranged != null and ranged.trigger_action == &"ability_3" and ranged.projectile_definition == BOLT and ranged.attack_reach() > 10.0,
+	_check(ranged != null and ranged.trigger_action == &"ability_3" and ranged.projectile_definition == load("res://assets/scripts/resources/abilities/eldritch_blast.tres") and ranged.projectile_definition.based_on == BOLT and ranged.attack_reach() > 10.0, # Claude 2026-12-02: the eldritch blast, built on the bolt
 		"the faction pawns have RangedAttack on ability_3, firing the bolt, with an AI reach (%.0f m)" % (ranged.attack_reach() if ranged else 0.0))
 	var hits := _count_hits(target)
 	_check(shooter.ability_manager.start_ability(ranged), "it starts")

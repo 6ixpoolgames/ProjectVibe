@@ -13,7 +13,7 @@
 ##     archers. Claude 2026-11-30 (step 11): both are unit definitions on one body (resources/units/swordsman.tres and archer.tres, on
 ##     unit_body.tscn), the factions are Faction resources (red_goblins.tres and the rest), and the look is put on here by team
 ##     (FACTION_LOOKS), since the base gives a faction no look (UNITS_PROPOSAL decision 5). The eight role scenes are gone. Archers shoot until their magazine is empty
-##     (archer_bolt_attack.tres: 6 bolts, all back 10 s after the first is spent), then fight in melee until it's full again: Keep
+##     (archer_bolt_attack.tres, the eldritch blast: Claude 2026-12-02, one shot, back every 6 s), then fight in melee until it's full again: Keep
 ##     Distance needs the status.has_ammo.ranged tag (Claude 2026-11-23, the owner's test of behaviour switching). The melee fighters'
 ##     Shoot and Keep Distance are switched off (enabled = false), and every role still carries every ability (a player who takes a
 ##     melee fighter can shoot). Behaviour and ability sets replace that (the AI changelog's refactor rows).

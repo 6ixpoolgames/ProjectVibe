@@ -1,6 +1,6 @@
 [gd_resource type="Resource" script_class="RangedAttackDefinition" format=3 uid="uid://55d4sgct3gmc"]
 
-[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/bolt_attack.tres" id="1_72pkg"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/eldritch_blast_attack.tres" id="1_72pkg"]
 [ext_resource type="Script" path="res://assets/scripts/abilities/definitions/RangedAttackDefinition.gd" id="2_46cll"]
 
 [resource]

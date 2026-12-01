@@ -18,6 +18,7 @@ The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was red
 
 ## 2026-12-02
 
+- **The eldritch blast is everyone's ranged attack** (the owner's call; effects by the VFX lead). `eldritch_blast_attack.tres` is built on `bolt_attack.tres` (one charge back every 6 s, the 22-tick windup on CastMissile's release) and adds its cast cue (`cue.ability.eldritch_blast.cast`) and its projectile, `eldritch_blast.tres` (on `bolt.tres`, flying VFX's `eldritch_blast_bolt` with `eldritch_blast_hit` for 1.5 s). Players and faction goblins (`faction_abilities.tscn`), swordsmen and archers (whose variant is now built on it) fire it. The muzzle keeps the defaults VFX's cast seal is placed for.
 - **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
   - **Charges:**
     - a revoked or replaced ability takes its `has_charges_tag` with it (`clear_charges_tag`);

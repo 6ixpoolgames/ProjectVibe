@@ -154,7 +154,7 @@ func _test_action(courier: Pawn) -> void:
 		if animator.upper_action and animator.upper_action.clip == &"CastMissile" and animator.upper_time > 0.0:
 			saw_upper = true
 	_check(saw_upper, "an ability's clip plays on its slot (the bolt's cast, upper body), its time counted from its ticks")
-	var cast := _cues.filter(func(c: Array) -> bool: return c[0] == &"cue.ability.bolt.cast")
+	var cast := _cues.filter(func(c: Array) -> bool: return c[0] == &"cue.ability.eldritch_blast.cast") # Claude 2026-12-02: archers fire the eldritch blast
 	var release := _cues.filter(func(c: Array) -> bool: return c[0] == &"cue.ability.bolt.release")
 	_check(cast.size() == 1 and release.size() == 1, "its start cue and its release marker's cue fire once each (%d, %d)" % [cast.size(), release.size()])
 	_check(release.size() == 1 and int(release[0][1].get("started_at", -1)) == bolt.started_at or not bolt.is_running_timed(),

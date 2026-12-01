@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="RangedAttackDefinition" format=3 uid="uid://30sgwwnt0x8re"]
+
+[ext_resource type="Script" path="res://assets/scripts/abilities/definitions/RangedAttackDefinition.gd" id="1_def"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/bolt_attack.tres" id="2_bolt_attack"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/eldritch_blast.tres" id="3_blast"]
+
+[resource]
+script = ExtResource("1_def")
+based_on = ExtResource("2_bolt_attack")
+projectile_definition = ExtResource("3_blast")
+start_cue = &"cue.ability.eldritch_blast.cast"
+changed_values = PackedStringArray("projectile_definition", "start_cue")

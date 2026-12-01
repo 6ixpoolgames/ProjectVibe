@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="ProjectileDefinition" format=3 uid="uid://xt1210smpcgsp"]
+
+[ext_resource type="Script" path="res://assets/scripts/abilities/definitions/ProjectileDefinition.gd" id="1_def"]
+[ext_resource type="Resource" path="res://assets/scripts/resources/abilities/bolt.tres" id="2_bolt"]
+[ext_resource type="PackedScene" path="res://assets/vfx/eldritch/eldritch_blast_bolt.tscn" id="3_bolt"]
+[ext_resource type="PackedScene" path="res://assets/vfx/eldritch/eldritch_blast_hit.tscn" id="4_hit"]
+
+[resource]
+script = ExtResource("1_def")
+based_on = ExtResource("2_bolt")
+visual_scene = ExtResource("3_bolt")
+impact_scene = ExtResource("4_hit")
+impact_seconds = 1.5
+changed_values = PackedStringArray("visual_scene", "impact_scene", "impact_seconds")
