@@ -73,6 +73,13 @@ enum Push {
 	set(value):
 		max_intersects = value
 		_changed(&"max_intersects", value)
+## The cue fired on the target as one of its hits lands ([GameplayCues]), with where it landed, for an impact effect: cue.hit.melee,
+## cue.hit.heavy and so on. Empty: none. Presentation only. Fired where the hit is decided (offline, the server or a host); clients
+## get it later through the snapshot cue section (docs/vfx/VFX_PROPOSAL.md section 3, kind b).
+@export var hit_cue: StringName = &"":
+	set(value):
+		hit_cue = value
+		_changed(&"hit_cue", value)
 
 
 ## True if the whitelist lets it hit this pawn, attacked by that one (null: no attacker, so only the team rules apply).

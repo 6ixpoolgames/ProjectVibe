@@ -31,6 +31,10 @@ var damage_reduction := 0.0
 var knockback_blocked := false
 ## Filled in when the hit lands: how much Health it took, after resistances. 0 before then.
 var damage_dealt := 0.0
+## Where it met the target, for an impact effect; the target's position when the hitter doesn't say.
+var at := Vector3.ZERO
+## The cue fired on the target as it lands ([member HitDefinition.hit_cue]), or empty.
+var hit_cue: StringName = &""
 
 
 ## A hit by this ability on this target, carrying the ability's on-hit effects (or those given): what a swing and a projectile both
@@ -47,6 +51,7 @@ static func make(attacker_pawn: Pawn, by: AbilityBase, target_pawn: Pawn, push_d
 	hit.direction = flat.normalized() if flat.length_squared() > 0.0001 else Vector3.FORWARD
 	hit.effects = target_effects
 	hit.attacker_effects = self_effects
+	hit.at = target_pawn.global_position + Vector3(0.0, 1.0, 0.0) if target_pawn and target_pawn.is_inside_tree() else Vector3.ZERO
 	return hit
 
 

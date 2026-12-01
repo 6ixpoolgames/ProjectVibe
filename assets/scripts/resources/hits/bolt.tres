@@ -6,6 +6,7 @@
 
 [resource]
 script = ExtResource("1_hit")
+hit_cue = &"cue.hit.bolt"
 target_effects = Array[ExtResource("2_effect")]([ExtResource("3_bolt_hit")])
 push = 1
 max_hits = 1

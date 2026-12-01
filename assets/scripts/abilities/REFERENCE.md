@@ -352,6 +352,8 @@ Plain data, made on the server only, where hits are decided. A hit carries effec
 - `damage_reduction: float` = `0.0`: Set by the hit ability when a guard takes the hit: what it takes off the hit's damage effects (0.7: 70%), on top of resistances.
 - `knockback_blocked: bool` = `false`: Set by the hit ability when a guard holds the push: its knockbacks don't push.
 - `damage_dealt: float` = `0.0`: Filled in when the hit lands: how much Health it took, after resistances. 0 before then.
+- `at: Vector3` = `Vector3(0, 0, 0)`: Where it met the target, for an impact effect; the target's position when the hitter doesn't say.
+- `hit_cue: StringName` = `&""`: The cue fired on the target as it lands (`HitDefinition.hit_cue`), or empty.
 
 ### Functions
 
@@ -689,6 +691,7 @@ An ability's definition holds one (`AbilityDefinition.hit`); a sweep step or a r
 - `world_mask: int` = `1`: The physics layers that block it. Leave a layer out to let hits through what's on it (a thin wooden wall).
 - `lands_without_source: bool` = `false`: On: a hit still lands when its source is gone (a removed shooter's fireball), with the effects it had when it set off and credit to the attacker's id. Off: a source that's gone lands nothing. A removed pawn usually lingers until its projectiles end anyway (`NetworkEntity.lingers`), so this is for a source that can't.
 - `max_intersects: int` = `0`: Ends it after this many intersects of any kind (pawns it may or may not hit, the world). 0: no limit.
+- `hit_cue: StringName` = `&""`: The cue fired on the target as one of its hits lands ([`GameplayCues`](../animation/REFERENCE.md#gameplaycues)), with where it landed, for an impact effect: cue.hit.melee, cue.hit.heavy and so on. Empty: none. Presentation only. Fired where the hit is decided (offline, the server or a host); clients get it later through the snapshot cue section (docs/vfx/VFX_PROPOSAL.md section 3, kind b).
 
 ### Constants
 

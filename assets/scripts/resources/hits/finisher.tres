@@ -6,4 +6,5 @@
 
 [resource]
 script = ExtResource("1_hit")
+hit_cue = &"cue.hit.finisher"
 target_effects = Array[ExtResource("2_effect")]([ExtResource("3_finisher_hit")])

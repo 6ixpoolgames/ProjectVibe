@@ -709,6 +709,9 @@ func land_hit(target: Pawn, direction: Vector3, at_tick: int, _at: Vector3, with
 		_warned_no_effects = true
 		push_warning("%s hit %s but its hit definition has no effects (target_effects, attacker_effects), so the hit does nothing." % [name, target.name])
 	var hit := HitInfo.make(pawn, self, target, direction, at_tick, target_effects, self_effects)
+	if _at != Vector3.ZERO:
+		hit.at = _at
+	hit.hit_cue = using.hit_cue
 	hit.deliver()
 	return hit
 

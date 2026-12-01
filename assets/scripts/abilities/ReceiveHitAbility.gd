@@ -40,6 +40,10 @@ func resolve(hit: HitInfo) -> void:
 	if pawn.status_manager:
 		pawn.status_manager.take_hit(hit)
 	manager.hit_received.emit(hit)
+	# Its impact cue, where it landed: once per (tick, attacker, ability) on this target.
+	if hit.hit_cue != &"":
+		GameplayCues.fire(hit.hit_cue, pawn, [hit.tick, hit.attacker_id, String(hit.ability.name) if hit.ability else ""],
+			{"at": hit.at, "attacker": hit.attacker, "started_at": hit.tick, "hit": hit, "direction": hit.direction})
 	var attacker := hit.attacker
 	if not hit.attacker_effects.is_empty() and is_instance_valid(attacker) and attacker.status_manager:
 		attacker.status_manager.apply_effects(hit.attacker_effects, attacker, hit.ability, hit)

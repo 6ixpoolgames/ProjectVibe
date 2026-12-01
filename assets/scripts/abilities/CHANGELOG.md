@@ -18,6 +18,7 @@ The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was red
 
 ## 2026-12-02
 
+- **Hit cues for impact effects** (the owner wants an impact for every ability; the VFX lead maps the tags): `HitDefinition.hit_cue` is fired on the target as one of its hits lands (`ReceiveHitAbility.resolve`), through `GameplayCues`, keyed by (tick, attacker, ability), with `at` (where it landed, new on `HitInfo`; `land_hit` passes its point), `attacker`, `direction`, `hit` and `started_at`. Fired where hits are decided (offline, the server or a host); clients get them with the snapshot cue section later. Tags: `cue.hit.melee` (swing, second swing and the heroes'), `cue.hit.finisher`, `cue.hit.heavy`, `cue.hit.smash`, `cue.hit.bolt` (the blast's projectile also has its own impact scene). `combat_selftest` checks one fires once, on the target, where it landed.
 - **The eldritch blast is everyone's ranged attack** (the owner's call; effects by the VFX lead). `eldritch_blast_attack.tres` is built on `bolt_attack.tres` (one charge back every 6 s, the 22-tick windup on CastMissile's release) and adds its cast cue (`cue.ability.eldritch_blast.cast`) and its projectile, `eldritch_blast.tres` (on `bolt.tres`, flying VFX's `eldritch_blast_bolt` with `eldritch_blast_hit` for 1.5 s). Players and faction goblins (`faction_abilities.tscn`), swordsmen and archers (whose variant is now built on it) fire it. The muzzle keeps the defaults VFX's cast seal is placed for.
 - **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
   - **Charges:**

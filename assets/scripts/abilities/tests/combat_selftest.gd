@@ -396,6 +396,11 @@ func _test_melee_hits() -> void:
 	melee.hit_landed.connect(func(hit): landed.append(hit))
 	var received := []
 	near.ability_manager.hit_received.connect(func(hit): received.append(hit))
+	var cues := [] # Claude 2026-12-02: hit cues, for impact effects
+	var on_cue := func(cue: StringName, pawn: Pawn, data: Dictionary) -> void:
+		if String(cue).begins_with("cue.hit."):
+			cues.append([cue, pawn, data])
+	GameplayCues.hub().fired.connect(on_cue)
 	var ai := _ai(attacker)
 	ai.look_at_point(Vector3(0, 1, 30))
 	await _ticks(2)
@@ -414,6 +419,9 @@ func _test_melee_hits() -> void:
 	_check(pushed < -3.0, "it's knocked back, away from the attacker, by its own Knockback (%.1f m/s)" % pushed)
 	_check(not landed.any(func(hit): return hit.target == far), "a pawn beyond attack_range isn't hit")
 	_check(not landed.any(func(hit): return hit.target == friend), "nor one on its own team")
+	GameplayCues.hub().fired.disconnect(on_cue)
+	_check(cues.size() == 1 and cues[0][0] == &"cue.hit.melee" and cues[0][1] == near and (cues[0][2].at as Vector3).distance_to(near.global_position) < 2.5,
+		"the landed hit fires its hit cue once, on the target, with where it landed (%s)" % [cues.map(func(c: Array) -> String: return c[0])])
 	var listed: Array[String] = (attacker.get_node("TickState") as TickStateComponent).state_properties
 	_check(listed.size() > 0 and SelfTest.ability_rolls_back(attacker, "MeleeAttack", "ends_at") and SelfTest.ability_rolls_back(attacker, "Knockback", "push_velocity")
 		and SelfTest.ability_rolls_back(attacker, "Dash", "dash_direction"), "the swing's timer, the push and the dash direction all roll back")
