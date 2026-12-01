@@ -1,0 +1,48 @@
+[gd_resource type="Resource" script_class="VfxCueSet" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueSet.gd" id="1_set"]
+[ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueDefinition.gd" id="2_cue"]
+
+[sub_resource type="Resource" id="cue_ability_dash"]
+script = ExtResource("2_cue")
+effect = "res://assets/vfx/abilities/ability_dash.vfx.json"
+budget = &"combat"
+held = false
+follows_source = true
+
+[sub_resource type="Resource" id="cue_ability_parry"]
+script = ExtResource("2_cue")
+effect = "res://assets/vfx/abilities/ability_parry.vfx.json"
+budget = &"combat"
+held = false
+follows_source = true
+
+[sub_resource type="Resource" id="cue_ability_guard"]
+script = ExtResource("2_cue")
+effect = "res://assets/vfx/abilities/ability_guard.vfx.json"
+budget = &"combat"
+held = true
+follows_source = true
+
+[sub_resource type="Resource" id="cue_ability_heavy_attack_telegraph"]
+script = ExtResource("2_cue")
+effect = "res://assets/vfx/abilities/ability_heavy_attack_telegraph.vfx.json"
+budget = &"combat"
+held = false
+follows_source = false
+
+[sub_resource type="Resource" id="cue_ability_heavy_smash_telegraph"]
+script = ExtResource("2_cue")
+effect = "res://assets/vfx/abilities/ability_heavy_smash_telegraph.vfx.json"
+budget = &"combat"
+held = false
+follows_source = false
+
+[resource]
+script = ExtResource("1_set")
+cues = {
+&"Dash": SubResource("cue_ability_dash"),
+&"Parry": [SubResource("cue_ability_parry"), SubResource("cue_ability_guard")],
+&"HeavyAttack": SubResource("cue_ability_heavy_attack_telegraph"),
+&"HeavySmash": SubResource("cue_ability_heavy_smash_telegraph")
+}

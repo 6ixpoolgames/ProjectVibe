@@ -1,0 +1,384 @@
+{
+ "format": "maneki-vfx/0",
+ "name": "ability_guard",
+ "space": "3d",
+ "duration": 0.8200000000000001,
+ "comment": "The guard: held by the game while the pawn guards (it follows the pawn). A disc of runes stands in front of its chest, written in during the 0.14 s intro, glowing while held (a chant sweeps round it), and breaking outward on release().",
+ "palette": {
+  "core": "#ffffff",
+  "primary": "#b8d8ff",
+  "secondary": "#4870c8",
+  "accent": "#ffe6a0",
+  "dark": "#08122a"
+ },
+ "glow": {
+  "intensity": 0.9,
+  "bloom": 0.03,
+  "threshold": 1.0
+ },
+ "sustain": {
+  "start": 0.14,
+  "end": 0.64
+ },
+ "assets": {
+  "seal": "../textures/runes/seal_guard.png",
+  "sweep": "../textures/runes/chant_sweep.png"
+ },
+ "preview": {
+  "extent": 1.3,
+  "ground": 0,
+  "center": [
+   0,
+   0.95,
+   -0.3
+  ],
+  "loops": 2
+ },
+ "layers": [
+  {
+   "id": "barrier",
+   "type": "sprite",
+   "role": "core",
+   "billboard": false,
+   "plane": "xy",
+   "position": [
+    0,
+    1.0,
+    -0.55
+   ],
+   "size": 1.25,
+   "scale": {
+    "curve": [
+     [
+      0,
+      0.7
+     ],
+     [
+      0.17073170731707318,
+      1.0
+     ],
+     [
+      0.7804878048780487,
+      1.0
+     ],
+     [
+      1,
+      1.25
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.17073170731707318,
+      1
+     ],
+     [
+      0.7804878048780487,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "tex",
+      "op": "texture",
+      "texture": "seal",
+      "channel": "rgba"
+     },
+     {
+      "id": "ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.16219512195121952,
+         1.04
+        ],
+        [
+         1,
+         1.04
+        ]
+       ]
+      },
+      "b": "tex.g"
+     },
+     {
+      "id": "reveal",
+      "op": "remap",
+      "in": "ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "ink",
+      "op": "math",
+      "fn": "multiply",
+      "a": "tex.r",
+      "b": "reveal"
+     },
+     {
+      "id": "pol",
+      "op": "polar"
+     },
+     {
+      "id": "chant",
+      "op": "scroll",
+      "uv": "pol",
+      "texture": "sweep",
+      "speed": [
+       0.9,
+       0
+      ],
+      "scale": [
+       2,
+       1
+      ]
+     },
+     {
+      "id": "gain",
+      "op": "remap",
+      "in": "chant",
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       0.7,
+       1.5
+      ]
+     },
+     {
+      "id": "lit",
+      "op": "math",
+      "fn": "multiply",
+      "a": "ink",
+      "b": "gain"
+     },
+     {
+      "id": "fill",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 0.9,
+      "thickness": 0.9
+     },
+     {
+      "id": "fill_dim",
+      "op": "math",
+      "fn": "multiply",
+      "a": "fill",
+      "b": 0.12
+     },
+     {
+      "id": "all",
+      "op": "math",
+      "fn": "add",
+      "a": "lit",
+      "b": "fill_dim"
+     },
+     {
+      "id": "rune_where",
+      "op": "remap",
+      "in": "tex.b",
+      "from": [
+       0.0,
+       0.004
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "base",
+      "op": "gradient_map",
+      "in": "all",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.6,
+        "$primary"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     },
+     {
+      "id": "tint",
+      "op": "mix",
+      "a": "base",
+      "b": "$accent",
+      "t": "rune_where"
+     }
+    ],
+    "color": "tint",
+    "alpha": "all",
+    "emission": {
+     "curve": [
+      [
+       0,
+       2.6
+      ],
+      [
+       0.7804878048780487,
+       2.0
+      ],
+      [
+       1,
+       3.5
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "base_ring",
+   "type": "sprite",
+   "role": "ground",
+   "billboard": false,
+   "plane": "xz",
+   "position": [
+    0,
+    0.03,
+    0
+   ],
+   "size": 1.3,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.17073170731707318,
+      0.55
+     ],
+     [
+      0.7804878048780487,
+      0.55
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "r",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.8,
+      "thickness": 0.03,
+      "softness": 0.04
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "r",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        1,
+        "$primary"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "r",
+    "emission": 1.5
+   }
+  },
+  {
+   "id": "shards",
+   "type": "burst",
+   "role": "core",
+   "start": 0.64,
+   "count": 16,
+   "position": [
+    0,
+    1.0,
+    -0.55
+   ],
+   "emit_shape": "ring",
+   "emit_size": [
+    0.5,
+    0,
+    0
+   ],
+   "direction": [
+    0,
+    0,
+    -1
+   ],
+   "spread": 0.7,
+   "speed": [
+    1.5,
+    3.0
+   ],
+   "drag": 3.0,
+   "lifetime": [
+    0.15,
+    0.25
+   ],
+   "shape": "diamond",
+   "size": [
+    0.02,
+    0.04
+   ],
+   "alpha_over_life": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "emission": 3,
+   "color": [
+    [
+     0,
+     "$core"
+    ],
+    [
+     1,
+     "$primary"
+    ]
+   ],
+   "seed": 13
+  }
+ ]
+}

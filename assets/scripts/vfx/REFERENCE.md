@@ -6,6 +6,7 @@ Every class in `assets/scripts/vfx/`, from its doc comments. The overview is in 
 
 - [VfxBudget](#vfxbudget)
 - [VfxCueDefinition](#vfxcuedefinition)
+- [VfxCueSet](#vfxcueset)
 - [VfxInstance](#vfxinstance)
 - [VfxManager](#vfxmanager)
 
@@ -47,12 +48,21 @@ Gameplay never spawns effects itself. It says a cue happened (an ability started
 - `wraps_body: bool` = `false`: On: the effect wraps the pawn's body (a shield, an aura, a ground circle), so it's scaled by the pawn's height over the 1.60 m reference character (VFX_STANDARDS.md section 3).
 - `offset: Vector3` = `Vector3(0, 0, 0)`: Moves the effect from where it would sit, in the pawn's space (metres; -z is the pawn's front).
 
+## VfxCueSet
+
+`res://assets/scripts/vfx/VfxCueSet.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+A set of ability cues: ability name -> the [`VfxCueDefinition`](#vfxcuedefinition) it plays when it starts, or an array of them. [`VfxManager`](#vfxmanager) loads the base set (every pawn's dash, parry and guard, heavy attacks) by default; a game adds its own sets, or replaces the base one.
+
+### Settings and properties
+
+- `cues: Dictionary` = `{}`: Ability name (the ability node's name, as AbilityManager.get_abilities() gives it) -> a [`VfxCueDefinition`](#vfxcuedefinition), or an array of them.
+
 ## VfxInstance
 
 `res://assets/scripts/vfx/VfxInstance.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-One cue playing: which cue, for whom, from which tick, and the effect drawing it. [`VfxManager`](#vfxmanager) makes them; a game keeps one to
-release a held cue or to read whether it's still playing.
+One cue playing: which cue, for whom, from which tick, and the effect drawing it. [`VfxManager`](#vfxmanager) makes them; a game keeps one to release a held cue or to read whether it's still playing.
 
 ### Settings and properties
 
@@ -63,8 +73,7 @@ release a held cue or to read whether it's still playing.
 - `seed: int` = `0`: The seed its particles use, the same on every machine for the same key.
 - `player: Node3D` = `null`: The effect's player node, or null where nothing draws (a dedicated server, a headless test) or once it's gone.
 - `budget: VfxBudget` = `null`: The budget class it counts against.
-- `confirmed: bool` = `true`: Off from a rollback that went back past its start until the cue is played again in the re-run: one still off afterwards was
-  predicted wrongly and fades out.
+- `confirmed: bool` = `true`: Off from a rollback that went back past its start until the cue is played again in the re-run: one still off afterwards was predicted wrongly and fades out.
 - `attachments: Node[]` = `[]`: Nodes made to carry its socket (bone attachments), freed with it.
 - `ends_at: int` = `-1`: The tick a one-shot ends on, worked out from its effect's duration, so it ends on time where nothing draws it. -1: held or looping.
 - `released: bool` = `false`: Released (a held cue told to let go) or ended (faded or cut).
@@ -80,19 +89,11 @@ release a held cue or to read whether it's still playing.
 
 Plays visual effects for gameplay cues on the machines that draw: the GameplayCue pattern (docs/vfx/VFX_PROPOSAL.md).
 
-Gameplay says a cue happened, with `play()`: which [`VfxCueDefinition`](#vfxcuedefinition), for which pawn, from which tick. The manager makes sure
-each cue plays once, however many times it's told (a cue is keyed by its pawn, its definition and its start tick), plays nothing
-while ticks are re-run after a rollback, fades out a predicted cue that the correction took away, and seeds every effect from its
-key, so every machine and every replay draws the same particles. A cue that arrives late (a snapshot, a late join) starts part
-way through, as if it had been playing all along; `seek_to_tick()` does the same for a replay that jumps.
+Gameplay says a cue happened, with `play()`: which [`VfxCueDefinition`](#vfxcuedefinition), for which pawn, from which tick. The manager makes sure each cue plays once, however many times it's told (a cue is keyed by its pawn, its definition and its start tick), plays nothing while ticks are re-run after a rollback, fades out a predicted cue that the correction took away, and seeds every effect from its key, so every machine and every replay draws the same particles. A cue that arrives late (a snapshot, a late join) starts part way through, as if it had been playing all along; `seek_to_tick()` does the same for a replay that jumps.
 
-Abilities play their cues with no code: map an ability's name to a cue in `ability_cues`, and the manager watches each
-pawn's abilities and plays the cue whenever one starts. It reads the ability's start tick, which snapshots, rollbacks and replays
-all carry, so remote pawns, predicted pawns and replays play the cue the same way.
+Abilities play their cues with no code: map an ability's name to a cue in `ability_cues`, and the manager watches each pawn's abilities and plays the cue whenever one starts. It reads the ability's start tick, which snapshots, rollbacks and replays all carry, so remote pawns, predicted pawns and replays play the cue the same way.
 
-A GameMode module: `GameMode.get_module(VfxManager)`. It plays effects only where something draws (`draws`); a
-dedicated server keeps no effects. Budget classes ([`VfxBudget`](#vfxbudget)) cap how many play and how far away. Effects listed in
-`warm_up` compile while the module starts, so their first use doesn't stall a frame (40 to 160 ms each otherwise).
+A GameMode module: `GameMode.get_module(VfxManager)`. It plays effects only where something draws (`draws`); a dedicated server keeps no effects. Budget classes ([`VfxBudget`](#vfxbudget)) cap how many play and how far away. Effects listed in `warm_up` compile while the module starts, so their first use doesn't stall a frame (40 to 160 ms each otherwise).
 
 ### Settings and properties
 
@@ -100,7 +101,8 @@ dedicated server keeps no effects. Budget classes ([`VfxBudget`](#vfxbudget)) ca
 - `max_live_total: int` = `96`: The most cues playing at once, of every class together. Over it, the lowest-priority, oldest cue ends.
 - `fade_seconds: float` = `0.15`: How long a cue that a rollback took away takes to fade out, in seconds.
 - `warm_up: VfxCueDefinition[]` = `[]`: Cues whose effects compile while the module starts.
-- `ability_cues: Dictionary` = `{}`: Ability name -> the cue it plays when it starts ([`VfxCueDefinition`](#vfxcuedefinition)). A held cue is released when the ability's run ends.
+- `ability_cues: Dictionary` = `{}`: Ability name -> the cue it plays when it starts ([`VfxCueDefinition`](#vfxcuedefinition)), or an array of cues (a parry's flash and its held guard). A held cue is released when the ability's run ends. Entries here win over the cue sets'.
+- `cue_sets: VfxCueSet[]` = `[]`: Sets of ability cues ([`VfxCueSet`](#vfxcueset)), merged in order. Empty: the base set (`BASE_CUE_SET`), so every pawn's dash, parry, guard and heavy attacks have effects with nothing set up. Their effects are warmed up with `warm_up`'s.
 - `socket_stand_ins: Dictionary` = `{...}`: Socket -> the bone that stands in for it until the rig has the socket (VFX_STANDARDS.md section 4).
 - `draws: bool` = `<unknown>`: On: effects are made and drawn. Off (a run with no display): cues are still keyed, counted and sent, but nothing is drawn.
 
@@ -114,17 +116,14 @@ dedicated server keeps no effects. Budget classes ([`VfxBudget`](#vfxbudget)) ca
 - `Vfx = <Object>`
 - `REFERENCE_HEIGHT = 1.6`: The reference character's height in metres: a body-wrapping effect is scaled by a pawn's height over this.
 - `KEY_MEMORY_TICKS = 1800`: How long a cue's key is remembered after it starts, in ticks, so watching a finished ability doesn't play its cue again.
+- `BASE_CUE_SET = "res://assets/vfx/abilities/base_ability_cues.tres"`: The cue set used when `cue_sets` is empty.
 
 ### Functions
 
-- `play(cue: VfxCueDefinition, source: Node3D, start_tick: int = -1, at: Variant = null, salt: int = 0) -> VfxInstance`: Plays a cue for `source` from `start_tick` (-1: now). `at` puts an effect that doesn't follow its source
-  somewhere else in the world (an impact point). `salt` tells apart two cues of one definition, one pawn and one tick (two
-  hits in one tick). Returns the playing cue, the one already playing for the same key, or null if it isn't played: while ticks
-  are re-run, when its budget is full or it's too far away, or when a one-shot would already be over.
+- `play(cue: VfxCueDefinition, source: Node3D, start_tick: int = -1, at: Variant = null, salt: int = 0) -> VfxInstance`: Plays a cue for `source` from `start_tick` (-1: now). `at` puts an effect that doesn't follow its source somewhere else in the world (an impact point). `salt` tells apart two cues of one definition, one pawn and one tick (two hits in one tick). Returns the playing cue, the one already playing for the same key, or null if it isn't played: while ticks are re-run, when its budget is full or it's too far away, or when a one-shot would already be over.
 - `release(instance: VfxInstance) -> void`: Lets a held cue go: it plays its outro and ends. Does nothing to a one-shot.
 - `stop(instance: VfxInstance, fade: bool = true) -> void`: Ends a cue now: faded out over `fade_seconds`, or cut at once.
 - `get_playing() -> VfxInstance[]`: The cues playing now.
-- `seek_to_tick(tick: int) -> void`: Jumps every cue to `tick`, as a replay seeking does: cues that start after it end at once, and the rest draw the frame
-  they'd be on. Cues that started after it may play again when the replay reaches them.
+- `seek_to_tick(tick: int) -> void`: Jumps every cue to `tick`, as a replay seeking does: cues that start after it end at once, and the rest draw the frame they'd be on. Cues that started after it may play again when the replay reaches them.
 - `entity_joined(entity: Node) -> void`: Called by EntityRegistry: a pawn whose abilities may play cues.
 - `entity_left(entity: Node) -> void`: Called by EntityRegistry: held cues of a pawn that's gone end.

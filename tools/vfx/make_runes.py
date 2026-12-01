@@ -370,13 +370,18 @@ def make_seal(args, rng):
     # A star polygon {n/k}, its points on the inner ring.
     n = args.points
     k = max(2, (n - 1) // 2) if n >= 5 else 1
-    star = []
-    j = 0
-    for _ in range(n + 1):
-        a = j / n * 2 * math.pi - math.pi / 2
-        star.append(((cx + math.cos(a) * R * 0.6) / s, (cy + math.sin(a) * R * 0.6) / s))
-        j = (j + k) % n
-    draw_strokes(canvas, [{"pts": star, "w": 0.9}], lambda p: (p[0] * s, p[1] * s), width, s, 0, (0.74, 0.9))
+    # A star {n/k} whose n and k share a factor (6 and 2: a hexagram) is that many polygons, each turned a step: trace them all.
+    parts = math.gcd(n, k)
+    loops = []
+    for start in range(parts):
+        star = []
+        j = start
+        for _ in range(n // parts + 1):
+            a = j / n * 2 * math.pi - math.pi / 2
+            star.append(((cx + math.cos(a) * R * 0.6) / s, (cy + math.sin(a) * R * 0.6) / s))
+            j = (j + k) % n
+        loops.append({"pts": star, "w": 0.9})
+    draw_strokes(canvas, loops, lambda p: (p[0] * s, p[1] * s), width, s, 0, (0.74, 0.9))
     ring(R * 0.22, 0.8, (0.9, 0.93))
     # The centre glyph, large.
     g = R * 0.15

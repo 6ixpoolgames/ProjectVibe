@@ -1,0 +1,258 @@
+{
+ "format": "maneki-vfx/0",
+ "name": "ability_parry",
+ "space": "3d",
+ "duration": 0.42,
+ "comment": "The parry: spawned on the pawn as it presses parry (it follows the pawn). A bright ring snaps out in front of its chest and a glint flares, over the first moments of the 0.35 s parry window (the perfect parry is its first 4 ticks), so a well-timed press reads. The guard (ability_guard) plays with it while the button is held. No points, no cues.",
+ "palette": {
+  "core": "#ffffff",
+  "primary": "#b8d8ff",
+  "secondary": "#4870c8",
+  "accent": "#ffe6a0",
+  "dark": "#08122a"
+ },
+ "glow": {
+  "intensity": 0.9,
+  "bloom": 0.03,
+  "threshold": 1.0
+ },
+ "preview": {
+  "extent": 1.4,
+  "ground": 0,
+  "center": [
+   0,
+   1.0,
+   -0.3
+  ]
+ },
+ "layers": [
+  {
+   "id": "ring",
+   "type": "sprite",
+   "role": "core",
+   "billboard": false,
+   "plane": "xy",
+   "position": [
+    0,
+    1.05,
+    -0.6
+   ],
+   "life": 0.3,
+   "size": {
+    "curve": [
+     [
+      0,
+      0.5
+     ],
+     [
+      1,
+      1.5
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.5,
+      0.7
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "r",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.8,
+      "thickness": 0.05,
+      "softness": 0.04
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "r",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.6,
+        "$primary"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "r",
+    "emission": {
+     "curve": [
+      [
+       0,
+       4.0
+      ],
+      [
+       1,
+       1.5
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "glint",
+   "type": "sprite",
+   "role": "glow",
+   "position": [
+    0.12,
+    1.2,
+    -0.62
+   ],
+   "life": 0.22,
+   "size": {
+    "curve": [
+     [
+      0,
+      0.2
+     ],
+     [
+      0.25,
+      0.75
+     ],
+     [
+      1,
+      0.1
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "s",
+      "op": "shape",
+      "shape": "star",
+      "points": 4,
+      "radius": 1.0,
+      "thickness": 0.05,
+      "softness": 0.05
+     },
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 0.35,
+      "thickness": 0.6
+     },
+     {
+      "id": "b",
+      "op": "math",
+      "fn": "max",
+      "a": "s",
+      "b": "g"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "b",
+      "gradient": [
+       [
+        0,
+        "$primary"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "b",
+    "emission": 4.0
+   }
+  },
+  {
+   "id": "sparks",
+   "type": "burst",
+   "role": "core",
+   "start": 0.0,
+   "count": 12,
+   "position": [
+    0,
+    1.05,
+    -0.62
+   ],
+   "emit_shape": "point",
+   "direction": [
+    0,
+    0,
+    -1
+   ],
+   "spread": 0.9,
+   "speed": [
+    2.5,
+    4.5
+   ],
+   "drag": 4.0,
+   "lifetime": [
+    0.15,
+    0.3
+   ],
+   "shape": "spark",
+   "stretch": 0.04,
+   "size": [
+    0.01,
+    0.02
+   ],
+   "alpha_over_life": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "emission": 4,
+   "color": [
+    [
+     0,
+     "$core"
+    ],
+    [
+     1,
+     "$accent"
+    ]
+   ],
+   "seed": 11
+  }
+ ]
+}

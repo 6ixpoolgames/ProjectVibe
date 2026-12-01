@@ -7,6 +7,18 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: the base abilities' effects
+
+- **Effects** in `assets/vfx/abilities/`, made by `make_ability_fx.py` with ability timings from their definitions. They're for a pawn with no rig: everything sits at the feet and works from the front (−Z).
+  - `ability_dash`: speed streaks, a wind sheath and a kick ring.
+  - `ability_parry`: a flash ring, a glint and sparks.
+  - `ability_guard`: a held rune barrier, written in, chanting, breaking outward on release, using the new `seal_guard.png`.
+  - `ability_heavy_attack_telegraph`: a 160° wedge, 2.7 m deep, filling over the 22-tick windup.
+  - `ability_heavy_smash_telegraph`: a lane to an impact circle, 3 m long, over the 20-tick windup.
+  - The base cue set, `base_ability_cues.tres`.
+- **`wind_streaks.png`,** a tiling streak texture.
+- **`make_runes.py`:** seals with a compound star ({6/2}, a hexagram) now trace every polygon; before, only one triangle was drawn.
+
 ## 2026-12-01: the VFX manager (proposal step 3)
 
 - **`VfxManager`** is built in `assets/scripts/vfx/`: a GameMode module that plays cues keyed and seeded the same on every machine, safe under rollback, seekable for replays, capped by budget classes, and bound to sockets. Ability cues need no code. Details: that folder's README and CHANGELOG.

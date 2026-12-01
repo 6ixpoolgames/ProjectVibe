@@ -22,6 +22,7 @@ func _ready() -> void:
 	_test_timing(source)
 	_test_drawing(source)
 	TickDriver.tick = real_tick
+	await _test_abilities()
 	_finish()
 
 
@@ -151,3 +152,64 @@ func _test_drawing(source: Node3D) -> void:
 	manager.stop(wrapped, false)
 	_check(not wrapped.is_playing(), "a stopped cue ends")
 	GameMode.remove_module(manager)
+
+
+# A real pawn with the faction ability set, driven by its AI controller: the base cue set plays each ability's effects.
+func _test_abilities() -> void:
+	TickDriver.tick_rate = TickDriver.REFERENCE_RATE
+	var ground := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(60, 1, 60)
+	shape.shape = box
+	shape.position.y = -0.5
+	ground.add_child(shape)
+	add_child(ground)
+	var manager := _manager(false)
+	_check(manager.ability_cues.has(&"Dash") and manager.ability_cues.has(&"Parry") and manager.ability_cues.has(&"HeavyAttack"),
+		"the base cue set loads by default: dash, parry, heavy attack")
+	var played: Array[VfxInstance] = []
+	manager.cue_played.connect(func(instance: VfxInstance) -> void: played.append(instance))
+	var pawn: Pawn = load("res://assets/scenes/pawn/pawn.tscn").instantiate()
+	pawn.add_child(load("res://assets/scenes/samples/faction_abilities.tscn").instantiate())
+	pawn.position = Vector3(0, 0.1, 0)
+	add_child(pawn)
+	await _ticks(5)
+	var ai := pawn.controller_manager.ai_controller as AIController
+	ai.press(&"dash")
+	await _ticks(4)
+	_check(_played(played, "ability_dash", pawn) != null, "a dash plays the dash effect")
+	await _ticks(40)
+	ai.hold(&"parry", true)
+	await _ticks(4)
+	_check(_played(played, "ability_parry", pawn) != null, "a parry plays its flash")
+	var guard := _played(played, "ability_guard", pawn)
+	_check(guard != null and guard.is_playing(), "and holds the guard")
+	await _ticks(50)
+	_check(guard != null and guard.is_playing(), "the guard holds while the button does")
+	ai.hold(&"parry", false)
+	await _ticks(8)
+	_check(guard != null and not guard.is_playing(), "and is released when the guard ends")
+	await _ticks(30)
+	ai.press(&"secondary")
+	await _ticks(4)
+	var telegraph := _played(played, "ability_heavy_attack_telegraph", pawn)
+	_check(telegraph != null, "a heavy attack plays its telegraph")
+	_check(telegraph != null and not telegraph.cue.follows_source, "which stays on the ground where it started")
+	var count := played.size()
+	await _ticks(20)
+	_check_equal(played.size(), count, "nothing plays twice while the abilities run on")
+	pawn.queue_free()
+	GameMode.remove_module(manager)
+
+
+func _played(played: Array[VfxInstance], effect: String, source: Node) -> VfxInstance:
+	for instance in played:
+		if instance.source == source and instance.cue.effect.get_file().begins_with(effect + "."):
+			return instance
+	return null
+
+
+func _ticks(count: int) -> void:
+	for i in count:
+		await get_tree().physics_frame

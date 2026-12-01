@@ -7,6 +7,27 @@ Newest first. The effect files, tools and fork have their own changelogs: `docs/
 | Where | What and why |
 |---|---|
 
+## 2026-12-01: effects for the base abilities
+
+- **The base cue set** (`assets/vfx/abilities/base_ability_cues.tres`, a `VfxCueSet`) maps four abilities to effects:
+  - `Dash` to its dash,
+  - `Parry` to a flash plus a held guard,
+  - `HeavyAttack` to a wedge telegraph,
+  - `HeavySmash` to a lane telegraph.
+
+  VfxManager loads it when `cue_sets` is empty, so every pawn with those abilities shows them with nothing set up, and warms their effects up.
+- **An ability can play several cues** (an array): the parry's flash and its held guard.
+- **Facing:**
+  - A Pawn's root never turns; only `Visual/Model` does, smoothed between ticks. So effects that follow a pawn now ride that node.
+  - Effects left in the world take the pawn's yaw, so a telegraph points where the pawn faced.
+- **Duck-typed `ability_manager`,** so the watcher can be tested with stand-ins.
+- **A real-pawn test:**
+  - a faction pawn driven by its AI controller plays the dash, the parry flash and the held guard,
+  - the guard is released when the button is,
+  - the heavy attack plays its telegraph, left in the world,
+  - nothing plays twice.
+- **`vfx_abilities_sample`** (`assets/scenes/samples/`), a test bed: the simple pawn runs the four abilities in a loop. `-- --record <folder>` writes frames for `make_previews.py`.
+
 ## 2026-12-01: VfxManager (proposal step 3)
 
 - **`VfxManager`,** a GameMode module, added to `project_base/game_mode/modules`. It plays cues:

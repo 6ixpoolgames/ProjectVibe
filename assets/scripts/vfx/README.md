@@ -27,6 +27,8 @@ The effects themselves are drawn by the forked maneki-vfx runtime (`addons/manek
 
 **An ability with an effect, no code:** make a `VfxCueDefinition`. Set its effect (say `courier_missile_cast.vfx.json`) and its socket (`palm_r`). Add it to the VfxManager's `ability_cues` under the ability's name. Whenever that ability starts, on any machine, the cue plays from the tick it started. A held cue (`held` on, for an effect with a sustain loop, such as a shield) is released when the ability's run ends.
 
+**The base abilities:** `assets/vfx/abilities/base_ability_cues.tres` gives every pawn's `Dash`, `Parry` (a flash plus a held guard), `HeavyAttack` and `HeavySmash` (telegraphs) their effects. It loads when `cue_sets` is empty. A game adds its own `VfxCueSet`s to `cue_sets`, and they win over the base set. Its effects are made by `assets/vfx/abilities/make_ability_fx.py`, whose ability timings come from the abilities' definitions. To see them, open `assets/scenes/samples/vfx_abilities_sample.tscn`.
+
 **A cue from code:**
 ```gdscript
 var vfx: VfxManager = GameMode.get_module(VfxManager)
@@ -52,6 +54,10 @@ Pass the tick the moment happened on, not the current tick. A cue that arrives l
   - Then the stand-in bone from `socket_stand_ins` (the palms use the middle-finger bones until the rig has palm sockets).
 
   If the effect declares a point of the socket's name, that point follows the socket. Otherwise the whole effect sits on it.
+- **Facing:**
+  - An effect that follows a Pawn rides its `Visual/Model`, which turns with the pawn's facing and is smoothed between ticks; the Pawn's root never turns.
+  - An effect left in the world starts turned to the pawn's yaw.
+  - Effects face −Z, the pawn's front.
 - **Where nothing draws** (`draws` off: headless runs, a dedicated server), cues are still keyed, counted and ended on time, but no effect is made.
 - **Warm-up:** effects listed in `warm_up` compile when the module starts. A first spawn otherwise costs 40–160 ms.
 

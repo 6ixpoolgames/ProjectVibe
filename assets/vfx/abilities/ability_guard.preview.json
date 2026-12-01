@@ -1,0 +1,4 @@
+{
+  "comment": "Preview only: the guard is held for two loops, then released.",
+  "view": [0.75, 0.3, -1.0]
+}

@@ -22,6 +22,8 @@ const Vfx = preload("res://addons/maneki_vfx/maneki_vfx.gd")
 const REFERENCE_HEIGHT := 1.6
 ## How long a cue's key is remembered after it starts, in ticks, so watching a finished ability doesn't play its cue again.
 const KEY_MEMORY_TICKS := 1800
+## The cue set used when [member cue_sets] is empty.
+const BASE_CUE_SET := "res://assets/vfx/abilities/base_ability_cues.tres"
 
 ## Sent when a cue starts playing (or would, where nothing draws).
 signal cue_played(instance: VfxInstance)
@@ -36,8 +38,12 @@ signal cue_ended(instance: VfxInstance)
 @export var fade_seconds := 0.15
 ## Cues whose effects compile while the module starts.
 @export var warm_up: Array[VfxCueDefinition] = []
-## Ability name -> the cue it plays when it starts ([VfxCueDefinition]). A held cue is released when the ability's run ends.
+## Ability name -> the cue it plays when it starts ([VfxCueDefinition]), or an array of cues (a parry's flash and its held guard).
+## A held cue is released when the ability's run ends. Entries here win over the cue sets'.
 @export var ability_cues: Dictionary = {}
+## Sets of ability cues ([VfxCueSet]), merged in order. Empty: the base set ([constant BASE_CUE_SET]), so every pawn's dash, parry,
+## guard and heavy attacks have effects with nothing set up. Their effects are warmed up with [member warm_up]'s.
+@export var cue_sets: Array[VfxCueSet] = []
 ## Socket -> the bone that stands in for it until the rig has the socket (VFX_STANDARDS.md section 4).
 @export var socket_stand_ins: Dictionary = {
 	&"palm_l": "J_Bip_L_Middle1", &"palm_r": "J_Bip_R_Middle1", &"foot_l": "J_Bip_L_Foot", &"foot_r": "J_Bip_R_Foot",
@@ -65,11 +71,24 @@ func _on_module_added(_game_mode: GameModeSingleton) -> void:
 	for budget in budgets:
 		_budgets[budget.name] = budget
 	TickDriver.after_rollback.connect(_on_rollback)
+	if cue_sets.is_empty() and ResourceLoader.exists(BASE_CUE_SET):
+		cue_sets = [load(BASE_CUE_SET)]
+	var merged := {}
+	for cue_set in cue_sets:
+		if cue_set != null:
+			merged.merge(cue_set.cues, true)
+	merged.merge(ability_cues, true)
+	ability_cues = merged
 	if not ability_cues.is_empty():
 		EntityRegistry.subscribe(self, 100, true, true)
 	if draws:
-		for cue in warm_up:
-			if cue != null and cue.effect != "":
+		var warmed := {}
+		var to_warm: Array = warm_up.duplicate()
+		for mapped in ability_cues.values():
+			to_warm.append_array(mapped if mapped is Array else [mapped])
+		for cue in to_warm:
+			if cue != null and cue.effect != "" and not warmed.has(cue.effect):
+				warmed[cue.effect] = true
 				Vfx.warm_up(cue.effect, self)
 
 
@@ -225,29 +244,35 @@ func _watch_abilities() -> void:
 		if not is_instance_valid(pawn):
 			_watched.erase(pawn)
 			continue
-		var manager: AbilityManager = pawn.ability_manager
+		var manager = pawn.get("ability_manager")
 		if manager == null:
 			continue
 		var watch: Dictionary = _watched[pawn]
-		var version := manager.readiness_version
+		var version: int = manager.readiness_version
 		if version == watch.version and not _check_confirmations:
 			continue
 		watch.version = version
 		for ability in manager.get_abilities():
-			var cue: VfxCueDefinition = ability_cues.get(StringName(ability.name))
-			if cue == null:
+			var mapped: Variant = ability_cues.get(StringName(ability.name))
+			if mapped == null:
 				continue
+			var cues: Array = mapped if mapped is Array else [mapped]
 			var held: Dictionary = watch.held
-			var running := ability.ends_at >= 0
-			if running and ability.started_at >= 0:
-				var instance := play(cue, pawn, ability.started_at)
-				if instance != null and cue.held:
-					held[ability.name] = instance
-			if cue.held and held.has(ability.name):
-				var instance: VfxInstance = held[ability.name]
-				if not running or instance.start_tick != ability.started_at:
-					release(instance)
-					held.erase(ability.name)
+			var running: bool = ability.ends_at >= 0
+			for i in cues.size():
+				var cue: VfxCueDefinition = cues[i]
+				if cue == null:
+					continue
+				var slot := "%s#%d" % [ability.name, i]
+				if running and ability.started_at >= 0:
+					var instance := play(cue, pawn, ability.started_at, null, i)
+					if instance != null and cue.held:
+						held[slot] = instance
+				if cue.held and held.has(slot):
+					var instance: VfxInstance = held[slot]
+					if not running or instance.start_tick != ability.started_at:
+						release(instance)
+						held.erase(slot)
 
 
 # --- Internals ---------------------------------------------------------------------------------------------------------------------
@@ -269,11 +294,11 @@ func _spawn(instance: VfxInstance, at) -> bool:
 	if anchor != null and not declares_socket:
 		anchor.add_child(player) # the whole effect sits on the socket
 	elif cue.follows_source and source != null:
-		source.add_child(player)
+		_facing_node(source).add_child(player)
 		player.position = cue.offset
 	else:
 		add_child(player)
-		var place := source.global_transform if source != null and source.is_inside_tree() else Transform3D.IDENTITY
+		var place := _facing_transform(source)
 		if at is Vector3:
 			place.origin = at
 		player.global_transform = place.translated_local(cue.offset)
@@ -286,6 +311,29 @@ func _spawn(instance: VfxInstance, at) -> bool:
 	player.tree_exited.connect(_on_player_gone.bind(instance), CONNECT_ONE_SHOT)
 	instance.player = player
 	return true
+
+
+# Where an effect that follows a pawn goes: the node that turns with the pawn's facing. A Pawn's root never turns (its facing is
+# its yaw); only its Visual/Model does, smoothed between ticks, so an effect with a front must ride that.
+func _facing_node(source: Node3D) -> Node3D:
+	if source.has_method("get_visual"):
+		var visual: Node3D = source.get_visual()
+		if visual != null:
+			var model := visual.get_node_or_null("Model") as Node3D
+			return model if model != null else visual
+	return source
+
+
+# Where an effect left in the world starts: at the source, turned to its facing (a Pawn's yaw; another node's own turn).
+func _facing_transform(source: Node3D) -> Transform3D:
+	if source == null or not source.is_inside_tree():
+		return Transform3D.IDENTITY
+	var place := Transform3D(Basis.IDENTITY, source.global_position)
+	if "yaw" in source:
+		place.basis = Basis(Vector3.UP, float(source.yaw))
+	else:
+		place.basis = source.global_transform.basis.orthonormalized()
+	return place
 
 
 # The node a socket is on: a node of that name under the source (a socket on the rig), else the bone of that name or its stand-in,
