@@ -236,9 +236,11 @@ CUES = {
     "HeavySmash": [("ability_heavy_smash_telegraph", False, False, "")],
 }
 # Cue tag (GameplayCues.fired: an ability's start_cue, a clip marker's cue, a status effect's) -> cues, as above. The bolt (the ranged
-# attack) casts the magic missile from the right palm; its darts and impacts are the projectile's own scenes (assets/vfx/courier/).
+# attack) casts the magic missile from the right palm; the eldritch blast (the primary ranged attack) its infernal seal. Their
+# darts, bolts and impacts are the projectiles' own scenes (assets/vfx/courier/, assets/vfx/eldritch/).
 TAG_CUES = {
     "cue.ability.bolt.cast": [("courier/courier_missile_cast", False, False, "palm_r")],
+    "cue.ability.eldritch_blast.cast": [("eldritch/eldritch_blast_cast", False, False, "palm_r")],
 }
 subs, seen, n = [], set(), 0
 

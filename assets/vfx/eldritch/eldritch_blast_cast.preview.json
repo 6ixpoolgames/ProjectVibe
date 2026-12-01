@@ -1,0 +1,9 @@
+{
+ "comment": "Preview only (tools/vfx/preview.sh): the courier's cast clip, starting with the effect.",
+ "clips": [
+  [
+   0.0,
+   "CastMissile"
+  ]
+ ]
+}

@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="VfxCueSet" load_steps=9 format=3]
+[gd_resource type="Resource" script_class="VfxCueSet" load_steps=10 format=3]
 
 [ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueSet.gd" id="1_set"]
 [ext_resource type="Script" path="res://assets/scripts/vfx/VfxCueDefinition.gd" id="2_cue"]
@@ -46,6 +46,14 @@ budget = &"combat"
 held = false
 follows_source = false
 
+[sub_resource type="Resource" id="cue_eldritch_blast_cast"]
+script = ExtResource("2_cue")
+effect = "res://assets/vfx/eldritch/eldritch_blast_cast.vfx.json"
+socket = &"palm_r"
+budget = &"combat"
+held = false
+follows_source = false
+
 [resource]
 script = ExtResource("1_set")
 cues = {
@@ -55,5 +63,6 @@ cues = {
 &"HeavySmash": SubResource("cue_ability_heavy_smash_telegraph")
 }
 tags = {
-&"cue.ability.bolt.cast": SubResource("cue_courier_missile_cast")
+&"cue.ability.bolt.cast": SubResource("cue_courier_missile_cast"),
+&"cue.ability.eldritch_blast.cast": SubResource("cue_eldritch_blast_cast")
 }

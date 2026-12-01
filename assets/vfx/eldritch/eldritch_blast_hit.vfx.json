@@ -1,0 +1,927 @@
+{
+ "format": "maneki-vfx/0",
+ "space": "3d",
+ "palette": {
+  "core": "#f1e4ff",
+  "primary": "#9d4dff",
+  "secondary": "#4b1488",
+  "accent": "#d63cff",
+  "dark": "#12001f"
+ },
+ "glow": {
+  "intensity": 0.9,
+  "bloom": 0.05,
+  "threshold": 1.0
+ },
+ "name": "eldritch_blast_hit",
+ "duration": 0.7,
+ "comment": "Eldritch blast, part 3 of 3: the impact, at the effect's origin (spawn it where the bolt ended). A magenta flare and a shock ring, the infernal seal burning out where it struck, shards flung out, lightning lashing out for a moment and a wisp of void smoke. Written by make_eldritch_blast.py.",
+ "preview": {
+  "extent": 1.4,
+  "ground": -1.2,
+  "center": [
+   0,
+   0,
+   0
+  ]
+ },
+ "assets": {
+  "seal": "../textures/runes/seal_infernal.png"
+ },
+ "layers": [
+  {
+   "id": "light",
+   "type": "light",
+   "role": "light",
+   "life": 0.4,
+   "color": "$primary",
+   "range": 3.0,
+   "attenuation": 1.5,
+   "energy": {
+    "curve": [
+     [
+      0,
+      3.0
+     ],
+     [
+      0.25,
+      1.4
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "flicker": 0.3,
+   "flicker_rate": 24
+  },
+  {
+   "id": "flare",
+   "type": "sprite",
+   "role": "flash",
+   "life": 0.16,
+   "size": {
+    "curve": [
+     [
+      0,
+      0.6
+     ],
+     [
+      0.3,
+      1.2
+     ],
+     [
+      1,
+      0.5
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 1,
+      "thickness": 0.6
+     },
+     {
+      "id": "star",
+      "op": "shape",
+      "shape": "star",
+      "points": 5,
+      "radius": 0.95,
+      "thickness": 0.1,
+      "softness": 0.03
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "g",
+      "b": "star"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "body",
+    "emission": {
+     "curve": [
+      [
+       0,
+       6
+      ],
+      [
+       1,
+       2
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "ring",
+   "type": "sprite",
+   "role": "glow",
+   "life": 0.3,
+   "comment": "The shock ring.",
+   "size": {
+    "curve": [
+     [
+      0,
+      0.3
+     ],
+     [
+      1,
+      1.6
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "r",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.85,
+      "thickness": 0.12,
+      "softness": 0.1
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "r",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.6,
+        "$primary"
+       ],
+       [
+        1,
+        "$accent"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "r",
+    "emission": 3
+   }
+  },
+  {
+   "id": "seal",
+   "type": "sprite",
+   "role": "core",
+   "start": 0.02,
+   "life": 0.34,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.5,
+      0.8
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "comment": "The seal stamped where it struck, burning away from the edge in.",
+   "size": {
+    "curve": [
+     [
+      0,
+      0.6
+     ],
+     [
+      1,
+      0.95
+     ]
+    ],
+    "ease": "out"
+   },
+   "rotation": {
+    "curve": [
+     [
+      0,
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     [
+      1,
+      [
+       0,
+       0,
+       50
+      ]
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "tex",
+      "op": "texture",
+      "texture": "seal",
+      "channel": "rgba"
+     },
+     {
+      "id": "left",
+      "op": "remap",
+      "in": {
+       "curve": [
+        [
+         0,
+         1.1
+        ],
+        [
+         1,
+         -0.05
+        ]
+       ]
+      },
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "burn",
+      "op": "math",
+      "fn": "subtract",
+      "a": "left",
+      "b": "tex.g"
+     },
+     {
+      "id": "keep",
+      "op": "remap",
+      "in": "burn",
+      "from": [
+       0,
+       0.08
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "ink",
+      "op": "math",
+      "fn": "multiply",
+      "a": "tex.r",
+      "b": "keep"
+     },
+     {
+      "id": "runes",
+      "op": "remap",
+      "in": "tex.b",
+      "from": [
+       0.0,
+       0.05
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "tint",
+      "op": "mix",
+      "a": "$primary",
+      "b": "$accent",
+      "t": "runes"
+     }
+    ],
+    "color": "tint",
+    "alpha": "ink",
+    "emission": {
+     "curve": [
+      [
+       0,
+       5
+      ],
+      [
+       1,
+       1.5
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "shards",
+   "type": "burst",
+   "role": "sparks",
+   "count": 28,
+   "seed": 3,
+   "comment": "Shards flung out.",
+   "emit_shape": "sphere",
+   "emit_size": [
+    0.05,
+    0,
+    0
+   ],
+   "radial": 1,
+   "speed": [
+    3.0,
+    6.5
+   ],
+   "drag": 5,
+   "gravity": -3,
+   "lifetime": [
+    0.25,
+    0.45
+   ],
+   "size": [
+    0.016,
+    0.034
+   ],
+   "stretch": 0.04,
+   "shape": "spark",
+   "color": [
+    [
+     0,
+     "$core"
+    ],
+    [
+     0.4,
+     "$accent"
+    ],
+    [
+     1,
+     "$secondary"
+    ]
+   ],
+   "emission": 3.5
+  },
+  {
+   "id": "smoke",
+   "type": "burst",
+   "role": "smoke",
+   "start": 0.04,
+   "count": 7,
+   "seed": 5,
+   "comment": "Void smoke curling up.",
+   "emit_shape": "sphere",
+   "emit_size": [
+    0.12,
+    0,
+    0
+   ],
+   "radial": 1,
+   "speed": [
+    0.3,
+    0.7
+   ],
+   "drag": 2,
+   "gravity": 0.6,
+   "lifetime": [
+    0.45,
+    0.65
+   ],
+   "size": [
+    0.18,
+    0.32
+   ],
+   "size_over_life": [
+    [
+     0,
+     0.6
+    ],
+    [
+     1,
+     1.3
+    ]
+   ],
+   "alpha_over_life": [
+    [
+     0,
+     0
+    ],
+    [
+     0.2,
+     0.8
+    ],
+    [
+     1,
+     0
+    ]
+   ],
+   "shape": "smoke",
+   "blend": "mix",
+   "color": [
+    [
+     0,
+     "$secondary"
+    ],
+    [
+     1,
+     "$dark"
+    ]
+   ],
+   "emission": 0.6
+  },
+  {
+   "id": "lash_0",
+   "type": "beam",
+   "role": "core",
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    0.7,
+    0.35,
+    0.2
+   ],
+   "shape": "jagged",
+   "width": 0.035,
+   "jitter": 0.35,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 30,
+   "branches": 1,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 20,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   },
+   "life": 0.2,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.6,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "comment": "Lightning lashing out."
+  },
+  {
+   "id": "lash_1",
+   "type": "beam",
+   "role": "core",
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    -0.6,
+    0.5,
+    -0.3
+   ],
+   "shape": "jagged",
+   "width": 0.035,
+   "jitter": 0.35,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 30,
+   "branches": 1,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 21,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   },
+   "life": 0.2,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.6,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "id": "lash_2",
+   "type": "beam",
+   "role": "core",
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    0.2,
+    -0.4,
+    0.65
+   ],
+   "shape": "jagged",
+   "width": 0.035,
+   "jitter": 0.35,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 30,
+   "branches": 1,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 22,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   },
+   "life": 0.2,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.6,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "id": "lash_3",
+   "type": "beam",
+   "role": "core",
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    -0.3,
+    -0.2,
+    -0.75
+   ],
+   "shape": "jagged",
+   "width": 0.035,
+   "jitter": 0.35,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 30,
+   "branches": 1,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 23,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   },
+   "life": 0.2,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.6,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "id": "lash_4",
+   "type": "beam",
+   "role": "core",
+   "from": [
+    0,
+    0,
+    0
+   ],
+   "to": [
+    0.1,
+    0.8,
+    0.1
+   ],
+   "shape": "jagged",
+   "width": 0.035,
+   "jitter": 0.35,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 30,
+   "branches": 1,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 24,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   },
+   "life": 0.2,
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.6,
+      1
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   }
+  }
+ ]
+}

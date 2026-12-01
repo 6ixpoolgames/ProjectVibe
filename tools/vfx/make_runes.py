@@ -18,6 +18,7 @@ Styles (--style; "mixed" picks among --styles for each glyph, carved and sigil b
   sigil     alchemical marks: circles, arcs, crosses and triangles with dotted ends
   celestial constellations: stars (dots) joined by fine lines, one star brighter
   eldritch  hooks, curls and spirals, drawn in sweeping curves
+  infernal  demonic marks: barbed stems, tridents, horned crescents, slit eyes, jagged spines and thorns
 
 Channels (an RGB PNG; an effect reads one with the texture node's "channel"):
   r  the ink, white on black: what to draw
@@ -183,7 +184,51 @@ def eldritch(rng):
     return strokes
 
 
-SCRIPTS = {"carved": carved, "sigil": sigil, "celestial": celestial, "eldritch": eldritch}
+def infernal(rng):
+    """Demonic marks: barbed stems, tridents, horned crescents, slit eyes and jagged spines, all sharp angles and thorns."""
+    strokes = []
+    kind = rng.random()
+    if kind < 0.3:      # a stem with a barbed or forked head, and a crossbar low (an inverted cross)
+        strokes.append(line((0.5, 0.05), (0.5, 0.95)))
+        if rng.random() < 0.5:   # a trident
+            strokes.append(polyline([(0.2, 0.05), (0.2, 0.22), (0.5, 0.32), (0.8, 0.22), (0.8, 0.05)]))
+        else:                    # an arrowhead barb
+            strokes.append(polyline([(0.28, 0.24), (0.5, 0.05), (0.72, 0.24)]))
+        if rng.random() < 0.7:
+            y = rng.uniform(0.62, 0.74)
+            strokes.append(line((0.28, y), (0.72, y)))
+    elif kind < 0.5:    # a horned crescent over a stake
+        strokes.append(arc((0.5, 0.3), 0.3, 20, 160))
+        strokes.append(polyline([(0.22, 0.4), (0.1, 0.06)]))
+        strokes.append(polyline([(0.78, 0.4), (0.9, 0.06)]))
+        strokes.append(polyline([(0.5, 0.62), (0.5, 0.95)]))
+        strokes.append(polyline([(0.36, 0.8), (0.5, 0.95), (0.64, 0.8)]))
+    elif kind < 0.7:    # a slit eye in a diamond, spikes off its corners
+        strokes.append(polyline([(0.5, 0.12), (0.88, 0.5), (0.5, 0.88), (0.12, 0.5)], closed=True))
+        strokes.append(line((0.5, 0.3), (0.5, 0.7)))
+        for a, b in (((0.5, 0.12), (0.5, 0.0)), ((0.5, 0.88), (0.5, 1.0))):
+            if rng.random() < 0.7:
+                strokes.append(line(a, b))
+        if rng.random() < 0.5:
+            strokes.append(line((0.88, 0.5), (1.0, 0.38)))
+            strokes.append(line((0.12, 0.5), (0.0, 0.38)))
+    else:               # a jagged spine: a zigzag down the glyph, barbed at the bottom
+        n = rng.choice((3, 4, 5))
+        pts = [(0.5 + (0.26 if i % 2 else -0.26) * (1 if i else 0), 0.05 + 0.9 * i / n) for i in range(n + 1)]
+        strokes.append(polyline(pts))
+        last = pts[-1]
+        strokes.append(polyline([(last[0] - 0.16, last[1] - 0.14), last, (last[0] + 0.16, last[1] - 0.14)]))
+    for _ in range(rng.choice((0, 1, 2))):   # thorns off the side
+        y = rng.uniform(0.3, 0.75)
+        side = rng.choice((-1, 1))
+        x0 = 0.5 + side * rng.uniform(0.0, 0.12)
+        strokes.append(line((x0, y), (x0 + side * 0.28, y - 0.16)))
+    if rng.random() < 0.3:
+        strokes.append(dot((rng.choice((0.15, 0.85)), rng.choice((0.12, 0.88))), 0.06))
+    return strokes
+
+
+SCRIPTS = {"carved": carved, "sigil": sigil, "celestial": celestial, "eldritch": eldritch, "infernal": infernal}
 
 
 def separator(rng):

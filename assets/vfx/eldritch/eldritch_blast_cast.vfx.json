@@ -1,0 +1,638 @@
+{
+ "format": "maneki-vfx/0",
+ "space": "3d",
+ "palette": {
+  "core": "#f1e4ff",
+  "primary": "#9d4dff",
+  "secondary": "#4b1488",
+  "accent": "#d63cff",
+  "dark": "#12001f"
+ },
+ "glow": {
+  "intensity": 0.9,
+  "bloom": 0.05,
+  "threshold": 1.0
+ },
+ "name": "eldritch_blast_cast",
+ "duration": 0.6,
+ "comment": "Eldritch blast, part 1 of 3: the cast, on the point 'palm_r' (the game binds the caster's right palm). Spawned as the cast clip starts. An infernal seal writes itself before the palm while void-purple motes are pulled in, then at 0.37 s (cue 'launch', the cast clip's release marker, when the game fires eldritch_blast_bolt) the seal flares and the palm bursts magenta. Written by make_eldritch_blast.py.",
+ "preview": {
+  "extent": 1.2,
+  "ground": 0,
+  "center": [
+   0,
+   1.3,
+   0
+  ]
+ },
+ "points": {
+  "palm_r": [
+   0,
+   1.35,
+   0
+  ]
+ },
+ "assets": {
+  "seal": "../textures/runes/seal_infernal.png"
+ },
+ "events": [
+  {
+   "type": "cue",
+   "at": 0.0,
+   "name": "charge"
+  },
+  {
+   "type": "cue",
+   "at": 0.37,
+   "name": "launch"
+  }
+ ],
+ "layers": [
+  {
+   "id": "light",
+   "type": "light",
+   "role": "light",
+   "follow": "palm_r",
+   "life": 0.58,
+   "color": "$primary",
+   "range": 2.4,
+   "attenuation": 1.4,
+   "energy": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.55,
+      1.1
+     ],
+     [
+      0.64,
+      2.8
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "flicker": 0.3,
+   "flicker_rate": 20
+  },
+  {
+   "id": "seal",
+   "type": "sprite",
+   "role": "core",
+   "follow": "palm_r",
+   "position": [
+    0,
+    0,
+    0
+   ],
+   "life": 0.56,
+   "comment": "The seal before the palm, facing the camera: it writes itself up to the release, then flares, swells and fades.",
+   "size": {
+    "curve": [
+     [
+      0,
+      0.3
+     ],
+     [
+      0.6,
+      0.42
+     ],
+     [
+      0.7,
+      0.52
+     ],
+     [
+      1,
+      0.58
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.66,
+      1
+     ],
+     [
+      0.85,
+      0.35
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "rotation": {
+    "curve": [
+     [
+      0,
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     [
+      1,
+      [
+       0,
+       0,
+       -70
+      ]
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "tex",
+      "op": "texture",
+      "texture": "seal",
+      "channel": "rgba"
+     },
+     {
+      "id": "w_og",
+      "op": "math",
+      "fn": "multiply",
+      "a": "tex.g",
+      "b": 0.4
+     },
+     {
+      "id": "w_ob",
+      "op": "math",
+      "fn": "multiply",
+      "a": "tex.b",
+      "b": 0.6
+     },
+     {
+      "id": "w_order",
+      "op": "math",
+      "fn": "add",
+      "a": "w_og",
+      "b": "w_ob"
+     },
+     {
+      "id": "w_ahead",
+      "op": "math",
+      "fn": "subtract",
+      "a": {
+       "curve": [
+        [
+         0,
+         0
+        ],
+        [
+         0.0,
+         0
+        ],
+        [
+         0.62,
+         1.06
+        ],
+        [
+         1,
+         1.06
+        ]
+       ]
+      },
+      "b": "w_order"
+     },
+     {
+      "id": "w_reveal",
+      "op": "remap",
+      "in": "w_ahead",
+      "from": [
+       0,
+       0.04
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "w_shown",
+      "op": "math",
+      "fn": "multiply",
+      "a": "tex.r",
+      "b": "w_reveal"
+     },
+     {
+      "id": "runes",
+      "op": "remap",
+      "in": "tex.b",
+      "from": [
+       0.0,
+       0.05
+      ],
+      "to": [
+       0,
+       1
+      ]
+     },
+     {
+      "id": "tint",
+      "op": "mix",
+      "a": "$primary",
+      "b": "$accent",
+      "t": "runes"
+     }
+    ],
+    "color": "tint",
+    "alpha": "w_shown",
+    "emission": {
+     "curve": [
+      [
+       0,
+       2.2
+      ],
+      [
+       0.6,
+       2.6
+      ],
+      [
+       0.68,
+       6.0
+      ],
+      [
+       1,
+       2.0
+      ]
+     ]
+    }
+   }
+  },
+  {
+   "id": "charge",
+   "type": "sprite",
+   "role": "glow",
+   "follow": "palm_r",
+   "life": 0.37,
+   "comment": "The void gathering in the palm, swelling up to the release.",
+   "opacity": {
+    "curve": [
+     [
+      0,
+      0
+     ],
+     [
+      0.25,
+      1
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   },
+   "size": {
+    "curve": [
+     [
+      0,
+      0.06
+     ],
+     [
+      0.8,
+      0.26
+     ],
+     [
+      1,
+      0.36
+     ]
+    ],
+    "ease": "in"
+   },
+   "rotation": {
+    "curve": [
+     [
+      0,
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     [
+      1,
+      [
+       0,
+       0,
+       240
+      ]
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 0.75,
+      "thickness": 0.9
+     },
+     {
+      "id": "rim",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.5,
+      "thickness": 0.2,
+      "softness": 0.12
+     },
+     {
+      "id": "star",
+      "op": "shape",
+      "shape": "star",
+      "points": 5,
+      "radius": 0.95,
+      "thickness": 0.12,
+      "softness": 0.04
+     },
+     {
+      "id": "halo",
+      "op": "math",
+      "fn": "multiply",
+      "a": "g",
+      "b": 0.55
+     },
+     {
+      "id": "lit",
+      "op": "math",
+      "fn": "max",
+      "a": "halo",
+      "b": "rim"
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "lit",
+      "b": "star"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.55,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "body",
+    "emission": {
+     "curve": [
+      [
+       0,
+       1.6
+      ],
+      [
+       1,
+       4.2
+      ]
+     ],
+     "ease": "in"
+    }
+   }
+  },
+  {
+   "id": "gather",
+   "type": "burst",
+   "role": "sparks",
+   "follow": "palm_r",
+   "start": 0.02,
+   "life": 0.32,
+   "rate": 80,
+   "seed": 7,
+   "comment": "Motes and wisps drawn in to the palm.",
+   "emit_shape": "sphere",
+   "emit_size": [
+    0.6,
+    0,
+    0
+   ],
+   "radial": 1,
+   "speed": [
+    -5.0,
+    -3.6
+   ],
+   "lifetime": [
+    0.11,
+    0.16
+   ],
+   "size": [
+    0.014,
+    0.03
+   ],
+   "stretch": 0.035,
+   "shape": "spark",
+   "size_over_life": [
+    [
+     0,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "alpha_over_life": [
+    [
+     0,
+     0
+    ],
+    [
+     0.3,
+     1
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "color": [
+    [
+     0,
+     "$secondary"
+    ],
+    [
+     0.6,
+     "$primary"
+    ],
+    [
+     1,
+     "$accent"
+    ]
+   ],
+   "emission": 3
+  },
+  {
+   "id": "crackle",
+   "type": "burst",
+   "role": "sparks",
+   "follow": "palm_r",
+   "start": 0.12,
+   "life": 0.25,
+   "rate": 40,
+   "seed": 11,
+   "comment": "Tiny arcs snapping off the palm as the charge builds.",
+   "emit_shape": "sphere",
+   "emit_size": [
+    0.05,
+    0,
+    0
+   ],
+   "radial": 1,
+   "speed": [
+    2.5,
+    4.5
+   ],
+   "drag": 8,
+   "lifetime": [
+    0.05,
+    0.09
+   ],
+   "size": [
+    0.008,
+    0.016
+   ],
+   "stretch": 0.05,
+   "shape": "spark",
+   "color": [
+    [
+     0,
+     "$core"
+    ],
+    [
+     1,
+     "$accent"
+    ]
+   ],
+   "emission": 4
+  },
+  {
+   "id": "flare",
+   "type": "sprite",
+   "role": "flash",
+   "follow": "palm_r",
+   "start": 0.37,
+   "life": 0.15,
+   "comment": "The release: a hot five-point flare.",
+   "size": {
+    "curve": [
+     [
+      0,
+      0.5
+     ],
+     [
+      0.3,
+      1.0
+     ],
+     [
+      1,
+      0.4
+     ]
+    ],
+    "ease": "out"
+   },
+   "opacity": {
+    "curve": [
+     [
+      0,
+      1
+     ],
+     [
+      0.5,
+      0.8
+     ],
+     [
+      1,
+      0
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 1,
+      "thickness": 0.7
+     },
+     {
+      "id": "star",
+      "op": "shape",
+      "shape": "star",
+      "points": 5,
+      "radius": 0.95,
+      "thickness": 0.08,
+      "softness": 0.03
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "g",
+      "b": "star"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "body",
+    "emission": {
+     "curve": [
+      [
+       0,
+       5
+      ],
+      [
+       1,
+       1.5
+      ]
+     ]
+    }
+   }
+  }
+ ]
+}

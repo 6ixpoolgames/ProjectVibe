@@ -7,6 +7,16 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-02: the eldritch blast
+
+- **A primary ranged attack in three parts,** in `assets/vfx/eldritch/`, made by `make_eldritch_blast.py`. It's the eldritch family's look: void purple with a violet-magenta accent, infernal runes and a five-point star.
+  - `eldritch_blast_cast`, on `palm_r`: an infernal seal writes itself before the palm while motes are drawn in, then flares at 0.37 s (the cast clip's release, cue `launch`).
+  - `eldritch_blast_bolt`, looping and steered by `head`, `tail` and `tail_far`: a void orb with a magenta rim, a purple wake, and jagged beams (lightning) crawling along the wake and forking off it, plus sparks.
+  - `eldritch_blast_hit`: a flare, a shock ring, the seal stamped and burning away stroke by stroke, lightning lashing out, shards and void smoke.
+- **Scenes** for a projectile's `visual_scene` and `impact_scene`: `eldritch_blast_bolt.tscn` and `eldritch_blast_hit.tscn` (`VfxEffectComponent`).
+- **The base cue set** maps `cue.ability.eldritch_blast.cast` to the cast. The ability itself is gameplay-net's to make.
+- **Seal texture:** `assets/vfx/textures/runes/seal_infernal.png` (make_runes, infernal, seed 13).
+
 ## 2026-12-01: the base abilities' effects
 
 - **Effects** in `assets/vfx/abilities/`, made by `make_ability_fx.py` with ability timings from their definitions. They're for a pawn with no rig: everything sits at the feet and works from the front (−Z).

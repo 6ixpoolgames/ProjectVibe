@@ -1,0 +1,526 @@
+{
+ "format": "maneki-vfx/0",
+ "space": "3d",
+ "palette": {
+  "core": "#f1e4ff",
+  "primary": "#9d4dff",
+  "secondary": "#4b1488",
+  "accent": "#d63cff",
+  "dark": "#12001f"
+ },
+ "glow": {
+  "intensity": 0.9,
+  "bloom": 0.05,
+  "threshold": 1.0
+ },
+ "name": "eldritch_blast_bolt",
+ "duration": 0.4,
+ "comment": "Eldritch blast, part 2 of 3: the bolt. It loops until the game frees it, and the game steers it by three points every frame: 'head' (where it is), 'tail' and 'tail_far' (fixed distances back along its path; VfxEffectComponent keeps them there). A void orb with a magenta rim, a purple trail, and lightning arcing along the trail and forking off it. Written by make_eldritch_blast.py.",
+ "loop": true,
+ "preview": {
+  "extent": 1.6,
+  "ground": 0,
+  "center": [
+   0,
+   1.2,
+   0
+  ]
+ },
+ "points": {
+  "head": [
+   0.6,
+   1.2,
+   0
+  ],
+  "tail": [
+   0.15,
+   1.22,
+   0
+  ],
+  "tail_far": [
+   -0.6,
+   1.18,
+   0
+  ]
+ },
+ "layers": [
+  {
+   "id": "light",
+   "type": "light",
+   "role": "light",
+   "follow": "head",
+   "color": "$primary",
+   "range": 2.0,
+   "attenuation": 1.5,
+   "energy": 0.9,
+   "flicker": 0.35,
+   "flicker_rate": 22
+  },
+  {
+   "id": "trail",
+   "type": "beam",
+   "role": "trail",
+   "from": "tail_far",
+   "to": "head",
+   "width": 0.3,
+   "comment": "The wake: void purple, thin at the tail.",
+   "width_along": [
+    [
+     0,
+     0.2
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 2
+     },
+     {
+      "id": "swirl",
+      "op": "noise",
+      "scale": [
+       10,
+       2
+      ],
+      "speed": [
+       -8,
+       0
+      ],
+      "octaves": 2,
+      "seed": 4
+     },
+     {
+      "id": "grain",
+      "op": "remap",
+      "in": "swirl",
+      "from": [
+       0,
+       1
+      ],
+      "to": [
+       0.35,
+       1
+      ]
+     },
+     {
+      "id": "win",
+      "op": "mask",
+      "axis": "u",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.9,
+      "feather_end": 0.02
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "multiply",
+      "a": "soft",
+      "b": "win"
+     },
+     {
+      "id": "a",
+      "op": "math",
+      "fn": "multiply",
+      "a": "body",
+      "b": "grain"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.7,
+        "$primary"
+       ],
+       [
+        1,
+        "$accent"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "a",
+    "emission": 2.0
+   }
+  },
+  {
+   "id": "arc_a",
+   "type": "beam",
+   "role": "core",
+   "from": "tail_far",
+   "to": "head",
+   "shape": "jagged",
+   "width": 0.045,
+   "jitter": 0.3,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 24,
+   "branches": 3,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 1,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   },
+   "comment": "Lightning crawling along the trail, forking out."
+  },
+  {
+   "id": "arc_b",
+   "type": "beam",
+   "role": "core",
+   "from": "tail_far",
+   "to": "head",
+   "shape": "jagged",
+   "width": 0.035,
+   "jitter": 0.4,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 30,
+   "branches": 2,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 2,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   }
+  },
+  {
+   "id": "arc_c",
+   "type": "beam",
+   "role": "core",
+   "from": "tail",
+   "to": "head",
+   "shape": "jagged",
+   "width": 0.03,
+   "jitter": 0.5,
+   "detail": 5,
+   "roughness": 0.62,
+   "strike_rate": 36,
+   "branches": 2,
+   "branch_length": 0.4,
+   "branch_angle": 70,
+   "branch_width": 0.6,
+   "seed": 3,
+   "material": {
+    "nodes": [
+     {
+      "id": "edge",
+      "op": "mask",
+      "axis": "v",
+      "start": 0,
+      "end": 1,
+      "feather_start": 0.5,
+      "feather_end": 0.5
+     },
+     {
+      "id": "soft",
+      "op": "remap",
+      "in": "edge",
+      "power": 1.5
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "soft",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.5,
+        "$primary"
+       ],
+       [
+        0.85,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "soft",
+    "emission": 2.6
+   }
+  },
+  {
+   "id": "halo",
+   "type": "sprite",
+   "role": "glow",
+   "follow": "head",
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 1,
+      "thickness": 0.4
+     }
+    ],
+    "color": "$primary",
+    "alpha": "g",
+    "emission": 1.3
+   },
+   "size": 0.7
+  },
+  {
+   "id": "orb",
+   "type": "sprite",
+   "role": "core",
+   "follow": "head",
+   "comment": "The bolt itself.",
+   "size": 0.36,
+   "rotation": {
+    "curve": [
+     [
+      0,
+      [
+       0,
+       0,
+       0
+      ]
+     ],
+     [
+      1,
+      [
+       0,
+       0,
+       -540
+      ]
+     ]
+    ]
+   },
+   "material": {
+    "nodes": [
+     {
+      "id": "g",
+      "op": "shape",
+      "shape": "glow",
+      "radius": 0.75,
+      "thickness": 0.9
+     },
+     {
+      "id": "rim",
+      "op": "shape",
+      "shape": "ring",
+      "radius": 0.5,
+      "thickness": 0.2,
+      "softness": 0.12
+     },
+     {
+      "id": "star",
+      "op": "shape",
+      "shape": "star",
+      "points": 5,
+      "radius": 0.95,
+      "thickness": 0.12,
+      "softness": 0.04
+     },
+     {
+      "id": "halo",
+      "op": "math",
+      "fn": "multiply",
+      "a": "g",
+      "b": 0.55
+     },
+     {
+      "id": "lit",
+      "op": "math",
+      "fn": "max",
+      "a": "halo",
+      "b": "rim"
+     },
+     {
+      "id": "body",
+      "op": "math",
+      "fn": "max",
+      "a": "lit",
+      "b": "star"
+     },
+     {
+      "id": "ramp",
+      "op": "gradient_map",
+      "in": "body",
+      "gradient": [
+       [
+        0,
+        "$secondary"
+       ],
+       [
+        0.55,
+        "$accent"
+       ],
+       [
+        1,
+        "$core"
+       ]
+      ]
+     }
+    ],
+    "color": "ramp",
+    "alpha": "body",
+    "emission": 4.0
+   }
+  },
+  {
+   "id": "sparks",
+   "type": "burst",
+   "role": "sparks",
+   "follow": "head",
+   "rate": 70,
+   "seed": 9,
+   "comment": "Sparks snapping off the orb.",
+   "emit_shape": "sphere",
+   "emit_size": [
+    0.08,
+    0,
+    0
+   ],
+   "radial": 1,
+   "speed": [
+    1.5,
+    3.5
+   ],
+   "drag": 6,
+   "lifetime": [
+    0.08,
+    0.16
+   ],
+   "size": [
+    0.01,
+    0.022
+   ],
+   "stretch": 0.04,
+   "shape": "spark",
+   "color": [
+    [
+     0,
+     "$core"
+    ],
+    [
+     0.5,
+     "$accent"
+    ],
+    [
+     1,
+     "$primary"
+    ]
+   ],
+   "emission": 3.5
+  }
+ ]
+}

@@ -216,6 +216,12 @@ func _test_abilities() -> void:
 	_check_equal(played.size(), count, "nothing plays twice while the abilities run on")
 	# Tag cues: what GameplayCues sends (an ability's start cue, a clip marker's) plays the set's tag entry, from the action's start.
 	_check(manager.tag_cues.has(&"cue.ability.bolt.cast"), "the base cue set maps the bolt's cast cue")
+	_check(manager.tag_cues.has(&"cue.ability.eldritch_blast.cast"), "and the eldritch blast's")
+	for scene in ["res://assets/vfx/eldritch/eldritch_blast_bolt.tscn", "res://assets/vfx/eldritch/eldritch_blast_hit.tscn"]:
+		var made := (load(scene) as PackedScene).instantiate() if ResourceLoader.exists(scene) else null
+		_check(made is VfxEffectComponent and ResourceLoader.exists(made.effect), "%s is an effect component with its effect" % scene.get_file())
+		if made:
+			made.free()
 	var cast_at := TickDriver.tick - 2
 	GameplayCues.fire(&"cue.ability.bolt.cast", pawn, [cast_at], {"started_at": cast_at})
 	var cast := _played(played, "courier_missile_cast", pawn)

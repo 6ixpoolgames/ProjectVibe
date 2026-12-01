@@ -50,6 +50,7 @@ python tools/vfx/make_runes.py seal out.png --style carved --points 7 --size 102
   - `sigil`: alchemical marks.
   - `celestial`: constellations.
   - `eldritch`: hooks and spirals.
+  - `infernal`: demonic marks (barbs, tridents, horns, slit eyes, jagged spines).
   - `mixed`: picks among `--styles` for each glyph.
 
   A new script is one Python function in `SCRIPTS`, returning strokes.

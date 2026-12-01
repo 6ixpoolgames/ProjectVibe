@@ -2,6 +2,10 @@
 
 Newest first.
 
+## 2026-12-02: infernal runes
+
+- `make_runes.py` gains the `infernal` script: demonic marks, all sharp angles. Barbed stems and tridents (a low crossbar makes an inverted cross), horned crescents over a stake, slit eyes in spiked diamonds, jagged spines, and thorns. The eldritch blast's seal uses it.
+
 ## 2026-12-02: code review fixes
 
 - `preview.sh` removes only the raw frames of the effects it renders, not every `*.rgb` where `VFX_PREVIEW_OUT` points.

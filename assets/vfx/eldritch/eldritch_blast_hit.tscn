@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/vfx/VfxEffectComponent.gd" id="1_fx"]
+
+[node name="EldritchBlastHit" type="Node3D"]
+script = ExtResource("1_fx")
+effect = "res://assets/vfx/eldritch/eldritch_blast_hit.vfx.json"
+
