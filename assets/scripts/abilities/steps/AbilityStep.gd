@@ -33,6 +33,7 @@ extends Step
 ## Set by its ability.
 var ability: AbilityBase = null
 var _marker_ticks := -2 # length_from_marker in ticks, -1 for none; -2 until worked out
+var _marker_look := 0 # the look's instance id _marker_ticks was worked out for
 ## while_held's input bit (or its ability's trigger_action's), worked out once by setup_hold(). 0: no action to hold.
 var hold_bit := 0:
 	set(value):
@@ -69,7 +70,10 @@ func has_length() -> bool:
 ## How long it runs, in this match's ticks: to [member length_from_marker] if it has one, else [member Step.length_ticks].
 func length() -> int:
 	if length_from_marker != &"":
-		if _marker_ticks == -2:
+		var look := CharacterLook.of_pawn(pawn)
+		var look_id := look.get_instance_id() if look else 0
+		if _marker_ticks == -2 or look_id != _marker_look: # again when the pawn's look changes (a faction, a definition)
+			_marker_look = look_id
 			_marker_ticks = _ticks_to_marker()
 		if _marker_ticks >= 0:
 			return _marker_ticks

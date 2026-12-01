@@ -5,7 +5,7 @@
 ## pawn's [PawnAnimator] only sets its parameters. From the bottom up:
 ## [br]- [b]locomotion[/b]: idle, walk and run in a 1D blend space on the ground speed, played faster or slower to match it.
 ## [br]- [b]air[/b]: the character's fall clip while off the ground, if it has one.
-## [br]- [b]held[/b]: a status effect's held pose (stunned, guarding), full body.
+## [br]- [b]held[/b]: a status effect's held pose (stunned, guarding), on the whole body or the upper body by its clip's slot.
 ## [br]- [b]full[/b]: an action's clip over the whole body (an attack, a dodge, death), its time set from ticks.
 ## [br]- [b]upper[/b]: an action's clip on the spine and arms only, over the walking legs (a cast on the move).
 ## [br]Each layer is blended in by the animator over its clip's blend times. [member tree_root] swaps in a graph made in the editor.
@@ -93,6 +93,9 @@ func _build(look: CharacterLook, skeleton: Skeleton3D) -> AnimationRootNode:
 	# The held pose, the full-body action and the upper-body action: each picks any clip.
 	_add_transition(root, &"held_clip", clips, Vector2(400, 150))
 	last = _blend(root, &"held_blend", last, &"held_clip", Vector2(600, 0))
+	# A held pose on the upper body only (a raised shield while walking), over the legs below.
+	_add_transition(root, &"held_upper_clip", clips, Vector2(500, 300))
+	last = _blend(root, &"held_upper_blend", last, &"held_upper_clip", Vector2(700, 0))
 	_add_transition(root, &"full_clip", clips, Vector2(600, 150))
 	root.add_node(&"full_seek", AnimationNodeTimeSeek.new(), Vector2(800, 150))
 	root.connect_node(&"full_seek", 0, &"full_clip")
@@ -102,7 +105,9 @@ func _build(look: CharacterLook, skeleton: Skeleton3D) -> AnimationRootNode:
 	root.connect_node(&"upper_seek", 0, &"upper_clip")
 	last = _blend(root, &"upper_blend", last, &"upper_seek", Vector2(1400, 0))
 	var upper := root.get_node(&"upper_blend") as AnimationNodeBlend2
+	var held_upper := root.get_node(&"held_upper_blend") as AnimationNodeBlend2
 	upper.filter_enabled = true
+	held_upper.filter_enabled = true
 	# The filter takes track paths as the clips write them (a retargeted clip's are %GeneralSkeleton:Bone), so they're read from
 	# the clips rather than built.
 	var upper_bones := {}
@@ -116,6 +121,7 @@ func _build(look: CharacterLook, skeleton: Skeleton3D) -> AnimationRootNode:
 			if path.get_subname_count() > 0 and upper_bones.has(String(path.get_subname(0))) and not filtered.has(path):
 				filtered[path] = true
 				upper.set_filter_path(path, true)
+				held_upper.set_filter_path(path, true)
 	root.connect_node(&"output", 0, last)
 	return root
 

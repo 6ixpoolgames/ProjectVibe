@@ -62,9 +62,14 @@ func get_rtt_usec() -> float:
 func estimate_server_tick(now_usec: int, tick_usec: float) -> float:
 	if _samples.is_empty():
 		return 0.0
-	var best: Dictionary = _samples[0]
+	# The fastest pong of the newest PACE_SPAN_USEC, the span the pace is measured over: an older one would be carried forward
+	# across a stretch the pace doesn't describe (a hitch since), far enough to set off a resync.
+	var newest: int = _samples[_samples.size() - 1]["received"]
+	var best: Dictionary = {}
 	for sample: Dictionary in _samples:
-		if sample["rtt"] < best["rtt"]:
+		if newest - int(sample["received"]) > PACE_SPAN_USEC:
+			continue
+		if best.is_empty() or sample["rtt"] < best["rtt"]:
 			best = sample
 	var since: int = now_usec - best["received"]
 	return best["server_tick_at_receive"] + since / tick_usec * get_pace(tick_usec)

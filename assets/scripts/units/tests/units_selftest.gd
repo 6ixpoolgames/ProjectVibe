@@ -188,6 +188,27 @@ func _test_faction() -> void:
 	var after := TeamRegistry.attitude_version
 	TeamRegistry.bring_into_play(red)
 	_check(after > version and TeamRegistry.attitude_version == after and TeamRegistry.get_factions_in_play() == [red], "once: a second time changes nothing")
+	# Claude 2026-12-02 (code review): two factions that disagree on a pair give the same table whichever came into play first (a client
+	# is shown them in another order than the server spawned them).
+	var blue := Faction.new()
+	blue.team = 4
+	blue.display_name = "zz blue"
+	red.display_name = "aa red"
+	var other := TeamAttitude.new()
+	other.team = 4
+	other.other_team = 3
+	other.hostility_floor = 0.5
+	other.hostility_cap = 0.9
+	blue.dispositions = [other]
+	TeamRegistry.reset_attitudes()
+	TeamRegistry.bring_into_play(red)
+	TeamRegistry.bring_into_play(blue)
+	var red_first := [TeamRegistry.hostility_cap(3, 4), TeamRegistry.hostility_cap(4, 3)]
+	TeamRegistry.reset_attitudes()
+	TeamRegistry.bring_into_play(blue)
+	TeamRegistry.bring_into_play(red)
+	var blue_first := [TeamRegistry.hostility_cap(3, 4), TeamRegistry.hostility_cap(4, 3)]
+	_check(red_first == blue_first, "the table is the same whichever faction came first (%s, %s)" % [red_first, blue_first])
 	TeamRegistry.reset_attitudes()
 
 

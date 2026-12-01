@@ -332,6 +332,7 @@ var connections: NetConnections = null
 var channels: NetChannels = null
 var _server_pace := 1.0 # client: how fast the server's ticks really go (NetClock.get_pace); part of the driver's tick_factor
 var _dilation_factor := 1.0 # client: time dilation's part of the driver's tick_factor (set_tick_factor)
+var _tick_rate_before_join := -1 # client: the tick rate before WELCOME set the server's, restored on leaving; -1 when none
 var _input_margin := NO_MARGIN         # client: the worst margin the server last reported
 var _missed_inputs := 0                # client: how many of its inputs the server has lacked
 var _missed_rose_usec := -1            # client: when that count last went up (get_input_redundancy)
@@ -496,6 +497,9 @@ func leave() -> void:
 	_clock.reset()
 	_server_pace = 1.0 # a new connection starts at the server's tick rate
 	_dilation_factor = 1.0
+	if _tick_rate_before_join >= 0 and _driver:
+		_driver.tick_rate = _tick_rate_before_join # the server's rate was for its match; offline and the next host run at our own
+	_tick_rate_before_join = -1
 	_clock_ready = false
 	snapshot_receiver.newest_snapshot_tick = -1
 	server_load_percent = -1
@@ -1125,6 +1129,8 @@ func _on_welcome(peer: int, bytes: PackedByteArray) -> void:
 		return
 	var buffer := NetPackets.reader(bytes)
 	buffer.get_u8()
+	if _tick_rate_before_join < 0:
+		_tick_rate_before_join = _driver.tick_rate
 	_driver.tick_rate = buffer.get_u16()
 	_clock.reset()
 	_server_pace = 1.0 # a new connection starts at the server's tick rate

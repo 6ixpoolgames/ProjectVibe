@@ -153,12 +153,12 @@ func spawn_impact(parent: Node, at: Vector3) -> void:
 		timer.wait_time = impact_seconds
 		timer.timeout.connect(impact.queue_free)
 		impact.add_child(timer)
-	_add_impact.call_deferred(parent, impact)
+	ProjectileDefinition._add_impact.call_deferred(parent, impact) # static: a definition made in code may be gone by then
 
 
 # Adds an impact once the frame's work is done, or frees it if its parent went first (a level unloading, a test ending), so it
 # isn't left orphaned.
-func _add_impact(parent: Variant, impact: Node3D) -> void: # untyped: a freed parent fails a typed parameter before the check below
+static func _add_impact(parent: Variant, impact: Node3D) -> void: # untyped: a freed parent fails a typed parameter before the check below
 	if is_instance_valid(parent) and parent.is_inside_tree():
 		parent.add_child(impact)
 	else:

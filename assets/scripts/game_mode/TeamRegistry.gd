@@ -20,7 +20,8 @@ extends GameModeModule
 static var attitude_version := 0
 
 static var _table := {} # Vector2i(team, other team) -> Vector2(floor, cap)
-static var _in_play: Array[Faction] = [] # factions whose dispositions are in the table, in the order they came
+static var _in_play: Array[Faction] = [] # factions whose dispositions are in the table
+static var _base: Array[TeamAttitude] = [] # the module's own attitudes, put in before any faction's
 
 var _counts := {} # team -> how many pawns in the tree are on it
 var _watched := {} # pawn instance id -> true, for pawns counted and connected
@@ -34,9 +35,13 @@ func _init() -> void:
 
 func _on_module_added(game_mode: GameModeSingleton) -> void:
 	game_mode.team_registry = self
-	for entry in attitudes:
-		if entry:
-			set_attitude(entry.team, entry.other_team, entry.hostility_floor, entry.hostility_cap, entry.both_ways)
+	# A new game: the last one's factions are out of play.
+	_in_play.clear()
+	_base.assign(attitudes.filter(func(entry: TeamAttitude) -> bool: return entry != null))
+	_rebuild()
+	# A new level is a new match: its factions come into play again as their pawns spawn.
+	if not get_tree().scene_changed.is_connected(_on_scene_changed):
+		get_tree().scene_changed.connect(_on_scene_changed)
 	_counts.clear()
 	_watched.clear()
 	# Every pawn as it joins and leaves, and at once every pawn already there (EntityRegistry).
@@ -46,6 +51,13 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 func _on_module_removed(game_mode: GameModeSingleton) -> void:
 	game_mode.team_registry = null
 	EntityRegistry.unsubscribe(self)
+	if get_tree().scene_changed.is_connected(_on_scene_changed):
+		get_tree().scene_changed.disconnect(_on_scene_changed)
+
+
+func _on_scene_changed() -> void:
+	_in_play.clear()
+	_rebuild()
 
 
 # --- The team attitude table ---
@@ -69,7 +81,33 @@ static func bring_into_play(faction: Faction) -> void:
 	if faction == null or _in_play.has(faction):
 		return
 	_in_play.append(faction)
-	faction.apply_dispositions()
+	_rebuild()
+
+
+# The table from scratch: the module's attitudes, then every faction in play in a fixed order (by its file, then name, then team),
+# so it comes out the same whatever order factions arrived in. A client is shown factions as their pawns come near, in another order
+# than the server spawned them; where two disagree on a pair, the later in this order wins on every machine.
+static func _rebuild() -> void:
+	_table.clear()
+	for entry in _base:
+		_put(entry.team, entry.other_team, entry.hostility_floor, entry.hostility_cap, entry.both_ways)
+	var ordered := _in_play.duplicate()
+	ordered.sort_custom(func(a: Faction, b: Faction) -> bool:
+		return [a.resource_path, a.display_name, a.team] < [b.resource_path, b.display_name, b.team])
+	for faction: Faction in ordered:
+		for entry in faction.dispositions:
+			if entry:
+				_put(faction.team, entry.other_team, entry.hostility_floor, entry.hostility_cap, entry.both_ways)
+	attitude_version += 1
+	_send_to_native()
+
+
+static func _put(team: int, other_team: int, hostility_from: float, hostility_most: float, both_ways: bool) -> void:
+	var value := Vector2(clampf(hostility_from, 0.0, 1.0), clampf(hostility_most, 0.0, 1.0))
+	value.x = minf(value.x, value.y)
+	_table[Vector2i(team, other_team)] = value
+	if both_ways:
+		_table[Vector2i(other_team, team)] = value
 
 
 ## The factions whose dispositions are in the table now.
@@ -80,6 +118,7 @@ static func get_factions_in_play() -> Array[Faction]:
 ## Back to the default for every pair: the same team friendly, other teams hostile. Factions come into play again at their next spawn.
 static func reset_attitudes() -> void:
 	_in_play.clear()
+	_base.clear()
 	_table.clear()
 	attitude_version += 1
 	_send_to_native()

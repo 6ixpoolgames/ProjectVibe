@@ -72,7 +72,7 @@ The shared humanoid state machine: the AnimationTree every character uses, built
 One graph for every humanoid (Unreal's shared Anim Blueprint), made once per character and shared by every pawn drawn as it; each pawn's [`PawnAnimator`](#pawnanimator) only sets its parameters. From the bottom up:
 - **locomotion**: idle, walk and run in a 1D blend space on the ground speed, played faster or slower to match it.
 - **air**: the character's fall clip while off the ground, if it has one.
-- **held**: a status effect's held pose (stunned, guarding), full body.
+- **held**: a status effect's held pose (stunned, guarding), on the whole body or the upper body by its clip's slot.
 - **full**: an action's clip over the whole body (an attack, a dodge, death), its time set from ticks.
 - **upper**: an action's clip on the spine and arms only, over the walking legs (a cast on the move).
 
@@ -200,7 +200,7 @@ GameplayCues.hub().fired.connect(func(cue, pawn, data): ...)
 ### Functions
 
 - `hub() -> GameplayCues` *(static)*: The one hub, made on first use.
-- `fire(cue: StringName, pawn: Pawn, key: Array, data: Dictionary = {}) -> bool` *(static)*: Fires a cue for a pawn, once per key. False if it was a repeat, or a rollback is replaying ticks, or the cue is empty.
+- `fire(cue: StringName, pawn: Pawn, key: Array, data: Dictionary = {}, remember: bool = true) -> bool` *(static)*: Fires a cue for a pawn, once per key; with `remember` off, every time (no key is kept: footsteps, many a second). False if it was a repeat, or a rollback is replaying ticks, or the cue is empty.
 - `forget() -> void` *(static)*: Forgets every key, so the same cues fire again (a new match, a test).
 
 ## PawnAnimator
@@ -254,10 +254,12 @@ Visual only: changes nothing simulated; with no display it builds nothing and ne
 - `Tier.FAR = 2`
 - `Tier.FROZEN = 3`
 - `TOY_SOCKETS = {&"chest": Vector3(0, 1.2, 0), &"foot_l": Vector3(-0.12, 0.05, 0), &"foot_r": Vector3(0.12, 0.05, 0), &"head_top": Vector3(0, 1.85, 0), &"palm_l": Vector3(-0.35, 1, -0.25), &"palm_r": Vector3(0.35, 1, -0.25), &"weapon": Vector3(0.35, 1, -0.3)}`: Where sockets sit on a pawn with no character, from its feet: forward is -Z, right +X.
+- `CORRECTION_TICKS = 6`: A run whose start moves by this many ticks or fewer (a correction) is the same run, so its cues don't fire again.
 - `MARKER_LATE_SECONDS = 0.25`: How late a clip may be first seen and still fire the markers it has passed: later than this, they're skipped.
 
 ### Functions
 
+- `set_look(new_look: CharacterLook) -> void`: Draws the pawn with another look from the next update on (null: the pawn's own), rebuilding its character.
 - `of(of_pawn: Pawn) -> PawnAnimator` *(static)*: The animator drawing this pawn, or null.
 - `update(delta: float, at_tier: int) -> void`: Works out the variables, fires cues and markers, and advances the tree by delta. The [`AnimationPass`](#animationpass) calls it once a frame, or less often on a far tier (delta is then the time since the last update).
 - `get_socket(socket: StringName) -> Node3D`: A named attach point on the character for VFX (palm_l, palm_r, foot_l, foot_r, chest, head_top, weapon): a socket bone of that name if the rig has one, else the look's stand-in bone (`CharacterLook.socket_bones`), else, for a toy pawn or a socket the character lacks, a point at a sensible height on the pawn. Made the first time it's asked for.

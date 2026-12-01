@@ -27,8 +27,8 @@ static func from_uid(uid: int) -> Faction:
 	return PawnDefinition._load_uid(uid) as Faction
 
 
-## Puts its dispositions into the team attitude table. [method TeamRegistry.bring_into_play] calls it the first time one of its pawns
-## spawns.
+## Puts its dispositions into the team attitude table, now. [method TeamRegistry.bring_into_play] (the first time one of its pawns
+## spawns) rebuilds the whole table in a fixed order instead, so this is for a game setting a faction's attitudes by hand.
 func apply_dispositions() -> void:
 	for entry in dispositions:
 		if entry:

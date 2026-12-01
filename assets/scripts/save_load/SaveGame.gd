@@ -146,6 +146,7 @@ static func gather(tick: int, save_name := "") -> Dictionary:
 			"name": save_name,
 			"tick": tick,
 			"tick_rate": TickDriver.get_tick_rate(),
+			"match_seed": GameMode.match_seed,
 			"saved_at": Time.get_datetime_string_from_system(true),
 			"next_entity_id": NetworkSession.get_next_entity_id(),
 			"entity_count": entities.size(),
@@ -162,7 +163,12 @@ static func apply(data: Dictionary) -> void:
 	NetworkSession.remove_all_entities()
 	if not NetworkSession.get_entities().is_empty():
 		NetworkSession.remove_all_entities() # one spawned while the others were removed would hold a saved id
+	# The old timeline's bookings (respawns, body removal) would fire on the wrong tick, or all at once; the later save/load steps
+	# save them. Until then they go.
+	TickDriver.scheduler.clear()
 	TickDriver.set_tick(tick)
+	if header.get("match_seed") is int:
+		GameMode.match_seed = int(header.match_seed) # random rolls go on as they would have
 	var made: Array = [] # [entity, values]
 	var saved: Array = data.entities
 	saved.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.id) < int(b.id))
@@ -172,7 +178,12 @@ static func apply(data: Dictionary) -> void:
 		if int(entry.definition) != 0 and definition == null:
 			push_warning("SaveGame: entity %d's unit definition isn't in this build; it isn't restored." % int(entry.id))
 			continue
-		var entity := NetworkSession.restore_entity(int(entry.id), String(entry.type), int(entry.owner), entry.position, definition, faction)
+		# A player who owned it then isn't here now (loading needs the clients gone): a saved owner other than this machine's own
+		# would be an id that never comes back, so it belongs to nobody, and possession can give it out again.
+		var owner := int(entry.owner)
+		if owner != 0 and owner != NetworkSession.get_local_peer():
+			owner = 0
+		var entity := NetworkSession.restore_entity(int(entry.id), String(entry.type), owner, entry.position, definition, faction)
 		if entity:
 			made.append([entity, entry.values])
 	# Values after every entity is built, so one that names another (a target, an owner) finds it.

@@ -89,11 +89,6 @@ func _ready() -> void:
 	step_host.add_child(move_step)
 	add_child(step_host)
 	step_host.set_pawn(pawn)
-	# A menu that takes all input (the pause menu, options, a dialog) gets the cursor while it's open, so it's used with the mouse.
-	var ui := get_node_or_null(^"/root/UIManager")
-	if ui:
-		ui.screen_opened.connect(func(_screen: UIScreen) -> void: _follow_menus())
-		ui.screen_closed.connect(func(_screen: UIScreen) -> void: _follow_menus())
 
 
 func _exit_tree() -> void:
@@ -207,6 +202,12 @@ func get_spectator() -> FreeFlyCamera:
 ## This tick's input, from the devices. It uses up the presses saved since the last tick, so call it once per tick.
 func take_input_command(_tick: int) -> InputCommand:
 	var command := InputCommand.new()
+	if _menu_open():
+		# A menu takes all input: the pawn holds still, looking where it did. Presses made for the menu never reach the game.
+		_latched_actions = 0
+		command.look_yaw = look_yaw
+		command.look_pitch = look_pitch
+		return command
 	var wanted := _read_move()
 	# Godot's forward is -Z, and move input's Y is backward, the way Input.get_vector gives it.
 	command.move = Basis(Vector3.UP, look_yaw) * Vector3(wanted.x, 0.0, wanted.y)
@@ -281,9 +282,13 @@ func _process(delta: float) -> void:
 	# Presses are kept only with a pawn, so a press with nothing to drive never carries over to the next pawn it gets.
 	# Every key is read every frame, pawn or not, so a press with no pawn is used up rather than left waiting.
 	var has_pawn := is_instance_valid(pawn)
+	var menu := _menu_open() # a menu takes all input: its clicks and keys aren't saved for the pawn
 	for action: StringName in action_keys:
-		if _read_action_pressed(action) and has_pawn:
+		if _read_action_pressed(action) and has_pawn and not menu:
 			_latched_actions |= InputActions.mask_of(action) # kept until a tick takes it, since a frame can have no ticks or several
+	if menu:
+		_zoom_steps = 0.0
+		return # nor does the camera turn, zoom or fly
 	if look_mode == LookMode.SCREEN_EDGE:
 		look_yaw += _edge_turn(delta)
 	var extra := _read_look_extra()
@@ -372,8 +377,6 @@ func _read_look_extra() -> Vector2:
 
 
 var _had_pawn := false
-var _menu_has_mouse := false # a menu took the cursor; it's captured again when the last one closes
-var _mouse_before_menu := Input.MOUSE_MODE_VISIBLE
 
 
 func _has_actions(actions: Array[StringName]) -> bool:
@@ -443,27 +446,21 @@ func _make_spectator() -> FreeFlyCamera:
 
 
 func _capture_mouse() -> void:
-	if look_mode == LookMode.CAPTURED and not click_to_move and not _menu_open():
+	if look_mode == LookMode.CAPTURED and not click_to_move and not _ui_wants_cursor():
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
-# True while a menu takes all input (UIManager.blocks_game_input): the cursor is the menu's then.
+# True while a menu takes all input (UIManager.blocks_game_input): the pawn gets none of it then.
 func _menu_open() -> bool:
 	var ui := get_node_or_null(^"/root/UIManager")
 	return ui != null and ui.blocks_game_input()
 
 
-# A menu opened or closed: the cursor shows while one takes all input, and goes back to how it was once the last one closes.
-func _follow_menus() -> void:
-	var open := _menu_open()
-	if open and not _menu_has_mouse:
-		_menu_has_mouse = true
-		_mouse_before_menu = Input.mouse_mode
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	elif not open and _menu_has_mouse:
-		_menu_has_mouse = false
-		if _mouse_before_menu == Input.MOUSE_MODE_CAPTURED:
-			_capture_mouse()
+# True while a screen or window wants the cursor (UIManager.wants_cursor): play doesn't capture the mouse then. The cursor is the UI's
+# (the owner's split: gameplay owns mouse-look and capture, UI the cursor): it shows it, and gives the mouse mode back afterwards.
+func _ui_wants_cursor() -> bool:
+	var ui := get_node_or_null(^"/root/UIManager")
+	return ui != null and ui.has_method(&"wants_cursor") and ui.wants_cursor()
 
 
 func _show_mouse() -> void:

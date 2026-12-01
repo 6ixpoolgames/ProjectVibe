@@ -12,6 +12,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-02
+
+- **No game input while a menu takes all input** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): `take_input_command` gives an empty command (looking where it did), and presses, camera turns, zoom and flying aren't taken while `UIManager.blocks_game_input()`. A click on a menu button no longer swings. The cursor is the UI's now (the owner's split): the controller never captures while `UIManager.wants_cursor()`, and leaves showing it and restoring the mouse mode to `UIManager`; its own menu-following code of 3509c9b is gone.
+
 ## 2026-12-01
 
 - **Menus get the cursor:** while a screen that takes all input is open (the pause menu, options, a dialog: `UIManager.blocks_game_input`), the controller shows the mouse and won't capture it. Once the last one closes, it captures it again if it had it. The menus' own mouse handling is the UI framework's.

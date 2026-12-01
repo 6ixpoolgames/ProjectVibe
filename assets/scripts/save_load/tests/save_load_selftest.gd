@@ -22,6 +22,7 @@ func _ready() -> void:
 	_arena._start_offline()
 	await _ticks(300)
 	await _test_round_trip()
+	await _test_frozen_and_owned()
 	_test_broken_files()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -85,6 +86,27 @@ func _test_round_trip() -> void:
 # Saved values compared as the store compares them: the same type and value (floats exactly: both were rounded the same way).
 func _same(a: Variant, b: Variant) -> bool:
 	return typeof(a) == typeof(b) and a == b
+
+
+# Claude 2026-12-02 (code review): a frozen pawn (recording off: no store row) is saved with its state, not only its sync entries; and an
+# owner who isn't here on load (a departed client) gives the entity to nobody.
+func _test_frozen_and_owned() -> void:
+	var units := NetworkSession.get_entities().filter(func(e: NetworkEntity) -> bool: return e.get_parent() is Pawn and e.state != null)
+	var frozen: NetworkEntity = units[0]
+	var owned: NetworkEntity = units[1]
+	frozen.set_paused(true)
+	await _ticks(5)
+	var data := SaveGame.gather(TickDriver.tick)
+	var entry: Dictionary = (data.entities as Array).filter(func(e: Dictionary) -> bool: return int(e.id) == frozen.entity_id)[0]
+	var state_keys := (entry.values as Dictionary).keys().filter(func(k: String) -> bool: return not k.begins_with("sync:"))
+	_check(state_keys.size() > 0, "a frozen pawn is saved with its state too, not only its sync entries (%d state entries)" % state_keys.size())
+	frozen.set_paused(false)
+	var owned_entry: Dictionary = (data.entities as Array).filter(func(e: Dictionary) -> bool: return int(e.id) == owned.entity_id)[0]
+	owned_entry.owner = 4242 # a client that has gone
+	SaveGame.apply(data)
+	await _ticks(2)
+	var back := NetworkSession.get_entity(owned_entry.id)
+	_check(back != null and back.owner_peer == 0, "an owner who isn't here on load gives the entity to nobody (%s)" % [back.owner_peer if back else "gone"])
 
 
 func _test_broken_files() -> void:

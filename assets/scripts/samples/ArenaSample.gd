@@ -293,7 +293,7 @@ func _draw_as(pawn: Pawn, look: CharacterLook) -> void:
 		animator.look = look
 		model.add_child(animator)
 	else:
-		animator.look = look
+		animator.set_look(look)
 
 
 func _on_entity_spawned(entity: NetworkEntity) -> void:

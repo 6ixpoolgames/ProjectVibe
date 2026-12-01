@@ -1144,6 +1144,7 @@ func _switch_off(ability: AbilityBase, loading := false) -> void:
 		else:
 			_finish(ability)
 	ability.granted = false
+	ability.clear_charges_tag() # its ammo tag goes with it; a regrant puts it back as abilities are collected
 	var driver := _driver
 	var tick: int = driver.tick if driver else 0
 	ability.revoked_at = tick

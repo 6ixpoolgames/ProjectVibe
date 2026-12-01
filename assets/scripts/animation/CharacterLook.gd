@@ -66,6 +66,7 @@ extends Resource
 
 var _library: AnimationLibrary = null # every clip, found once
 var _marker_cache := {} # clip -> {marker: seconds}, worked out once
+var _warned_markers := false
 
 
 ## Every clip the character can play, under its own names: the model's, then [member clip_scenes]'. Loads them the first time.
@@ -128,6 +129,9 @@ func marker_time(clip: StringName, marker: StringName) -> float:
 	var listed: Dictionary = markers.get(resolve(clip), {})
 	if listed.has(marker):
 		return float(listed[marker])
+	if _library == null and not _warned_markers:
+		_warned_markers = true
+		push_warning("CharacterLook %s: marker %s of %s isn't in its markers, so the model is loaded to find it (on a server too). List it in markers." % [resource_path, marker, clip])
 	return float(clip_markers(clip).get(marker, -1.0))
 
 

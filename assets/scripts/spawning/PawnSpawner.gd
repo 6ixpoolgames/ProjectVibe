@@ -51,6 +51,7 @@ signal pawn_died(pawn: Pawn)
 
 var _alive: Array[int] = [] # instance ids of its living pawns; ids, because a freed pawn can't sit in a typed array
 var _waiting: Array[int] = [] # the tick each replacement still waiting is due
+var _dead := {} # instance id of a pawn of ours that died -> the tick its replacement is due, so a revive can take it back
 var _spawned_total := 0
 var _warned := false
 
@@ -58,7 +59,9 @@ var _warned := false
 func _ready() -> void:
 	var driver := get_node_or_null("/root/TickDriver")
 	if driver:
-		driver.after_tick_loop.connect(_update)
+		# Once a tick, not once a frame: a frame that runs two ticks then spawns on the same ticks as two frames of one, so replays
+		# and orders-only runs agree. (The driver never sends after_tick for a rollback's replayed ticks.)
+		driver.after_tick.connect(func(_dt: float, _tick: int) -> void: _update())
 	if active:
 		_update.call_deferred()
 
@@ -97,6 +100,18 @@ func _update() -> void:
 	if manager == null:
 		return
 	var now: int = TickDriver.tick
+	# One that died and was brought back (a revive) is ours again, and its replacement is no longer wanted.
+	for pawn_id: int in _dead.keys():
+		var back := instance_from_id(pawn_id) as Pawn
+		if back == null:
+			_dead.erase(pawn_id)
+		elif not back.is_dead():
+			var due: int = _dead[pawn_id]
+			_dead.erase(pawn_id)
+			_alive.append(pawn_id)
+			var at := _waiting.find(due)
+			if at >= 0:
+				_waiting.remove_at(at) # its replacement isn't wanted now (one already made stays: the revive came late)
 	for i in range(_alive.size() - 1, -1, -1):
 		if instance_from_id(_alive[i]) == null: # removed without dying: a replacement is due as for a death
 			_alive.remove_at(i)
@@ -141,7 +156,9 @@ func _update() -> void:
 
 func _on_died(pawn: Pawn, _hit: HitInfo, pawn_id: int) -> void:
 	_alive.erase(pawn_id)
-	_waiting.append(TickDriver.tick + TickDriver.ticks_at_rate(respawn_ticks))
+	var due: int = TickDriver.tick + TickDriver.ticks_at_rate(respawn_ticks)
+	_waiting.append(due)
+	_dead[pawn_id] = due
 	pawn_died.emit(pawn)
 	var manager := _manager()
 	if body_ticks >= 0 and manager:

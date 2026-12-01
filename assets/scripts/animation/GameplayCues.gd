@@ -36,11 +36,16 @@ static func hub() -> GameplayCues:
 	return _hub
 
 
-## Fires a cue for a pawn, once per key. False if it was a repeat, or a rollback is replaying ticks, or the cue is empty.
-static func fire(cue: StringName, pawn: Pawn, key: Array, data := {}) -> bool:
+## Fires a cue for a pawn, once per key; with [param remember] off, every time (no key is kept: footsteps, many a second). False if it was a repeat, or a rollback is replaying ticks, or the cue is empty.
+static func fire(cue: StringName, pawn: Pawn, key: Array, data := {}, remember := true) -> bool:
 	if cue == &"" or TickDriver.is_resimulating():
 		return false
 	var cues := hub()
+	if not remember: # one that can't come twice (a footstep, worked out once on this machine): no key kept
+		cues.fired_count += 1
+		data["key"] = key
+		cues.fired.emit(cue, pawn, data)
+		return true
 	var now := Time.get_ticks_msec()
 	var full_key := [pawn.get_instance_id() if pawn else 0, cue]
 	full_key.append_array(key)

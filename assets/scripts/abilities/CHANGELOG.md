@@ -16,6 +16,19 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was redone as hit interceptors on 2026-11-17, then in pawn redesign step 4b as a running effect: `ParryAbility` is a plain timed stance whose running effect grants `status.parrying` and holds a `ParryModifier`; the hit ability blocks a parried hit. Nothing parry-specific is left in the manager or the base, and `guard()` is only read by the debug drawing and tests.
 
 
+## 2026-12-02
+
+- **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
+  - **Charges:**
+    - a revoked or replaced ability takes its `has_charges_tag` with it (`clear_charges_tag`);
+    - spent charges are clamped to a smaller most when a timed change ends.
+  - **Running effects:** a step's running effect that its ability also holds for the whole run stays until the run ends.
+  - **Markers:** `AbilityStep.length_from_marker` is worked out again when the pawn's look changes.
+  - **Impacts:** `ProjectileDefinition._add_impact` is static.
+  - **Docs:** `RangedAttackAbility`'s doc names its real trigger.
+  - **Tests:** `ability_charges_selftest` works at any tick rate.
+  - **Kept:** the bolt's windup stays a number (22 ticks); its windup steps are built in code, so a marker-timed windup waits for stepped ranged definitions.
+
 ## 2026-12-01
 
 - **The ranged attack has one charge, back on its own every 6 s** (the owner). `bolt_attack.tres`, the base every ranged attack builds on: `max_charges` 1, `recharges` on, `charge_restore_ticks` 360. The archers' variant no longer overrides them (it had 6, back every 10 s). Its windup is 22 ticks (was 12), so the bolt leaves on the CastMissile clip's release marker, with VFX's cast flash (the VFX lead's timing question). `projectile_selftest` and `net_projectile_selftest` give their shooters plenty of charges, since what they test is shooting, not the magazine.

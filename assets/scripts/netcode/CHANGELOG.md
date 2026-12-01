@@ -18,6 +18,16 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-02
+
+- **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
+  - **Culls:** a cull sets the entity's `view_since`, so a baseline from before it (a late ACK, the entity introduced again) is never used.
+  - **Joins:** the introduction order picks the first few, not a sort of every waiting entity each tick of a join.
+  - **Snapshot budget:** the byte budget per snapshot comes from the interval snapshots really go at.
+  - **Clock:** `NetClock.estimate_server_tick` anchors on the fastest pong within the pace's own window.
+  - **Leaving:** `leave()` gives back the tick rate this machine had before a server set its own.
+  - **Saves:** `TickStateComponent.save_values` reads a frozen pawn's state from its nodes (it has no store row).
+
 ## 2026-12-01
 
 - **Review fixes** (a fresh review of the recent netcode; the owner: apply them). A late ACK no longer gives a culled entity its baseline back (`on_ack` counts only entities the client knows): a pawn that left a client's range and came back within 48 ticks was sent deltas against a baseline the client had dropped, and froze. A spawn waiting to be built no longer holds its snapshot parts back: a full entry for it is kept as its baseline and applied when it's built (`NetSpawnQueue.keep_entry`, `NetSnapshotReceiver.apply_kept_entry`), so the part is acknowledged; a delta for it hurries its build (`hurry`, built with the client's own). Building late is the client's business, not the network's: before, every spawn queued at a join stalled its parts, baselines stopped moving and snapshots went back to full. The queue keeps an id index and ranks once a frame. A client with no viewer yet is told only of its own entities for `view_wait_seconds` (1 s), not of everything, which it culled once its view arrived; relevancy works out each client's viewer once a pass (`update_peer`, also at the handshake) instead of once per entity. A new owner that doesn't know an entity is told of it at the next introduction. `NetClock.get_pace` measures over the newest 2 s of quick pongs (`PACE_SPAN_USEC`, `PACE_RTT_FACTOR`), so one server hitch stops slowing the client after 2 s rather than 4, and a delayed pong doesn't count. Leaving or a new welcome resets time dilation's factor.

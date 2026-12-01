@@ -9,6 +9,10 @@ Units are this folder: `PawnDefinition` (a unit's archetype, as data), `Faction`
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-02
+
+- **`SpawnList.pick(n)` keeps its picks** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): spawn n costs only the spawns not worked out yet, the same sequence as before. A spawner's count grows without end over a long match. The faction test checks the attitude table doesn't depend on arrival order.
+
 ## 2026-11-30
 
 - **The scene cache is off by default** (the owner, after the step 11 profiling): `PawnDefinition.cache_scenes` is false, so every spawn builds from the body, which measured faster in a running battle. It stays as a switch for comparing.

@@ -453,6 +453,8 @@ func number_at(row: int, column: int, tick: int) -> float:
 	var settings := _columns[column]
 	var profile := settings.fade
 	var delay := settings.fade_delay_ticks
+	if profile == null:
+		return value # its fade was taken off while the game ran (as the C++ table: an alternative doesn't bring it back)
 	if _picked_alternative[written_slot][row] != 0 and settings.alternative_fade:
 		profile = settings.alternative_fade
 		delay = settings.alternative_fade_delay_ticks

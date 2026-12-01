@@ -14,6 +14,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 |---|---|---|---|
 | An index of blocks | `ReplayReader.open` | Opening reads the whole file into memory and decompresses every block once just to learn its ticks. At mass-battle sizes (about 160 MB an hour) a long recording is slow to open and heavy to hold; an index (at the end of the file, or a block header outside the compression) would fix both | M |
 
+## 2026-12-02
+
+- **A restart that fails records nothing** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): after a tick jump with no disk, no tick is written to ended channels.
+
 ## 2026-12-01
 
 - **Review fixes.** Always-on recordings start offline again: the possession signal carries -1 offline (`PossessionCoordinator.OFFLINE_PEER`), not 0, so the old rule (moved from diagnostics) never fired; the self-test called it with 0 and hid that. The tick jumping back more than `RESTART_BACK_SECONDS` (2 s: a save loaded, a rejoin) ends the recording and starts a new one in the same role; before, nothing was recorded until play passed the old tick. `base_channels`' doc no longer took `begin`'s.

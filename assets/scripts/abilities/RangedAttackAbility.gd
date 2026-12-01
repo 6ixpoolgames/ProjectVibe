@@ -1,5 +1,6 @@
 # Written by Claude (claude-opus-5-5), 2026-11-18. History: abilities/CHANGELOG.md.
-## A ranged attack: an action bound to &"primary" that fires a projectile, built from steps.
+## A ranged attack: an action (its definition's trigger_action; the base bolt's is &"ability_3") that fires a projectile, built from
+## steps.
 ##
 ## A shot is a [WindupStep] with a [TurnToFaceStep] beside it, a [FireProjectileStep], then a [WaitStep] for recovery. With no
 ## [AbilityStep] children of its own it makes those from the settings below; place steps of your own for another pattern (a volley is

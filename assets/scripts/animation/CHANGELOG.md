@@ -13,6 +13,19 @@ a day, L more.
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-02
+
+- **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
+  - **Level of detail:** only this machine's own player is always near (`decides_own_input`), not every player on a host. The pass uses each animator's own setup.
+  - **Held poses:** a held pose plays on its clip's slot: a new `held_upper` layer, filtered like the upper slot, so guarding while walking keeps the legs walking.
+  - **Cues:**
+    - a run whose start moves by up to `CORRECTION_TICKS` (6) is the same run, so a correction fires no second start;
+    - a toggled "until removed" effect's cues are keyed by when it came, so guarding twice cues twice;
+    - a looping clip fires its markers every loop;
+    - footsteps fire near and mid only, and aren't remembered (`GameplayCues.fire(..., remember = false)`).
+  - **Looks:** `set_look` rebuilds a bound animator's character, which the sample's `--look` uses.
+  - **Not changed:** far tiers sample cues every few frames by design, and a remote pawn's ability state is already at its drawn tick (it follows snapshots there).
+
 ## 2026-12-01
 
 - **A stepped ability's clip stretches over its steps,** not its cap. A swing's `ends_at` is `max_steps_ticks`, so a STRETCH clip played slowly and was cut off in the windup. Its steps' own lengths, one after another, stand for its run now (`_planned_ticks`; found by the VFX lead).

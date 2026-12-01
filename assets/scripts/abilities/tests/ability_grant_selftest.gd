@@ -53,6 +53,17 @@ func _test_grant_and_revoke() -> void:
 	_check(is_instance_valid(smash), "its node is kept for a rollback")
 	await _ticks(AbilityManager.REVOKED_KEPT_TICKS + 2)
 	_check(not is_instance_valid(smash), "then freed once the history has moved past it")
+	# Claude 2026-12-02 (code review): a revoked ability with charges takes its has_charges_tag with it.
+	var charged: AbilityDefinition = load(SWING).duplicate()
+	charged.max_charges = 2
+	charged.has_charges_tag = &"status.has_ammo.ranged"
+	charged.resource_name = "ChargedSwing"
+	var ammo := manager.grant_ability(charged, &"quiver")
+	await _ticks(2)
+	_check(ammo != null and pawn.owned_tags.has(&"status.has_ammo.ranged"), "a granted ability with charges gives its pawn its ammo tag")
+	manager.revoke(&"quiver")
+	await _ticks(2)
+	_check(not pawn.owned_tags.has(&"status.has_ammo.ranged"), "and revoking it takes the tag away")
 	pawn.queue_free()
 	await get_tree().physics_frame
 

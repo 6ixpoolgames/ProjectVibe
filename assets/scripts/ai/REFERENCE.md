@@ -216,6 +216,7 @@ C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this ma
 - `revoke_set(source: StringName) -> void`: Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
 - `apply_pending(tick: int) -> void`: Applies the grants and revokes waiting since the last AI step: the AIManager calls it at the start of each step.
 - `get_running_behaviour() -> AIBehaviourBase`: The behaviour running now, or null.
+- `next_deadline(tick: int) -> int`: The next tick after tick this manager needs to run (for `AIManager.next_deadline()`): the next tick while the running behaviour's steps run or an event woke it; else the soonest of its next tick_interval tick, its wake_at tick and a modifier's deadline. A large number when none is due.
 - `get_behaviours() -> AIBehaviourBase[]`: Every behaviour, in the fixed order.
 - `get_behaviour_list() -> AIBehaviourBase[]`: The same list without a copy, for code that reads it often (the C++ decider's bridge). Don't change it.
 - `describe() -> Dictionary`: This brain as plain data: the manager's, the AI context's and each behaviour's settings, in the fixed order. Taken by `AIDecider.add_brain()` and saved by [`AIDecisionRecorder`](https://docs.godotengine.org/en/stable/classes/class_aidecisionrecorder.html). Settings changed during play show in the next call.
@@ -685,7 +686,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `set_input(input_name: StringName, value: float) -> void`: Asks for one of the AI's own inputs (a game's, such as &"morale") to be set, at the pawn's next AI step (`AIInputs.set_input()`).
 - `apply_requests() -> void`: Applies the requests waiting in the inbox, in the order asked. `think()` calls it first; a test can call it directly.
 - `waiting_requests() -> int`: How many requests are waiting for the pawn's next AI step.
-- `next_deadline(tick: int) -> int`: True on this pawn's regular decision ticks, every `decision_interval_ticks`, offset by its own number. The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: its next sensing pass or decision while it's idle; the next tick while a behaviour runs, a decision waits, or a request is in (they act every tick). -1: no AI runs here.
+- `next_deadline(tick: int) -> int`: True on this pawn's regular decision ticks, every `decision_interval_ticks`, offset by its own number. The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: the soonest of its next sensing pass, its next decision, and the running behaviour's next tick (its tick_interval, its wake_at tick, a modifier's deadline). The next tick while a decision waits, a request is in, or the running behaviour's steps run or an event woke it (they act every tick). -1: no AI runs here.
 - `is_decision_tick(tick: int) -> bool`
 - `request_decision(priority: int = 0, normal: bool = true) -> void`: Asks for a decision this tick. priority is how strong the reason is: 0 for an ordinary decision, a state's priority for a state change. normal is true only for an ordinary decision, the one kind a behaviour's min_run_ticks holds off. Several requests in one tick combine into one decision with the strongest reason.
 - `has_decision_waiting() -> bool`: True when a decision is waiting to happen.
@@ -768,7 +769,7 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 - `ticks_since_checked(entity: Object, tick: int, fallback: int) -> int`: Ticks since a sense last checked this entity, or fallback if it isn't remembered.
 - `apply(batch: AIStimulusBatch, tick: int) -> void`: Applies what senses noticed: each stimulus in entity-number order, then each miss. A sensed entity gains awareness and certainty (an entry already certain refills its awareness) and its last known position; seen (sight), it also moves the ticks it was last seen and checked and holds in view for `continuous_sighting_ticks`, while heard or felt it does neither, and its position only replaces one from a sighting once that's out of view. A stimulus's label (`attacked_me`) marks the tick in the column `<label>_at`. A missed entity is checked and no longer in view. Wakes a decision for a new entry or one that became certain, and sends `entity_became_certain`.
 - `apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, tick: int) -> bool`: Sight's full pass from the sensing job's result, all in C++ (`AIMemoryWriter.apply_sight`): what SightSense's GDScript pass and `apply()` do together. False if memory's C++ half isn't there or the job had no result, so the pass runs in GDScript.
-- `apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: Hearing's full pass in C++ (`AIMemoryWriter.apply_hearing`): footsteps of the candidates, then the noises (sources already checked: foes that can be heard). False if memory's C++ half isn't there, so the pass runs in GDScript.
+- `apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: Hearing's full pass in C++ (`AIMemoryWriter.apply_hearing`): footsteps of the candidates, then the noises (sources already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node). False if memory's C++ half isn't there, so the pass runs in GDScript.
 - `record_sighting(entity: Node3D, gain: float, tick: int, position: Vector3) -> void`: One sense saw this entity at this tick: gain to its awareness and its certainty. For tests and scripts; senses use `apply()`.
 - `record_check(entity: Node, tick: int) -> void`: A sense checked this entity at this tick and didn't see it. For tests and scripts; senses use `apply()`.
 - `add_threat(entity: Object, amount: float) -> void`: Adds threat to an entity's entry, if it's remembered; threat never goes below 0. Game mechanics call this, such as damage dealt.
@@ -1578,13 +1579,13 @@ AINoise.report(gun_owner, muzzle.global_position, 3.0)   # heard three times as 
 
 ### Constants
 
-- `KEPT_TICKS = 8`: How many ticks a noise is kept, longer than any pawn's step between runs.
+- `KEPT_TICKS = 120`: How many ticks a noise is kept, written for 60 a second: longer than any listener's gap between full passes (its sensing interval, 10 by default, times the largest load step, 4), so every listener hears it once.
 
 ### Functions
 
 - `report(source: Node, position: Vector3, loudness: float = 1.0) -> void` *(static)*: Notes a noise source made at position this tick, loudness times its stimulus source's (1: heard within a listener's range).
 - `between(from_tick: int, to_tick: int) -> Array` *(static)*: The noises after from_tick up to to_tick, as [tick, source, position, loudness], oldest first. Sources may have been freed since.
-- `clear() -> void` *(static)*: Forgets every noise. For tests.
+- `clear() -> void` *(static)*: Forgets every noise. For tests, and when the tick goes back.
 
 ## AIStimulusBatch
 

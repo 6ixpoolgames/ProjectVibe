@@ -113,8 +113,8 @@ func send(tick: int) -> void:
 		chunks = own
 		ids = own_ids
 		info.left_out = {}
-		@warning_ignore("integer_division") # whole bytes
-		var budget: int = session.snapshot_bytes_per_second / maxi(session.snapshot_rate, 1) if session.snapshot_bytes_per_second > 0 else 0
+		# Per snapshot as they really go: every snapshot interval of ticks (30 ticks at a rate of 20 gives every 2 ticks, 15 a second).
+		var budget: int = roundi(float(session.snapshot_bytes_per_second) * session.get_snapshot_interval() / session._driver.get_tick_rate()) if session.snapshot_bytes_per_second > 0 else 0
 		var parts := cut_into_parts(chunks, ids, info.left_out, budget)
 		session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + info.left_out.size()
 		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.

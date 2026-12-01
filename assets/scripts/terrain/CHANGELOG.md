@@ -15,6 +15,10 @@ None in this folder yet. Related: `TerrainSettings`, which describes a terrain, 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-02
+
+- **`has_ground_around` checks every chunk in reach** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md), not only the corners: a margin wider than a chunk has middle ones. No arrays are made per call.
+
 ## 2026-12-01
 
 - **`ground_loaded_around` skips a freed terrain** before casting it, rather than failing on a typed loop variable (review).

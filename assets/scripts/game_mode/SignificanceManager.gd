@@ -105,7 +105,7 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 		if is_instance_valid(pawn):
 			_set_active(pawn, true)
 	_inactive.clear()
-	for pawn: Node3D in _pawns: # back to every tick
+	for pawn: Variant in _pawns: # back to every tick
 		if is_instance_valid(pawn) and &"tick_step" in pawn:
 			pawn.tick_step = 1
 
@@ -147,7 +147,7 @@ func is_active(pawn: Node3D) -> bool:
 ## How many watched pawns run at each step now, for diagnostics: {1: n, 2: n, 4: n}. Frozen pawns aren't counted.
 func get_step_counts() -> Dictionary:
 	var counts := {1: 0, 2: 0, 4: 0}
-	for pawn: Node3D in _pawns:
+	for pawn: Variant in _pawns:
 		if is_instance_valid(pawn) and not _inactive.has(pawn) and &"tick_step" in pawn:
 			var step: int = pawn.tick_step
 			counts[step] = counts.get(step, 0) + 1
@@ -193,7 +193,7 @@ func _check_pawns() -> void:
 	_find_viewers()
 	if _check_everyone:
 		_check_everyone = false
-		for pawn: Node3D in _pawns:
+		for pawn: Variant in _pawns:
 			if is_instance_valid(pawn):
 				_check_pawn(pawn)
 	var count := mini(ceili(float(_pawns.size()) / spread_over_ticks), max_checks_per_tick)

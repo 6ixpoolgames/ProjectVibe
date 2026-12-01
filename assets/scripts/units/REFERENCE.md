@@ -27,7 +27,7 @@ A designer resource. Spawning with a faction (`SpawnManager.spawn_unit()`) sets 
 ### Functions
 
 - `from_uid(uid: int) -> Faction` *(static)*: The faction with this resource UID, or null: how a client finds a spawned pawn's faction.
-- `apply_dispositions() -> void`: Puts its dispositions into the team attitude table. `TeamRegistry.bring_into_play()` calls it the first time one of its pawns spawns.
+- `apply_dispositions() -> void`: Puts its dispositions into the team attitude table, now. `TeamRegistry.bring_into_play()` (the first time one of its pawns spawns) rebuilds the whole table in a fixed order instead, so this is for a game setting a faction's attitudes by hand.
 
 ## PawnDefinition
 

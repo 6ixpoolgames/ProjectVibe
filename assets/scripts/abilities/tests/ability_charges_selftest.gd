@@ -99,7 +99,7 @@ func _test_restore_some() -> void:
 	var first := shot.next_restore_tick
 	while TickDriver.tick <= first:
 		await _ticks(1)
-	_check(shot.charges_left() == 1 and shot.next_restore_tick == first + 30, "one comes back, and the next is due 30 ticks after the last deadline")
+	_check(shot.charges_left() == 1 and shot.next_restore_tick == first + TickDriver.ticks_at_rate(30), "one comes back, and the next is due 30 ticks after the last deadline")
 	await _ticks(60)
 	_check(shot.charges_left() == 3 and shot.next_restore_tick == -1, "one at a time until full, then no deadline")
 	pawn.free()

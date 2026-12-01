@@ -59,21 +59,23 @@ func _process(delta: float) -> void:
 	count_by_tier.fill(0)
 	var camera := get_viewport().get_camera_3d() if get_viewport() else null
 	var eye: Variant = camera.global_position if camera and camera.is_inside_tree() else null
-	var near2 := _setup.near_distance * _setup.near_distance
-	var mid2 := _setup.mid_distance * _setup.mid_distance
-	var far2 := _setup.far_distance * _setup.far_distance
-	var every := [1, _setup.mid_every_frames, _setup.far_every_frames, _setup.frozen_every_frames]
 	for i in range(_animators.size() - 1, -1, -1):
 		var animator := _animators[i]
 		if not is_instance_valid(animator) or animator.pawn == null or not is_instance_valid(animator.pawn):
 			_animators.remove_at(i)
 			continue
+		# Each animator's own setup's distances (its look may want others); the default's for one that hasn't bound yet.
+		var dials: AnimationSetup = animator.setup if animator.setup else _setup
 		var tier := PawnAnimator.Tier.NEAR
 		var controllers := animator.pawn.controller_manager
-		if eye != null and not (controllers and controllers.has_player()):
+		# Only this machine's own player is always near: on a host every player's pawn has a player, and most are far away.
+		var own_player := controllers != null and controllers.has_player() and controllers.decides_own_input()
+		if eye != null and not own_player:
 			var distance2: float = (animator.global_position - (eye as Vector3)).length_squared()
-			tier = PawnAnimator.Tier.NEAR if distance2 <= near2 else (PawnAnimator.Tier.MID if distance2 <= mid2 else \
-					(PawnAnimator.Tier.FAR if distance2 <= far2 else PawnAnimator.Tier.FROZEN))
+			tier = PawnAnimator.Tier.NEAR if distance2 <= dials.near_distance * dials.near_distance else \
+					(PawnAnimator.Tier.MID if distance2 <= dials.mid_distance * dials.mid_distance else \
+					(PawnAnimator.Tier.FAR if distance2 <= dials.far_distance * dials.far_distance else PawnAnimator.Tier.FROZEN))
+		var every := [1, dials.mid_every_frames, dials.far_every_frames, dials.frozen_every_frames]
 		count_by_tier[tier] += 1
 		animator.pending_seconds += delta
 		var interval: int = maxi(1, every[tier])

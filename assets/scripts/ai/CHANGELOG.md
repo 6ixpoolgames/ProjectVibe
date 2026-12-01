@@ -18,6 +18,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Decision records as a replay channel | `ai/debug/AIDecisionRecorder.gd` | A second recording mechanism with its own storage and file format, beside `ReplayRecorder`, the one place that records everything. An "AI decisions" channel (off by default; 31 MB of JSON for 40 s at 150 pawns) would put them in the replay file, and the shadow comparison could read it live or from a file (the owner's call, 2026-11-17: logged, not now) | M |
 
 
+## 2026-12-02
+
+- **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): `AIFactTableGD` returns a value unfaded once its fade is taken off, even with an alternative picked, as the C++ table does. A behaviour switched off wakes its pawn.
+
 ## 2026-11-30
 
 - **Code review fixes** (code review, 2026-11-30): noises are kept 120 ticks at 60 a second (converted for the rate), longer than any listener's gap between full passes, and forgotten when the tick goes back (`AINoise`, H17). A `count/` selector counts a ticks column's rows by whether a tick is written (one this very tick included) and a distance by whether it's known, at the tick asked for (H18, M18). Native hearing takes each noise's entity number and team from GDScript, so a source that isn't a pawn matches the GDScript pass (`apply_hearing`'s new `noise_numbers`, `noise_teams`, `noise_team_known`, H19). The fact tables (both twins) never write a computed column (M12), never let a computed column take over one already there (M13), count a changed floored threshold as a change (M14), and read a column whose fade was taken off unfaded (M15). A nearness range of 0 is 1 at the pawn and 0 elsewhere, never NaN (M16).

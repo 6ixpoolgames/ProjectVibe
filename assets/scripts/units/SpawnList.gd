@@ -16,28 +16,35 @@ extends Resource
 ## The unit for the nth spawn (0, 1, 2...): the one furthest behind its share after n spawns, ties to the earlier in the list. Null
 ## for an empty list.
 func pick(n: int) -> PawnDefinition:
-	if units.is_empty():
+	if units.is_empty() or n < 0:
 		return null
 	var total := 0.0
 	for i in units.size():
 		total += _weight(i)
 	if total <= 0.0:
 		return units[posmod(n, units.size())]
-	# How many of each the first n spawns gave, by the same rule, then the one behind its share for spawn n.
-	var given := PackedInt64Array()
-	given.resize(units.size())
-	given.fill(0)
-	var chosen := 0
-	for spawn in n + 1:
-		chosen = 0
+	# Each spawn's choice is kept as it's worked out (the list doesn't change while playing), so spawn n costs only the spawns not
+	# worked out yet, not all n again: a spawner's count grows without end over a long match. The same sequence as before.
+	if _given.size() != units.size():
+		_picks.clear()
+		_given.resize(units.size())
+		_given.fill(0)
+	while _picks.size() <= n:
+		var spawn := _picks.size()
+		var chosen := 0
 		var behind := -INF
 		for i in units.size():
-			var lag := (spawn + 1) * _weight(i) / total - given[i]
+			var lag := (spawn + 1) * _weight(i) / total - _given[i]
 			if lag > behind + 0.000001:
 				behind = lag
 				chosen = i
-		given[chosen] += 1
-	return units[chosen]
+		_given[chosen] += 1
+		_picks.append(chosen)
+	return units[_picks[n]]
+
+
+var _picks := PackedInt32Array() # the unit index of each spawn worked out so far
+var _given := PackedInt64Array() # how many of each those spawns gave
 
 
 func _weight(i: int) -> float:

@@ -381,6 +381,9 @@ func apply_charge_deadlines(now: int) -> void:
 			if change[1] < 0 or now < change[1]:
 				kept[key] = change
 		max_charges_changes = kept
+		# A smaller most can't leave more spent than there are: 5 of 3+2 spent when the +2 ends is 3 of 3.
+		if charges_spent > max_charges_now(now):
+			charges_spent = max_charges_now(now)
 
 
 ## The soonest charge deadline still ahead (a restore, or a change to the most ending); -1: none.
@@ -402,6 +405,12 @@ func update_charges_tag() -> void:
 		owned.clear_source(source)
 	else:
 		owned.set_source(source, [settings.has_charges_tag])
+
+
+## Takes its has_charges_tag off the pawn, whatever its charges: it was revoked or replaced.
+func clear_charges_tag() -> void:
+	if pawn and pawn.owned_tags:
+		pawn.owned_tags.clear_source("charges:%d" % get_instance_id())
 
 
 func _charges_changed() -> void:
@@ -838,8 +847,9 @@ func _timeline_step_finished(step: Step, reason: String) -> void:
 	if manager:
 		manager.readiness_version += 1
 		if step is AbilityStep and pawn.status_manager:
+			var held := running_effects_now() if is_running_timed() else _NO_EFFECTS
 			for effect in (step as AbilityStep).running_effects:
-				if effect:
+				if effect and not held.has(effect): # one its ability holds for the whole run stays until the run ends
 					pawn.status_manager.remove_effect(effect)
 		manager.step_finished.emit(self, step, reason)
 

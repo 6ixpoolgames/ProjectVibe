@@ -25,8 +25,29 @@ func _ready() -> void:
 	await _test_odd_cases()
 	await _test_dead_pawn_takes_no_orders()
 	_test_look_at_point()
+	await _test_menu_takes_input()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
+
+
+# Claude 2026-12-02 (code review): while a menu takes all input (UIManager.blocks_game_input), the player's keys don't reach the pawn.
+func _test_menu_takes_input() -> void:
+	var player := PlayerController.new()
+	add_child(player)
+	Input.action_press(player.move_forward_key)
+	await get_tree().process_frame
+	var walking := player.take_input_command(0)
+	UIManager.open(&"options_menu") # takes all input, doesn't pause
+	await get_tree().process_frame
+	var in_menu := player.take_input_command(0)
+	_check(walking.move.length() > 0.5 and in_menu.move == Vector3.ZERO and in_menu.held_actions == 0,
+		"with a menu taking all input, the player's keys don't move the pawn (%s, then %s)" % [walking.move, in_menu.move])
+	UIManager.close(&"options_menu")
+	await get_tree().process_frame
+	_check(player.take_input_command(0).move.length() > 0.5, "and they do again once it's closed")
+	Input.action_release(player.move_forward_key)
+	player.queue_free()
+	await get_tree().process_frame
 
 
 func _test_parts_are_there() -> void:

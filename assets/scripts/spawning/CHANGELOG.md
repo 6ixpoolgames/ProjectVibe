@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 
 
+## 2026-12-02
+
+- **Spawners refill once a tick, not once a frame** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md), so a frame running two ticks spawns as two frames of one would, and replays agree. A revived pawn counts towards `keep_alive` again, and its replacement is dropped if it hasn't come.
+
 ## 2026-12-01
 
 - **One "is the ground loaded here" rule:** `TerrainGenerator.ground_loaded_around(terrains, position, margin)`, used by `PawnSpawner._ground_loaded` and `SignificanceManager`, which each had a copy.

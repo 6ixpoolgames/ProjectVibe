@@ -681,6 +681,12 @@ func get_input_values(tick: int) -> Array:
 func save_values(tick: int) -> Dictionary:
 	var out := {}
 	var row := get_state_values(tick)
+	if row.size() != _states.size():
+		# No row for the tick: a frozen pawn (no ground loaded, recording off) isn't recorded, but its nodes hold its state as it
+		# stopped, which is what the save needs.
+		row = []
+		for p in _states:
+			row.append(StateEncoding.copy_value(p.read()) if _bind(p) else MISSING)
 	for i in mini(_states.size(), row.size()):
 		if _states[i].saved and not is_same(row[i], MISSING):
 			out[_states[i].key] = StateEncoding.copy_value(row[i])

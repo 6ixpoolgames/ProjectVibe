@@ -69,6 +69,7 @@ var _abilities: Array[AbilityBase] = [] # the pawn's abilities with a clip or cu
 var _runs := {} # ability instance id -> the started_at seen last update (-1: not running)
 var _layers := {} # "full" / "upper" -> {clip: ActionClip, weight, key: Array, time}
 var _held_weight := 0.0
+var _held_upper_weight := 0.0
 var _held_clip: StringName = &""
 var _air_weight := 0.0
 var _effect_entries := PackedInt64Array() # the status manager's entries last seen
@@ -90,6 +91,25 @@ var springs: SpringBoneSimulator3D = null
 var pending_seconds := 0.0
 ## Spreads updates of animators on the same tier over different frames.
 var stagger := 0
+
+
+## Draws the pawn with another look from the next update on (null: the pawn's own), rebuilding its character.
+func set_look(new_look: CharacterLook) -> void:
+	look = new_look
+	if not _bound:
+		return
+	if character:
+		character.queue_free()
+	character = null
+	skeleton = null
+	tree = null
+	springs = null
+	_meshes.clear()
+	_sockets.clear()
+	_clips.clear()
+	_requested.clear()
+	_abilities.clear()
+	_bound = false
 
 
 ## The animator drawing this pawn, or null.
@@ -319,6 +339,8 @@ func _read_actions() -> void:
 		# The run shown last update (its started_at, or -1): its end cue when it stops or another run replaces it, then the new
 		# one's start cue. Keyed by started_at, so a rollback or a correction re-showing a run fires nothing twice.
 		var shown: int = _runs.get(ability.get_instance_id(), -1)
+		if shown >= 0 and running and started != shown and absi(started - shown) <= CORRECTION_TICKS:
+			shown = started # a snapshot or rollback moved its start a little: the same run, not an end and a new start
 		if shown >= 0 and (not running or started != shown):
 			GameplayCues.fire(settings.end_cue, pawn, [shown, &"end"], {"ability": ability, "started_at": shown})
 			shown = -1
@@ -356,7 +378,9 @@ func _clip_of(ability: AbilityBase, now: float, rate: float) -> Dictionary:
 				time = step.progress() * length
 			else:
 				time = _fit_time((float(step.step_ticks) + TickDriver.get_interpolation_fraction()) / rate, clip, length)
-			return {"clip": clip, "time": time, "key": [ability.started_at, step.get_index()]}
+			var step_played := (float(step.step_ticks) + TickDriver.get_interpolation_fraction()) / rate * clip.speed
+			return {"clip": clip, "time": time, "played": step_played if clip.fit == ActionClip.Fit.LOOP else time,
+				"key": [ability.started_at, step.get_index()]}
 	var whole: ActionClip = ability.settings.animation
 	if whole == null or not whole.plays():
 		return {}
@@ -368,7 +392,8 @@ func _clip_of(ability: AbilityBase, now: float, rate: float) -> Dictionary:
 		time = clampf(elapsed / (float(run_ticks) / rate), 0.0, 1.0) * length
 	else:
 		time = _fit_time(elapsed, whole, length)
-	return {"clip": whole, "time": time, "key": [ability.started_at]}
+	return {"clip": whole, "time": time, "played": maxf(elapsed, 0.0) * whole.speed if whole.fit == ActionClip.Fit.LOOP else time,
+		"key": [ability.started_at]}
 
 
 # How long a run is meant to last, for stretching its clip. A stepped ability's ends_at is only its cap (max_steps_ticks), so its
@@ -408,11 +433,17 @@ func _update_layer(slot: String, picked: Variant) -> void:
 		var before: float = layer.time if same_run else -1.0
 		if not same_run and float(picked.time) > MARKER_LATE_SECONDS:
 			before = float(picked.time) # joined part way (a client arriving mid-swing): markers already passed don't fire late
+		var played := float(picked.get("played", picked.time)) # a looping clip's time before wrapping, so each loop's markers fire
+		if not same_run and played > MARKER_LATE_SECONDS:
+			before = played
+		elif same_run:
+			before = float(layer.get("played", layer.time))
 		layer.clip = clip
 		layer.key = picked.key
 		layer.time = picked.time
+		layer.played = played
 		layer.weight = minf(1.0, layer.weight + (delta / clip.blend_in_seconds if clip.blend_in_seconds > 0.0 else 1.0))
-		_fire_markers(clip, before, float(picked.time), picked.key)
+		_fire_markers(clip, before, played, picked.key)
 	elif layer.clip != null:
 		var clip_out: ActionClip = layer.clip
 		layer.weight = maxf(0.0, layer.weight - (delta / clip_out.blend_out_seconds if clip_out.blend_out_seconds > 0.0 else 1.0))
@@ -422,6 +453,8 @@ func _update_layer(slot: String, picked: Variant) -> void:
 	_layers[slot] = layer
 
 
+## A run whose start moves by this many ticks or fewer (a correction) is the same run, so its cues don't fire again.
+const CORRECTION_TICKS := 6
 ## How late a clip may be first seen and still fire the markers it has passed: later than this, they're skipped.
 const MARKER_LATE_SECONDS := 0.25
 
@@ -430,15 +463,22 @@ func _fire_markers(clip: ActionClip, before: float, now: float, key: Array) -> v
 	if current_look == null or now <= before:
 		return
 	var markers := current_look.clip_markers(clip.clip)
+	var length := _clip_length(clip.clip)
+	var looping := clip.fit == ActionClip.Fit.LOOP and length > 0.0
+	# A looping clip's times are its play time before wrapping: a marker comes once a loop, at loop * length + its time.
+	var first_loop := maxi(floori(before / length), 0) if looping else 0
+	var last_loop := floori(now / length) if looping else 0
 	for marker: StringName in markers:
-		var at := float(markers[marker])
-		if at > before and at <= now:
-			marker_reached.emit(marker, clip.clip)
-			var cue: StringName = clip.marker_cues.get(marker, &"")
-			if cue != &"":
-				var marker_key := key.duplicate()
-				marker_key.append(marker)
-				GameplayCues.fire(cue, pawn, marker_key, {"marker": marker, "started_at": key[0] if not key.is_empty() else -1})
+		for loop in range(first_loop, last_loop + 1):
+			var at := float(markers[marker]) + loop * length
+			if at > before and at <= now:
+				marker_reached.emit(marker, clip.clip)
+				var cue: StringName = clip.marker_cues.get(marker, &"")
+				if cue != &"":
+					var marker_key := key.duplicate()
+					marker_key.append(marker)
+					marker_key.append(loop)
+					GameplayCues.fire(cue, pawn, marker_key, {"marker": marker, "started_at": key[0] if not key.is_empty() else -1})
 
 
 # Status effects: applied and removed cues, and the held pose of the first that has one.
@@ -457,14 +497,16 @@ func _read_status() -> void:
 		var effect: Effect = _effects_present[id][0] if _effects_present.has(id) else Effect.find(id)
 		if effect == null:
 			continue
-		now_present[id] = [effect, ends]
+		# Keyed by when it came: an effect lasting until removed always has the same end, so guarding twice would look like one.
+		var came: int = int(_effects_present[id][2]) if _effects_present.has(id) else TickDriver.tick
+		now_present[id] = [effect, ends, came]
 		if not _effects_present.has(id) and effect.applied_cue != &"":
-			GameplayCues.fire(effect.applied_cue, pawn, [id, ends], {"effect": effect})
+			GameplayCues.fire(effect.applied_cue, pawn, [id, came], {"effect": effect})
 	for id: int in _effects_present:
 		if not now_present.has(id):
 			var gone: Effect = _effects_present[id][0]
 			if gone.removed_cue != &"":
-				GameplayCues.fire(gone.removed_cue, pawn, [id, int(_effects_present[id][1]), &"removed"], {"effect": gone})
+				GameplayCues.fire(gone.removed_cue, pawn, [id, int(_effects_present[id][2]), &"removed"], {"effect": gone})
 	_effects_present = now_present
 	held_action = null
 	for id: int in now_present:
@@ -476,7 +518,8 @@ func _read_status() -> void:
 
 # Footsteps: the dominant locomotion clip's foot markers, from a phase kept here (the blend space syncs its clips).
 func _read_footsteps(delta: float) -> void:
-	if current_look == null or not grounded or ground_speed < 0.1:
+	# Near and mid only: footsteps far off are neither seen nor heard, and many a second across a battle.
+	if current_look == null or not grounded or ground_speed < 0.1 or tier >= Tier.FAR:
 		return
 	var running := ground_speed > (current_look.walk_speed + current_look.run_speed) * 0.5
 	var clip := current_look.run_clip if running else current_look.walk_clip
@@ -495,7 +538,7 @@ func _read_footsteps(delta: float) -> void:
 		if crossed:
 			marker_reached.emit(marker, clip)
 			if footstep_cue != &"":
-				GameplayCues.fire(footstep_cue, pawn, [Time.get_ticks_msec(), marker], {"marker": marker})
+				GameplayCues.fire(footstep_cue, pawn, [marker], {"marker": marker}, false) # fired once here; nothing to remember
 	_locomotion_phase = fmod(_locomotion_phase, 1.0)
 
 
@@ -524,13 +567,16 @@ func _drive_tree(delta: float) -> void:
 	if _has_air:
 		_air_weight = _approach(_air_weight, 0.0 if grounded else 1.0, delta, setup.air_blend_seconds)
 		tree.set(&"parameters/air_blend/blend_amount", _air_weight)
-	# The held pose.
-	if held_action and _clips.has(current_look.resolve(held_action.clip)):
-		_request(&"parameters/held_clip/transition_request", current_look.resolve(held_action.clip))
-		_held_weight = _approach(_held_weight, 1.0, delta, setup.held_blend_seconds)
-	else:
-		_held_weight = _approach(_held_weight, 0.0, delta, setup.held_blend_seconds)
+	# The held pose, on the whole body or the upper body by its clip's slot (a raised shield leaves the legs walking).
+	var held_own: StringName = current_look.resolve(held_action.clip) if held_action else &""
+	var held_on := held_action != null and _clips.has(held_own)
+	var upper_held := held_on and held_action.slot == ActionClip.Slot.UPPER_BODY
+	if held_on:
+		_request(&"parameters/held_upper_clip/transition_request" if upper_held else &"parameters/held_clip/transition_request", held_own)
+	_held_weight = _approach(_held_weight, 1.0 if held_on and not upper_held else 0.0, delta, setup.held_blend_seconds)
+	_held_upper_weight = _approach(_held_upper_weight, 1.0 if upper_held else 0.0, delta, setup.held_blend_seconds)
 	tree.set(&"parameters/held_blend/blend_amount", _held_weight)
+	tree.set(&"parameters/held_upper_blend/blend_amount", _held_upper_weight)
 	# The two action slots; on a mid tier the upper body is left to walking, on a far one the full body too.
 	_drive_slot("full", &"full", tier >= Tier.FAR)
 	_drive_slot("upper", &"upper", tier >= Tier.MID)

@@ -9,6 +9,15 @@ Save and load is this folder: `SaveGame` (saving, loading and the file format). 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-02
+
+- **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
+  - **Frozen pawns** keep their state.
+  - **Owners:** a saved owner who isn't here on load (a departed client) gives the entity to nobody.
+  - **Bookings:** the old timeline's scheduler bookings are cleared on load (the later steps save them).
+  - **Match seed:** it's saved and restored.
+  - **Tests:** `save_load_selftest` checks frozen pawns and owners.
+
 ## 2026-12-01
 
 - **Review fixes.** A save is written beside the slot (`.tmp`) and then replaces it, so a crash or a full disk leaves the last good save. Every entity is checked before a load removes anything: a missing position, an id past 32 bits or a bad header tick makes the file broken. A save from another tick rate isn't loaded (its timers are tick deadlines). Lingering entities aren't saved (they came back active). Saving warns about units whose definition or faction was made in code (a load can't find them). Loading warns that a possessed pawn, respawns and spawners aren't restored yet (step 1). New checks in `save_load_selftest`.

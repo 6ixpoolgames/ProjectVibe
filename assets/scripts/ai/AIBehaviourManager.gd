@@ -494,6 +494,8 @@ func settings_changed() -> void:
 ## behaviour switched off is replaced at the next AI step ([method check_running]). The brain stays the same.
 func enabled_changed() -> void:
 	enabled_version += 1
+	if pawn and is_instance_valid(pawn):
+		pawn.wake() # a sleeping pawn would otherwise keep running a behaviour switched off until its next decision
 
 
 ## Adds a behaviour modifier (pawn spec 16.5), kept under this source: anything that names it, usually the node or effect that adds

@@ -125,6 +125,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `apply_charge_deadlines(now: int) -> void`: The manager calls this when a charge deadline passes: charges come back for every restore due by now, each counted from the last, and changes that ended are dropped.
 - `next_charge_deadline() -> int`: The soonest charge deadline still ahead (a restore, or a change to the most ending); -1: none.
 - `update_charges_tag() -> void`: Its has_charges_tag owned or not, as its charges say now. The manager calls it as it collects abilities and after a rollback.
+- `clear_charges_tag() -> void`: Takes its has_charges_tag off the pawn, whatever its charges: it was revoked or replaced.
 - `keeps_state(property: String) -> bool`: True if this property rolls back, either way.
 - `push_state(_property: StringName, _value: Variant) -> void`: Records a pushed property's new value in the state store, from the next commit on (state store spec 6.3). Each property in `get_pushed_properties()` calls it from its setter, after setting the value. Nothing until the manager has registered them.
 - `prepare_record() -> void`: Works out the fields of its record: `get_pushed_properties()`, `get_rollback_properties()` and its steps' rolled-back properties, each with the encoding written after it ("dash_direction @vec3_mm"). The manager calls it as it gathers the abilities.
@@ -513,7 +514,7 @@ Pressed, it starts its start effects, both timed: a perfect parry for 4 ticks (s
 
 `res://assets/scripts/abilities/RangedAttackAbility.gd`, extends [`AbilityBase`](#abilitybase)
 
-A ranged attack: an action bound to &"primary" that fires a projectile, built from steps.
+A ranged attack: an action (its definition's trigger_action; the base bolt's is &"ability_3") that fires a projectile, built from steps.
 
 A shot is a [`WindupStep`](#windupstep) with a [`TurnToFaceStep`](#turntofacestep) beside it, a [`FireProjectileStep`](#fireprojectilestep), then a [`WaitStep`](#waitstep) for recovery. With no [`AbilityStep`](#abilitystep) children of its own it makes those from the settings below; place steps of your own for another pattern (a volley is several fire steps). It locks out movement and other combat while it runs; Dash cancels it. What a hit does is its hit definition's effects (`AbilityDefinition.hit`), carried by the projectile. Design: pawn spec 8.24.
 

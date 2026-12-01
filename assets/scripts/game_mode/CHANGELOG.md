@@ -15,6 +15,13 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Modules name themselves on GameMode | the module lines (`spawn_manager`, `crowd_mover`...) in `singletons/GameMode.gd` | The autoload names every base module, from three folders, so adding one to the base means editing the autoload. Modules registering their own name, with `get_module` for the rest, would keep the autoload universal | M |
 
 
+## 2026-12-02
+
+- **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
+  - **Team attitude table:** it's rebuilt in a fixed order (factions by file, name and team) whenever one comes into play, so server and clients agree whatever order factions arrived in. It's emptied when the module starts and when the scene changes (a new match).
+  - **SignificanceManager:** its loops over pawns are untyped, so a freed pawn reaches the checks.
+  - **SpawnManager:** the team cache is keyed by the body scene (code-made definitions have no path), and the spawn height comes from the terrain the point is on.
+
 ## 2026-12-01
 
 - **Small refactors, game mode batch.** `GameMode.DEFAULT_MODULES` lists `DiagnosticsManager` too, so it matches the project's modules setting again, and `game_mode_selftest` checks the two stay alike. `SpawnManager._is_free` makes its sphere query once and reuses it, so a wave of spawns allocates nothing.

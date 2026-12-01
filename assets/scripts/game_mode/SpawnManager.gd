@@ -102,7 +102,8 @@ func spawn_unit(definition: PawnDefinition, faction: Faction = null, group: Stri
 	if not _can_spawn() or definition == null:
 		return null
 	if place.is_empty():
-		var team := faction.team if faction else _team_of_scene(definition.body_scene(), definition.resource_path)
+		var body := definition.body_scene()
+		var team := faction.team if faction else _team_of_scene(body, str(body.get_instance_id()) if body else "") # by the scene: a code-made definition has no path
 		place = find_place(team, group)
 		if place.is_empty():
 			push_warning("SpawnManager: no SpawnPoint for team %d%s, so no %s was spawned." % [team, " in group '%s'" % group if group != &"" else "", definition.resource_path.get_file()])
@@ -267,11 +268,18 @@ func _land_chunk(terrain: TerrainGenerator, key: Vector2i) -> void:
 ## The height a pawn appears at here: on terrain, just above the ground (building that chunk first if it isn't yet, since the server
 ## may have no ground there); without terrain, the height it was given.
 func _ground_height(at: Vector3) -> float:
+	var first: TerrainGenerator = null
 	for node in get_tree().get_nodes_in_group(TerrainGenerator.GROUP):
 		var terrain := node as TerrainGenerator
-		if terrain:
-			_land_chunk(terrain, terrain.chunk_of(at))
+		if terrain == null:
+			continue
+		if first == null:
+			first = terrain
+		if terrain.has_chunk(terrain.chunk_of(at)): # the terrain the point is on (built there), when there are several
 			return terrain.height_at(at.x, at.z) + ground_lift
+	if first: # built on none of them: the first, as before
+		_land_chunk(first, first.chunk_of(at))
+		return first.height_at(at.x, at.z) + ground_lift
 	return at.y
 
 

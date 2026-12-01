@@ -63,12 +63,23 @@ func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord) ->
 				var dot := flat.normalized().dot(facing) if flat.length_squared() > 0.0001 else 1.0
 				weight *= 2.0 - dot
 		ranked.append([own, weight, entity_id])
-	ranked.sort_custom(func(a: Array, b: Array) -> bool:
-		return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2]))))
+	# Only the first few are wanted: picked one at a time (k passes over n), rather than sorting all n every tick of a join.
 	var order: Array = []
-	for i in session.max_introductions_per_tick:
-		order.append(ranked[i][2])
+	var taken := {}
+	for pick in session.max_introductions_per_tick:
+		var best := -1
+		for i in ranked.size():
+			if taken.has(i):
+				continue
+			if best < 0 or _ranks_before(ranked[i], ranked[best]):
+				best = i
+		taken[best] = true
+		order.append(ranked[best][2])
 	return order
+
+
+static func _ranks_before(a: Array, b: Array) -> bool:
+	return a[0] < b[0] or (a[0] == b[0] and (a[1] < b[1] or (a[1] == b[1] and a[2] < b[2])))
 
 
 ## The distance entities are relevant within, in metres ([member NetworkSessionSingleton.relevancy_distance]); 0 when everything is.
@@ -156,7 +167,7 @@ func _cull_for(peer: int, info: NetworkSessionSingleton.PeerRecord, entity_id: i
 	info.known.erase(entity_id)
 	info.baselines.erase(entity_id)
 	info.simulates.erase(entity_id)
-	info.view_since.erase(entity_id)
+	info.view_since[entity_id] = session._driver.tick if session._driver else 0 # older baselines are the client's dropped ones
 	info.left_out.erase(entity_id)
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.DESPAWN)

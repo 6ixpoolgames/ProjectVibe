@@ -272,8 +272,8 @@ func has_ground_around(world_position: Vector3, margin: float) -> bool:
 	var high_z := floori(z + reach)
 	if low_x == chunk_x and high_x == chunk_x and low_z == chunk_z and high_z == chunk_z:
 		return true
-	for check_z in [low_z, high_z]:
-		for check_x in [low_x, high_x]:
+	for check_z in range(low_z, high_z + 1): # every chunk in reach: a margin wider than a chunk has middle ones too
+		for check_x in range(low_x, high_x + 1):
 			if not has_chunk(Vector2i(check_x, check_z)):
 				return false
 	return true

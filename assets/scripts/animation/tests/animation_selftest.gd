@@ -169,7 +169,7 @@ func _test_held(courier: Pawn) -> void:
 	for i in 10:
 		await get_tree().process_frame
 	_check(animator.held_action != null and animator.held_action.clip == &"ShieldHold", "a status effect's held pose plays while it lasts (guarding: ShieldHold)")
-	_check(animator.tree.get(&"parameters/held_clip/current_state") == "Spell_Simple_Idle", "as the character's own clip for it")
+	_check(animator.tree.get(&"parameters/held_upper_clip/current_state") == "Spell_Simple_Idle" and animator.tree.get(&"parameters/held_upper_blend/blend_amount") > 0.0, "as the character's own clip for it, on the upper body as its slot says (the legs keep walking)")
 	courier.status_manager.remove_effect(guard)
 	for i in 10:
 		await get_tree().process_frame

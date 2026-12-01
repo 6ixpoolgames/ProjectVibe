@@ -298,7 +298,8 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		var role := _recording_role
 		stop_recording()
 		start_recording(role)
-	_record_tick(tick)
+	if _recording: # a restart that failed (no disk) leaves nothing to write to
+		_record_tick(tick)
 	PerfScopes.end(&"replay.record", started)
 
 
