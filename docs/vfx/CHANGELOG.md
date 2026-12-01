@@ -7,6 +7,16 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-02: one update pass for every effect
+
+- **One update pass** (gameplay-net, from the effects runtime review): every effect player is updated by a single pass a frame (`runtime/runner.gd`), not by its own `_process`.
+  - The camera's frustum is worked out once a frame.
+  - Each layer's timing is read from its definition once, at setup.
+  - A moved point redraws in the next update only when the pass will run that effect.
+  - About 5% off the per-frame update; this is the place a C++ update takes over (FORK.md).
+- **Driving an effect by hand** (tests, measures): set it disabled and call its `_process`. `set_process(false)` no longer means "driven by hand", since every player has its own processing off.
+- Test: `vfx_selftest` checks the pass drives an effect once a frame, skips a disabled one, and drops one that leaves the tree.
+
 ## 2026-12-02: the eldritch blast
 
 - **A primary ranged attack in three parts,** in `assets/vfx/eldritch/`, made by `make_eldritch_blast.py`. It's the eldritch family's look: void purple with a violet-magenta accent, infernal runes and a five-point star.

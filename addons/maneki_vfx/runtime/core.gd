@@ -11,6 +11,7 @@ const Motion := preload("motion.gd")
 const Passes := preload("passes.gd")
 const Sustain := preload("sustain.gd")
 const Settings := preload("settings.gd")
+const Runner := preload("runner.gd")
 
 var host: Node
 var spec: Dictionary = {}
@@ -437,16 +438,20 @@ func apply(t: float) -> void:
 			continue
 		if _skip_world and not layer.covers_screen():
 			continue
-		var def: Dictionary = layer.def
-		var start := float(def.get("start", 0.0))
-		var life := float(def.get("life", 0.0))
+		# Its timing was read from its definition once (Base.setup); only what changes each frame is worked out here.
+		var start: float = layer.start
+		var life: float = layer.life
+		var tail: float = layer.tail_once()
+		if layer.kind < 0:
+			layer.kind = 1 if layer is ScreenFlash else (2 if layer is Burst else 0)
 		var since := t_smooth - start
-		var alive: bool = since >= 0.0 and since <= life + layer.tail() and t_smooth <= total + layer.tail()
-		var own: Dictionary = def.get("_style", style)
-		var t_layer: float = Style.step_time(t_smooth, own) if def.has("_style") else t_eff
-		var abs_layer: float = ((Style.step_time(t, own) if looping else t_layer) if def.has("_style") else abs_eff)
-		var local: float = since if layer is ScreenFlash else clampf(t_layer - start, 0.0, life + layer.tail())
-		if looping and layer is Burst and layer.continuous:
+		var alive: bool = since >= 0.0 and since <= life + tail and t_smooth <= total + tail
+		var styled: bool = layer.own_style != null
+		var own: Dictionary = layer.own_style if styled else style
+		var t_layer: float = Style.step_time(t_smooth, own) if styled else t_eff
+		var abs_layer: float = ((Style.step_time(t, own) if looping else t_layer) if styled else abs_eff)
+		var local: float = since if layer.kind == 1 else clampf(t_layer - start, 0.0, life + tail)
+		if looping and layer.kind == 2 and layer.continuous:
 			alive = true
 		if alive and layer.covers_screen() and not _shown():
 			alive = false
@@ -454,8 +459,8 @@ func apply(t: float) -> void:
 		if not alive:
 			continue
 		var u := 1.0 if life <= 0.0 else clampf(local / life, 0.0, 1.0)
-		if layer is Burst and life <= 0.0:
-			u = clampf(local / max(layer.tail(), 0.0001), 0.0, 1.0)
+		if layer.kind == 2 and life <= 0.0:
+			u = clampf(local / maxf(tail, 0.0001), 0.0, 1.0)
 		var base_style := style
 		style = own
 		layer.apply(Style.warp(u, own), local, abs_layer - start)
@@ -613,8 +618,9 @@ func _redraw() -> void:
 	if not built:
 		return
 	# A playing effect redraws in its next process anyway: moving several points in a frame (a projectile's head and tails)
-	# then costs one redraw, not one per point.
-	if playing and host != null and is_instance_valid(host) and host.is_processing() and host.is_inside_tree():
+	# then costs one redraw, not one per point. "Will process": the update pass drives it (Runner) and nothing pauses or
+	# disables it; a player driven by hand is disabled, so it redraws at once.
+	if playing and host != null and is_instance_valid(host) and host.is_inside_tree() and host.can_process() and Runner.has(host):
 		_points_moved = true
 		return
 	apply(time)
@@ -639,7 +645,7 @@ func off_screen() -> bool:
 			return false
 		var xf := (host as Node3D).global_transform
 		var r := (cull_radius + _point_reach() * _point_gain) * maxf(xf.basis.get_scale().x, maxf(xf.basis.get_scale().y, xf.basis.get_scale().z))
-		for plane in cam.get_frustum():
+		for plane in Runner.frustum(cam):
 			if plane.distance_to(xf.origin) > r:
 				return true
 		return false

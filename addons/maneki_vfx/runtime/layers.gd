@@ -25,11 +25,29 @@ class Base extends RefCounted:
 	## after it's placed once, the core skips it every frame. Set at build for layers that only depend on time.
 	var gpu := false
 	var gpu_placed := false
+	## Its timing, read from the definition once for the core's per-frame loop: when it starts and how long it lives (seconds),
+	## and its own style (a Dictionary) when a style rule gave it one, else null.
+	var start := 0.0
+	var life := 0.0
+	var own_style = null
+	## What the core's loop treats specially, set by the core on its first visit: -1 not known yet, 0 none, 1 a screen flash,
+	## 2 a burst.
+	var kind := -1
+	var _tail := -1.0
 
 	func setup(layer_def: Dictionary, player) -> void:
 		def = layer_def
 		ctx = player
 		is_3d = player.space == "3d"
+		start = float(def.get("start", 0.0))
+		life = float(def.get("life", 0.0))
+		own_style = def.get("_style")
+
+	## [method tail], worked out once: a layer's tail is fixed once it's built.
+	func tail_once() -> float:
+		if _tail < 0.0:
+			_tail = tail()
+		return _tail
 
 	func build(_parent: Node) -> void:
 		pass

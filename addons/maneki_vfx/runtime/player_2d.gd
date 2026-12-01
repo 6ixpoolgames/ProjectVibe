@@ -8,6 +8,7 @@ signal sustain_started
 signal released
 
 const Core := preload("core.gd")
+const Runner := preload("runner.gd")
 
 var core := Core.new()
 
@@ -42,13 +43,20 @@ func setup(checked_spec: Dictionary, style: Dictionary, shared = null) -> void:
 
 func _ready() -> void:
 	core.build()
+	set_process(false) # the effects' update pass (runner.gd) drives it
 
 
+# Driven by the effects' update pass each frame; called by hand only to drive a disabled player (tests, measures).
 func _process(delta: float) -> void:
 	core.process(delta)
 
 
+func _enter_tree() -> void:
+	Runner.add(self)
+
+
 func _exit_tree() -> void:
+	Runner.remove(self)
 	core._release_camera()
 
 

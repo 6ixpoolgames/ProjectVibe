@@ -24,6 +24,7 @@ func _ready() -> void:
 	_test_drawing(source)
 	TickDriver.tick = real_tick
 	_test_frame_rate()
+	await _test_update_pass()
 	await _test_abilities()
 	_finish()
 
@@ -209,6 +210,29 @@ func _test_frame_rate() -> void:
 	impact.free()
 	stepped.free()
 	smooth.free()
+
+
+# Every effect in the tree is updated by one pass a frame (runner.gd), not by its own _process; a disabled one is skipped.
+func _test_update_pass() -> void:
+	const Runner := preload("res://addons/maneki_vfx/runtime/runner.gd")
+	var driven: Node3D = Vfx.create(HIT, {"seed": 2})
+	var held: Node3D = Vfx.create(HIT, {"seed": 3})
+	add_child(driven)
+	add_child(held)
+	held.process_mode = Node.PROCESS_MODE_DISABLED
+	driven.play()
+	held.play()
+	_check(not driven.is_processing(), "an effect doesn't run its own _process: the update pass drives it")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(driven.time() > 0.03 and driven.time() < 0.07, "the pass moves an effect on once a frame (3 frames: %.3f s)" % driven.time())
+	_check(is_zero_approx(held.time()), "and skips one that's disabled")
+	_check(Runner.has(held), "an effect in the tree is in the pass")
+	remove_child(held)
+	_check(not Runner.has(held), "and leaves it when it leaves the tree")
+	held.free()
+	driven.free()
 
 
 func _test_abilities() -> void:
