@@ -11,6 +11,7 @@ any_of = Array[StringName]([&"status.combo.1", &"status.combo.2"])
 
 [resource]
 script = ExtResource("1_e4aw8")
+start_cue = &"cue.ability.heavy_smash"
 hit = ExtResource("h_heavy")
 windup_ticks = 20
 hit_ticks = 5

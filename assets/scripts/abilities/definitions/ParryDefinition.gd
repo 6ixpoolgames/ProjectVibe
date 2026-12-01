@@ -28,6 +28,7 @@ func _init() -> void:
 	start_effects = [load(PERFECT_PARRY), load(PARRY_WINDOW)]
 	running_effects = [load(GUARD)]
 	cancelled_by = [Tags.ABILITY.MOVEMENT_DASH] # a dash gets out of a guard, whatever the numbers
+	start_cue = &"cue.ability.parry" # VFX's parry flash; the guard's held effect is its stance's cue.status.guard
 	cooldown_ticks = 90
 	locks_out = [Tags.ABILITY.MOVEMENT, Tags.ABILITY.COMBAT]
 	interrupt_priority = 10

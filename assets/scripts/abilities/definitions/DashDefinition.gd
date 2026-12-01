@@ -48,6 +48,7 @@ func _init() -> void:
 	# Its length comes from its two phases (DashAbility.run_length_ticks), not duration_ticks.
 	duration_ticks = 0
 	cooldown_ticks = 120
+	start_cue = &"cue.ability.dash" # VFX's dash effect ([GameplayCues])
 	# The basic movement group: walk, sprint and jump.
 	locks_out = [Tags.ABILITY.MOVEMENT_BASIC]
 	interrupt_priority = 40 # above knockback's threshold (35)

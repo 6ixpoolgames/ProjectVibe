@@ -21,3 +21,4 @@ buffer_window_ticks = 9
 interrupt_priority = 15
 interrupt_threshold = 15
 combo_effect = ExtResource("e_combo_1")
+start_cue = &"cue.ability.heavy_attack"

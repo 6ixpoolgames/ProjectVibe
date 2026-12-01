@@ -16,6 +16,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was redone as hit interceptors on 2026-11-17, then in pawn redesign step 4b as a running effect: `ParryAbility` is a plain timed stance whose running effect grants `status.parrying` and holds a `ParryModifier`; the hit ability blocks a parried hit. Nothing parry-specific is left in the manager or the base, and `guard()` is only read by the debug drawing and tests.
 
 
+## 2026-12-01
+
+- **Cues for the base abilities** (the VFX lead's call: one cue path, the abilities' own start cues, which VfxManager will map by tag). Dash starts `cue.ability.dash` and Parry `cue.ability.parry` (set by their kinds' defaults, so every pawn's have them); HeavyAttack `cue.ability.heavy_attack` and HeavySmash `cue.ability.heavy_smash` (`heavy_attack.tres`, `heavy_smash.tres`, and their variants through `based_on`). The guard's held effect comes from its stance's `cue.status.guard`. With these, VfxManager's by-name watcher skips them.
+- **Animation and cue fields** on definitions: `animation`, `start_cue`, `end_cue`, and `AbilityStep.animation` and `length_from_marker` (animation/CHANGELOG.md).
+
 ## 2026-11-30
 
 - **Code review fixes** (code review, 2026-11-30): a rollback that loads a section without an ability switches it off **quietly** (`_switch_off(ability, true)`: the run is dropped with `StepTimeline.drop_run`, so no `ability_finished`, step exits or cooldown for an end the loaded state never had), and a revoke's drop is for **that revoke only** (`AbilityBase.revoked_at`), so revoke, rollback, revoke again can't free the node early (H7). `_run_actions` runs an ability's steps only while it still runs after its own `tick()` (H9). `_start` asks whether an action has no duration before `start()`, so one that cancels itself there isn't finished twice (M20). Knockback's falling push is clamped to 0..1, so a run that outlasts its push never turns it round (M23). A charge restore of 0 ticks moves the deadline at least a tick (no endless loop, M24).
