@@ -85,6 +85,15 @@ Owner's decisions, 2026-11-16:
 
 ## Done recently
 
+- **VFX v0** *(the vfx instance, 2026-12-01 to 12-02; [docs/vfx/](vfx/VFX_RUNTIME.md))*:
+  - **The fork:** maneki-vfx, forked (`addons/maneki_vfx/`).
+  - **The game's side:** `VfxManager` (cues keyed for rollback and replay, budgets, sockets, pooling), cue tags from `GameplayCues`, and projectile effects.
+  - **Effects:** the base abilities' effects, the courier's missile and shield, and the eldritch blast.
+  - **Performance** (with gameplay-net): time curves, held clocks, particles and beams on the GPU (route B), and the per-frame glue going to C++ (route A, in progress). A bolt went from 1.65 ms to 71 µs a frame.
+  - **Next:**
+    - graphics quality settings for effects ([VFX_QUALITY_PROPOSAL.md](vfx/VFX_QUALITY_PROPOSAL.md), approved 2026-12-02: measure first);
+    - impact effects for melee hit cues.
+
 - Pawn spec 8.15 (`65792c8`): parry, heroes, Go To Point, the mass battle, and the fix for a hero falling through unloaded ground.
 - Replay v0 (`60d6bc9`): recorder, reader and viewer, with motion version 2 at 2.7 MB a minute for 153 pawns.
 
@@ -140,11 +149,6 @@ Owner's decisions, 2026-11-16:
 
 ## Wishlist
 
-- **VFX from maneki-vfx, forked** *(the owner, 2026-11-29)*: https://github.com/francosae/maneki-vfx (MIT; a Godot 4.7 addon that compiles JSON effect files to shaders, seeded so every machine draws the same).
-  - **The plan:** take its code and branch it for our own use, if it works, fits the workflow and the architecture, and is fast enough for the first prototype.
-  - **When:** after the game's mechanics. The owner: UI and graphics come later.
-  - **The fit, from a first read:** the visual side of gameplay events (Unreal GAS's GameplayCues), played on clients and seeded from `DeterministicRandom` and the event's tick; costs capped through the significance manager; called VFX, since `effects/` means gameplay effects.
-  - **To check then:** Windows rendering (untested upstream), first-spawn and shader compile spikes (needs `warm_up`), and about 0.1 ms of GDScript per visible effect a frame.
 - **A C++ mover replacing move_and_slide** *(the owner asked 2026-11-16, then put it here: a bigger job than expected, with more knock-on effects than the rest of the performance work)*. A batched, deterministic collide-and-slide:
   - terrain on a fast height-and-slope path
   - swept spheres against static geometry shared with SightGeometry

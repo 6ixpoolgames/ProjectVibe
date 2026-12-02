@@ -2,6 +2,8 @@
 
 # maneki-vfx: this project's fork
 
+How the runtime works now, after this fork's performance changes (which layers run on the GPU, the clock, pooling, beams in shaders): [docs/vfx/VFX_RUNTIME.md](../../docs/vfx/VFX_RUNTIME.md).
+
 Forked from **maneki-vfx 0.2.0** (https://github.com/francosae/maneki-vfx, MIT; its licence is [LICENSE](LICENSE)), as agreed in [docs/vfx/VFX_PROPOSAL.md](../../docs/vfx/VFX_PROPOSAL.md). Fixes from upstream are picked over by hand; note each one in `docs/vfx/CHANGELOG.md` with the upstream version it came from.
 
 **Kept unchanged:** the runtime (`maneki_vfx.gd`, `runtime/`), the catalog, the built-in styles, the textures and the examples.

@@ -8,12 +8,15 @@ Tools for making visual effects. The rules they check are in [docs/vfx/VFX_STAND
 |---|---|
 | `bash tools/vfx/validate.sh <effects...>` | The addon's own check plus the house rules (`vfx_validate.gd`). Headless, a few seconds; exits 1 on any error. |
 | `bash tools/vfx/preview.sh [--compare] <effects...>` | Renders every effect given in one Godot window (`vfx_preview.tscn`), then `make_previews.py` turns the frames into `<name>.gif` and `<name>_sheet.png`. Seed 1, a fixed 25 fps and the effect's `preview` block, so a preview is the same every run. `--compare` also writes `<name>_compare.gif`: the last preview beside this one. |
+| `bash tools/vfx/compare_gpu.sh <effects...>` | Renders each effect with its layers driven on the GPU and all on the CPU (`MVFX_GPU=0`), and compares the stills pixel by pixel. Fails when they part by more than 24 levels in more than 0.1% of the pixels. Run it after any change to the shader compiler or the GPU path ([docs/vfx/VFX_RUNTIME.md](../../docs/vfx/VFX_RUNTIME.md)). |
+| `bash tools/godot_run.sh --path . --resolution 1280x720 -s res://tools/vfx/measure_cpu.gd` | What each effect costs the CPU: the first spawn (it compiles the shaders), warm spawns, and the update per copy per frame with 50 alive. `PROBE_RATE=12` measures on twos. Runs alone, like every measure. |
 | `bash tools/vfx/measure.sh <effects...>` | What effects cost (`vfx_measure.tscn`): the first spawn (loading and compiling shaders), then frame time and GPU time per effect with 20 copies on screen (`VFX_MEASURE_COPIES`, `VFX_MEASURE_SECONDS`). Takes the run lock alone, like every measure; writes `build/vfx_measure.json`. |
 
 **Preview settings,** as environment variables:
 - `VFX_PREVIEW_OUT`: the folder, default `build/vfx_previews`.
 - `VFX_PREVIEW_SIZE`: the frame size, default `480x360`.
 - `VFX_PREVIEW_FPS`: the frame rate, default `25`.
+- `VFX_PREVIEW_FRAME_RATE`: the effects' own animation rate, default `12` as in the game (0 for smooth).
 
 **How it frames an effect:** the camera looks from the front of a character facing −Z, a little to its right and above, at the effect's `preview.center`, and fits `preview.extent`. A dark floor with a metre grid sits at `preview.ground`. Held effects play `preview.loops` passes; looping ones play for that many durations. Trailing frames where nothing is drawn are cut.
 

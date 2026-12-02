@@ -4,13 +4,22 @@
 
 Plays visual effects for gameplay moments on the machines that draw, the same on every machine and in every replay. Gameplay says what happened (an ability started, a hit landed); this system decides how it looks. That's Unreal's GameplayCue pattern.
 
-**Status:** partly built, tier 0. Cues from abilities work with no code. Not built yet:
-- cues from status effects,
-- the cue section in snapshots for server-only facts such as hits (gameplay-net's part),
-- cue tags,
-- a millisecond budget alongside the count caps.
+**Status:** tier 0, in use.
+- **Working:**
+  - Cues from abilities need no code.
+  - Cue tags from `GameplayCues` (an ability's start cue, a clip marker, a hit) play the tags' effects.
+  - Projectiles carry their own effects.
+  - Effects are pooled, and most of their layers run on the GPU.
+- **Not built yet:**
+  - the effects for melee hit cues (the cues exist);
+  - the cue section in snapshots that brings server-decided hits to clients (gameplay-net's);
+  - a millisecond budget alongside the count caps;
+  - the graphics quality settings ([docs/vfx/VFX_QUALITY_PROPOSAL.md](../../../docs/vfx/VFX_QUALITY_PROPOSAL.md)).
 
-The design is in [docs/vfx/VFX_PROPOSAL.md](../../../docs/vfx/VFX_PROPOSAL.md), and the rules for making effects in [docs/vfx/VFX_STANDARDS.md](../../../docs/vfx/VFX_STANDARDS.md).
+**The docs:**
+- The design: [docs/vfx/VFX_PROPOSAL.md](../../../docs/vfx/VFX_PROPOSAL.md).
+- The rules for making effects: [docs/vfx/VFX_STANDARDS.md](../../../docs/vfx/VFX_STANDARDS.md).
+- How the effects runtime builds and draws them, and what runs on the GPU: [docs/vfx/VFX_RUNTIME.md](../../../docs/vfx/VFX_RUNTIME.md).
 
 ## Pieces
 
@@ -55,20 +64,39 @@ Pass the tick the moment happened on, not the current tick. A cue that arrives l
 - **Rollback:** a re-run tick never starts an effect. A cue that started after the tick a rollback went back to must be played again during the re-run, or still match the ability's start tick; otherwise it was predicted wrongly and fades out over `fade_seconds`.
 - **Replay:** `seek_to_tick(tick)` ends cues that start after the tick and moves the rest to the frame they'd be on.
 - **Seeds:** each effect's particles are seeded from its key through `DeterministicRandom`, so every machine draws the same thing.
-- **Budgets:** hero (12, any distance), combat (32 within 60 m, ends its oldest when full), ambient (16 within 30 m, skips new cues) and footstep (12 within 20 m, skips). Overall cap: `max_live_total` (96), lowest priority first. Measured cost: 0.06–0.18 ms of frame time per playing effect (`tools/vfx/measure.sh`).
+- **Budgets:**
+  - **Classes:**
+    - hero (12, any distance): the local player's own combat cues;
+    - combat (32 within 60 m; ends its oldest when full);
+    - ambient (16 within 30 m; skips new cues when full);
+    - footstep (12 within 20 m; skips).
+  - **Overall cap:** `max_live_total` (96), lowest priority first.
+  - **Cost:** per effect per frame, 8 to 71 µs of CPU on twos, depending on the effect (the table in [VFX_RUNTIME.md](../../../docs/vfx/VFX_RUNTIME.md)).
 - **Sockets:**
-  - A node named like the socket under the pawn comes first.
-  - Then a bone of that name.
-  - Then the stand-in bone from `socket_stand_ins` (the palms use the middle-finger bones until the rig has palm sockets).
+  - A pawn with a `PawnAnimator` gives its sockets itself (`PawnAnimator.get_socket`, made once).
+  - Otherwise, a node named like the socket under the source comes first, then a bone of that name, then a stand-in bone from `socket_stand_ins` (the humanoid profile's names first, then the VRoid base's).
 
   If the effect declares a point of the socket's name, that point follows the socket. Otherwise the whole effect sits on it.
+- **Frame steps:**
+  - Effects animate at `frame_rate` (12) frames a second, held between: the hand-drawn look, and a redraw a fifth as often at 60 fps.
+  - Each effect's steps are offset by its seed.
+  - An effect's own `frame_rate` wins (say 60 for one that must stay smooth).
+- **Pooling:** an ended effect goes back to its file's pool (`pool_per_effect`, 16), and the next cue of that file reuses it. The pool is freed with the manager.
+- **Clocks:** `GameplayCues` tag cues aren't re-checked after a rollback, since they can't be sent again. When the clock goes back outside a rollback (a load, a match reset), every cue is seeked as a replay would be.
 - **Facing:**
   - An effect that follows a Pawn rides its `Visual/Model`, which turns with the pawn's facing and is smoothed between ticks; the Pawn's root never turns.
   - An effect left in the world starts turned to the pawn's yaw.
   - Effects face −Z, the pawn's front.
 - **Where nothing draws** (`draws` off: headless runs, a dedicated server), cues are still keyed, counted and ended on time, but no effect is made.
-- **Warm-up:** effects listed in `warm_up` compile when the module starts. A first spawn otherwise costs 40–160 ms.
+- **Warm-up:** the cue sets' effects, and those listed in `warm_up`, compile when the module starts. A first spawn otherwise costs 100 to 400 ms while its shaders compile; later spawns 0.35 to 2 ms, and pooled ones less.
 
 ## Tests
 
-`bash tools/run_tests.sh vfx` runs `vfx_selftest`. It covers keying, seeds, re-run ticks, rollback confirmation, budgets, late starts, held cues, seeking, and, with drawing on, sockets, body scaling and world placement.
+`bash tools/run_tests.sh vfx` runs `vfx_selftest` and `vfx_native_selftest`.
+- **`vfx_selftest` covers:**
+  - keying, seeds, re-run ticks, rollback confirmation (in TickDriver's order), budgets, late starts, held cues, seeking, the clock going back;
+  - frame steps, GPU-driven layers and shared materials, and pooling;
+  - with drawing on: sockets, body scaling and world placement;
+  - a real faction pawn's abilities and cue tags.
+- **`vfx_native_selftest`** compares `VfxStrips` with its GDScript twin.
+- **The GPU path against the CPU path:** `tools/vfx/compare_gpu.sh` renders both and compares them pixel by pixel. It needs a window, so it isn't a suite; run it after changing the shader compiler or the GPU path.

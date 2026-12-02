@@ -35,6 +35,8 @@ SPECS = [
     ("TEST_AND_DEBUG_CODE.md", "Test and debug code"), ("wiki/WIKI_SPEC.md", "Wiki"),
     ("state_store/STATE_STORE_SPEC.md", "State store"), ("abilities/ABILITY_SPEC.md", "Abilities"), ("tags/TAG_SPEC.md", "Tags"),
     ("tags/TAGS.md", "Tag list"), ("ARCHITECTURE.md", "Architecture"),
+    ("vfx/VFX_PROPOSAL.md", "VFX"), ("vfx/VFX_STANDARDS.md", "VFX standards"), ("vfx/VFX_RUNTIME.md", "VFX runtime"),
+    ("vfx/VFX_QUALITY_PROPOSAL.md", "VFX quality settings"), ("vfx/CHANGELOG.md", "VFX effects and fork changelog"),
 ]
 LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)\)")
 

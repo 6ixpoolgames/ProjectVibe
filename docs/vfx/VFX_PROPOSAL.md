@@ -4,6 +4,8 @@
 
 **Status:** agreed (the owner, 2026-12-01): every recommendation below. gameplay-net (coding lead) and art/animation (the gacha heroine session) reviewed it first. Step 1 is under way; the rules for everyone who makes effects are in [VFX_STANDARDS.md](VFX_STANDARDS.md).
 
+**Built since** (2026-12-01 to 12-02): steps 1 to 3 (the fork, the standards and tools, `VfxManager`), cue tags, projectile effects and pooling. The runtime's performance work (route B on the GPU, route A in C++) is in [VFX_RUNTIME.md](VFX_RUNTIME.md). The graphics settings are in [VFX_QUALITY_PROPOSAL.md](VFX_QUALITY_PROPOSAL.md).
+
 **Goal:** get visual effects into the framework (spell casts, projectiles, impacts, shields, trails, footstep dust) so they:
 - draw the same on every machine and in replays,
 - cost a known, capped amount,

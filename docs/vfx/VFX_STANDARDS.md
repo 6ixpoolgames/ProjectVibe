@@ -84,12 +84,26 @@ All three are gameplay settings, with the player's intensity sliders and photose
 
 ## 7. Budgets (provisional)
 
-**What effects cost, measured** (`tools/vfx/measure.sh`, 2026-12-01, the owner's PC):
-- The courier's effects cost **0.06–0.18 ms of frame time each** with 20 to 100 on screen (the hit 0.06, the cast 0.07, the dart 0.11, the shield 0.18). The cost grows in step with the count, and nearly all of it is CPU, in the runtime's GDScript; the GPU cost is a few hundredths of a millisecond.
-- So **a dozen big effects cost about 2 ms.**
-- A **first spawn costs 40–160 ms** while shaders compile, a visible hitch. Effects are warmed up while a match loads, so author nothing that relies on spawning unseen effects mid-fight.
+**What effects cost, measured** (2026-12-02, the owner's PC; [VFX_RUNTIME.md](VFX_RUNTIME.md) has the table):
+- **CPU per effect per frame**, at the game's 12 fps effect rate: an impact or dash 8–17 µs, a held shield 22 µs, a cast 34 µs, a projectile 47–71 µs. The CPU cost comes from what can't run on the GPU: following points, lights and beam ends.
+- **GPU:** a few hundredths of a millisecond per effect, mostly overdraw from large soft layers.
+- **First spawn:** 100–400 ms while shaders compile, a visible hitch. Effects are warmed up while a match loads, so author nothing that relies on spawning unseen effects mid-fight. Later spawns cost 0.35–2 ms; pooled ones less.
 
-Measure a new effect with `measure.sh` when it's bigger than the courier's shield.
+Measure a new effect with `tools/vfx/measure_cpu.gd` and `measure.sh` when it's bigger than the courier's shield.
+
+**Keep layers on the GPU.** A layer that only depends on time is driven by its shader and costs the CPU nothing per frame ([VFX_RUNTIME.md](VFX_RUNTIME.md), "Which path a layer takes"):
+- Give it a constant `position` and animate it with `size`, `scale`, `rotation` and `opacity` curves.
+- Use `follow` only for a layer that must ride something moving (a hand, a projectile's head).
+- In materials, use number curves, not colour curves: mix two palette colours by a number curve.
+- Prefer straight or sagging beams. Jagged ones are rebuilt on the CPU on every strike.
+- Use lights sparingly: one small light per big effect at most.
+
+**Frame rate:** effects animate at the game's effect rate, 12 frames a second held between, for the hand-drawn look. An effect that must stay smooth (a telegraph whose timing must read exactly) sets `"frame_rate": 60`.
+
+**Roles and quality** (the planned graphics settings, [VFX_QUALITY_PROPOSAL.md](VFX_QUALITY_PROPOSAL.md)):
+- Give every layer its `role`.
+- Lower quality presets drop whole roles (`ambient`, `smoke`, `distortion`, secondary `glow`), cut particle counts and turn lights off.
+- Anything that carries gameplay information (a telegraph's shape, a guard's barrier, an impact's centre) is `core`, which is never dropped.
 
 Until the budget dials are set:
 - **Layers:** 12 or fewer per effect.

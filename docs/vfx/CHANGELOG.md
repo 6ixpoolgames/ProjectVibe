@@ -2,6 +2,15 @@
 
 Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`assets/vfx/`) and these docs. Tools: `tools/vfx/CHANGELOG.md`.
 
+
+## 2026-12-02: documentation pass
+
+- **New pages:**
+  - [VFX_RUNTIME.md](VFX_RUNTIME.md): how the effects runtime builds and draws an effect, which layers run on the GPU and why, the clock, frame steps, pooling, shared materials, beams in shaders, costs and checks.
+  - [VFX_QUALITY_PROPOSAL.md](VFX_QUALITY_PROPOSAL.md): the graphics quality settings, approved.
+- **The VFX docs go up to the wiki:** the proposal, standards, runtime, quality settings and this changelog are in `tools/docs/build_wiki.py`'s spec list. Before, only the `assets/scripts/vfx/` system pages were.
+- **The standards' budget section** has today's costs, plus how to keep layers on the GPU, the frame rate, and roles for the quality presets. The agents' `vfx-authoring` skill matches.
+- **Updated:** the system README (status, sockets, frame steps, pooling, tests), the tools README (`compare_gpu.sh`, `measure_cpu.gd`), the roadmap (VFX v0 done, what's next), and the proposal's status.
 ## Refactor tags
 
 | Where | What and why |
