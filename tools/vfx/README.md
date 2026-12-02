@@ -11,6 +11,7 @@ Tools for making visual effects. The rules they check are in [docs/vfx/VFX_STAND
 | `bash tools/vfx/compare_gpu.sh <effects...>` | Renders each effect with its layers driven on the GPU and all on the CPU (`MVFX_GPU=0`), and compares the stills pixel by pixel. Fails when they part by more than 24 levels in more than 0.1% of the pixels. Run it after any change to the shader compiler or the GPU path ([docs/vfx/VFX_RUNTIME.md](../../docs/vfx/VFX_RUNTIME.md)). |
 | `bash tools/godot_run.sh --path . --resolution 1280x720 -s res://tools/vfx/measure_cpu.gd` | What each effect costs the CPU: the first spawn (it compiles the shaders), warm spawns, and the update per copy per frame with 50 alive. `PROBE_RATE=12` measures on twos. Runs alone, like every measure. |
 | `python tools/vfx/dashboard_card.py` | Writes VFX's card for the studio dashboard (`tools/dashboard/README.md`): `../dashboard/vfx/card.json` and its GIFs, from the latest renders and measures in `build/` (previews, Ultra beside Low, GPU beside CPU, the game sample, `measure_cpu` costs with the last measure beside them), plus the status, backlog and decisions kept by hand in `../dashboard/vfx/notes.json`. GIFs over about 2 MB are shrunk for phones. |
+| `bash tools/godot_run.sh --shared --headless --path . -s res://tools/vfx/inspect_effects.gd` | The effect inspector's data (`build/vfx_inspect.json`): every house effect built at Ultra, Medium and Low through the runtime. It lists each layer's type and role, whether it runs on the GPU or the CPU (and why it's on the CPU), and which presets build it. |
 | `bash tools/vfx/dashboard_run.sh <what> [effect]` | The dashboard's VFX buttons (`tools/dashboard/actions.json`): `preview`, `compare`, `quality`, `measure` or `ingame`, for one effect or `all`, through the project's run tools, then the card is rewritten. |
 | `bash tools/vfx/measure.sh <effects...>` | What effects cost (`vfx_measure.tscn`): the first spawn (loading and compiling shaders), then frame time and GPU time per effect with 20 copies on screen (`VFX_MEASURE_COPIES`, `VFX_MEASURE_SECONDS`). Takes the run lock alone, like every measure; writes `build/vfx_measure.json`. |
 
@@ -76,5 +77,7 @@ python tools/vfx/make_runes.py seal out.png --style carved --points 7 --size 102
 - **Wrapping round a ring:** `rune_band()` (strips) and `seal_ring()` (a seal repeated round a ring) in `make_shield.py`.
 
 **Rendering can't be headless:** Godot needs a GPU and a window to draw shaders.
+
+**MP4s:** with `imageio-ffmpeg` installed (`python -m pip install --user imageio-ffmpeg`), `make_previews.py` also writes `<name>.mp4`: full colour, about half the GIF's size, and a video player can step it frame by frame or slow it down.
 
 **`make_previews.py` needs Pillow and numpy:** `python -m pip install --user pillow numpy`.

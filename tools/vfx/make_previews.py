@@ -54,6 +54,25 @@ def write_gif(frames: list, fps: int, path: Path) -> None:
                     optimize=False, disposal=1)
 
 
+def write_mp4(frames: list, fps: int, path: Path) -> bool:
+    """The clip as an H.264 MP4 too, when imageio-ffmpeg is installed: full colour, far smaller than the GIF, and a video player can
+    step it frame by frame or slow it down. Returns False (and writes nothing) without it."""
+    try:
+        import imageio_ffmpeg
+        import numpy as np
+    except ImportError:
+        return False
+    width, height = frames[0].size
+    even = (width - width % 2, height - height % 2) # H.264 wants even sizes
+    writer = imageio_ffmpeg.write_frames(str(path), even, fps=fps, codec="libx264", pix_fmt_out="yuv420p", quality=8,
+                                         macro_block_size=1, ffmpeg_log_level="error")
+    writer.send(None)
+    for frame in frames:
+        writer.send(np.ascontiguousarray(np.asarray(frame.convert("RGB").crop((0, 0) + even))))
+    writer.close()
+    return True
+
+
 def read_gif(path: Path, fps: int) -> list:
     """A GIF's frames, one per frame period: Pillow merges identical frames into one longer one when it saves."""
     frames = []
@@ -141,6 +160,7 @@ def main() -> int:
         gif_path = folder / (meta["name"] + ".gif")
         before = read_gif(gif_path, meta["fps"]) if compare and gif_path.exists() else None
         write_gif(frames, meta["fps"], gif_path)
+        write_mp4(frames, meta["fps"], folder / (meta["name"] + ".mp4"))
         if before:
             write_compare(before, frames, meta["fps"], folder / (meta["name"] + "_compare.gif"))
             print("make_previews: %s: compared with the last preview -> %s_compare.gif" % (meta["name"], meta["name"]))
