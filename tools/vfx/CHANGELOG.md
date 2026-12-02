@@ -3,6 +3,14 @@
 Newest first.
 
 
+
+## 2026-12-02: the dashboard card
+
+- **`dashboard_card.py`** writes VFX's card for the studio dashboard:
+  - galleries of every effect's latest preview, Ultra beside Low, the GPU path beside the CPU path, and the game sample;
+  - a CPU cost table, with the last measure beside it and regressions in red;
+  - the backlog and the owner's open decisions, kept in `notes.json` beside the card.
+- **`dashboard_run.sh`** runs the dashboard's VFX buttons (re-render, compare, quality, measure, record the sample) and rewrites the card. They're listed in `tools/dashboard/actions.json`.
 ## 2026-12-02: quality variants; close-up and high-resolution measures
 
 - `quality_variants.py` writes copies of effects with the planned quality dials applied (lights off, roles dropped, glow size, particle density, noise octaves, and the Medium and Low presets), so their cost can be measured before the dials exist.
