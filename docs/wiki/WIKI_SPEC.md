@@ -28,7 +28,7 @@ Systems                  one section per system folder
     Reference            its REFERENCE.md
     Changelog            its CHANGELOG.md
 Class index              every class A to Z: system, what it extends, its one-line summary
-Specs                    the design documents in docs/
+Designs                  the design documents in docs/, grouped by department (build_wiki.py DESIGNS)
 Roadmap                  docs/ROADMAP.md
 Refactor board           every changelog's refactor candidates in one table, sortable by system and size
 Recent changes           every changelog's entries merged by date, newest first

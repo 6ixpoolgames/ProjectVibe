@@ -27,17 +27,40 @@ BUILD = os.path.join(PROJECT, "build", "wiki")
 SOURCE = os.path.join(BUILD, "docs") # MkDocs' input folder
 NOT_PRODUCTION = {"tests", "debug", "samples"}
 # The design specs, in the order they're listed, with a title each. docs/legacy is the old code's and stays out.
-SPECS = [
-    ("pawn/PAWN_SPEC.md", "Pawn"), ("pawn/REDESIGN_LOG.md", "Pawn redesign log"), ("pawn/PLAYER_AND_CAMERA.md", "Player and camera"),
-    ("navigation/NAV_SPEC.md", "Navigation"),
-    ("netcode/NETCODE_SPEC.md", "Netcode"), ("scaling/SCALING_SPEC.md", "Scaling"), ("streaming/STREAMING_SPEC.md", "Streaming"),
-    ("world/WORLD_SPEC.md", "World"), ("replay/REPLAY_SPEC.md", "Replay"), ("diagnostics/DIAGNOSTICS_SPEC.md", "Diagnostics"),
-    ("TEST_AND_DEBUG_CODE.md", "Test and debug code"), ("wiki/WIKI_SPEC.md", "Wiki"),
-    ("state_store/STATE_STORE_SPEC.md", "State store"), ("abilities/ABILITY_SPEC.md", "Abilities"), ("tags/TAG_SPEC.md", "Tags"),
-    ("tags/TAGS.md", "Tag list"), ("ARCHITECTURE.md", "Architecture"),
-    ("vfx/VFX_PROPOSAL.md", "VFX"), ("vfx/VFX_STANDARDS.md", "VFX standards"), ("vfx/VFX_RUNTIME.md", "VFX runtime"),
-    ("vfx/VFX_QUALITY_PROPOSAL.md", "VFX quality settings"), ("vfx/CHANGELOG.md", "VFX effects and fork changelog"),
+# The design documents in docs/, by department: the wiki's "Designs" menu, in this order. A new document is added here (and
+# check_links.py checks its links); a department's README comes first in its section.
+DESIGNS = [
+    ("Overview", [("ARCHITECTURE.md", "Architecture"), ("TEST_AND_DEBUG_CODE.md", "Test and debug code"),
+                  ("agents/WORKING_IN_PARALLEL.md", "Working in parallel"), ("wiki/WIKI_SPEC.md", "Wiki"),
+                  ("reviews/CODE_REVIEW_2026-12-02.md", "Code review, 2026-12-02")]),
+    ("Pawns and gameplay", [("pawn/PAWN_SPEC.md", "Pawn"), ("pawn/PLAYER_AND_CAMERA.md", "Player and camera"),
+                            ("abilities/ABILITY_SPEC.md", "Abilities"), ("tags/TAG_SPEC.md", "Tags"), ("tags/TAGS.md", "Tag list"),
+                            ("pawn/UNITS_PROPOSAL.md", "Units"), ("pawn/ENTITIES_PROPOSAL.md", "Entities"),
+                            ("pawn/AI_SCORING_PROPOSAL.md", "AI scoring"), ("pawn/MEMORY_AND_SENSES_PROPOSAL.md", "AI memory and senses"),
+                            ("pawn/PER_PAWN_COST_PROPOSAL.md", "Per-pawn cost"), ("pawn/PAWN_CHECKPOINT.md", "Pawn checkpoint"),
+                            ("pawn/REDESIGN_LOG.md", "Pawn redesign log"), ("save_load/SAVE_LOAD_PROPOSAL.md", "Save and load")]),
+    ("Engine", [("state_store/STATE_STORE_SPEC.md", "State store"), ("scaling/SCALING_SPEC.md", "Scaling"),
+                ("navigation/NAV_SPEC.md", "Navigation"), ("replay/REPLAY_SPEC.md", "Replay"),
+                ("diagnostics/DIAGNOSTICS_SPEC.md", "Diagnostics")]),
+    ("Networking", [("netcode/NETCODE_SPEC.md", "Netcode")]),
+    ("World", [("world/WORLD_SPEC.md", "World"), ("streaming/STREAMING_SPEC.md", "Streaming")]),
+    ("Art", [("art/README.md", "Art")]),
+    ("Animation", [("animation/ANIMATION_PROPOSAL.md", "Animation")]),
+    ("VFX", [("vfx/VFX_PROPOSAL.md", "VFX"), ("vfx/VFX_RUNTIME.md", "VFX runtime"), ("vfx/VFX_STANDARDS.md", "VFX standards"),
+             ("vfx/VFX_QUALITY_PROPOSAL.md", "VFX quality settings"), ("vfx/CHANGELOG.md", "VFX effects and fork changelog"),
+             ("vfx/format/README.md", "Effect files: overview"), ("vfx/format/format.md", "Effect files: format"),
+             ("vfx/format/catalog.md", "Effect files: catalog"), ("vfx/format/particles.md", "Effect files: particles"),
+             ("vfx/format/beams-lights-screens-decals.md", "Effect files: beams, lights, screens, decals"),
+             ("vfx/format/models.md", "Effect files: models"), ("vfx/format/styles.md", "Effect files: styles"),
+             ("vfx/format/user-assets.md", "Effect files: your own assets"), ("vfx/format/artifacts.md", "Effect files: artifacts"),
+             ("vfx/format/reference-matching.md", "Effect files: matching a reference"),
+             ("vfx/format/polish-checklist.md", "Effect files: polish checklist")]),
+    ("UI and dialogue", [("ui/UI_V0_PROPOSAL.md", "UI"), ("ui/UI_ART_STANDARDS.md", "UI art standards"),
+                         ("ui/ART_REQUESTS.md", "UI art requests"), ("dialogue/DIALOGUE_PROPOSAL.md", "Dialogue")]),
+    ("Audio", [("audio/AUDIO_SPEC.md", "Audio")]),
 ]
+# Every design document, in menu order.
+SPECS = [entry for _section, entries in DESIGNS for entry in entries]
 LINK = re.compile(r"(!?\[[^\]]*\])\(([^)\s]+)\)")
 
 # Source file (absolute) -> its page in the site (relative to SOURCE). Filled while gathering, then used to rewrite links.
@@ -132,7 +155,8 @@ def plan_pages(systems: list) -> None:
                 page_of[os.path.join(folder, file_name)] = "systems/%s/%s" % (name, page)
     for path, _title in SPECS:
         if os.path.isfile(os.path.join(DOCS, path)):
-            page_of[os.path.join(DOCS, path)] = "specs/" + os.path.basename(path).lower().replace("_", "-")
+            # Named by folder and file (designs/vfx/format/readme.md): two departments may each have a README.
+            page_of[os.path.join(DOCS, path)] = "designs/" + path.lower().replace("_", "-")
     page_of[os.path.join(DOCS, "ROADMAP.md")] = "roadmap.md"
     page_of[os.path.join(DOCS, "CLASS_INDEX.md")] = "class-index.md"
     page_of[os.path.join(PROJECT, "tools", "docs", "README.md")] = "writing-docs.md"
@@ -276,10 +300,14 @@ def menu(systems: list) -> list:
             if has_page(name, page):
                 pages.append({label: "systems/%s/%s" % (name, page)})
         system_entries.append({title_of(name): pages})
-    specs = [{title: page_of[os.path.join(DOCS, path)]} for path, title in SPECS if os.path.join(DOCS, path) in page_of]
+    designs = []
+    for section, entries in DESIGNS:
+        pages = [{title: page_of[os.path.join(DOCS, path)]} for path, title in entries if os.path.join(DOCS, path) in page_of]
+        if pages:
+            designs.append({section: pages})
     return [
         {"Home": "index.md"}, {"Getting started": "getting-started.md"}, {"Systems": system_entries},
-        {"Class index": "class-index.md"}, {"Specs": specs}, {"Refactor board": "refactor-board.md"},
+        {"Class index": "class-index.md"}, {"Designs": designs}, {"Refactor board": "refactor-board.md"},
         {"Recent changes": "recent-changes.md"}, {"Roadmap": "roadmap.md"}, {"Glossary": "glossary.md"},
         {"Writing the docs": "writing-docs.md"},
     ]

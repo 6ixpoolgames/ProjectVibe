@@ -45,13 +45,13 @@ Built for designers first: sensible defaults, settings in the inspector, and cle
 
     [:octicons-arrow-right-24: Find a class](class-index.md)
 
--   :material-file-document-multiple-outline:{ .lg .middle } **Specs**
+-   :material-file-document-multiple-outline:{ .lg .middle } **Designs**
 
     ---
 
-    The design documents: what each system is meant to become, including what isn't built yet.
+    The design documents by department (gameplay, engine, networking, world, art, animation, VFX, UI and dialogue, audio): what each part is meant to become, including what isn't built yet.
 
-    [:octicons-arrow-right-24: Read the specs](specs/pawn-spec.md)
+    [:octicons-arrow-right-24: Read the designs](designs/pawn/pawn-spec.md)
 
 -   :material-wrench-outline:{ .lg .middle } **Refactor board**
 

@@ -49,7 +49,7 @@ before_tick → input → capture input → simulate → after_simulate → reco
 
 Fixed ticks are what make networking, rollback and replays possible: every machine runs the same ticks with the same inputs. Pawns far from any player run every 2nd or 4th tick, which is how a battle of hundreds stays affordable.
 
-See [singletons](systems/singletons/index.md) (TickDriver) and the [scaling spec](specs/scaling-spec.md).
+See [singletons](systems/singletons/index.md) (TickDriver) and the [scaling spec](designs/scaling/scaling-spec.md).
 
 ## 5. Abilities and AI
 
