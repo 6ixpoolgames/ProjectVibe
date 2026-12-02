@@ -13,6 +13,15 @@ a day, L more.
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-03
+
+- **Check tools:** `tools/animation/clip_check.gd --record <folder> <fps>` records every clip frame by frame for
+  `tools/vfx/make_previews.py` (MP4, GIF, contact sheet), and `--ik-compare` shows a character twice, foot IK off and on.
+  `tools/animation/measure_ik.gd` times foot IK and head look on 300 characters: 19.4-19.6 µs a character for the foot IK,
+  5.3-5.8 for the head look, about 25 for both. Note for every headless measure: with no window that can draw, Godot's main loop
+  sleeps the low-processor time every frame (6.9 ms) whatever the mode, which hides any cost under it; the measure sets
+  `OS.low_processor_usage_mode_sleep_usec = 0`. Earlier headless numbers taken under that floor read too low.
+
 ## 2026-12-02
 
 - **The head look of a pawn drawn from snapshots** follows the look its server sends when the pawn has `replicate_look` on (`PawnAnimator._look_direction`), and its facing otherwise.
