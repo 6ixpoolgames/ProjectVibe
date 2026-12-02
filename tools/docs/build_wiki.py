@@ -44,7 +44,7 @@ DESIGNS = [
                 ("diagnostics/DIAGNOSTICS_SPEC.md", "Diagnostics")]),
     ("Networking", [("netcode/NETCODE_SPEC.md", "Netcode")]),
     ("World", [("world/WORLD_SPEC.md", "World"), ("streaming/STREAMING_SPEC.md", "Streaming")]),
-    ("Art", [("art/README.md", "Art")]),
+    ("Art", [("art/README.md", "Art"), ("art/OUTFIT_WORKFLOW.md", "Outfit and body workflow")]),
     ("Animation", [("animation/ANIMATION_PROPOSAL.md", "Animation")]),
     ("VFX", [("vfx/VFX_PROPOSAL.md", "VFX"), ("vfx/VFX_RUNTIME.md", "VFX runtime"), ("vfx/VFX_STANDARDS.md", "VFX standards"),
              ("vfx/VFX_QUALITY_PROPOSAL.md", "VFX quality settings"), ("vfx/CHANGELOG.md", "VFX effects and fork changelog"),

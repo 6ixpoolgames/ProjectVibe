@@ -4,7 +4,7 @@
 
 The art department's documentation: how characters, outfits, props and animations are made, and how they get into the game. It's published on the wiki under **Designs → Art**.
 
-**Status:** the home is set up; the art sessions move their handbooks in.
+**Status:** in use. Handbooks so far: [Outfit and body workflow](OUTFIT_WORKFLOW.md) (making outfits and setting proportions on the shared base body).
 
 ## Where art lives
 
