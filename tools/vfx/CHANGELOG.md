@@ -2,21 +2,12 @@
 
 Newest first.
 
-
-
-
 ## 2026-12-02: MP4 previews, the effect inspector, cost history
 
-- **MP4s:** `make_previews.py` writes an MP4 beside each preview GIF when `imageio-ffmpeg` is installed: full colour, about half the GIF's size, and steppable or slowed in a video player. The dashboard card shows the MP4 when there is one.
-- **The effect inspector:** `inspect_effects.gd` builds every house effect at Ultra, Medium and Low and records, per layer, where it runs (GPU or CPU, and why) and what each preset builds. The card shows it as a table, with CPU layers and dropped layers marked. The dashboard buttons refresh it.
-- **Cost history:** each new `measure_cpu` run is kept, with the commit it ran on, in `measure_history.json` beside the card (the last 30). The card shows the last six side by side and marks an effect that grew by more than 10%. It's drawn as charts (the dashboard's chart section), grouped by size: projectiles and casts, impacts and shields, and abilities. Video items carry their frame rate, so the player's frame step is one frame.
-## 2026-12-02: the dashboard card
+- **MP4s:** `make_previews.py` writes an MP4 beside each preview GIF when `imageio-ffmpeg` is installed: full colour, about half the GIF's size, and steppable or slowed in a video player.
+- **The effect inspector:** `inspect_effects.gd` builds every house effect at Ultra, Medium and Low and records, per layer, where it runs (GPU or CPU, and why) and what each preset builds.
+- **Cost history:** each new `measure_cpu` run is kept, with the commit it ran on, in `measure_history.json` (the last 30), so a regression shows against earlier runs.
 
-- **`dashboard_card.py`** writes VFX's card for the studio dashboard:
-  - galleries of every effect's latest preview, Ultra beside Low, the GPU path beside the CPU path, and the game sample;
-  - a CPU cost table, with the last measure beside it and regressions in red;
-  - the backlog and the owner's open decisions, kept in `notes.json` beside the card.
-- **`dashboard_run.sh`** runs the dashboard's VFX buttons (re-render, compare, quality, measure, record the sample) and rewrites the card. They're listed in `tools/dashboard/actions.json`.
 ## 2026-12-02: quality variants; close-up and high-resolution measures
 
 - `quality_variants.py` writes copies of effects with the planned quality dials applied (lights off, roles dropped, glow size, particle density, noise octaves, and the Medium and Low presets), so their cost can be measured before the dials exist.

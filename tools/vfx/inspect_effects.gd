@@ -1,5 +1,5 @@
 # Written by Claude (claude-opus-5-5), 2026-12-02. History: tools/vfx/CHANGELOG.md.
-## What each house effect is made of, for the dashboard's effect inspector: per layer, its type and role, whether it runs on the GPU
+## What each house effect is made of, the effect inspector: per layer, its type and role, whether it runs on the GPU
 ## or the CPU (docs/vfx/VFX_RUNTIME.md, "Which path a layer takes"), and whether each graphics preset builds it. Builds every
 ## effect at Ultra, Medium and Low through the real runtime, so the answers are the runtime's, not a copy of its rules.
 ## [codeblock]

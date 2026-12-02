@@ -8,7 +8,7 @@
 # Numbers: for each clip, over every frame at 30 a second, the lowest sole socket (foot_l, foot_r) above the model's origin (the
 # pawn's feet), the head top at the clip's start, and the smallest side-to-side gap between the knees (negative: they've crossed).
 # Shots: the models side by side, posed at each time of one clip, saved as <folder>/<clip>_<t>.png.
-# For the dashboard (tools/animation/dashboard_card.py): --ik puts the framework's FootIK on (numbers and shots as the game shows them;
+# --ik puts the framework's FootIK on (numbers and shots as the game shows them;
 # measured a frame after posing, since modifiers run in the skeleton's update); --only <clip,clip> limits the clips; --json <path>
 # writes the numbers and the rig's facts (contacts and heel pitch, sockets, spring-bone chains, triangles); --each <folder> <fraction>
 # shoots every clip at that fraction of its length, as <folder>/<clip>.png.
@@ -148,7 +148,7 @@ func _sample_step() -> bool:
 	return false
 
 
-## The rig's facts for the dashboard: its ground contacts and heel pitch, sockets, spring-bone chains and triangles.
+## The rig's facts: its ground contacts and heel pitch, sockets, spring-bone chains and triangles.
 func _rig_facts(n: int) -> Dictionary:
 	var skeleton := _skeletons[n]
 	var sockets := []
