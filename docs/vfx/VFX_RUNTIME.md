@@ -101,7 +101,7 @@ Curves are compiled as piecewise functions with the same eases as `Values.ease_f
 
 | Effect | Before the work | Now | Now, on twos |
 |---|---|---|---|
-| Eldritch bolt (projectile) | 1,650 µs | 194 µs | 71 µs |
+| Eldritch bolt (projectile) | 1,650 µs | 185 µs | 67 µs |
 | Missile dart (projectile) | 800 µs | 122 µs | 47 µs |
 | Eldritch cast | 149 µs | 111 µs | 34 µs |
 | Eldritch impact | 140 µs | 46 µs | 17 µs |
@@ -110,7 +110,7 @@ Curves are compiled as piecewise functions with the same eases as `Values.ease_f
 | Dash | 65 µs | 14 µs | 8 µs |
 
 **What's left on the CPU:**
-- for projectiles, resolving the points their layers follow;
+- for projectiles, the layers that follow points (each point is worked out once a redraw, then shared by the off-screen check, beams and following layers);
 - lights;
 - the core's own per-frame bookkeeping.
 
