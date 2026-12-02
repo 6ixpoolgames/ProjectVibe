@@ -10,6 +10,7 @@ Every class in `assets/scripts/vfx/`, from its doc comments. The overview is in 
 - [VfxEffectComponent](#vfxeffectcomponent)
 - [VfxInstance](#vfxinstance)
 - [VfxManager](#vfxmanager)
+- [VfxQuality](#vfxquality)
 
 ## VfxBudget
 
@@ -155,6 +156,8 @@ dedicated server keeps no effects. Budget classes ([`VfxBudget`](#vfxbudget)) ca
 - `frame_rate: float` = `12.0`: Frames a second effects animate at, each held until the next: the hand-drawn look of effects animated on twos (as in
   Arcane), and an effect redraws only on its steps, which saves most of its CPU cost. Each effect's steps are offset by its
   seed, so effects don't all redraw on one frame. 0: every frame. An effect's own "frame_rate" wins.
+- `quality: VfxQuality`: The graphics quality effects are built with ([`VfxQuality`](#vfxquality); the graphics settings set it with `set_quality()`). Empty:
+  everything is built (ultra).
 - `pool_per_effect: int` = `16`: How many finished effects of each file are kept for reuse. A cue that plays an effect again takes one from the pool
   instead of building it (0.4 to 2 ms each). 0 builds every one.
 - `draws: bool` = `<unknown>`: On: effects are made and drawn. Off (a run with no display): cues are still keyed, counted and sent, but nothing is drawn.
@@ -184,3 +187,40 @@ dedicated server keeps no effects. Budget classes ([`VfxBudget`](#vfxbudget)) ca
   they'd be on. Cues that started after it may play again when the replay reaches them.
 - `entity_joined(entity: Node) -> void`: Called by EntityRegistry: a pawn whose abilities may play cues.
 - `entity_left(entity: Node) -> void`: Called by EntityRegistry: held cues of a pawn that's gone end.
+- `set_quality(new_quality: VfxQuality) -> void`: Sets the graphics quality. Effects built from now on use it; the ones playing finish as they are. The runtime's cache and the
+  pool are emptied, since what's cached was built at the old quality.
+
+## VfxQuality
+
+`res://assets/scripts/vfx/VfxQuality.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+The graphics quality of effects: a preset of dials that cut what effects cost on weaker machines, set in the graphics settings. [`VfxManager`](#vfxmanager) builds every effect with it. Changing it rebuilds effects from then on (the cache and the pool are emptied).
+
+Measured in docs/vfx/VFX_QUALITY_PROPOSAL.md: effect lights matter most (12 to 58% of a lit effect's cost), then dropping ambient and smoke layers; glow size helps large effects on a weak GPU. Layers that carry gameplay information are authored with role "core", which no preset drops, and any layer can opt out with "keep": "always" or set its own "drop_below".
+
+```gdscript
+GameMode.get_module(VfxManager).set_quality(VfxQuality.preset(&"low"))
+```
+
+### Settings and properties
+
+- `level: StringName` = `&"ultra"`: Which preset this is (one of `LEVELS`): a layer with "drop_below" set to a higher preset isn't built.
+- `lights: int` = `0`: Which effects keep their lights.
+- `drop_roles: PackedStringArray` = `[]`: Layers of these roles aren't built (core is never dropped, even if listed).
+- `distortion: bool` = `true`: Screen distortion layers on or off.
+- `glow_scale: float` = `1.0`: Glow layers' scale is multiplied by this.
+- `distance_scale: float` = `1.0`: The budget classes' furthest drawing distance is multiplied by this.
+- `max_live_total: int` = `96`: The most effects playing at once (VfxManager.max_live_total).
+
+### Constants
+
+- `Lights.ALL = 0`: Every effect.
+- `Lights.HERO = 1`: Only the local player's own cues (the hero budget class).
+- `Lights.NONE = 2`: None.
+- `LEVELS = Array[StringName]([&"low", &"medium", &"high", &"ultra"])`: The presets from lowest to highest; a layer's "drop_below" names one of them.
+
+### Functions
+
+- `preset(preset_name: StringName) -> VfxQuality` *(static)*: A preset by name (low, medium, high, ultra), as measured. An unknown name gives ultra.
+- `runtime_options(with_lights: bool) -> Dictionary`: The options the effects runtime builds an effect with (maneki_vfx's "quality" option), for a cue that keeps its lights or not.
+- `lights_for(budget_name: StringName) -> bool`: Whether a cue in this budget class keeps its lights.

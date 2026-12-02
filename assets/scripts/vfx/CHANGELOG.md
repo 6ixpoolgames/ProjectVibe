@@ -11,6 +11,17 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-02: graphics quality presets
+
+- **`VfxQuality`:** the effects' graphics quality, with presets Ultra, High, Medium and Low set from the measurements (`docs/vfx/VFX_QUALITY_PROPOSAL.md`).
+  - Lights: all effects, hero cues only, or none.
+  - Dropped roles: none, or ambient and smoke (plus distortion at Low).
+  - Glow sprites at 0.7 on Low.
+  - Distance falloff and max live effects scale down.
+- **`VfxManager.quality`** and **`set_quality()`**. Effects are built at the current quality. Effects built without lights are pooled apart from those with lights.
+- **The runtime leaves out what a quality drops** when it builds an effect (the fork, FORK.md), honouring each layer's `keep` and `drop_below`.
+- `vfx_selftest` checks the presets, the overrides and that core layers stay.
+
 ## 2026-12-02: beams drawn in their shaders
 
 - Straight and sagging beams are placed by their vertex shaders from their two ends (the fork, FORK.md). A moving projectile's beams cost four values per change instead of a strip rebuild.

@@ -14,7 +14,7 @@ Plays visual effects for gameplay moments on the machines that draw, the same on
   - the effects for melee hit cues (the cues exist);
   - the cue section in snapshots that brings server-decided hits to clients (gameplay-net's);
   - a millisecond budget alongside the count caps;
-  - the graphics quality settings ([docs/vfx/VFX_QUALITY_PROPOSAL.md](../../../docs/vfx/VFX_QUALITY_PROPOSAL.md)).
+  - the graphics settings menu's entry for effect quality (the presets are built: `VfxQuality`, [docs/vfx/VFX_QUALITY_PROPOSAL.md](../../../docs/vfx/VFX_QUALITY_PROPOSAL.md)).
 
 **The docs:**
 - The design: [docs/vfx/VFX_PROPOSAL.md](../../../docs/vfx/VFX_PROPOSAL.md).
@@ -30,6 +30,7 @@ Plays visual effects for gameplay moments on the machines that draw, the same on
 | `VfxBudget` | A budget class: the most live at once, the furthest distance drawn, what gives when it's full, and a priority. |
 | `VfxInstance` | One cue playing: its key, tick, seed and effect node. |
 | `VfxCueSet` | Which ability (by name) and which cue tag (`GameplayCues`) plays which cues. |
+| `VfxQuality` | The graphics quality of effects: a preset (low, medium, high, ultra) of what's left out or scaled down when effects are built. `VfxManager.set_quality()` changes it. |
 | `VfxEffectComponent` | An effect that's part of a scene, such as a projectile's look (its points steered along the flight) or its impact. |
 
 The effects themselves are drawn by the forked maneki-vfx runtime (`addons/maneki_vfx/`). Effect files live in `assets/vfx/`, and the tools for making and previewing them in `tools/vfx/`.

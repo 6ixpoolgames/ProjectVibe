@@ -138,6 +138,9 @@ func _render(path: String, out: String) -> bool:
 		_add_figure(sidecar)
 
 	var options := {"seed": 1, "frame_rate": _frame_rate}
+	var quality_name := OS.get_environment("VFX_PREVIEW_QUALITY")
+	if quality_name != "":
+		options["quality"] = VfxQuality.preset(StringName(quality_name)).runtime_options(quality_name == "ultra")
 	var loops := int(preview.get("loops", 2))
 	if spec.has("sustain"):
 		options["loops"] = loops

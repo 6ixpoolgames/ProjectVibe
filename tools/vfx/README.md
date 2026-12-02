@@ -17,6 +17,7 @@ Tools for making visual effects. The rules they check are in [docs/vfx/VFX_STAND
 - `VFX_PREVIEW_SIZE`: the frame size, default `480x360`.
 - `VFX_PREVIEW_FPS`: the frame rate, default `25`.
 - `VFX_PREVIEW_FRAME_RATE`: the effects' own animation rate, default `12` as in the game (0 for smooth).
+- `VFX_PREVIEW_QUALITY`: a graphics preset to build effects at (`low`, `medium`, `high`, `ultra`; unset builds everything). Render `ultra`, then `low` with `--compare`, to see them side by side.
 
 **How it frames an effect:** the camera looks from the front of a character facing −Z, a little to its right and above, at the effect's `preview.center`, and fits `preview.extent`. A dark floor with a metre grid sits at `preview.ground`. Held effects play `preview.loops` passes; looping ones play for that many durations. Trailing frames where nothing is drawn are cut.
 

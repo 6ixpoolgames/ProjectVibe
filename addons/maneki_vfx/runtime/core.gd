@@ -51,6 +51,10 @@ var frame_rate := 0.0
 var _frame_phase := 0.0 # where its steps fall, 0..1 of a step, so effects step on different frames
 var _held_at := -1.0 # the stepped time last drawn
 var _points_moved := false # a point was set since the last draw
+## The quality it's built with (a ProjectBase fork change; the "quality" option, VfxQuality.runtime_options): {} builds every
+## layer. Keys: level (0 low .. 3 ultra), lights, drop_roles, distortion, glow_scale.
+var quality: Dictionary = {}
+const QUALITY_LEVELS := ["low", "medium", "high", "ultra"]
 ## Whether layers may be driven on the GPU at all. Off draws everything on the CPU, as before route B: for comparing the two
 ## (the environment variable MVFX_GPU=0 turns it off for a run).
 static var gpu_enabled := OS.get_environment("MVFX_GPU") != "0"
@@ -181,8 +185,9 @@ func build() -> void:
 		if not raw_def.get("enabled", true):
 			continue
 		var def: Dictionary = Style.resolve_layer(raw_def, spec, style, palette, keep_dropped)
-		if def.is_empty():
+		if def.is_empty() or _quality_drops(def):
 			continue
+		def = _quality_scaled(def)
 		var layer: Layers.Base
 		match def["type"]:
 			"mesh_shell":
@@ -220,6 +225,53 @@ func build() -> void:
 	cull_radius = reach()
 	_drawn = false
 	apply(time)
+
+
+## Sets the quality it's built with (see [member quality]); it takes effect when it's built.
+func set_quality(options: Dictionary) -> void:
+	quality = options
+
+
+# Whether the quality leaves this layer out: lights off, distortion off, its role dropped, or below its own "drop_below".
+# "keep": "always" builds it whatever the quality; role "core" is never dropped by role.
+func _quality_drops(def: Dictionary) -> bool:
+	if quality.is_empty() or str(def.get("keep", "")) == "always":
+		return false
+	var kind := str(def.get("type", ""))
+	if kind == "light" and not quality.get("lights", true):
+		return true
+	if kind == "distortion" and not quality.get("distortion", true):
+		return true
+	var role := str(def.get("role", Style.infer_role(def, spec)))
+	if role != "core" and role in quality.get("drop_roles", []):
+		return true
+	if def.has("drop_below"):
+		var below := QUALITY_LEVELS.find(str(def["drop_below"]))
+		if below >= 0 and int(quality.get("level", 3)) < below:
+			return true
+	return false
+
+
+# A glow sprite's scale multiplied by the quality's glow_scale (on a copy of its settings). Only sprites (halos, flares): a glow
+# shell or decal can show what an effect covers (a shield's bubble), so its size stays.
+func _quality_scaled(def: Dictionary) -> Dictionary:
+	var g := float(quality.get("glow_scale", 1.0))
+	if is_equal_approx(g, 1.0) or str(def.get("type", "")) != "sprite" or str(def.get("role", Style.infer_role(def, spec))) != "glow":
+		return def
+	var scaled := def.duplicate()
+	scaled["scale"] = _times(def.get("scale", 1.0), g)
+	return scaled
+
+
+static func _times(v, f: float):
+	if Values.is_curve(v):
+		var out: Dictionary = v.duplicate(true)
+		for k in out["curve"]:
+			k[1] = _times(k[1], f)
+		return out
+	if v is Array:
+		return v.map(func(x): return float(x) * f)
+	return float(v) * f
 
 
 func _burst_mode(def: Dictionary, spec_layers: Array) -> String:

@@ -104,6 +104,7 @@ Measure a new effect with `tools/vfx/measure_cpu.gd` and `measure.sh` when it's 
 - Give every layer its `role`.
 - Lower quality presets drop whole roles (`ambient`, `smoke`, `distortion`, secondary `glow`), cut particle counts and turn lights off.
 - Anything that carries gameplay information (a telegraph's shape, a guard's barrier, an impact's centre) is `core`, which is never dropped.
+- **Overrides,** when a role-based rule gets one layer wrong: `"keep": "always"` builds it at every preset, and `"drop_below": "medium"` leaves it out below that preset.
 
 Until the budget dials are set:
 - **Layers:** 12 or fewer per effect.

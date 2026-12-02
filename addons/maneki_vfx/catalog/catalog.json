@@ -130,7 +130,9 @@
     "enabled": { "type": "bool", "default": true },
     "follow": { "type": "point", "doc": "The layer's origin rides on this point of the effect's points, or on this anchor (its first point); position offsets it from there. An impact on a beam's far end (\"to\"), an aura on a hand, a glow on a blade. A burst's particles ride along too." },
     "span": { "type": "span", "doc": "Places the layer on the segment between two points (see the Span section): at a part of the way along, turned along it, and stretched to its length if asked. A sheath or a coil along a beam, dust laid along it, a head that travels from one end to the other. Not with follow." },
-    "role": { "type": "enum", "options": ["core", "glow", "smoke", "sparks", "debris", "flash", "distortion", "ground", "ambient", "trail", "light"], "doc": "What the layer is in the effect, so a style can treat it (see the Roles section). Left out, it is inferred from the type and blend, and the validator says which." }
+    "keep": { "type": "enum", "options": ["always"], "doc": "always: built at every graphics quality, whatever its role (a ProjectBase fork field)." },
+      "drop_below": { "type": "enum", "options": ["low", "medium", "high", "ultra"], "doc": "Not built at a graphics quality below this one (a ProjectBase fork field)." },
+      "role": { "type": "enum", "options": ["core", "glow", "smoke", "sparks", "debris", "flash", "distortion", "ground", "ambient", "trail", "light"], "doc": "What the layer is in the effect, so a style can treat it (see the Roles section). Left out, it is inferred from the type and blend, and the validator says which." }
   },
   "layers": {
     "mesh_shell": {

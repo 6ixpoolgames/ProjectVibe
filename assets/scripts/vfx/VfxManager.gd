@@ -60,6 +60,9 @@ signal cue_ended(instance: VfxInstance)
 ## Arcane), and an effect redraws only on its steps, which saves most of its CPU cost. Each effect's steps are offset by its
 ## seed, so effects don't all redraw on one frame. 0: every frame. An effect's own "frame_rate" wins.
 @export_range(0.0, 60.0, 1.0) var frame_rate := 12.0
+## The graphics quality effects are built with ([VfxQuality]; the graphics settings set it with [method set_quality]). Empty:
+## everything is built (ultra).
+@export var quality: VfxQuality
 ## How many finished effects of each file are kept for reuse. A cue that plays an effect again takes one from the pool
 ## instead of building it (0.4 to 2 ms each). 0 builds every one.
 @export_range(0, 256, 1) var pool_per_effect := 16
@@ -350,12 +353,17 @@ func _spawn(instance: VfxInstance, at) -> bool:
 	var cue := instance.cue
 	var elapsed := _seconds_since(instance.start_tick, TickDriver.tick)
 	var phase := float(instance.seed % 997) / 997.0
-	var player: Node3D = _take_pooled(cue.effect, instance.seed, phase)
+	var with_lights: bool = quality == null or quality.lights_for(instance.budget.name if instance.budget else &"")
+	var pool_key := cue.effect if with_lights else cue.effect + "|no lights"
+	var player: Node3D = _take_pooled(pool_key, instance.seed, phase)
 	if player == null:
-		player = Vfx.create(cue.effect, {"seed": instance.seed, "frame_rate": frame_rate, "frame_phase": phase})
+		var options := {"seed": instance.seed, "frame_rate": frame_rate, "frame_phase": phase}
+		if quality != null:
+			options["quality"] = quality.runtime_options(with_lights)
+		player = Vfx.create(cue.effect, options)
 	if player == null:
 		return false
-	player.set_meta(&"mvfx_path", cue.effect)
+	player.set_meta(&"mvfx_path", pool_key) # its pool: the effect's file, and whether it was built with its lights
 	if not cue.held and not player.spec().get("loop", false) and elapsed >= player.duration():
 		_recycle(player)
 		return false # a one-shot that arrived after it would have ended
@@ -447,7 +455,8 @@ func _make_room(budget: VfxBudget, where: Vector3) -> bool:
 		return false
 	if budget.max_distance > 0.0 and draws and is_inside_tree():
 		var camera := get_viewport().get_camera_3d()
-		if camera != null and camera.global_position.distance_to(where) > budget.max_distance:
+		var reach := budget.max_distance * (quality.distance_scale if quality != null else 1.0)
+		if camera != null and camera.global_position.distance_to(where) > reach:
 			return false
 	var mine: Array[VfxInstance] = []
 	for instance in _live.values():
@@ -457,7 +466,7 @@ func _make_room(budget: VfxBudget, where: Vector3) -> bool:
 		if budget.when_full == 0 or mine.is_empty():
 			return false
 		_end(_oldest(mine), false)
-	if _live.size() >= max_live_total:
+	if _live.size() >= (mini(max_live_total, quality.max_live_total) if quality != null else max_live_total):
 		var lowest: Array[VfxInstance] = []
 		var rank := budget.priority
 		for instance in _live.values():
@@ -493,6 +502,14 @@ func _end(instance: VfxInstance, fade: bool) -> void:
 		else:
 			_recycle(player)
 	_forget(instance)
+
+
+## Sets the graphics quality. Effects built from now on use it; the ones playing finish as they are. The runtime's cache and the
+## pool are emptied, since what's cached was built at the old quality.
+func set_quality(new_quality: VfxQuality) -> void:
+	quality = new_quality
+	_free_pool()
+	Vfx.clear_cache()
 
 
 # Pooled effects are out of the tree, so nothing else frees them: they go when the manager does (the game quits, a match ends).

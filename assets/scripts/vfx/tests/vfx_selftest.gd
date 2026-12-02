@@ -24,6 +24,7 @@ func _ready() -> void:
 	_test_drawing(source)
 	TickDriver.tick = real_tick
 	_test_frame_rate()
+	_test_quality()
 	await _test_update_pass()
 	_test_point_cache()
 	await _test_abilities()
@@ -179,6 +180,34 @@ func _test_drawing(source: Node3D) -> void:
 	_check(int(again.player.get_meta(&"mvfx_seed", 0)) == again.seed and again.player.core.passes == -1, "its seed is the new cue's, and it's held again")
 	GameMode.remove_module(manager)
 	_check(not is_instance_valid(shield_player), "removing the manager frees its pool")
+
+
+# Graphics quality: presets drop lights, roles and distortion when an effect is built, and shrink glows; core layers stay.
+func _test_quality() -> void:
+	var path := "res://assets/vfx/eldritch/eldritch_blast_hit.vfx.json"
+	var built := {}
+	for preset in [&"ultra", &"low"]:
+		var options := {"seed": 1, "quality": VfxQuality.preset(preset).runtime_options(preset == &"ultra")}
+		var player: Node3D = Vfx.create(path, options)
+		add_child(player)
+		var ids := {}
+		for layer in player.core.layers:
+			ids[layer.def["id"]] = layer.def
+		built[preset] = ids
+		player.free()
+	_check(built[&"ultra"].has("light") and built[&"ultra"].has("smoke"), "at ultra every layer is built")
+	_check(not built[&"low"].has("light") and not built[&"low"].has("smoke"), "at low its light and smoke aren't")
+	_check(built[&"low"].has("seal") and built[&"low"].has("shards"), "but its core layers are")
+	# The rules one by one, on a core with the low preset.
+	var core = load("res://addons/maneki_vfx/runtime/core.gd").new()
+	core.spec = {"layers": []}
+	core.set_quality(VfxQuality.preset(&"low").runtime_options(false))
+	_check(not core._quality_drops({"type": "sprite", "role": "smoke", "keep": "always"}), "a layer marked keep: always is built at any quality")
+	_check(core._quality_drops({"type": "sprite", "role": "glow", "drop_below": "medium"}), "one with drop_below: medium isn't built at low")
+	_check(not core._quality_drops({"type": "sprite", "role": "core"}), "and role core is never dropped by role")
+	_check(is_equal_approx(float(core._quality_scaled({"type": "sprite", "role": "glow", "scale": 2.0}).scale), 1.4), "a glow layer's scale shrinks by the preset's glow scale")
+	var high := VfxQuality.preset(&"high")
+	_check(high.lights_for(&"hero") and not high.lights_for(&"combat"), "at high only the hero's cues keep their lights")
 
 
 # A real pawn with the faction ability set, driven by its AI controller: the base cue set plays each ability's effects.

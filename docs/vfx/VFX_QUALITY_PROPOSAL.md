@@ -2,7 +2,7 @@
 
 # VFX quality settings
 
-**Status:** proposed by the vfx instance and approved by the owner on 2026-12-02, after the effects performance work (route B on the GPU, route A in C++; [VFX_RUNTIME.md](VFX_RUNTIME.md)). Step 1, measuring, is done (below). Nothing is built yet.
+**Status:** proposed by the vfx instance and approved by the owner on 2026-12-02, after the effects performance work (route B on the GPU, route A in C++; [VFX_RUNTIME.md](VFX_RUNTIME.md)). Step 1 (measuring) and step 2 (the presets and the build-time dials) are done: `VfxQuality` in `assets/scripts/vfx/`. Next: hooking the presets into the settings menu with ui-dialogue.
 
 **The goal:** effects scale down on weaker GPUs through a few dials, grouped into presets for the graphics settings menu. Gameplay information is never lost: a telegraph, a guard and an impact still read on the lowest preset.
 
@@ -65,6 +65,15 @@ Each dial was emulated on copies of the 13 house effects (`tools/vfx/quality_var
 | Screen distortion | on | on | off | off |
 
 Particle density and noise detail are left out until an effect needs them (see the measurements above). The first proposal's table follows for the record.
+
+## Built (step 2)
+
+- **`VfxQuality`** (`assets/scripts/vfx/VfxQuality.gd`): a resource with `VfxQuality.preset(&"low")` and the rest, holding the dials above. `VfxManager.quality` holds the current one; `VfxManager.set_quality()` changes it. New effects use it, and the runtime's cache and the pool are emptied.
+- **When an effect is built,** the runtime leaves out lights, distortion and the dropped roles. `core` and layers marked `"keep": "always"` stay, and a layer's own `"drop_below": "<preset>"` is honoured.
+- **Glow sprites** (halos, flares) shrink by `glow_scale`. Glow shells and decals keep their size, since they can show what an effect covers (the shield's bubble).
+- **Lights at High** are kept for the hero's cues only. The pool keeps effects with and without lights apart.
+- **Distance falloff and max live** apply when a cue plays.
+- **Checking:** `VFX_PREVIEW_QUALITY=low bash tools/vfx/preview.sh <effects>` renders a preset; `--compare` shows it beside the last render.
 
 ## Presets as first proposed
 

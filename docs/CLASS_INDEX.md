@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 347 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 348 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -331,6 +331,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [VfxEffectComponent](../assets/scripts/vfx/REFERENCE.md#vfxeffectcomponent) | [vfx](../assets/scripts/vfx/README.md) | Node3D | An effect played as part of a scene (Unreal's Niagara component): a projectile's look, its impact, a prop's glow. |
 | [VfxInstance](../assets/scripts/vfx/REFERENCE.md#vfxinstance) | [vfx](../assets/scripts/vfx/README.md) | RefCounted | One cue playing: which cue, for whom, from which tick, and the effect drawing it. [VfxManager] makes them; a game keeps one to release a held cue or to read whether it's still playing. |
 | [VfxManager](../assets/scripts/vfx/REFERENCE.md#vfxmanager) | [vfx](../assets/scripts/vfx/README.md) | GameModeModule | Plays visual effects for gameplay cues on the machines that draw: the GameplayCue pattern (docs/vfx/VFX_PROPOSAL.md). |
+| [VfxQuality](../assets/scripts/vfx/REFERENCE.md#vfxquality) | [vfx](../assets/scripts/vfx/README.md) | Resource | The graphics quality of effects: a preset of dials that cut what effects cost on weaker machines, set in the graphics settings. [VfxManager] builds every effect with it. Changing it rebuilds effects from then on (the cache and the pool are emptied). |
 | [VirtualCamera](../assets/scripts/camera/REFERENCE.md#virtualcamera) | [camera](../assets/scripts/camera/README.md) | Node3D | A place for the real camera to be. |
 | [VisualPlacementGD](../assets/scripts/pawn/REFERENCE.md#visualplacementgd) | [pawn](../assets/scripts/pawn/README.md) | RefCounted | Places every pawn's Visual between ticks, in one call a frame: the GDScript twin of the C++ VisualPlacement, used where that library isn't available. |
 | [VisualPlacer](../assets/scripts/pawn/REFERENCE.md#visualplacer) | [pawn](../assets/scripts/pawn/README.md) | Node | Places every pawn's Visual between ticks, once a frame, in one call: the "place what's drawn" pass (state store spec 12.5). |

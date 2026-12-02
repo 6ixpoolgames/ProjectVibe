@@ -99,6 +99,10 @@ func release() -> void:
 	core.release()
 
 
+func set_quality(options: Dictionary) -> void:
+	core.set_quality(options)
+
+
 func set_frame_rate(rate: float, phase := 0.0) -> void:
 	core.set_frame_rate(rate, phase)
 
