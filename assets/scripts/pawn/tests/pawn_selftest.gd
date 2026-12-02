@@ -30,6 +30,7 @@ func _ready() -> void:
 	await _test_resting() # Claude 2026-11-09
 	await _test_skipping_still_moves() # Claude 2026-11-16
 	await _test_facing() # Claude 2026-11-29 (step 9g)
+	await _test_look_replication() # Claude 2026-12-02
 	await _measure_a_crowd()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -598,6 +599,46 @@ func _test_facing() -> void:
 	_check(tick_state != null and tick_state.state_properties.has("pitch @angle_u16 pushed"), "pitch is rolled back, pushed when it changes")
 	pawn.queue_free()
 	await get_tree().physics_frame
+
+
+# Pawn.replicate_look: off, the look isn't in the pawn's state at all (no bandwidth); on, look yaw and pitch are, and the shown look
+# follows the controller's once it has turned look_send_degrees, so a still or barely moving look isn't sent again.
+func _test_look_replication() -> void:
+	var off := _make_pawn(Vector3(44, 0.1, 40))
+	var on: Pawn = load(PAWN_SCENE).instantiate()
+	on.position = Vector3(48, 0.1, 40)
+	on.replicate_look = true
+	add_child(on)
+	await get_tree().physics_frame
+	var off_entries: Array = (off.get_node("TickState") as TickStateComponent).state_properties
+	var on_entries: Array = (on.get_node("TickState") as TickStateComponent).state_properties
+	_check(not off_entries.any(func(e: String) -> bool: return e.begins_with("shown_look")), "replicate_look off: the look isn't in the pawn's state, so it costs nothing")
+	_check(on_entries.has("shown_look_yaw @angle_u16 pushed") and on_entries.has("shown_look_pitch @angle_u16 pushed"),
+		"on: look yaw and pitch are in its state, pushed when they change")
+	_look(on, 1.2, 0.3)
+	await _ticks(3)
+	var manager := on.controller_manager
+	_check(absf(angle_difference(on.shown_look_yaw, manager.look_yaw)) < 0.001 and absf(on.shown_look_pitch - manager.look_pitch) < 0.001,
+		"the shown look follows the controller's look (%.3f, %.3f)" % [on.shown_look_yaw, on.shown_look_pitch])
+	var sent := on.shown_look_yaw
+	_look(on, manager.look_yaw + deg_to_rad(on.look_send_degrees * 0.4), manager.look_pitch)
+	await _ticks(3)
+	_check(on.shown_look_yaw == sent, "a turn smaller than look_send_degrees isn't sent again")
+	_check(off.shown_look_yaw == 0.0, "off: the shown look is never updated")
+	off.queue_free()
+	on.queue_free()
+	await get_tree().physics_frame
+
+
+# Points a pawn's look: through its AI when the AI is in charge, else as player input.
+func _look(pawn: Pawn, yaw: float, pitch: float) -> void:
+	var manager := pawn.controller_manager
+	var ai := manager.ai_controller as AIController if manager else null
+	if ai and manager.get_controller_in_charge() == ai:
+		var eye := pawn.global_position + Vector3(0, 1.6, 0)
+		ai.look_at_point(eye + Vector3(-sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)) * 10.0)
+		return
+	manager.apply_input(InputCommand.make(Vector3.ZERO, [], yaw, pitch))
 
 
 func _make_pawn(at: Vector3, skip: Array[StringName] = []) -> Pawn:

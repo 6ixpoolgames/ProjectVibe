@@ -15,6 +15,8 @@ a day, L more.
 
 ## 2026-12-02
 
+- **The head look of a pawn drawn from snapshots** follows the look its server sends when the pawn has `replicate_look` on (`PawnAnimator._look_direction`), and its facing otherwise.
+
 - **Foot roll.** On a slope that runs across the feet, each sole now rolls with it too: the ground's plane under a foot comes from
   four heights (heel, toe, and `FootIK.sole_half_width`, 4 cm, either side of the sole), and the foot is turned about its ankle to lie
   on it, toes included, within `FootIK.max_foot_tilt` (30°). This replaces the pitch-only tilt; flat ground is unchanged. One more

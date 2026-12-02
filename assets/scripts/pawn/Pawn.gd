@@ -74,6 +74,28 @@ var mover: Object = null
 ## the first replayed tick's floor snap reads. Off: it's left as it was, which saves a physics solve per restored pawn but can make
 ## that first replayed tick differ. Only clients roll back, and by default only their own pawn.
 @export var rebuild_floor_on_rollback := true
+## Multiplayer only: send where this pawn looks (its controller's look) to the machines that draw it, so their head look and aim
+## follow it. Off (the default): they turn its head along its facing, and it costs no bandwidth, since the look isn't in its state at
+## all. Single player is the same either way: a pawn run on this machine always looks where its controller looks.
+@export var replicate_look := false
+## With [member replicate_look] on: how far the look turns, degrees, before it's sent again; smaller is smoother and costs more.
+@export_range(0.5, 20.0, 0.5) var look_send_degrees := 3.0
+## The look the machines drawing this pawn show ([member replicate_look] on), in radians: its controller's look yaw and pitch, updated
+## once they move [member look_send_degrees] from what was last sent. Recorded in the state store, pushed when it changes.
+var shown_look_yaw := 0.0:
+	set(value):
+		if shown_look_yaw == value:
+			return
+		shown_look_yaw = value
+		if _tick_state and replicate_look:
+			_tick_state.push_value("shown_look_yaw", value)
+var shown_look_pitch := 0.0:
+	set(value):
+		if shown_look_pitch == value:
+			return
+		shown_look_pitch = value
+		if _tick_state and replicate_look:
+			_tick_state.push_value("shown_look_pitch", value)
 ## Whether this pawn slept on its last tick, for readouts and tests. Worked out again every tick from its state, so it isn't rollback
 ## state. Setting it changes nothing.
 var is_sleeping := false
@@ -226,6 +248,8 @@ func _ready() -> void:
 	# costs the store almost nothing on the ticks it skips.
 	if _tick_state:
 		var entries: Array[String] = ["tick_step pushed", "team pushed", "pitch @angle_u16 pushed", "_last_run_tick owner_only", "_last_run_slept owner_only"]
+		if replicate_look: # only then is the look in its state: off, it costs nothing
+			entries.append_array(["shown_look_yaw @angle_u16 pushed", "shown_look_pitch @angle_u16 pushed"])
 		_tick_state.add_state_properties(entries)
 		_tick_state.record_only_when_changed = true
 	# A player's pawn runs every tick, so a player taking it changes when it next runs. unbind(2) drops the signal's arguments.
@@ -530,7 +554,19 @@ func _finish_tick() -> void:
 # from a hold, and whether input went missing). Before the move, so the crowd mover needn't call each pawn back for it.
 func _finish_input() -> void:
 	if controller_manager:
+		if replicate_look:
+			_follow_look()
 		controller_manager.finish_tick()
+
+
+# replicate_look: the shown look follows the controller's once it has moved look_send_degrees, so a look held still is sent once.
+func _follow_look() -> void:
+	var step := deg_to_rad(look_send_degrees)
+	var yaw_now := controller_manager.look_yaw
+	var pitch_now := clampf(controller_manager.look_pitch, -PI * 0.5, PI * 0.5)
+	if absf(angle_difference(shown_look_yaw, yaw_now)) >= step or absf(shown_look_pitch - pitch_now) >= step:
+		shown_look_yaw = yaw_now
+		shown_look_pitch = pitch_now
 
 
 ## True if this pawn sleeps this tick (pawn spec 15.3); not the same as frozen or paused. A rule of its state and the tick number

@@ -14,6 +14,10 @@ The owner wants the pawn to keep only the body, its tick order, its part referen
 None at the moment.
 
 
+
+## 2026-12-02 (late)
+
+- **Look replication, off by default** (`Pawn.replicate_look`, `look_send_degrees`): a multiplayer game that wants other players to see where a pawn looks turns it on, and the pawn adds its look yaw and pitch (`shown_look_yaw`, `shown_look_pitch`, 16-bit angles, pushed) to its network state, refreshed only once the controller's look turns `look_send_degrees` (3 by default). Off, the look isn't in its state at all, so it costs no bandwidth, and machines drawing it turn its head along its facing. Single player is the same either way. Test: `pawn_selftest` (off adds nothing; on follows past the threshold and holds under it).
 ## 2026-11-30
 
 - **The project's gravity read once** (code review, 2026-11-30), M26: `Pawn._gravity_strength` no longer asks ProjectSettings every tick an airborne pawn falls.

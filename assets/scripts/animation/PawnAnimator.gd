@@ -633,14 +633,22 @@ static func _approach(value: float, target: float, delta: float, seconds: float)
 
 
 # Where the pawn looks, in the world: its controller's look direction (the player's camera, the AI's look target), which is often not
-# its facing. A pawn this machine draws from snapshots uses its facing: its controller's look may not be sent here.
+# its facing. A pawn this machine draws from snapshots uses the look its server sends (Pawn.replicate_look), or else its facing.
 func _look_direction() -> Vector3:
 	var entity := pawn.get_network_entity()
 	var manager := pawn.controller_manager
-	if manager == null or (entity and entity.follows_snapshots()):
+	var yaw_now: float
+	var pitch_now: float
+	if entity and entity.follows_snapshots():
+		if not pawn.replicate_look:
+			return pawn.facing
+		yaw_now = pawn.shown_look_yaw
+		pitch_now = pawn.shown_look_pitch
+	elif manager == null:
 		return pawn.facing
-	var yaw_now := manager.look_yaw
-	var pitch_now := manager.look_pitch
+	else:
+		yaw_now = manager.look_yaw
+		pitch_now = manager.look_pitch
 	return Vector3(-sin(yaw_now) * cos(pitch_now), sin(pitch_now), -cos(yaw_now) * cos(pitch_now))
 
 
