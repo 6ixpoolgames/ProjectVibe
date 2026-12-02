@@ -88,14 +88,13 @@ One instance merges at a time, through the integration lock:
 # In your worktree: bring it up to date with master, and check it.
 git rebase master
 bash tools/run_tests.sh commit            # "full" every 5 commits, as CLAUDE.md says
-# Then merge, holding the integration lock.
-python tools/test_lock.py acquire --lock integrate --what "merge work/<name>"
-cd "<main checkout>" && git merge --ff-only "work/<name>"
-python tools/test_lock.py release --lock integrate --result "merged"
+# Then merge, holding the integration lock for exactly as long as the merge runs (it waits if someone else is merging).
+python tools/test_lock.py run --lock integrate --what "merge work/<name>" -- git -C "<main checkout>" merge --ff-only "work/<name>"
 python tools/test_lock.py note "merged work/<name> into master: <one line on what>"
 ```
 
 - If `--ff-only` refuses, master moved on: rebase again and repeat.
+- Use `run`, not `acquire` then `release` as separate commands: a lock belongs to a process, and a bare `acquire`'s process (under Git Bash, a helper that exits at once) ends straight away, so the lock goes stale and holds nothing. That's how two merges raced on 2026-12-02.
 - After someone else's merge, rebase your worktree on master when convenient (before your own merge at the latest). If it touches what you're testing, run your suites again. New classes from the rebase need an import; `run_tests.sh` and `godot_run.sh` see that and import first.
 - A broken run stops itself: a script error, three minutes without output, or its runner gone ends it within seconds (`tools/godot_watch.py`). A suite never holds the lock for its whole time limit any more.
 - **Stopping a run:** `python tools/test_lock.py cancel` stops your runs (running and queued) within a second, Godot included. A run also stops by itself when the shell that started it goes (a stopped tool call, a closed terminal), so stopping the command is enough. Don't edit `run_tests.sh` while it runs: bash reads a script as it goes.

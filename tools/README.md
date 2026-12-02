@@ -44,7 +44,7 @@ A headless Godot running with nobody holding the lock (someone not using it) cou
 
 **Stopping runs:** `cancel` stops your runs (`--who` someone else's, `--all` everyone's): a running one stops before its next suite and its Godot within a second (the watcher reads the list of cancelled runs), a queued one leaves the queue. A run also stops when the shell that started it goes, rather than carrying on alone. The logbook says why ("cancelled", "stopped: the shell that started it has gone").
 
-**The integration lock:** `acquire --lock integrate --what "merge work/<name>"` before merging into `master`, `release --lock integrate` after: one merge at a time. Other named locks work the same way.
+**The integration lock:** `run --lock integrate --what "merge work/<name>" -- git -C <main checkout> merge --ff-only work/<name>` holds it exactly while the merge runs, and waits if another merge holds it: one merge at a time. `run` takes the lock under its own process id and releases it with the command's exit code, however the command ends. Other named locks work the same way. A bare `acquire` needs `--pid` of a process that outlives the work: its default (the caller's parent) is, under Git Bash, a helper that exits at once, so the lock would go stale.
 
 **Network test runs no longer mind edits mid-run:** `NetRun` and `mass_battle_net_measure` give every machine of one run the same build id, so the handshake compares that instead of the project's files.
 
@@ -57,6 +57,7 @@ Two safeguards in `run_tests.sh` and `godot_run.sh`, after a stale class cache m
 
 ## History
 
+- **2026-12-02:** `run --lock NAME -- COMMAND`, which holds a lock exactly while a command runs. The merge steps used `acquire`, merge, `release` as separate commands, and `acquire`'s default holder (the caller's parent) is a short-lived helper under Git Bash, so the integration lock went stale within a second and two merges raced (VFX's quality presets missed master). A bare `acquire` of a named lock now warns.
 - **2026-11-30 (evening):** `cancel`, and a run that stops when its starting shell goes (a stopped tool call left a runner starting suite after suite on its own); `who` and `check-commit` skip submodules, untracked `.uid` files and Godot's `~` library copies, which nobody made; `who` forgets instances quiet for a day; direct messages ask for a reply on anything blocking. Raised in use, per the owner: coordination problems are brought up and planned for.
 - **2026-11-30 (later still):** `godot_watch.py` and `check_import.py`, wired into both scripts, after a run of the dialogue suites in a worktree not re-imported since a rebase sat for 10 minutes per suite (the scenes failed to parse and never quit), and a runtime error in a `_ready` did the same to another run. The owner asked for a more robust system.
 - **2026-11-30 (later):** the queue, `hello` and `who` (worktree changes and overlaps), addressed notes and `inbox`, claims and `check-commit`, named locks (`integrate`), and the instructions for parallel work (`docs/agents/WORKING_IN_PARALLEL.md`). The owner's call: worktrees, one per instance, with the main checkout for merging.

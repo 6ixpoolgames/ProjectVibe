@@ -17,6 +17,8 @@ says how to work with it; tools/README.md has the detail.
   python tools/test_lock.py alive --pid N                     exit 0 if that process is still running (the runner asks about its starter)
   python tools/test_lock.py acquire [--lock integrate] --mode exclusive|shared --what "..." [--suites "..."] [--wait S] [--pid N]
   python tools/test_lock.py release [--lock integrate] --result "..." [--pid N]
+  python tools/test_lock.py run --lock integrate [--what "..."] -- COMMAND...
+                                                              holds a lock exactly while COMMAND runs (merging into master)
 Who you are comes from --who or TEST_LOCK_WHO.
 
 The run lock (the default lock; run_tests.sh and godot_run.sh take it). Exclusive runs alone: what measures (measures, profiles,
@@ -28,7 +30,10 @@ counts as busy; a Godot editor only gets a warning. Rebuilding the C++ library n
 the DLL): take the run lock exclusive for it. Waiting runs queue first come, first served; a shared run may start past waiting
 shared runs, never past a waiting exclusive one, so an exclusive run isn't starved. A run whose process ended is dropped as stale.
 
-Other locks (--lock NAME) are always exclusive and ignore Godot: --lock integrate is taken to merge a branch into master.
+Other locks (--lock NAME) are always exclusive and ignore Godot: --lock integrate is taken to merge a branch into master, with
+`run`, which holds it while the merge runs. A lock belongs to a process and is dropped as stale when that process ends, so a bare
+`acquire` must name a process that outlives the work (--pid): its default, the caller's parent, is under Git Bash a helper that
+exits at once, which is why `acquire` then `git merge` as two commands held nothing.
 
 State lives in the git common folder's test_runs/ (.git/test_runs here; never committed), shared by every worktree of the
 repository: lock.json (and lock-NAME.json), queue.json, logbook.md, notes.md, reads.json, instances.json, claims.json.
@@ -254,6 +259,9 @@ def blocked_by(name, mode, suites, holders, godots):
 
 
 def acquire(args):
+    if not args.pid and args.lock != RUN_LOCK:
+        print('test_lock: note: a bare acquire of --lock %s is held by the calling shell\'s helper process, which under Git Bash '
+              'exits at once, so the lock goes stale. Use: test_lock.py run --lock %s -- COMMAND' % (args.lock, args.lock))
     pid = args.pid or os.getppid()
     name = args.lock
     mode = args.mode if name == RUN_LOCK else 'exclusive'
@@ -299,6 +307,34 @@ def acquire(args):
     if name == RUN_LOCK and any(not headless for _, headless in godots):
         print('test_lock: note: a Godot editor or game is open; timings may be off, and project.godot must not be edited.')
     return 0
+
+
+def run_holding(args):
+    """Holds a lock exactly while a command runs: taken under this process's own id (so it lasts as long as the command, and goes
+    stale if this process is killed), released with the command's exit code however it ends."""
+    command = list(args.command_line)
+    if command and command[0] == '--':
+        command = command[1:]
+    if not command:
+        print('test_lock: run: name the command after --, e.g. run --lock integrate -- git -C <main checkout> merge --ff-only work/x')
+        return 2
+    args.pid = os.getpid()
+    args.suites = ''
+    if not args.what:
+        args.what = ' '.join(command)
+    code = acquire(args)
+    if code != 0:
+        return code
+    result = 1
+    try:
+        result = subprocess.run(command).returncode
+    except OSError as error:
+        print('test_lock: run: could not start %s: %s' % (command[0], error))
+        result = 127
+    finally:
+        args.result = 'exit %d' % result
+        release(args)
+    return result
 
 
 def release(args):
@@ -646,6 +682,12 @@ def main():
     r.add_argument('--lock', default=RUN_LOCK)
     r.add_argument('--result', default='done')
     r.add_argument('--pid', type=int, default=0)
+    w = command('run', help='hold a lock while a command runs')
+    w.add_argument('--lock', default=RUN_LOCK)
+    w.add_argument('--mode', choices=['exclusive', 'shared'], default='exclusive')
+    w.add_argument('--what', default='')
+    w.add_argument('--wait', type=int, default=int(os.environ.get('TEST_LOCK_WAIT', '1800')))
+    w.add_argument('command_line', nargs=argparse.REMAINDER)
     command('status')
     command('who')
     h = command('hello')
@@ -672,7 +714,7 @@ def main():
     e = command('recent')
     e.add_argument('suite', nargs='?', default='')
     args = parser.parse_args()
-    return {'acquire': acquire, 'release': release, 'status': status, 'who': who, 'hello': hello, 'note': note, 'inbox': inbox,
+    return {'acquire': acquire, 'release': release, 'run': run_holding, 'status': status, 'who': who, 'hello': hello, 'note': note, 'inbox': inbox,
             'claim': claim, 'unclaim': unclaim, 'check-commit': check_commit, 'recent': recent, 'cancel': cancel,
             'cancelled': cancelled_check, 'stop-file': stop_file, 'alive': alive_check}[args.command](args)
 
