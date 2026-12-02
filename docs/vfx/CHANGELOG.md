@@ -16,6 +16,11 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-02: points worked out once a redraw
+
+- **Point cache** (gameplay-net): while an effect redraws, each point is turned into the effect's space once, and the effect's inverse transform once. The off-screen check, beams and following layers had each worked them out again. Projectiles about 10% cheaper per frame (bolt 205 to 185 µs, dart 126 to 118; FORK.md).
+- Test: `vfx_selftest` checks the points a redraw worked out match working them out directly.
+
 ## 2026-12-02: one update pass for every effect
 
 - **One update pass** (gameplay-net, from the effects runtime review): every effect player is updated by a single pass a frame (`runtime/runner.gd`), not by its own `_process`.

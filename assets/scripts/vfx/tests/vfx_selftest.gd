@@ -25,6 +25,7 @@ func _ready() -> void:
 	TickDriver.tick = real_tick
 	_test_frame_rate()
 	await _test_update_pass()
+	_test_point_cache()
 	await _test_abilities()
 	_finish()
 
@@ -248,6 +249,25 @@ func _test_update_pass() -> void:
 	_check(not Runner.has(held), "and leaves it when it leaves the tree")
 	held.free()
 	driven.free()
+
+
+# While an effect redraws, each point is worked out once in its space; what it drew from matches working them out directly.
+func _test_point_cache() -> void:
+	var bolt: Node3D = Vfx.create("res://assets/vfx/eldritch/eldritch_blast_bolt.vfx.json", {"seed": 4})
+	add_child(bolt)
+	bolt.process_mode = Node.PROCESS_MODE_DISABLED
+	bolt.play()
+	bolt.global_transform = Transform3D(Basis(Vector3.UP, 0.7).scaled(Vector3.ONE * 1.5), Vector3(3, 1, -2))
+	bolt.set_point("head", Vector3(3, 1.2, -2))
+	bolt.set_point("tail", Vector3(2.4, 1.1, -2.3))
+	bolt.set_point("tail_far", Vector3(1.6, 1.0, -2.5))
+	bolt.core.apply(0.2)
+	var cached: Dictionary = bolt.core._local_points.duplicate()
+	var worst := 0.0
+	for point_name in ["head", "tail", "tail_far"]:
+		worst = maxf(worst, (cached.get(point_name, Vector3.INF) as Vector3).distance_to(bolt.core.point_local(point_name)))
+	_check(cached.size() >= 3 and worst < 0.00001, "a redraw works each point out once, the same as directly (%d points, worst %.7f m)" % [cached.size(), worst])
+	bolt.free()
 
 
 func _test_abilities() -> void:

@@ -59,6 +59,11 @@ var _gpu_base := 0.0
 var _gpu_rate := 0.0
 var _gpu_layers := -1 # how many layers are GPU-driven, once built (-1: not counted yet)
 var _late_queued := false
+# While it redraws (apply), every point in the host's space is worked out once, and the host's inverse transform once: the
+# off-screen check, beams and following layers each ask for the same points, and each answer was an inverse and a lookup.
+var _drawing := false
+var _inverse = null # the host's inverse global transform (Transform3D or Transform2D) for this redraw, or null
+var _local_points := {} # point name -> where it is in the host's space, this redraw
 var _point_gain := 1.0
 var _end := 1.0
 var _length := 1.0
@@ -408,6 +413,18 @@ func _fire_sustained(prev: float, now: float, first: bool) -> void:
 
 
 func apply(t: float) -> void:
+	if _drawing:
+		_apply(t)
+		return
+	_drawing = true
+	_inverse = _host_inverse()
+	_local_points.clear()
+	_apply(t)
+	_drawing = false
+	_inverse = null
+
+
+func _apply(t: float) -> void:
 	_skip_world = _drawn and _culled()
 	_drawn = true
 	_stale = _skip_world
@@ -668,13 +685,23 @@ func _point_reach() -> float:
 
 
 func _host_local(world):
+	var inverse = _inverse if _drawing else _host_inverse()
+	if world is Vector3 and inverse is Transform3D:
+		return (inverse as Transform3D) * (world as Vector3)
+	if world is Vector2 and inverse is Transform2D:
+		var q: Vector2 = (inverse as Transform2D) * (world as Vector2)
+		return Vector3(q.x, q.y, 0.0)
+	return null
+
+
+# The host's inverse global transform, or null when it isn't in the tree.
+func _host_inverse():
 	if host == null or not host.is_inside_tree():
 		return null
-	if world is Vector3 and host is Node3D:
-		return (host as Node3D).global_transform.affine_inverse() * world
-	if world is Vector2 and host is Node2D:
-		var q: Vector2 = (host as Node2D).global_transform.affine_inverse() * world
-		return Vector3(q.x, q.y, 0.0)
+	if host is Node3D:
+		return (host as Node3D).global_transform.affine_inverse()
+	if host is Node2D:
+		return (host as Node2D).global_transform.affine_inverse()
 	return null
 
 
@@ -870,6 +897,16 @@ func _known_point(point_name: String, caller: String) -> bool:
 
 
 func point_local(point_name: String) -> Vector3:
+	if not _drawing:
+		return _point_local(point_name)
+	var known = _local_points.get(point_name)
+	if known == null:
+		known = _point_local(point_name)
+		_local_points[point_name] = known
+	return known
+
+
+func _point_local(point_name: String) -> Vector3:
 	var source = _point_sources.get(point_name)
 	if source != null and host != null and host.is_inside_tree():
 		var world = null
