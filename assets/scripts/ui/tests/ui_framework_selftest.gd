@@ -37,6 +37,7 @@ func _ready() -> void:
 	await _test_text_fit()
 	_test_cursor()
 	await _test_review_fixes()
+	await _test_menus()
 	_close_all()
 	for path in [SETTINGS_PATH, LAYOUT_PATH, AUDIO_PATH, DIALOGUE_PATH]:
 		DirAccess.remove_absolute(path)
@@ -219,6 +220,9 @@ func _test_review_fixes() -> void:
 	var first := UIManager.get_node_or_null(^"Sounds") as AudioStreamPlayer
 	UIManager.play_sound(&"hover")
 	_check(first != null and first.stream == skin.click_sound, "a UI sound isn't cut off by the next (another player takes it)")
+	for player in UIManager.find_children("Sounds*", "AudioStreamPlayer", false, false):
+		(player as AudioStreamPlayer).stop()
+	OS.delay_msec(100) # under --fixed-fps the audio thread needs real time to drop the stopped playbacks, or they're reported leaked
 	UIManager.apply_preset(null)
 	# Settings files aren't trusted.
 	var path := "user://ui_settings_review_test.cfg"
@@ -243,6 +247,64 @@ func _test_review_fixes() -> void:
 	file_values.set_value("windows", "w", "nonsense")
 	_check(SettingsFileReader.rect(file_values, "windows", "w", Rect2()) == Rect2(), "a window placement that isn't a rectangle is ignored")
 	await get_tree().process_frame
+
+
+# Menus as data: the pause menu built from the preset's entries, entries running their actions, key prompts from the input map, the
+# objectives every ObjectivePanel shows, and the HUD hidden while the pause menu is open.
+func _test_menus() -> void:
+	_close_all()
+	var pause := UIManager.open(&"pause_menu") as PauseMenu
+	await get_tree().process_frame
+	var texts := pause.menu.buttons().map(func(button: Button) -> String: return button.text)
+	_check_equal(texts, ["Resume", "Settings", "Quit"], "the base pause menu lists the base entries")
+	_check(UIManager.get_screen(&"pause_menu").first_focus == pause.menu.buttons()[0], "and focuses the first")
+	UIManager.close(pause)
+	var preset := UIPreset.new()
+	var entries := UIPreset.base_pause_entries()
+	entries.insert(1, MenuEntry.make("Equipment", MenuEntry.Action.OPEN_SCREEN, &"options_menu"))
+	entries.insert(2, MenuEntry.make("Quit to Title", MenuEntry.Action.SEND, &"quit_to_title"))
+	preset.pause_entries = entries
+	UIManager.apply_preset(preset)
+	var hud := UIManager.hud()
+	pause = UIManager.open(&"pause_menu") as PauseMenu
+	_check_equal(pause.menu.buttons().size(), 5, "a preset's own entries replace the base ones")
+	_check(not hud.is_visible_in_tree(), "the HUD hides while the pause menu is open")
+	var sent: Array[StringName] = []
+	var on_action := func(action: StringName) -> void: sent.append(action)
+	UIManager.menu_action.connect(on_action)
+	pause.menu.buttons()[2].pressed.emit()
+	await get_tree().process_frame
+	_check_equal(sent, [&"quit_to_title"] as Array[StringName], "a Send entry hands its name to the game")
+	UIManager.menu_action.disconnect(on_action)
+	pause.menu.buttons()[1].pressed.emit()
+	await get_tree().process_frame
+	_check(UIManager.is_open(&"options_menu"), "an Open entry opens its screen")
+	UIManager.close(&"options_menu")
+	pause.menu.buttons()[0].grab_focus()
+	await get_tree().process_frame
+	_check_equal(pause.menu.buttons()[0].theme_type_variation, UISkin.MENU_ITEM_SELECTED, "the focused entry sits on the selection plate")
+	pause.menu.buttons()[0].pressed.emit()
+	await get_tree().process_frame
+	_check(not UIManager.is_open(&"pause_menu") and hud.is_visible_in_tree(), "Resume closes it, and the HUD comes back")
+	UIManager.apply_preset(null)
+	# Key prompts read the input map.
+	_check_equal(KeyPromptBar.key_text(&"ui_cancel"), "Esc", "a key prompt names the key bound to its action")
+	_check_equal(KeyPromptBar.key_text(&"no_such_action"), "", "and nothing for an action that isn't there")
+	# Objectives: every panel follows UIManager.objectives.
+	var panel := ObjectivePanel.new()
+	UIManager.hud().regions.add(panel, ScreenRegions.Region.TOP_RIGHT)
+	_check(not panel.visible, "an objective panel hides while there are no objectives")
+	var tracker := ObjectiveViewModel.new()
+	tracker.title = "Marsh Sanctum"
+	tracker.set_objectives(PackedStringArray(["Clear the boardwalk"]))
+	UIManager.objectives = tracker
+	_check(panel.visible, "and shows the game's objectives once it sets them")
+	tracker.set_done(0, true)
+	_check(tracker.done[0], "an objective can be marked done")
+	UIManager.objectives = null
+	_check(not panel.visible, "and hides again when they're cleared")
+	panel.queue_free()
+	_close_all()
 
 
 func _close_all() -> void:
@@ -337,6 +399,7 @@ func _test_settings() -> void:
 	_check_near(get_tree().root.content_scale_factor, 1.5, 0.001, "the UI scale applies at once")
 	settings.ui_scale = 9.0
 	_check_near(settings.ui_scale, UIPlayerSettings.SCALE_MAX, 0.001, "and is kept within its limits")
+	settings.hud_scale = 0.8
 	settings.font = UIPlayerSettings.UIFont.READABLE
 	_check(UIManager.theme.default_font != null and UIManager.theme.default_font.resource_path == UISkin.READABLE_FONT_PATH, "the readable font replaces the text font")
 	var mono: Font = UIManager.theme.get_font(&"font", UISkin.MONO)
@@ -347,6 +410,7 @@ func _test_settings() -> void:
 	_check_equal(settings.save_settings(SETTINGS_PATH), OK, "settings save")
 	var loaded := UIPlayerSettings.load_settings(SETTINGS_PATH)
 	_check(is_equal_approx(loaded.ui_scale, UIPlayerSettings.SCALE_MAX) and loaded.font == UIPlayerSettings.UIFont.READABLE, "and load back the same")
+	_check_near(loaded.hud_scale, 0.8, 0.001, "the HUD scale saves and loads back")
 	_check_near(UIPlayerSettings.load_settings("user://no_such_settings.cfg").ui_scale, 1.0, 0.001, "no saved settings: the defaults")
 	DirAccess.remove_absolute(SETTINGS_PATH)
 	UIManager.set_player_settings(UIPlayerSettings.new())

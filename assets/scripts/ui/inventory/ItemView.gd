@@ -22,6 +22,8 @@ var description := ""
 var stats: Dictionary[String, String] = {}
 ## How much of its cooldown is left, from 0 (ready) to 1 (just used): drawn as a sweep over the slot.
 var cooldown := 0.0
+## Its cooldown's time left, in seconds: shown as a number in the slot ([member ItemSlot.cooldown_style] RING). 0: no number.
+var cooldown_seconds := 0.0
 
 
 ## An item made in code.

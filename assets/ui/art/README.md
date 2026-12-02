@@ -11,6 +11,10 @@ Art made with an image generation model from the prompts in [docs/ui/ART_REQUEST
 
 Load them in the skin editor (Art: Panel Frame, Button Frame, Tab Frame) to try them on any skin.
 
+## `runic/`: Codex's set (50 pieces)
+
+Made to the UI art standards (`docs/ui/UI_ART_STANDARDS.md`); the set, its sheets and its measurements live in the art nexus, `art/ready/ui/runic/` (`BC_MEASURE.md`). The skin preset `art_runic` uses its frames, plates, tabs, close button, slider handle and scroll bar.
+
 ## `fantasy/`: the second round (60 pieces)
 
 Three sheets on a white background, cut with `tools/ui/slice_sheet.gd` (white made transparent, glows faded out, one PNG per piece), then named. `ConceptArt.painted(name)` loads one; the concept test uses them where they exist and its drawn art where they don't.

@@ -29,13 +29,21 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 - [HUDScreen](#hudscreen)
 - [Nameplates](#nameplates)
 - [PawnWorldHUD](#pawnworldhud)
+- [PortraitFrame](#portraitframe)
 - [ScreenRegions](#screenregions)
 - [StatBar](#statbar)
+- [StatusEffectBar](#statuseffectbar)
 - [WorldLabels](#worldlabels)
 - [InventoryViewModel](#inventoryviewmodel)
 - [ItemGrid](#itemgrid)
 - [ItemSlot](#itemslot)
 - [ItemView](#itemview)
+- [Divider](#divider)
+- [KeyPromptBar](#keypromptbar)
+- [MenuEntry](#menuentry)
+- [MenuList](#menulist)
+- [ObjectivePanel](#objectivepanel)
+- [ObjectiveViewModel](#objectiveviewmodel)
 - [InterfaceOptionsPage](#interfaceoptionspage)
 - [ConfirmDialog](#confirmdialog)
 - [OptionsMenu](#optionsmenu)
@@ -243,6 +251,7 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 ### Settings and properties
 
 - `preset: UIPreset`: The game's UI setup.
+- `objectives: ObjectiveViewModel` = `null`: What the player is doing now, for every [`ObjectivePanel`](#objectivepanel) (the HUD's tracker, the pause menu's corner). The game sets it; a new scene clears it, as it belonged to the level that set it. Null: none shown.
 - `player_settings: UIPlayerSettings`: The player's UI settings (scale and font), loaded from the user folder.
 - `player_settings_path: String` = `"user://ui_settings.cfg"`: Where the player's UI settings are saved. Tests point it elsewhere, so they never change the player's own.
 - `window_layout_path: String` = `"user://ui_layout.cfg"`: Where windows' remembered placements are saved. Tests point it elsewhere too.
@@ -255,6 +264,8 @@ if UIManager.blocks_game_input(): return   # in a player's input handling
 
 - `screen_opened(screen: UIScreen)`: A screen opened.
 - `screen_closed(screen: UIScreen)`: A screen closed.
+- `menu_action(action: StringName)`: A menu entry asked the game to do something only it knows how to (`MenuEntry.Action.SEND`): `action` is the entry's target ("quit_to_title", "save"). The game connects to it.
+- `objectives_changed()`: `objectives` was set to another view model (or none).
 
 ### Constants
 
@@ -308,6 +319,7 @@ The player's own UI settings: how big the UI is, which font it uses, and how see
 ### Settings and properties
 
 - `ui_scale: float` = `1.0`: How big the UI is: 1 is its size at 1280 × 720 scaled to the window, 2 twice that.
+- `hud_scale: float` = `1.0`: How big the HUD's panels are (Health, abilities, objectives), on top of `ui_scale`: 1 as designed, 0.5 half that. Nameplates and floating numbers over the world keep their size.
 - `panel_opacity: float` = `1.0`: How solid the UI's backgrounds are (panels, windows, the dialogue box), from see-through (0.2) to solid (1). Text stays solid.
 - `scale_with_window: bool` = `true`: On: the UI scales with the window, keeping its share of the screen at any resolution (then times `ui_scale`). Off: manual scaling: the UI keeps its pixel size at `ui_scale`, so a bigger screen shows more around it.
 - `backdrop_opacity: float` = `1.0`: How dark the backdrop behind menus is, as a share of the skin's (0: none, the game shows through clearly; 1: the skin's).
@@ -321,6 +333,8 @@ The player's own UI settings: how big the UI is, which font it uses, and how see
 - `PATH = "user://ui_settings.cfg"`: Where they're saved.
 - `SCALE_MIN = 0.75`: The UI scale's limits.
 - `SCALE_MAX = 2.0`
+- `HUD_SCALE_MIN = 0.5`: The HUD scale's limits.
+- `HUD_SCALE_MAX = 1.5`
 - `OPACITY_MIN = 0.2`: The panel opacity's lower limit: below it, panels would vanish entirely.
 
 ### Functions
@@ -332,14 +346,19 @@ The player's own UI settings: how big the UI is, which font it uses, and how see
 
 `res://assets/scripts/ui/UIPreset.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) (`UIManagerSingleton.apply_preset()`); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
+A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) ([method
+UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
 
 ### Settings and properties
 
 - `skin: UISkin`: The look. Empty: the game's default skin, or the base skin if there's none.
-- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the same name (a game's own pause menu, say).
+- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the
+  same name (a game's own pause menu, say).
 - `pause_screen: StringName` = `&"pause_menu"`: The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
-- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base pages it keeps and adds its own.
+- `pause_entries: MenuEntry[]` = `[]`: The pause menu's entries, top to bottom ([`MenuEntry`](#menuentry)). Empty: `base_pause_entries()` (Resume, Settings, Quit). A game lists
+  the base entries it keeps and adds its own (Equipment, Quit to Title).
+- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base
+  pages it keeps and adds its own.
 
 ### Constants
 
@@ -351,6 +370,9 @@ A game's UI setup: its skin and its screens by name. The GameMode hands one to [
 - `scene_for(screen_name: StringName) -> PackedScene`: The scene for the screen `screen_name`, or null if there's none by that name.
 - `skin_in_use() -> UISkin`: The skin, or the game's default skin (`UISkin.DEFAULT_PATH`) if none is set, or the base skin if there's no default.
 - `option_pages_in_use() -> Script[]`: The options menu's pages in use: `option_pages`, or the base ones.
+- `pause_entries_in_use() -> MenuEntry[]`: The pause menu's entries in use: `pause_entries`, or the base ones.
+- `base_pause_entries() -> MenuEntry[]` *(static)*: The base pause menu's entries: Resume, Settings (the options menu) and Quit (asking first). New ones each call, so a game can
+  change its copies.
 
 ## UIScreen
 
@@ -367,6 +389,7 @@ A screen's script reads its `view_model` (the data it shows and the actions it c
 - `pauses_game: bool` = `false`: The game pauses while it's open (single player only: a networked game never pauses for the UI).
 - `closes_on_back: bool` = `true`: Back (Escape) closes it. Off for a dialog that must be answered.
 - `shows_cursor: bool` = `true`: The mouse cursor shows while it's open, freed from the game's mouse-look, and the game's mouse comes back when the last such screen closes (`UIManagerSingleton.wants_cursor()`). Off for what sits beside play: the HUD, dialogue the player walks through.
+- `hides_hud: bool` = `false`: The HUD hides while it's open (a pause menu, a full-screen map), and comes back when the last such screen closes.
 - `first_focus: Control`: The control that gets keyboard focus when it opens. Empty: none.
 - `screen_name: StringName` = `&""`: The name it was opened by.
 - `view_model: Variant` = `null`: The data it shows and the actions it can ask for: whatever its opener passed. A screen knows what type it expects.
@@ -386,14 +409,10 @@ A screen's script reads its `view_model` (the data it shows and the actions it c
 
 `res://assets/scripts/ui/UISkin.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The UI's look: fonts, sizes, colours and panel styles, as dials, turned into the [`Theme`](https://docs.godotengine.org/en/stable/classes/class_theme.html) every screen is drawn with. Swapping the
-skin restyles every screen; no screen sets its own colours or fonts.
+The UI's look: fonts, sizes, colours and panel styles, as dials, turned into the [`Theme`](https://docs.godotengine.org/en/stable/classes/class_theme.html) every screen is drawn with. Swapping the skin restyles every screen; no screen sets its own colours or fonts.
 
-A game's skin is a copy of the base skin with the dials it wants changed, or it sets `theme_overrides`: a hand-made theme
-(painted nine-slice frames, its own button styles) laid over the theme built from the dials, so it only needs what it changes.
-
-Font roles are theme type variations: a label picks one with `theme_type_variation = &"Small"` (or
-`HEADING`, `MONO`); a plain label is `Body`, the default.
+A game's skin is a copy of the base skin with the dials it wants changed, or it sets `theme_overrides`: a hand-made theme (painted nine-slice frames, its own button styles) laid over the theme built from the dials, so it only needs what it changes.
+Font roles are theme type variations: a label picks one with `theme_type_variation = &"Small"` (or `HEADING`, `MONO`); a plain label is `Body`, the default.
 
 ### Settings and properties
 
@@ -404,6 +423,8 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `small_size: int` = `14`: Small text: notes, hints, secondary numbers.
 - `heading_size: int` = `26`: Headings: window and menu titles.
 - `mono_size: int` = `16`: Numbers and tables.
+- `title_size: int` = `52`: Screens' big titles (`TITLE`: "Paused").
+- `menu_item_size: int` = `30`: Menu entries (`MENU_ITEM`).
 - `text_color: Color` = `Color(0.92, 0.93, 0.95, 1)`: Text.
 - `muted_text_color: Color` = `Color(0.62, 0.65, 0.7, 1)`: Text that matters less: hints, disabled items.
 - `panel_color: Color` = `Color(0.09, 0.1, 0.12, 0.94)`: Panels and windows.
@@ -426,56 +447,66 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `critical_color: Color` = `Color(1, 0.55, 0.15, 1)`: Critical (or heavy) hits' colour; they're bigger too.
 - `heal_color: Color` = `Color(0.45, 1, 0.45, 1)`: Heals' colour.
 - `combat_text_size: int` = `24`: Damage numbers' size, in pixels; criticals are a third bigger, words smaller.
-- `panel_frame: Texture2D`: A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
-  flat panels above.
+- `meter_track: Texture2D`: A meter's track (health, mana, progress): drawn the bar's height, stretched along its length with `meter_cap` kept at each end. Empty: flat bars in the skin's colours.
+- `meter_fill: Texture2D`: The fill drawn inside the track, the same height, cut to the value. A bar can have its own (`StatBar.fill_texture`: mana blue, say). Empty: flat fills in each bar's colour.
+- `meter_cap: int` = `32`: How far in the track's and fill's end caps reach, in pixels of the image: kept unstretched.
+- `meter_fill_left: int` = `14`: Where the fill starts and ends inside the track, from its left and right edges, in pixels of the image.
+- `meter_fill_right: int` = `32`
+- `meter_tick: Texture2D`: A tick marking a threshold on a meter (`StatBar.thresholds`), drawn the bar's height. Empty: a thin line.
+- `panel_frame: Texture2D`: A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the flat panels above.
 - `button_text_alignment: int` = `1`: Where button text sits, dropdowns' included: left, centre or right.
-- `button_text_min_share: float` = `0.7`: How small button text may get to fit its button, as a share of its size; the buttons beside it get the same size
-  ([`UITextFit`](#uitextfit)). Below that it's cut short, and a warning says to reword it.
+- `button_text_min_share: float` = `0.7`: How small button text may get to fit its button, as a share of its size; the buttons beside it get the same size ([`UITextFit`](#uitextfit)). Below that it's cut short, and a warning says to reword it.
 - `button_text_min_size: int` = `12`: The smallest button text may get to fit, in pixels, whatever the share: text stays readable.
-- `fixed_size_buttons: bool` = `false`: Buttons have one fixed width (dropdowns, tabs and buttons with a role of their own excepted): their text fits inside, never
-  widening them ([`UITextFit`](#uitextfit)). Off: buttons grow with their text.
+- `fixed_size_buttons: bool` = `false`: Buttons have one fixed width (dropdowns, tabs and buttons with a role of their own excepted): their text fits inside, never widening them ([`UITextFit`](#uitextfit)). Off: buttons grow with their text.
 - `fixed_button_width: int` = `160`: The width of fixed-size buttons, in pixels.
-- `button_text_nudge: float` = `0.0`: Moves button and tab text down (or up, below 0) by this many pixels, after centring its capitals: for art whose plate
-  isn't centred in its image.
-- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed) unless the states
-  below have their own.
+- `button_text_nudge: float` = `0.0`: Moves button and tab text down (or up, below 0) by this many pixels, after centring its capitals: for art whose plate isn't centred in its image.
+- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed) unless the states below have their own.
 - `button_hover_frame: Texture2D`: The button frame under the pointer. Empty: the button frame tinted.
 - `button_pressed_frame: Texture2D`: The button frame while pressed. Empty: the button frame tinted in the accent.
+- `button_disabled_frame: Texture2D`: The button frame while disabled. Empty: the button frame faded.
 - `button_frame_margin_x: int` = `-1`: How far in the button frame's ends reach, in pixels of the image. -1: `frame_margin`.
 - `button_frame_margin_y: int` = `-1`: How far in its top and bottom edges reach. -1: `frame_margin`.
 - `button_frame_scale: float` = `-1.0`: Draws the button frames at this share of their image's size. -1: `frame_scale`.
-- `button_content_left: int` = `-1`: The button frame's content margins: how far in from each edge a button's text and icon start, in pixels of the image (scaled
-  with it), so they stay clear of its end caps and trim. -1: the button frame's margins.
+- `button_content_left: int` = `-1`: The button frame's content margins: how far in from each edge a button's text and icon start, in pixels of the image (scaled with it), so they stay clear of its end caps and trim. -1: the button frame's margins.
 - `button_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
 - `button_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: the frame's end margin.
 - `button_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
 - `frame_margin: int` = `12`: How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
-- `frame_scale: float` = `1.0`: Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
-  to the rest of the UI, or to use high-resolution art small.
-- `frame_content_left: int` = `-1`: The panel frame's content margins: how far in from each edge content starts, in pixels of the image (scaled with it), so the
-  frame's drawn features (corner ornaments, a header band, runes along the bottom) stay clear of what's inside. -1: the frame
-  margin, which clears the corners. Content also keeps at least `panel_margin` from the edge.
+- `frame_scale: float` = `1.0`: Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim to the rest of the UI, or to use high-resolution art small.
+- `frame_content_left: int` = `-1`: The panel frame's content margins: how far in from each edge content starts, in pixels of the image (scaled with it), so the frame's drawn features (corner ornaments, a header band, runes along the bottom) stay clear of what's inside. -1: the frame margin, which clears the corners. Content also keeps at least `panel_margin` from the edge.
 - `frame_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: the frame margin.
 - `frame_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: the frame margin.
 - `frame_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: the frame margin.
-- `tab_frame: Texture2D`: A painted frame for tabs (tab bars, tab containers, `TAB` buttons): the unchosen ones, lighter under the pointer.
-  Empty: flat tabs.
+- `tab_frame: Texture2D`: A painted frame for tabs (tab bars, tab containers, `TAB` buttons): the unchosen ones, lighter under the pointer. Empty: flat tabs.
 - `tab_selected_frame: Texture2D`: The chosen tab's frame. Empty: `tab_frame` tinted in the accent.
+- `tab_hover_frame: Texture2D`: A tab's frame under the pointer. Empty: `tab_frame` lightened.
 - `tab_frame_margin_x: int` = `12`: How far in a tab frame's end caps reach, in pixels of the image: what its nine-slice keeps at each end.
 - `tab_frame_margin_y: int` = `12`: How far in a tab frame's top and bottom edges reach, in pixels of the image.
+- `tab_content_left: int` = `-1`: The tab frame's content margins: where a tab's text starts from each edge, in pixels of the image (scaled with it), so it sits in the plate's body (art often keeps room under a tab for its selected marker). -1: worked out from the frame's margins.
+- `tab_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: worked out from the frame's margins.
+- `tab_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: worked out from the frame's margins.
+- `tab_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: worked out from the frame's margins.
 - `tab_frame_scale: float` = `-1.0`: Draws tab frames at this share of their image's size. -1: `frame_scale`. Tabs are often drawn larger than panel trim.
 - `close_button_frame: Texture2D`: A window's close button, drawn whole (not sliced) in place of its "x". Empty: a small plain button.
-- `close_button_scale: float` = `-1.0`: Draws the close button at this share of its image's size, so its detail matches the frames' (-1: `frame_scale`), as
-  long as that's within `close_button_tolerance` of the window title's height.
+- `close_button_scale: float` = `-1.0`: Draws the close button at this share of its image's size, so its detail matches the frames' (-1: `frame_scale`), as long as that's within `close_button_tolerance` of the window title's height.
 - `close_button_tolerance: float` = `0.25`: How far the close button's size may stray from the window title's height, as a share of it.
 - `close_button_hover_frame: Texture2D`: The close button under the pointer. Empty: the close button tinted lighter.
 - `slider_handle: Texture2D`: A slider's handle, drawn at the slider handle size. Empty: a round knob in the skin's colours.
 - `slider_handle_size: int` = `18`: How big a slider's handle is, in pixels on screen.
-- `scroll_track_frame: Texture2D`: A scroll bar's track, upright, as a nine-slice stretched along its length; drawn `scroll_bar_width` wide. Empty: a
-  flat track in the skin's colours. Sideways scroll bars always use the flat one.
+- `scroll_track_frame: Texture2D`: A scroll bar's track, upright, as a nine-slice stretched along its length; drawn `scroll_bar_width` wide. Empty: a flat track in the skin's colours. Sideways scroll bars always use the flat one.
 - `scroll_grip_frame: Texture2D`: A scroll bar's grip (the part dragged), upright, the same way. Empty: a flat grip in the skin's colours.
 - `scroll_frame_margin: int` = `24`: How far in the scroll art's ends reach, in pixels of the image: what its nine-slice keeps unstretched.
 - `scroll_bar_width: int` = `10`: How wide scroll bars are, in pixels on screen.
+- `slot_frame: Texture2D`: An item slot's frame, drawn whole at the slot's size. Empty: a flat slot in `slot_color`.
+- `slot_hover_frame: Texture2D`: An item slot under the pointer. Empty: the slot frame lightened.
+- `slot_selected_frame: Texture2D`: The chosen item slot. Empty: the slot frame tinted in the accent.
+- `portrait_frame: Texture2D`: A portrait's frame ([`PortraitFrame`](#portraitframe)), drawn over the portrait. Empty: none.
+- `portrait_mask: Texture2D`: Where a portrait shows inside its frame (its alpha). Empty: the whole square.
+- `menu_item_frame: Texture2D`: The plate behind a menu's chosen entry (`MENU_ITEM_SELECTED`), sliced as the button frame is. Empty: the button hover frame, else a box in the accent.
+- `divider: Texture2D`: A rule ([`Divider`](#divider): between menu entries, under titles), drawn its control's height and stretched along its length with `divider_cap` kept at each end. Empty: a line in the accent fading out at both ends.
+- `divider_cap: int` = `32`: How far in the divider's end caps reach, in pixels of the image.
+- `divider_emblem: Texture2D`: Drawn at a divider's middle. Empty: a small diamond in the accent.
+- `title_ornament: Texture2D`: Drawn over screens' big titles (a crest, a sunburst). Empty: none.
 - `window_overlay: PackedScene`: A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
 - `hover_sound: AudioStream`: Played when the pointer moves onto a button.
 - `click_sound: AudioStream`: Played when a button is pressed.
@@ -486,33 +517,35 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `open_transition: int` = `1`: How menus, windows and dialogs appear as they open.
 - `transition_seconds: float` = `0.12`: How long it takes.
 - `transition_strength: float` = `0.5`: How strong it is, 0 to 1: how faint a screen starts, how far it slides and how small it starts. 0: it just appears.
-- `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
-  the dials don't cover.
+- `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything the dials don't cover.
 
 ### Constants
 
 - `SMALL = &"Small"`: The type variations, by role.
 - `HEADING = &"Heading"`
 - `MONO = &"Mono"`
-- `HUD_TEXT = &"HudText"`: Text drawn straight over the game (a HUD's labels): outlined so it reads over a bright sky or dark ground. Small text over the
-  game is `HUD_SMALL`.
+- `HUD_TEXT = &"HudText"`: Text drawn straight over the game (a HUD's labels): outlined so it reads over a bright sky or dark ground. Small text over the game is `HUD_SMALL`.
 - `HUD_SMALL = &"HudSmall"`
 - `COMBAT_DAMAGE = &"CombatDamage"`: Floating combat text by kind ([`FloatingCombatText`](#floatingcombattext)): damage, a critical (or heavy) hit, a heal, and words ("Blocked").
 - `COMBAT_CRITICAL = &"CombatCritical"`
 - `COMBAT_HEAL = &"CombatHeal"`
 - `COMBAT_INFO = &"CombatInfo"`
 - `DIM = &"Dim"`: The backdrop behind a menu: a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html) with this variation darkens the game under it.
-- `WINDOW_FRAME = &"WindowFrame"`: A window's parts ([`UIWindow`](#uiwindow)): its frame (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)), title (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), close button (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and resize grip (a
-  [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
+- `WINDOW_FRAME = &"WindowFrame"`: A window's parts ([`UIWindow`](#uiwindow)): its frame (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)), title (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), close button (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and resize grip (a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
 - `WINDOW_TITLE = &"WindowTitle"`
 - `WINDOW_CLOSE_BUTTON = &"WindowCloseButton"`
 - `WINDOW_GRIP = &"WindowGrip"`
 - `ITEM_SLOT = &"ItemSlot"`: An item slot's background ([`ItemSlot`](#itemslot), a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)).
+- `ITEM_SLOT_HOVER = &"ItemSlotHover"`: An item slot under the pointer, and the chosen one (`ItemSlot.selected`).
+- `ITEM_SLOT_SELECTED = &"ItemSlotSelected"`
 - `GRAPH_NODE_LOCKED = &"GraphNodeLocked"`: A graph's nodes by state ([`NodeGraphView`](#nodegraphview), buttons): not yet, can be taken, taken.
 - `GRAPH_NODE_AVAILABLE = &"GraphNodeAvailable"`
 - `GRAPH_NODE_TAKEN = &"GraphNodeTaken"`
-- `TAB = &"Tab"`: Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [`TabBar`](https://docs.godotengine.org/en/stable/classes/class_tabbar.html)): the other pages, and the chosen one. They
-  look like tab bars' tabs, painted frames included.
+- `TITLE = &"Title"`: Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [`TabBar`](https://docs.godotengine.org/en/stable/classes/class_tabbar.html)): the other pages, and the chosen one. They look like tab bars' tabs, painted frames included. A screen's big title ("Paused"): the heading font at `title_size`.
+- `MENU_ITEM = &"MenuItem"`: A menu's entry ([`MenuList`](#menulist)): large text, bare; `MENU_ITEM_SELECTED` for the chosen one, on the selection plate.
+- `MENU_ITEM_SELECTED = &"MenuItemSelected"`
+- `KEY_CAP = &"KeyCap"`: A key in a key prompt ([`KeyPromptBar`](#keypromptbar), the HUD's ability keys): small text in a box edged in the accent.
+- `TAB = &"Tab"`
 - `TAB_SELECTED = &"TabSelected"`
 - `READABLE_FONT_PATH = "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"`: The readable font players may choose instead of the skin's (`UIPlayerSettings.font`).
 - `DEFAULT_PATH = "res://assets/ui/skins/default_skin.tres"`: The skin every game without its own starts from, once one is saved there (the skin editor's "Use as game default").
@@ -526,11 +559,9 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 
 ### Functions
 
-- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0, backdrop_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity`
-  scales how solid panels, windows and tooltips are, and `backdrop_opacity` how dark the backdrop behind menus is (all player
-  settings). Text and buttons stay solid.
-- `optical_shift(font: Font, size: int) -> float` *(static)*: How far (pixels, down positive) `font`'s capitals sit from the middle of its line box at `size`: what centring
-  them needs. From the capital H's height.
+- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0, backdrop_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity` scales how solid panels, windows and tooltips are, and `backdrop_opacity` how dark the backdrop behind menus is (all player settings). Text and buttons stay solid.
+- `optical_shift(font: Font, size: int) -> float` *(static)*: How far (pixels, down positive) `font`'s text sits from the middle of its line box at `size`: what centring it needs. Text is centred midway between its capitals and its x-height (the typographer's compromise): labels are mostly lowercase, whose weight sits lower than the capitals', and centring on the capitals alone left them looking low. From the heights of the font's capital H and lowercase x.
+- `scaled_art(texture: Texture2D, scale_by: float) -> Texture2D`: `texture` resized (smoothly) to `scale_by` of its size, kept for the next time: the art itself at 1. Meters and other art drawn at a size of their own use it, so art is resized once, not every frame.
 - `rarity_color(rarity: int) -> Color`: The edge colour for an item of rarity `rarity`: the last one for any rarity past the list.
 
 ## UITextFit
@@ -794,12 +825,15 @@ The player's HUD: a screen on the HUD layer holding [`ScreenRegions`](#screenreg
 ### Settings and properties
 
 - `regions: ScreenRegions`: Where its panels go.
+- `hud_scale: float` = `1.0`: How big its panels are: the regions drawn at this scale, still reaching the screen's edges and corners (`UIPlayerSettings.hud_scale` sets it). Anything else on the HUD (nameplates, floating numbers) keeps its size.
 
 ## Nameplates
 
 `res://assets/scripts/ui/hud/Nameplates.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
 
-Nameplates: a name and a health bar over characters in the world, drawn on the HUD (sharp at any distance, in the skin's look), following each one on screen. Shown always, or only once hurt or picked out (`show_when`); hidden past `max_distance` and behind the camera.
+Nameplates: a name and a health bar over characters in the world, drawn on the HUD (sharp at any distance, in the skin's look),
+following each one on screen. Shown always, or only once hurt or picked out (`show_when`); hidden past `max_distance` and
+behind the camera.
 
 ```gdscript
 nameplates.track(goblin, "Goblin", Vector3.UP * 2.3)
@@ -812,6 +846,9 @@ nameplates.set_highlighted(goblin, true)   # the player's target, say
 - `show_when: int` = `1`: When plates show.
 - `max_distance: float` = `35.0`: Past this distance from the camera (metres) plates hide.
 - `bar_width: float` = `90.0`: The health bar's width, in pixels.
+- `show_names: bool` = `true`: Plates show their name over the bar. Off: the bar alone.
+- `meter_art: bool` = `true`: Plates' bars draw the skin's meter art (`StatBar.use_skin_art`). Off: flat bars.
+- `bar_height: float` = `7.0`: The bar's height, in pixels.
 - `far_scale: float` = `0.6`: Plates shrink with distance down to this share of their size, at `max_distance`.
 
 ### Constants
@@ -822,7 +859,8 @@ nameplates.set_highlighted(goblin, true)   # the player's target, say
 
 ### Functions
 
-- `track(target: Node3D, plate_name: String, offset: Vector3 = Vector3(0, 2.2, 0)) -> void`: Puts a plate over `target` reading `plate_name`, `offset` above its origin. It goes when the target leaves the tree.
+- `track(target: Node3D, plate_name: String, offset: Vector3 = Vector3(0, 2.2, 0)) -> void`: Puts a plate over `target` reading `plate_name`, `offset` above its origin. It goes when the target leaves the
+  tree.
 - `untrack(target: Node3D) -> void`: Takes `target`'s plate away.
 - `set_health(target: Node3D, current: float, most: float) -> void`: Sets the bar of `target`'s plate: `current` of `most`.
 - `set_highlighted(target: Node3D, on: bool) -> void`: Picks `target`'s plate out (the player's target): shown whatever `show_when` says, and brighter.
@@ -834,8 +872,13 @@ nameplates.set_highlighted(goblin, true)   # the player's target, say
 
 `res://assets/scripts/ui/hud/PawnWorldHUD.gd`, extends [`GameModeModule`](../game_mode/REFERENCE.md#gamemodemodule)
 
-The HUD over pawns in the world: a nameplate on each ([`Nameplates`](#nameplates)) and floating numbers for the damage and healing they take ([`FloatingCombatText`](#floatingcombattext)). A module of GameMode; it puts both on the HUD (`UIManagerSingleton.hud()`).
-It works from what every machine has: a pawn's Health going down is damage, up is healing, so a client shows hits as the server's snapshots bring them. Hits of at least `heavy_hit_share` of a pawn's Health show as heavy (the critical style); a game that reports real critical hits calls `FloatingCombatText.show_number()` itself. Pawns farther than `watch_range` from the camera aren't watched. The pawn this machine's player drives gets no plate (its Health is the HUD's).
+The HUD over pawns in the world: a nameplate on each ([`Nameplates`](#nameplates)) and floating numbers for the damage and healing they take
+([`FloatingCombatText`](#floatingcombattext)). A module of GameMode; it puts both on the HUD (`UIManagerSingleton.hud()`).
+
+It works from what every machine has: a pawn's Health going down is damage, up is healing, so a client shows hits as the
+server's snapshots bring them. Hits of at least `heavy_hit_share` of a pawn's Health show as heavy (the critical style); a
+game that reports real critical hits calls `FloatingCombatText.show_number()` itself. Pawns farther than
+`watch_range` from the camera aren't watched. The pawn this machine's player drives gets no plate (its Health is the HUD's).
 
 ### Settings and properties
 
@@ -849,13 +892,37 @@ It works from what every machine has: a pawn's Health going down is damage, up i
 
 ### Constants
 
+- `NAME_META = &"display_name"`: The meta a game sets on a pawn to name it on its plate (`pawn.set_meta(PawnWorldHUD.NAME_META, "Nightshade")`), over
+  its definition's name.
 - `Plates.OTHERS = 0`
 - `Plates.NONE = 1`
 
 ### Functions
 
-- `report_change(pawn: Object, point: Vector3, change: float, most: float) -> void`: Shows a change of `change` Health on `pawn` at `point`: a damage number (heavy when it's a big share of `most`) or a heal.
-- `display_name(pawn: Node) -> String` *(static)*: A pawn's name on its plate: its definition's name if it has one, else its node name without the numbers Godot adds.
+- `report_change(pawn: Object, point: Vector3, change: float, most: float) -> void`: Shows a change of `change` Health on `pawn` at `point`: a damage number (heavy when it's a big share of
+  `most`) or a heal.
+- `display_name(pawn: Node) -> String` *(static)*: A pawn's name on its plate: the name the game gave it (`NAME_META`), else its definition's name, else its node name
+  without the numbers Godot adds.
+
+## PortraitFrame
+
+`res://assets/scripts/ui/hud/PortraitFrame.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
+
+A character's portrait in a frame: the portrait clipped to a mask (the frame's opening), the frame drawn over it. The frame and mask are the skin's (`UISkin.portrait_frame`, `UISkin.portrait_mask`) unless set here; without a mask the portrait is clipped to the whole square. Keeps its square shape at any size. `round` clips it to a circle instead, ringed in the skin's accent unless a frame is set.
+
+```gdscript
+var portrait := PortraitFrame.new()
+portrait.portrait = load("res://.../briar.png")
+portrait.custom_minimum_size = Vector2(96, 96)
+```
+
+### Settings and properties
+
+- `portrait: Texture2D`: The character's picture.
+- `frame: Texture2D`: The frame drawn over it. Empty: the skin's.
+- `mask: Texture2D`: Where the portrait shows (its alpha). Empty: the skin's.
+- `round: bool` = `false`: Clips the portrait to a circle, and rings it in the skin's accent when no `frame` is set (the skin's square frame isn't used).
+- `ring_width: float` = `3.0`: The ring's width, in pixels (`round`).
 
 ## ScreenRegions
 
@@ -893,7 +960,8 @@ UIManager.hud().regions.add(health_bar, ScreenRegions.Region.TOP_LEFT)
 
 `res://assets/scripts/ui/hud/StatBar.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
 
-A bar for health, mana, stamina or progress: a fill, a trail that shows what was just lost and then catches up, a colour change when low, and an optional readout ("96 / 120"). Set `value` and `max_value`; the drawing follows. Its frame and readout are the skin's; its colours are its own settings, as a game picks them per bar.
+A bar for health, mana, stamina or progress: a fill, a trail that shows what was just lost and then catches up, a colour change when low, threshold ticks, and an optional readout ("96 / 120"). Set `value` and `max_value`; the drawing follows.
+With the skin's meter art (`UISkin.meter_track`, `UISkin.meter_fill`) it draws that, at its own height: the track stretched along its length with its caps kept, the fill cut to the value inside it (clipped whole when shorter than its two caps, hidden at 0), ticks on the side not yet filled. Without it, or with `use_skin_art` off, a flat bar in its own colours, its ends rounded (`corner_radius`).
 
 ### Settings and properties
 
@@ -905,6 +973,12 @@ A bar for health, mana, stamina or progress: a fill, a trail that shows what was
 - `trail_color: Color` = `Color(1, 0.92, 0.75, 0.7)`: The trail's colour: what was just lost.
 - `trail_hold: float` = `0.35`: How long the trail waits before catching up, in seconds.
 - `trail_speed: float` = `1.5`: How fast it catches up, in shares of the bar a second.
+- `fill_texture: Texture2D`: Its own fill art, over the skin's (mana blue, say). Empty: the skin's.
+- `thresholds: PackedFloat32Array` = `PackedFloat32Array()`: Thresholds to mark, as shares of the most (0.25 for a quarter): a tick each, shown while the fill is below it.
+- `use_skin_art: bool` = `true`: Draws the skin's meter art when it has some. Off: the flat bar, whatever the skin (a slim bar beside a framed one, say).
+- `corner_radius: float` = `-1.0`: The flat bar's corner radius, in pixels. -1: half its height (round ends).
+- `label: String` = `""`: A label inside the bar, before its fill ("HP", "MANA"), in the skin's heading font. Empty: none.
+- `label_icon: Texture2D`: An icon inside the bar before its label (a heart, a drop). Empty: none.
 - `show_readout: bool` = `true`: Shows "value / max" over the bar.
 
 ### Functions
@@ -913,6 +987,29 @@ A bar for health, mana, stamina or progress: a fill, a trail that shows what was
 - `trail() -> float`: The trail's value: where the bar was before the latest loss, catching up.
 - `current_fill_color() -> Color`: The colour the fill is drawn in now.
 - `advance(seconds: float) -> void`: Moves time on by `seconds`: what each frame does. The trail catches up once its wait is over.
+
+## StatusEffectBar
+
+`res://assets/scripts/ui/hud/StatusEffectBar.gd`, extends [`HBoxContainer`](https://docs.godotengine.org/en/stable/classes/class_hboxcontainer.html)
+
+A row of the effects on a pawn (buffs, debuffs, combo windows): a badge each, its time left swept away, its stacks in the corner, and the effect's description as its tooltip. Helpful ones are edged in the skin's accent, harmful ones in its warning red. Reads `StatusManager.get_active_effects()` each frame, so it works on clients from snapshots too.
+An effect shows its `icon` if it has one (a Texture2D property), else a badge with the first letter of its name.
+
+```gdscript
+var effects := StatusEffectBar.new()
+effects.pawn = player_pawn
+```
+
+### Settings and properties
+
+- `pawn: Node` = `null`: The pawn whose effects it shows. Null: none.
+- `badge_size: int` = `32`: A badge's size, in pixels.
+- `max_shown: int` = `12`: The most badges shown; the newest past it are left out.
+- `show_untimed: bool` = `true`: Instant effects and effects lasting until removed (a parry's stance) show too. Off: only timed ones.
+
+### Functions
+
+- `shown_count() -> int`: How many badges show now.
 
 ## WorldLabels
 
@@ -995,21 +1092,35 @@ grid.bind(backpack)   # an InventoryViewModel
 
 `res://assets/scripts/ui/inventory/ItemSlot.gd`, extends [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)
 
-One slot of an inventory: an item's icon, its stack count, an edge in its rarity's colour, a cooldown sweep, and its rich tooltip. Items drag between slots (of any grid, any window); a drop the inventory refuses plays the skin's error sound. Right-click lists the item's actions; a double-click does the first.
+One slot of an inventory: an item's icon, its stack count, an edge in its rarity's colour, a cooldown sweep, and its rich tooltip.
+Items drag between slots (of any grid, any window); a drop the inventory refuses plays the skin's error sound. Right-click lists
+the item's actions; a double-click does the first.
 
-[`ItemGrid`](#itemgrid) makes and reuses these; it binds each to an inventory and an index with `bind()`. The look is the skin's (`UISkin.ITEM_SLOT`, `UISkin.rarity_colors`).
+[`ItemGrid`](#itemgrid) makes and reuses these; it binds each to an inventory and an index with `bind()`. The look is the skin's
+(`UISkin.ITEM_SLOT`, `UISkin.rarity_colors`).
 
 ### Settings and properties
 
 - `inventory: InventoryViewModel`: The inventory it shows a slot of, and which slot.
 - `index: int` = `-1`
+- `selected: bool` = `false`: The chosen slot (the hotbar's active one, an item picked out): drawn in the skin's selected slot style.
+- `cooldown_style: int` = `0`: How a cooldown shows.
+- `show_rarity: bool` = `true`: Edges the slot in its item's rarity colour (`UISkin.rarity_colors`). Off for slots where rarity means nothing (abilities).
+- `cooldown_color: Color` = `Color(0.3019608, 0.8, 0.8509804, 1)`: The ring's colour (`CooldownStyle` RING).
+
+### Constants
+
+- `CooldownStyle.SWEEP = 0`: a shade swept clockwise over what's left
+- `CooldownStyle.RING = 1`: the slot dimmed, a ring around it filling as it comes back, and the seconds left (`ItemView.cooldown_seconds`)
 
 ### Functions
 
-- `bind(shown_inventory: InventoryViewModel, slot_index: int) -> void`: Shows slot `slot_index` of `shown_inventory`, and follows its changes (so a slot on its own, an equipment slot say, stays up to date).
+- `bind(shown_inventory: InventoryViewModel, slot_index: int) -> void`: Shows slot `slot_index` of `shown_inventory`, and follows its changes (so a slot on its own, an equipment slot say,
+  stays up to date).
 - `refresh() -> void`: Shows the slot's item as it is now.
 - `item() -> ItemView`: The item it shows, or null.
-- `drag_data() -> Variant`: What dragging this slot carries (`{"inventory", "index"}`), or null if it's empty: what a drop target receives. A keyboard or gamepad move can use it too.
+- `drag_data() -> Variant`: What dragging this slot carries (`{"inventory", "index"}`), or null if it's empty: what a drop target receives. A
+  keyboard or gamepad move can use it too.
 
 ## ItemView
 
@@ -1028,17 +1139,159 @@ One item as the UI shows it: name, icon, stack count, rarity, description, stats
 - `description: String` = `""`: A description: BBCode.
 - `stats: Dictionary[String, String]` = `{}`: Stats as rows, name to value ("Damage": "12-18").
 - `cooldown: float` = `0.0`: How much of its cooldown is left, from 0 (ready) to 1 (just used): drawn as a sweep over the slot.
+- `cooldown_seconds: float` = `0.0`: Its cooldown's time left, in seconds: shown as a number in the slot (`ItemSlot.cooldown_style` RING). 0: no number.
 
 ### Functions
 
 - `make(item_id: StringName, item_name: String, item_icon: Texture2D = null, item_count: int = 1, item_max_stack: int = 1, item_rarity: int = 0) -> ItemView` *(static)*: An item made in code.
 - `tooltip(skin: UISkin = null) -> UITooltipData`: Its rich tooltip: the name in its rarity's colour, the description, the stats, and how many if it stacks.
 
+## Divider
+
+`res://assets/scripts/ui/menus/Divider.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
+
+A rule: between a menu's entries, under a title, across a panel. The skin's `UISkin.divider` art stretched along its length (its ends kept) with `UISkin.divider_emblem` at its middle; without art, a line in the accent fading out at both ends with a small diamond. Takes its height from its minimum size (12 pixels unless set).
+
+### Settings and properties
+
+- `emblem: bool` = `true`: Draws the emblem (or diamond) at its middle.
+- `strength: float` = `1.0`: How strong it is, 0 to 1: the lines between menu entries are fainter than the one under a title.
+
+## KeyPromptBar
+
+`res://assets/scripts/ui/menus/KeyPromptBar.gd`, extends [`HBoxContainer`](https://docs.godotengine.org/en/stable/classes/class_hboxcontainer.html)
+
+A row of key prompts: a key in a key cap (`UISkin.KEY_CAP`) and what it does ("[`Esc`](https://docs.godotengine.org/en/stable/classes/class_esc.html) Back   [`Enter`](https://docs.godotengine.org/en/stable/classes/class_enter.html) Select"), read from the input map so they follow the player's bindings. Unreal's CommonUI calls this the bound action bar. Under menus, and anywhere a screen wants to say what its keys do.
+
+```gdscript
+var prompts := KeyPromptBar.new()
+prompts.add_prompt(&"ui_cancel", "Back")
+prompts.add_prompt(&"ui_accept", "Select")
+```
+
+### Constants
+
+- `SHORT_NAMES = {"Backspace": "Bksp", "Escape": "Esc", "Kp Enter": "Enter", "PageDown": "PgDn", "PageUp": "PgUp"}`: Short names for keys whose own names are long.
+
+### Functions
+
+- `add_prompt(action: StringName, text: String) -> HBoxContainer`: Adds a prompt: `action`'s key, then `text`. Returns the prompt's row.
+- `add_prompt_for_key(key: String, text: String) -> HBoxContainer`: Adds a prompt with a key named outright ("Shift", "LMB"), for keys that aren't input map actions.
+- `clear() -> void`: Takes every prompt away.
+- `key_cap(key: String) -> Label` *(static)*: A key cap reading `key`: a label in the skin's `UISkin.KEY_CAP` style. The HUD's ability keys use them too.
+- `key_text(action: StringName) -> String` *(static)*: The first key (or mouse button) bound to `action` in the input map, as short text: "Esc", "Enter", "Shift", "LMB". Empty if nothing is bound.
+
+## MenuEntry
+
+`res://assets/scripts/ui/menus/MenuEntry.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
+
+One entry of a menu ([`MenuList`](#menulist)): its text and what choosing it does. Menus are lists of these, so a game adds, removes or reorders a menu's entries as data, in the inspector (`UIPreset.pause_entries` for the pause menu), without a new scene.
+What it does: closes the menu, opens a screen by name, sends its `id` to the game (`UIManagerSingleton.menu_action`, for what only the game knows how to do: back to the title, save, load), or quits. With `confirm_title` set it asks first.
+
+```gdscript
+var equipment := MenuEntry.make("Equipment", MenuEntry.Action.OPEN_SCREEN, &"equipment")
+var to_title := MenuEntry.make("Quit to Title", MenuEntry.Action.SEND, &"quit_to_title")
+to_title.confirm_title = "Quit to the title screen?"
+```
+
+### Settings and properties
+
+- `text: String` = `""`: Its text.
+- `tooltip: String` = `""`: A line saying what it does, as its tooltip. Empty: none.
+- `action: int` = `0`: What choosing it does.
+- `target: StringName` = `&""`: The screen it opens (`Action.OPEN_SCREEN`) or the name it sends (`Action.SEND`).
+- `confirm_title: String` = `""`: Asks before doing it, with this title ("Quit the game?"). Empty: no question.
+- `confirm_text: String` = `""`: The question's detail ("Anything unsaved is lost.").
+- `disabled: bool` = `false`: Shown but can't be chosen (a Load with no saves).
+
+### Constants
+
+- `Action.CLOSE = 0`: closes the menu it's in (Resume)
+- `Action.OPEN_SCREEN = 1`: opens the screen named `target` (Settings: options_menu)
+- `Action.SEND = 2`: sends `target` to the game through `UIManagerSingleton.menu_action`
+- `Action.QUIT_GAME = 3`: quits the game
+
+### Functions
+
+- `make(entry_text: String, entry_action: int = 0, entry_target: StringName = &"") -> MenuEntry` *(static)*: An entry made in code.
+- `run(menu: UIScreen) -> bool`: Does what it does, from the screen `menu` it was chosen in: asking first if it has a question. True if it went ahead.
+
+## MenuList
+
+`res://assets/scripts/ui/menus/MenuList.gd`, extends [`VBoxContainer`](https://docs.godotengine.org/en/stable/classes/class_vboxcontainer.html)
+
+A menu: a column of entries ([`MenuEntry`](#menuentry)) in large text, a [`Divider`](#divider) between them, the chosen one on the skin's selection plate (`UISkin.menu_item_frame`) with an arrow. The pointer and the keyboard choose alike: hovering an entry focuses it, so there's only ever one chosen entry. Choosing runs the entry (`MenuEntry.run()`) unless `runs_entries` is off.
+
+```gdscript
+var menu := MenuList.new()
+menu.entries = UIManager.preset.pause_entries_in_use()
+menu.chosen.connect(func(entry: MenuEntry) -> void: print(entry.text))
+```
+
+### Settings and properties
+
+- `entries: MenuEntry[]` = `[]`: The entries, top to bottom. Setting them rebuilds the list.
+- `runs_entries: bool` = `true`: Choosing an entry runs it (`MenuEntry.run()`), from the screen the list is in. Off: only `chosen`.
+- `dividers: bool` = `true`: Dividers between entries.
+
+### Signals
+
+- `chosen(entry: MenuEntry)`: An entry was chosen (clicked, or Enter on it), before it runs.
+
+### Functions
+
+- `buttons() -> Button[]`: The entries' buttons, top to bottom.
+- `first_button() -> Button`: The first entry that can be chosen, to focus when the menu opens. Null: none.
+
+## ObjectivePanel
+
+`res://assets/scripts/ui/objectives/ObjectivePanel.gd`, extends [`VBoxContainer`](https://docs.godotengine.org/en/stable/classes/class_vboxcontainer.html)
+
+Shows the player's objectives ([`ObjectiveViewModel`](#objectiveviewmodel)): the heading over a [`Divider`](#divider), then each objective after a diamond, filled once it's done. It follows `UIManagerSingleton.objectives` unless given its own `view_model`, and hides while there's nothing to show. The HUD's tracker and the pause menu's corner are both one.
+
+### Settings and properties
+
+- `align: int` = `1`: Which way its text lines up: the HUD's top-right tracker and the pause menu's corner line up right.
+- `title_size: int` = `0`: The heading's text size, in pixels. 0: the skin's heading size.
+- `rule_width: int` = `260`: How wide the rule under the heading is, in pixels.
+- `view_model: ObjectiveViewModel` = `null`: What it shows. Null: `UIManagerSingleton.objectives`.
+
+### Functions
+
+- `shown() -> ObjectiveViewModel`: The view model it shows now: its own, or `UIManagerSingleton.objectives`.
+
+## ObjectiveViewModel
+
+`res://assets/scripts/ui/objectives/ObjectiveViewModel.gd`, extends [`UIViewModel`](#uiviewmodel)
+
+What the player is doing now, as the UI shows it: a heading (the place, or the quest) and its objectives, each done or not. The game fills one and hands it to `UIManagerSingleton.objectives`; every [`ObjectivePanel`](#objectivepanel) (the HUD's tracker, the pause menu's corner) shows it. Nothing here is the game's quest itself.
+
+```gdscript
+var tracker := ObjectiveViewModel.new()
+tracker.title = "Marsh Sanctum"
+tracker.set_objectives(PackedStringArray(["Clear the boardwalk"]))
+UIManager.objectives = tracker
+tracker.set_done(0, true)
+```
+
+### Settings and properties
+
+- `title: String` = `""`: The heading: the place, or the quest.
+- `lines: PackedStringArray` = `PackedStringArray()`: The objectives' text, in order.
+- `done: bool[]` = `[]`: Which are done, by index.
+
+### Functions
+
+- `set_objectives(texts: PackedStringArray) -> void`: Replaces the objectives with `texts`, none done.
+- `set_text(index: int, text: String) -> void`: Changes objective `index`'s text.
+- `set_done(index: int, is_done: bool) -> void`: Marks objective `index` done or not.
+- `is_empty() -> bool`: True if there's nothing to show.
+
 ## InterfaceOptionsPage
 
 `res://assets/scripts/ui/options/InterfaceOptionsPage.gd`, extends [`OptionsPage`](#optionspage)
 
-The options menu's Interface page: the UI's size and font ([`UIPlayerSettings`](#uiplayersettings)).
+The options menu's Interface page: the UI's and HUD's size and font ([`UIPlayerSettings`](#uiplayersettings)).
 
 ### Constants
 
@@ -1085,7 +1338,21 @@ The base options menu: one tab per [`OptionsPage`](#optionspage) in the preset (
 
 `res://assets/scripts/ui/screens/PauseMenu.gd`, extends [`UIScreen`](#uiscreen)
 
-The base pause menu: Resume, Options and Quit (which asks first). Escape opens it when nothing else is open (the preset's `UIPreset.pause_screen`); a game replaces it by giving its own scene the same name in its preset.
+The base pause menu: a column down the left over a shade, the title over a rule, the preset's entries ([member
+UIPreset.pause_entries]: Resume, Settings and Quit unless the game lists its own), the keys at the bottom left ([`KeyPromptBar`](#keypromptbar)) and
+the player's objectives at the bottom right ([`ObjectivePanel`](#objectivepanel)). The game shows through on the right. Escape opens it when nothing
+else is open (`UIPreset.pause_screen`).
+
+A game changes its entries in its preset, not here: an Equipment entry opening its own screen, a Quit to Title the game handles
+(`UIManagerSingleton.menu_action`). A game wanting another layout gives its own scene the same name in its preset.
+
+### Settings and properties
+
+- `title: String` = `"Paused"`: The title over the entries.
+- `shade_share: float` = `0.5`: How far across the screen the shade behind the column reaches, as a share of its width.
+- `menu: MenuList`: The entries' list.
+- `prompts: KeyPromptBar`: The keys at the bottom left.
+- `objectives: ObjectivePanel`: The objectives at the bottom right.
 
 ## SkinEditor
 

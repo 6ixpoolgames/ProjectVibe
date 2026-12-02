@@ -18,6 +18,11 @@ extends Node
 signal screen_opened(screen: UIScreen)
 ## A screen closed.
 signal screen_closed(screen: UIScreen)
+## A menu entry asked the game to do something only it knows how to ([constant MenuEntry.Action.SEND]): [param action] is the
+## entry's target ("quit_to_title", "save"). The game connects to it.
+signal menu_action(action: StringName)
+## [member objectives] was set to another view model (or none).
+signal objectives_changed
 
 ## The layers the player's opacity fades whole when [member UIPlayerSettings.fade_text_too] is on. Menus and dialogs stay solid.
 const FADING_LAYERS: Array[UILayers.Layer] = [UILayers.Layer.HUD, UILayers.Layer.WINDOWS]
@@ -30,6 +35,13 @@ const BACK_ORDER: Array[UILayers.Layer] = [UILayers.Layer.MODAL, UILayers.Layer.
 
 ## The game's UI setup.
 var preset: UIPreset
+## What the player is doing now, for every [ObjectivePanel] (the HUD's tracker, the pause menu's corner). The game sets it; a new
+## scene clears it, as it belonged to the level that set it. Null: none shown.
+var objectives: ObjectiveViewModel = null:
+	set(value):
+		if value != objectives:
+			objectives = value
+			objectives_changed.emit()
 ## The player's UI settings (scale and font), loaded from the user folder.
 var player_settings: UIPlayerSettings
 ## Where the player's UI settings are saved. Tests point it elsewhere, so they never change the player's own.
@@ -74,6 +86,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	get_tree().node_added.connect(_on_node_added)
 	get_tree().scene_changed.connect(close_all)
+	get_tree().scene_changed.connect(func() -> void: objectives = null)
 	preset = UIPreset.new()
 	set_player_settings(UIPlayerSettings.load_settings(player_settings_path))
 
@@ -152,6 +165,9 @@ func _apply_scale() -> void:
 	root.content_scale_mode = _project_scale_mode as Window.ContentScaleMode if player_settings.scale_with_window \
 		else Window.CONTENT_SCALE_MODE_DISABLED
 	root.content_scale_factor = player_settings.ui_scale
+	var hud_screen := get_screen(&"hud") as HUDScreen
+	if hud_screen:
+		hud_screen.hud_scale = player_settings.hud_scale
 
 
 ## True while an open screen wants the mouse cursor ([member UIScreen.shows_cursor]): a menu, a dialog, a window.
@@ -358,6 +374,9 @@ func close_all() -> void:
 func _on_screen_gone(screen: UIScreen) -> void:
 	if not _open.has(screen):
 		return # close() took it out first
+	if not is_inside_tree() or multiplayer == null:
+		_open.erase(screen) # the game is shutting down and taking everything with it: nothing to update
+		return
 	_open.erase(screen)
 	_update_pause()
 	_show_top_menu()
@@ -387,11 +406,16 @@ func close(target: Variant) -> bool:
 
 
 # Focus at the end of the frame, once the screen is laid out; skipped if by then it's gone, hidden or can't take focus (a screen
-# closed in the same frame it opened, say).
+# closed in the same frame it opened, say). The control goes by id to a bound method, not held in a lambda: a level closing its
+# screens as the game quits queued a focus whose control was freed before it ran ("Lambda capture at index 0 was freed" at exit).
 func _focus_later(control: Control) -> void:
-	(func() -> void:
-		if is_instance_valid(control) and control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
-			control.grab_focus()).call_deferred()
+	_focus_now.bind(control.get_instance_id()).call_deferred()
+
+
+func _focus_now(control_id: int) -> void:
+	var control := instance_from_id(control_id) as Control
+	if control and control.is_visible_in_tree() and control.focus_mode != Control.FOCUS_NONE:
+		control.grab_focus()
 
 
 ## The player's HUD, opened on first use: its [member HUDScreen.regions] take the HUD's panels.
@@ -590,6 +614,12 @@ func _show_top_menu() -> void:
 	for screen in _open:
 		if screen.layer == UILayers.Layer.MENUS:
 			screen.visible = screen == top_menu
+	# The HUD's layer hides while a screen that asks is open (the pause menu), and comes back when the last closes.
+	var hide_hud := false
+	for screen in _open:
+		hide_hud = hide_hud or screen.hides_hud
+	if _roots.has(UILayers.Layer.HUD):
+		(_roots[UILayers.Layer.HUD] as Control).visible = not hide_hud
 
 
 # The game is paused while a screen that asks is open, unless the game is networked: the UI never pauses a network game.

@@ -2,6 +2,8 @@
 
 *Written by Claude (claude-opus-5-5), 2026-11-30, after copying the owner's dark-fantasy concept images in `ui_concept_sample` with art drawn in code. These are the pieces where painted art would beat drawn art. Each prompt says what the image is for, so it comes back usable: how it's cut (nine-slice or icon), its size, a transparent background, and the palette.*
 
+**The rules for all UI art now:** [UI_ART_STANDARDS.md](UI_ART_STANDARDS.md) (sizes, nine-slice rules, matching states, density, names, handing over, a prompt template). The requests below came first.
+
 **For every request:** a PNG with a transparent background (or a flat magenta #FF00FF background to key out, if the model can't do transparency), seen straight on (no perspective, no tilt), no text or letters, no drop shadow outside the object, even lighting from the top left.
 
 **Palette:** night navy #0A1018 to #121C28; antique gold #DBAD5C with highlights #FFD780 and shadows #6B4F26; teal rune glow #4DCCD9; parchment #DBC79A; ink #3B2919; wax red #8C1A17.

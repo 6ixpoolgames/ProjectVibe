@@ -25,6 +25,8 @@ enum InputMode {
 ## screen closes ([method UIManagerSingleton.wants_cursor]). Off for what sits beside play: the HUD, dialogue the player walks
 ## through.
 @export var shows_cursor := true
+## The HUD hides while it's open (a pause menu, a full-screen map), and comes back when the last such screen closes.
+@export var hides_hud := false
 ## The control that gets keyboard focus when it opens. Empty: none.
 @export var first_focus: Control
 

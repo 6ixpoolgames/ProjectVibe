@@ -93,6 +93,14 @@ func _test_frames() -> void:
 	_check(chosen.modulate_color != tab.modulate_color, "the chosen tab is tinted without a frame of its own")
 	_check(tabbed.get_stylebox(&"normal", UISkin.TAB_SELECTED) == chosen and tabbed.get_stylebox(&"normal", UISkin.TAB) == tab,
 		"tab buttons use the same frames")
+	skin.tab_content_top = 22
+	skin.tab_content_bottom = 30
+	var spaced := skin.build_theme().get_stylebox(&"tab_selected", &"TabBar")
+	var shift := UISkin.optical_shift(skin.body_font if skin.body_font else ThemeDB.fallback_font, skin.body_size)
+	_check_near(spaced.content_margin_bottom - spaced.content_margin_top, (30 - 22) * 0.5 - shift * 2.0, 0.01,
+		"a tab's own content margins put its text in the plate's body (then centred on its letters)")
+	skin.tab_content_top = -1
+	skin.tab_content_bottom = -1
 	skin.tab_frame = null
 	skin.tab_frame_scale = -1.0
 	# Buttons: their own margins and scale, and a state with its own frame drawn untinted.
@@ -138,7 +146,7 @@ func _test_frames() -> void:
 
 # The art skins (tools/ui/make_art_skins.gd): each loads and builds a theme drawn from its painted frames.
 func _test_art_presets() -> void:
-	for file in ["art_gilded_night", "art_ironbound", "art_tavern", "art_parchment"]:
+	for file in ["art_gilded_night", "art_ironbound", "art_tavern", "art_parchment", "art_runic"]:
 		var path := "res://assets/ui/skins/%s.tres" % file
 		var skin := load(path) as UISkin if ResourceLoader.exists(path) else null
 		_check(skin != null and skin.panel_frame != null and skin.button_frame != null and skin.tab_frame != null, "%s loads with its art" % file)

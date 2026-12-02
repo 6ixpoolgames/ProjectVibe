@@ -9,6 +9,10 @@
 class_name PawnWorldHUD
 extends GameModeModule
 
+## The meta a game sets on a pawn to name it on its plate ([code]pawn.set_meta(PawnWorldHUD.NAME_META, "Nightshade")[/code]), over
+## its definition's name.
+const NAME_META := &"display_name"
+
 ## Which pawns get a nameplate.
 enum Plates { OTHERS, NONE }
 
@@ -63,7 +67,13 @@ func _watch(pawn: Pawn) -> void:
 	if not is_instance_valid(pawn) or _pawns.has(pawn.get_instance_id()):
 		return
 	_pawns[pawn.get_instance_id()] = {"pawn": pawn, "health": _health(pawn), "dead": pawn.is_dead()}
-	pawn.tree_exiting.connect(func() -> void: _pawns.erase(pawn.get_instance_id()))
+	# By id through a bound method, not a lambda holding the pawn: as a game quits, a pawn can say it's leaving while it's being
+	# freed, and a lambda's hold on it is gone by then (an error at quit).
+	pawn.tree_exiting.connect(_forget.bind(pawn.get_instance_id()))
+
+
+func _forget(pawn_id: int) -> void:
+	_pawns.erase(pawn_id)
 
 
 func _process(_delta: float) -> void:
@@ -118,8 +128,11 @@ func report_change(pawn: Object, point: Vector3, change: float, most: float) -> 
 		combat_text.show_number(point, change, FloatingCombatText.Kind.HEAL, pawn)
 
 
-## A pawn's name on its plate: its definition's name if it has one, else its node name without the numbers Godot adds.
+## A pawn's name on its plate: the name the game gave it ([constant NAME_META]), else its definition's name, else its node name
+## without the numbers Godot adds.
 static func display_name(pawn: Node) -> String:
+	if pawn.has_meta(NAME_META):
+		return String(pawn.get_meta(NAME_META))
 	var definition: Variant = pawn.get(&"definition")
 	if definition is Resource and definition.get(&"display_name"):
 		return String(definition.get(&"display_name"))

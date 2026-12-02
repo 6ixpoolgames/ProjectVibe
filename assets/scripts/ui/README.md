@@ -17,6 +17,8 @@ The UI framework every game builds its interface from: layers and screens opened
 
 Open `assets/scenes/samples/ui_sample.tscn` (F6). The **Skin editor** window has a row for every setting of the skin (fonts, sizes, colours, corners, borders, slant, shadow, rarity colours, painted frames, a window overlay, sounds, transitions), each with its description as a tooltip; every change shows at once on everything. **Save** writes the skin into the project (`res://assets/ui/skins/`, when run from the editor), **Load** opens a saved one, **Style** starts from a preset, **Undo** takes back changes, and **Use as game default** makes it what every game without its own skin starts from. The **Widgets** window shows the skin on every kind of control and opens the demos (Inventory, Stash, Quests, Skills); the HUD shows bars and a hotbar. `hud_test_sample` is the HUD on the real game: the arena behind a start menu (offline, host, dedicated, join, settings, match options), with one goblin per player. `sample_framed` (Load) shows an art skin: painted frames, corner ornaments, Cinzel and Literata, sounds.
 
+**Making UI art** (frames, buttons, icons, by hand or with an image generator): follow [docs/ui/UI_ART_STANDARDS.md](../../../docs/ui/UI_ART_STANDARDS.md). It covers sizes, where ornaments may go so frames stretch cleanly, states on one canvas, cutting sheets, measuring margins and handing over. Agents have the workspace skill `ui-art-authoring`.
+
 A setting added to `UISkin` appears in the editor by itself.
 
 ## The pieces
@@ -57,10 +59,12 @@ UIManager (autoload)  ── preset: UIPreset (the game's skin and screens by na
 - **`GraphViewModel`**, **`GraphNodeView`**, **`NodeGraphView`** (`graph/`): a graph (skill tree, tech tree, map) on a canvas that pans and zooms; nodes styled by state; clicking takes.
 
 **HUD and the rest**
-- **`HUDScreen`**, **`ScreenRegions`**, **`StatBar`**, **`WorldLabels`** (`hud/`): the HUD with nine regions where panels stack; bars with a trail and a low colour; labels over things in the world.
+- **`HUDScreen`**, **`ScreenRegions`**, **`StatBar`**, **`PortraitFrame`**, **`StatusEffectBar`**, **`WorldLabels`** (`hud/`): the HUD with nine regions where panels stack, drawn at the player's HUD scale; bars with a trail, a low colour, the skin's meter art and an icon and label inside; a framed or round portrait; the effects on a pawn; labels over things in the world. A screen with `hides_hud` (the pause menu) hides the HUD while it's open.
+- **Menus** (`menus/`): `MenuEntry` (an entry as data: its text and what it does: close, open a screen, send a name to the game through `UIManager.menu_action`, quit; asking first if it has a question), `MenuList` (a column of entries, dividers between, the chosen one on the skin's selection plate; hover and keys choose alike), `KeyPromptBar` (key caps and what they do, read from the input map: "[Esc] Back"), `Divider` (the skin's rule art, or a drawn one).
+- **Objectives** (`objectives/`): `ObjectiveViewModel` (a heading and objectives, done or not) set by the game on `UIManager.objectives`, and `ObjectivePanel`, which shows it: the HUD's tracker and the pause menu's corner are both one.
 - **`DebugKeys`**: debug keys as input actions, warning when two share a key (`UIManager.debug_keys.register(...)`).
 - **`UIPlayerSettings`**, **`OptionsPage`** (`options/`): the player's UI settings (scale, panel opacity, fade text too, font) and the options menu's pages (Interface; Audio and Dialogue live with their systems).
-- **Base screens** (`assets/scenes/ui/`): `pause_menu` (Quit asks first), `options_menu` (a tab per page), `confirm_dialog`; the preset also names `dialogue` ([dialogue/DialogueScreen](../dialogue/README.md)).
+- **Base screens** (`assets/scenes/ui/`): `pause_menu` (a column on the left: title, the preset's `pause_entries` or Resume, Settings and Quit, the keys; the objectives bottom right; Quit asks first), `options_menu` (a tab per page), `confirm_dialog`; the preset also names `dialogue` ([dialogue/DialogueScreen](../dialogue/README.md)).
 - **`MatchOptionsPanel`**: rows built from the GameMode modules' settings, for a start menu.
 
 ## How to use it
@@ -89,7 +93,7 @@ UIManager (autoload)  ── preset: UIPreset (the game's skin and screens by na
 | `default_size`, `placement`, `resizable`, `remember_placement` | `UIWindow` | 360 × 280, centre, on, on | How a window opens and behaves |
 | `pause_screen`, `option_pages` | `UIPreset` | `pause_menu`, the base pages | What Escape opens; the options menu's tabs |
 | Everything in the skin | `UISkin` | a plain dark look | Tune it in the skin editor |
-| `ui_scale`, `panel_opacity`, `fade_text_too`, `font` | `UIPlayerSettings` | 1, 1, off, the skin's | The player's own (Options > Interface) |
+| `ui_scale`, `hud_scale`, `panel_opacity`, `fade_text_too`, `font` | `UIPlayerSettings` | 1, 1, 1, off, the skin's | The player's own (Options > Interface) |
 
 The project's base size is 1280 × 720, stretch mode `canvas_items`, aspect `expand`: the UI scales with the window.
 

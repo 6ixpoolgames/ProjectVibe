@@ -28,6 +28,7 @@ func _init() -> void:
 		_save(_ironbound(), "art_ironbound")
 		_save(_tavern(), "art_tavern")
 		_save(_parchment(), "art_parchment")
+		_save(_runic(), "art_runic")
 	quit()
 
 
@@ -117,6 +118,71 @@ func _parchment() -> UISkin:
 	skin.tab_frame_margin_x = 40
 	skin.tab_frame_margin_y = 22
 	skin.tab_frame_scale = 0.38
+	return skin
+
+
+# Runic (Codex's set from the art nexus, art/ready/ui/runic, the owner's pick): navy panels, plum plates, brass trim, teal
+# gems. Margins from its BC_MEASURE.md; about 4 px of trim at 1280 x 720, so the panel at a quarter, plates a little larger.
+func _runic() -> UISkin:
+	var runic := "res://assets/ui/art/runic/runic_"
+	var skin := _base()
+	skin.panel_frame = load(runic + "panel_frame.png")
+	skin.frame_margin = 88
+	skin.frame_scale = 0.25
+	for side in ["left", "top", "right", "bottom"]:
+		skin.set("frame_content_" + side, 56)
+	skin.text_color = Color("#E9DFC8")
+	skin.muted_text_color = Color("#A89C86")
+	skin.panel_color = Color("#121C28")
+	skin.button_color = Color("#241524")
+	skin.accent_color = Color("#DBAD5C")
+	skin.border_color = Color("#6B4F26")
+	skin.slot_color = Color("#0A1018")
+	skin.button_frame = load(runic + "button.png")
+	skin.button_hover_frame = load(runic + "button_hover.png")
+	skin.button_pressed_frame = load(runic + "button_pressed.png")
+	skin.button_disabled_frame = load(runic + "button_disabled.png")
+	skin.button_frame_margin_x = 56
+	skin.button_frame_margin_y = 22
+	skin.button_frame_scale = 0.3
+	skin.button_content_left = 62
+	skin.button_content_right = 62
+	skin.button_content_top = 22
+	skin.button_content_bottom = 22
+	skin.tab_frame = load(runic + "tab.png")
+	skin.tab_hover_frame = load(runic + "tab_hover.png")
+	skin.tab_selected_frame = load(runic + "tab_selected.png")
+	skin.tab_frame_margin_x = 56
+	skin.tab_frame_margin_y = 24
+	skin.tab_frame_scale = 0.3
+	# Its tabs keep room underneath for the selected marker: text sits higher (BC_MEASURE: 62 22 62 30).
+	skin.tab_content_left = 62
+	skin.tab_content_top = 22
+	skin.tab_content_right = 62
+	skin.tab_content_bottom = 30
+	skin.close_button_frame = load(runic + "close_button.png")
+	skin.close_button_hover_frame = load(runic + "close_button_hover.png")
+	skin.slider_handle = load(runic + "slider_handle.png")
+	skin.scroll_track_frame = load(runic + "scroll_track.png")
+	skin.scroll_grip_frame = load(runic + "scroll_grip.png")
+	skin.scroll_frame_margin = 28
+	# The HUD: Runeglass meters (track and health fill; mana's fill is the bar's own), threshold ticks, slots, the Duelist portrait.
+	skin.meter_track = load(runic + "bar_track.png")
+	skin.meter_fill = load(runic + "bar_fill_health.png")
+	skin.meter_cap = 32
+	skin.meter_fill_left = 14
+	skin.meter_fill_right = 32
+	skin.meter_tick = load(runic + "icon_threshold_tick.png")
+	skin.slot_frame = load(runic + "item_slot.png")
+	skin.slot_hover_frame = load(runic + "item_slot_hover.png")
+	skin.slot_selected_frame = load(runic + "item_slot_selected.png")
+	skin.portrait_frame = load(runic + "portrait_frame.png")
+	skin.portrait_mask = load(runic + "portrait_mask.png")
+	# Menus: the hover plate behind the chosen entry, the rule with its diamonds between entries and under titles.
+	skin.menu_item_frame = load(runic + "button_hover.png")
+	skin.divider = load(runic + "divider.png")
+	skin.divider_cap = 40
+	skin.divider_emblem = load(runic + "emblem_divider.png")
 	return skin
 
 

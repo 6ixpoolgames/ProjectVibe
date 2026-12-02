@@ -14,16 +14,56 @@ var index := -1
 
 var _icon: TextureRect
 var _count: Label
+var _cover: Control # draws the cooldown over the icon
+
+
+## The chosen slot (the hotbar's active one, an item picked out): drawn in the skin's selected slot style.
+var selected := false:
+	set(value):
+		selected = value
+		_restyle()
+
+## How a cooldown shows.
+enum CooldownStyle {
+	SWEEP,  ## a shade swept clockwise over what's left
+	RING,   ## the slot dimmed, a ring around it filling as it comes back, and the seconds left ([member ItemView.cooldown_seconds])
+}
+
+## How a cooldown shows.
+@export var cooldown_style := CooldownStyle.SWEEP:
+	set(value):
+		cooldown_style = value
+		queue_redraw()
+## Edges the slot in its item's rarity colour ([member UISkin.rarity_colors]). Off for slots where rarity means nothing (abilities).
+@export var show_rarity := true:
+	set(on):
+		show_rarity = on
+		queue_redraw()
+## The ring's colour ([enum CooldownStyle] RING).
+@export var cooldown_color := Color("#4DCCD9")
+
+var _hovered := false
 
 
 func _init() -> void:
 	theme_type_variation = UISkin.ITEM_SLOT
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	mouse_entered.connect(func() -> void:
+		_hovered = true
+		_restyle())
+	mouse_exited.connect(func() -> void:
+		_hovered = false
+		_restyle())
 	_icon = TextureRect.new()
 	_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_icon)
+	_cover = Control.new()
+	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_cover.draw.connect(_draw_cooldown)
+	add_child(_cover)
 	_count = Label.new()
 	_count.theme_type_variation = UISkin.SMALL
 	_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -59,6 +99,10 @@ func refresh() -> void:
 	queue_redraw()
 
 
+func _restyle() -> void:
+	theme_type_variation = UISkin.ITEM_SLOT_SELECTED if selected else (UISkin.ITEM_SLOT_HOVER if _hovered else UISkin.ITEM_SLOT)
+
+
 ## The item it shows, or null.
 func item() -> ItemView:
 	return inventory.item(index) if inventory else null
@@ -66,26 +110,54 @@ func item() -> ItemView:
 
 func _draw() -> void:
 	var held := item()
-	if held == null:
+	if held and show_rarity:
+		draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), UIManager.preset.skin_in_use().rarity_color(held.rarity), false, 2.0)
+	_cover.queue_redraw()
+
+
+# The cooldown, on a layer over the icon (a slot's own drawing goes under its children).
+func _draw_cooldown() -> void:
+	var held := item()
+	if held == null or held.cooldown <= 0.0:
 		return
 	var skin := UIManager.preset.skin_in_use()
-	draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), skin.rarity_color(held.rarity), false, 2.0)
-	if held.cooldown > 0.0:
-		# A sweep, clockwise from the top, over what's left of the cooldown.
-		var centre := size / 2.0
-		var radius := size.length() / 2.0
-		var points := PackedVector2Array([centre])
-		var steps := 24
-		for step in steps + 1:
-			var angle := -PI / 2.0 + TAU * held.cooldown * step / steps
-			points.append(centre + Vector2(cos(angle), sin(angle)) * radius)
-		var shade := Color(0, 0, 0, 0.55)
-		draw_colored_polygon(_clip(points), shade)
+	if cooldown_style == CooldownStyle.RING:
+		_draw_ring(held, skin)
+		return
+	# A sweep, clockwise from the top, over what's left of the cooldown.
+	var centre := _cover.size / 2.0
+	var radius := _cover.size.length() / 2.0
+	var points := PackedVector2Array([centre])
+	var steps := 24
+	for step in steps + 1:
+		var angle := -PI / 2.0 + TAU * held.cooldown * step / steps
+		points.append(centre + Vector2(cos(angle), sin(angle)) * radius)
+	_cover.draw_colored_polygon(_clip(points), Color(0, 0, 0, 0.55))
+
+
+# The RING style: the slot dimmed, a faint full ring with what's come back drawn bright over it (clockwise from the top), the
+# seconds left in the middle.
+func _draw_ring(held: ItemView, skin: UISkin) -> void:
+	var centre := _cover.size / 2.0
+	var width := maxf(_cover.size.x * 0.06, 2.0)
+	var radius := minf(_cover.size.x, _cover.size.y) / 2.0 - width * 1.5
+	_cover.draw_circle(centre, radius + width / 2.0, Color(0, 0, 0, 0.55), true, -1.0, true) # dimmed inside the ring, clear of the frame
+	_cover.draw_arc(centre, radius, 0.0, TAU, 48, Color(cooldown_color, 0.25), width, true)
+	var back := 1.0 - held.cooldown
+	if back > 0.0:
+		_cover.draw_arc(centre, radius, -PI / 2.0, -PI / 2.0 + TAU * back, maxi(int(48 * back), 2), cooldown_color, width, true)
+	if held.cooldown_seconds > 0.0:
+		var font := skin.heading_font if skin.heading_font else get_theme_default_font()
+		var font_size := roundi(_cover.size.y * 0.3)
+		var text := "%ds" % ceili(held.cooldown_seconds) if held.cooldown_seconds >= 1.0 else "%.1f" % held.cooldown_seconds
+		var at := Vector2(0, centre.y + font_size * 0.35)
+		_cover.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, _cover.size.x, font_size, 4, Color(0, 0, 0, 0.8))
+		_cover.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, _cover.size.x, font_size, skin.text_color)
 
 
 # The sweep's polygon kept inside the slot.
 func _clip(points: PackedVector2Array) -> PackedVector2Array:
-	var clipped := Geometry2D.intersect_polygons(points, PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)]))
+	var clipped := Geometry2D.intersect_polygons(points, PackedVector2Array([Vector2.ZERO, Vector2(_cover.size.x, 0), _cover.size, Vector2(0, _cover.size.y)]))
 	return clipped[0] if not clipped.is_empty() else PackedVector2Array()
 
 

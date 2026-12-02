@@ -18,6 +18,9 @@ const PATH := "user://ui_settings.cfg"
 ## The UI scale's limits.
 const SCALE_MIN := 0.75
 const SCALE_MAX := 2.0
+## The HUD scale's limits.
+const HUD_SCALE_MIN := 0.5
+const HUD_SCALE_MAX := 1.5
 ## The panel opacity's lower limit: below it, panels would vanish entirely.
 const OPACITY_MIN := 0.2
 
@@ -29,6 +32,16 @@ const OPACITY_MIN := 0.2
 		var clamped := clampf(value, SCALE_MIN, SCALE_MAX)
 		if not is_equal_approx(clamped, ui_scale):
 			ui_scale = clamped
+			emit_changed()
+## How big the HUD's panels are (Health, abilities, objectives), on top of [member ui_scale]: 1 as designed, 0.5 half that.
+## Nameplates and floating numbers over the world keep their size.
+@export_range(0.5, 1.5, 0.05) var hud_scale := 1.0:
+	set(value):
+		if not is_finite(value):
+			return
+		var clamped := clampf(value, HUD_SCALE_MIN, HUD_SCALE_MAX)
+		if not is_equal_approx(clamped, hud_scale):
+			hud_scale = clamped
 			emit_changed()
 ## How solid the UI's backgrounds are (panels, windows, the dialogue box), from see-through (0.2) to solid (1). Text stays solid.
 @export_range(0.2, 1.0, 0.05) var panel_opacity := 1.0:
@@ -73,6 +86,7 @@ const OPACITY_MIN := 0.2
 func save_settings(path := PATH) -> Error:
 	var file := ConfigFile.new()
 	file.set_value("ui", "scale", ui_scale)
+	file.set_value("ui", "hud_scale", hud_scale)
 	file.set_value("ui", "font", UIFont.keys()[font])
 	file.set_value("ui", "panel_opacity", panel_opacity)
 	file.set_value("ui", "fade_text_too", fade_text_too)
@@ -87,6 +101,7 @@ static func load_settings(path := PATH) -> UIPlayerSettings:
 	var file := ConfigFile.new()
 	if file.load(path) == OK:
 		settings.ui_scale = SettingsFileReader.number(file, "ui", "scale", 1.0, SCALE_MIN, SCALE_MAX)
+		settings.hud_scale = SettingsFileReader.number(file, "ui", "hud_scale", 1.0, HUD_SCALE_MIN, HUD_SCALE_MAX)
 		settings.font = maxi(UIFont.keys().find(SettingsFileReader.text(file, "ui", "font", "SKIN")), 0) as UIFont
 		settings.panel_opacity = SettingsFileReader.number(file, "ui", "panel_opacity", 1.0, OPACITY_MIN, 1.0)
 		settings.fade_text_too = SettingsFileReader.flag(file, "ui", "fade_text_too", false)

@@ -97,10 +97,16 @@ func watch(button: Button) -> void:
 	button.alignment = alignment
 	_apply_skin_fixed(button)
 	button.resized.connect(_queue.bind(button))
-	button.theme_changed.connect(func() -> void:
-		if not _applying:
-			button.remove_meta(_BASE_META) # a new theme: its usual size may have changed
-			_queue(button))
+	# A bound method, not a lambda: Godot drops the connection with the button, where a lambda holding the button outlived it as
+	# the tree was taken apart (an error at quit).
+	button.theme_changed.connect(_on_theme_changed.bind(button))
+	_queue(button)
+
+
+func _on_theme_changed(button: Button) -> void:
+	if _applying or not is_instance_valid(button):
+		return
+	button.remove_meta(_BASE_META) # a new theme: its usual size may have changed
 	_queue(button)
 
 

@@ -10,6 +10,7 @@ None.
 
 ## 2026-12-02
 
+- `PawnAudio` forgets a pawn through a bound method by id, not a lambda holding the pawn (which can be half freed as a game quits).
 - **Fixes from the code review** (`docs/reviews/CODE_REVIEW_2026-12-02.md`): a game's own player that heeds audio volumes and plays again was muffled a little more each time: `AudioVolumeManager.clear` (was `forget`) undoes the volume and filter between sounds. World sounds played on under the pause menu (the SoundManager ran while paused): they pause with the game now, as the dialogue voice does. `PawnAudio` checks range before its per-pawn work, keeps what it has heard with each pawn (it was never pruned), and a pawn coming back into range starts from its state then. Sound volumes are looked up again only once a sound has moved (a physics query per sound per frame before). The audio volume settings file is read through `SettingsFileReader`.
 
 ## 2026-12-01

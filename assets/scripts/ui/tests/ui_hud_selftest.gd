@@ -15,6 +15,7 @@ func _ready() -> void:
 	_test_stat_bar()
 	_test_debug_keys()
 	_test_world_labels()
+	await _test_meter_art()
 	await _test_combat_text()
 	await _test_nameplates()
 	_test_pawn_world_hud()
@@ -133,6 +134,101 @@ func _camera() -> Camera3D:
 	return get_viewport().get_camera_3d()
 
 
+func _test_meter_art() -> void:
+	# A value set again each frame (as a HUD does) doesn't hold the trail back: it still catches up.
+	var bar := StatBar.new()
+	UIManager.hud().add_child(bar)
+	bar.value = 40.0
+	for i in 120:
+		bar.value = 40.0
+		bar.advance(1.0 / 60.0)
+	_check_near(bar.trail(), 40.0, 0.01, "a bar set to the same value every frame still lets its trail catch up")
+	# Meter art: a skin with a track and fill draws them; thresholds take ticks.
+	var skin := UISkin.new()
+	skin.meter_track = load("res://assets/ui/art/runic/runic_bar_track.png")
+	skin.meter_fill = load("res://assets/ui/art/runic/runic_bar_fill_health.png")
+	var preset := UIPreset.new()
+	preset.skin = skin
+	UIManager.apply_preset(preset)
+	bar.custom_minimum_size = Vector2(300, 26)
+	bar.thresholds = PackedFloat32Array([0.25])
+	bar.value = 0.0
+	await get_tree().process_frame
+	_check(skin.meter_track != null and is_instance_valid(bar), "a bar draws the skin's meter art at 0 (nothing filled) without error")
+	var scaled := skin.scaled_art(skin.meter_track, 26.0 / skin.meter_track.get_height())
+	_check_equal(scaled.get_height(), 26, "meter art is drawn at the bar's height")
+	UIManager.apply_preset(null)
+	bar.queue_free()
+	# Item slots: hover and chosen styles.
+	var slot := ItemSlot.new()
+	UIManager.hud().add_child(slot)
+	slot.selected = true
+	_check_equal(slot.theme_type_variation, UISkin.ITEM_SLOT_SELECTED, "a chosen slot takes the selected style")
+	slot.queue_free()
+	# The portrait frame and the effects row build without a pawn or art.
+	var portrait := PortraitFrame.new()
+	UIManager.hud().add_child(portrait)
+	var effects := StatusEffectBar.new()
+	UIManager.hud().add_child(effects)
+	await get_tree().process_frame
+	_check(effects.shown_count() == 0 and is_instance_valid(portrait), "an effects row with no pawn shows nothing; a portrait with no art is empty")
+	portrait.queue_free()
+	effects.queue_free()
+	# The HUD concept's pieces: a flat bar under an art skin, a round portrait, a ring cooldown, nameplates without names.
+	UIManager.apply_preset(preset) # the skin with meter art
+	var slim := StatBar.new()
+	slim.use_skin_art = false
+	slim.custom_minimum_size = Vector2(200, 8)
+	slim.value = 40.0
+	UIManager.hud().add_child(slim)
+	var round_portrait := PortraitFrame.new()
+	round_portrait.round = true
+	UIManager.hud().add_child(round_portrait)
+	var ring_slot := ItemSlot.new()
+	ring_slot.cooldown_style = ItemSlot.CooldownStyle.RING
+	ring_slot.custom_minimum_size = Vector2(64, 64)
+	var slots := InventoryViewModel.make(1, "ring")
+	var cooling := ItemView.make(&"dash", "Dash")
+	cooling.cooldown = 0.4
+	cooling.cooldown_seconds = 2.5
+	slots.set_item(0, cooling)
+	ring_slot.bind(slots, 0)
+	UIManager.hud().add_child(ring_slot)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(is_instance_valid(slim) and is_instance_valid(ring_slot), "a flat bar under an art skin, and a slot's ring cooldown with its seconds, draw without error")
+	var portrait_layers := round_portrait.get_children()
+	_check((portrait_layers[1] as TextureRect).texture == null, "a round portrait doesn't take the skin's square frame")
+	var plates := Nameplates.new()
+	plates.show_names = false
+	UIManager.hud().add_child(plates)
+	var spot := Node3D.new()
+	add_child(spot)
+	plates.track(spot, "Nightshade")
+	_check(not (plates.get_child(0).get_child(0) as Label).visible, "nameplates with names off show the bar alone")
+	for node in [slim, round_portrait, ring_slot, plates, spot]:
+		node.queue_free()
+	# A meter with its icon and label inside starts its fill after them.
+	var labelled := StatBar.new()
+	labelled.custom_minimum_size = Vector2(300, 30)
+	labelled.label = "HP"
+	labelled.label_icon = load("res://assets/ui/art/runic/runic_icon_health.png")
+	UIManager.hud().add_child(labelled)
+	await get_tree().process_frame
+	_check(is_instance_valid(labelled), "a meter draws its icon and label inside, before its fill")
+	labelled.queue_free()
+	UIManager.apply_preset(null)
+	# HUD scale: the player's setting scales the regions, which still reach the screen's corners.
+	var hud := UIManager.hud()
+	UIManager.player_settings.hud_scale = 0.5
+	await get_tree().process_frame
+	_check_near(hud.regions.scale.x, 0.5, 0.001, "the HUD scale setting scales the HUD's regions")
+	_check_near(hud.regions.size.x * hud.regions.scale.x, hud.size.x, 1.0, "scaled regions still span the screen, so corner panels stay in the corners")
+	UIManager.player_settings.hud_scale = 9.0
+	_check_near(UIManager.player_settings.hud_scale, UIPlayerSettings.HUD_SCALE_MAX, 0.001, "the HUD scale is kept within its limits")
+	UIManager.player_settings.hud_scale = 1.0
+
+
 func _test_combat_text() -> void:
 	var camera := _camera()
 	var text := FloatingCombatText.new()
@@ -212,6 +308,8 @@ func _test_pawn_world_hud() -> void:
 	var pawn_like := Node3D.new()
 	pawn_like.name = "Goblin12"
 	_check_equal(PawnWorldHUD.display_name(pawn_like), "Goblin", "a nameplate's name drops the numbers Godot adds")
+	pawn_like.set_meta(PawnWorldHUD.NAME_META, "Nightshade")
+	_check_equal(PawnWorldHUD.display_name(pawn_like), "Nightshade", "a name the game gives a pawn goes on its plate")
 	pawn_like.free()
 	target.free()
 	GameMode.remove_module(world_hud)

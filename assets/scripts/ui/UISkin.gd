@@ -33,12 +33,22 @@ const WINDOW_CLOSE_BUTTON := &"WindowCloseButton"
 const WINDOW_GRIP := &"WindowGrip"
 ## An item slot's background ([ItemSlot], a [PanelContainer]).
 const ITEM_SLOT := &"ItemSlot"
+## An item slot under the pointer, and the chosen one ([member ItemSlot.selected]).
+const ITEM_SLOT_HOVER := &"ItemSlotHover"
+const ITEM_SLOT_SELECTED := &"ItemSlotSelected"
 ## A graph's nodes by state ([NodeGraphView], buttons): not yet, can be taken, taken.
 const GRAPH_NODE_LOCKED := &"GraphNodeLocked"
 const GRAPH_NODE_AVAILABLE := &"GraphNodeAvailable"
 const GRAPH_NODE_TAKEN := &"GraphNodeTaken"
 ## Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [TabBar]): the other pages, and the chosen one. They
 ## look like tab bars' tabs, painted frames included.
+## A screen's big title ("Paused"): the heading font at [member title_size].
+const TITLE := &"Title"
+## A menu's entry ([MenuList]): large text, bare; [constant MENU_ITEM_SELECTED] for the chosen one, on the selection plate.
+const MENU_ITEM := &"MenuItem"
+const MENU_ITEM_SELECTED := &"MenuItemSelected"
+## A key in a key prompt ([KeyPromptBar], the HUD's ability keys): small text in a box edged in the accent.
+const KEY_CAP := &"KeyCap"
 const TAB := &"Tab"
 const TAB_SELECTED := &"TabSelected"
 ## The readable font players may choose instead of the skin's ([member UIPlayerSettings.font]).
@@ -70,6 +80,10 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export_range(8, 96, 1) var heading_size := 26
 ## Numbers and tables.
 @export_range(8, 64, 1) var mono_size := 16
+## Screens' big titles ([constant TITLE]: "Paused").
+@export_range(16, 128, 1) var title_size := 52
+## Menu entries ([constant MENU_ITEM]).
+@export_range(12, 64, 1) var menu_item_size := 30
 
 @export_group("Colours")
 ## Text.
@@ -124,6 +138,21 @@ enum CornerStyle { ROUNDED, BEVELLED }
 ## Damage numbers' size, in pixels; criticals are a third bigger, words smaller.
 @export_range(8, 72, 1) var combat_text_size := 24
 
+@export_group("Meters")
+## A meter's track (health, mana, progress): drawn the bar's height, stretched along its length with [member meter_cap] kept at
+## each end. Empty: flat bars in the skin's colours.
+@export var meter_track: Texture2D
+## The fill drawn inside the track, the same height, cut to the value. A bar can have its own ([member StatBar.fill_texture]: mana
+## blue, say). Empty: flat fills in each bar's colour.
+@export var meter_fill: Texture2D
+## How far in the track's and fill's end caps reach, in pixels of the image: kept unstretched.
+@export_range(0, 256, 1) var meter_cap := 32
+## Where the fill starts and ends inside the track, from its left and right edges, in pixels of the image.
+@export_range(0, 256, 1) var meter_fill_left := 14
+@export_range(0, 256, 1) var meter_fill_right := 32
+## A tick marking a threshold on a meter ([member StatBar.thresholds]), drawn the bar's height. Empty: a thin line.
+@export var meter_tick: Texture2D
+
 @export_group("Art")
 ## A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
 ## flat panels above.
@@ -150,6 +179,8 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export var button_hover_frame: Texture2D
 ## The button frame while pressed. Empty: the button frame tinted in the accent.
 @export var button_pressed_frame: Texture2D
+## The button frame while disabled. Empty: the button frame faded.
+@export var button_disabled_frame: Texture2D
 ## How far in the button frame's ends reach, in pixels of the image. -1: [member frame_margin].
 @export_range(-1, 256, 1) var button_frame_margin_x := -1
 ## How far in its top and bottom edges reach. -1: [member frame_margin].
@@ -185,10 +216,21 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export var tab_frame: Texture2D
 ## The chosen tab's frame. Empty: [member tab_frame] tinted in the accent.
 @export var tab_selected_frame: Texture2D
+## A tab's frame under the pointer. Empty: [member tab_frame] lightened.
+@export var tab_hover_frame: Texture2D
 ## How far in a tab frame's end caps reach, in pixels of the image: what its nine-slice keeps at each end.
 @export_range(0, 256, 1) var tab_frame_margin_x := 12
 ## How far in a tab frame's top and bottom edges reach, in pixels of the image.
 @export_range(0, 256, 1) var tab_frame_margin_y := 12
+## The tab frame's content margins: where a tab's text starts from each edge, in pixels of the image (scaled with it), so it sits
+## in the plate's body (art often keeps room under a tab for its selected marker). -1: worked out from the frame's margins.
+@export_range(-1, 512, 1) var tab_content_left := -1
+## The top content margin, in pixels of the image. -1: worked out from the frame's margins.
+@export_range(-1, 512, 1) var tab_content_top := -1
+## The right content margin, in pixels of the image. -1: worked out from the frame's margins.
+@export_range(-1, 512, 1) var tab_content_right := -1
+## The bottom content margin, in pixels of the image. -1: worked out from the frame's margins.
+@export_range(-1, 512, 1) var tab_content_bottom := -1
 ## Draws tab frames at this share of their image's size. -1: [member frame_scale]. Tabs are often drawn larger than panel trim.
 @export_range(-1.0, 2.0, 0.01) var tab_frame_scale := -1.0
 ## A window's close button, drawn whole (not sliced) in place of its "x". Empty: a small plain button.
@@ -213,6 +255,28 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export_range(0, 256, 1) var scroll_frame_margin := 24
 ## How wide scroll bars are, in pixels on screen.
 @export_range(4, 32, 1) var scroll_bar_width := 10
+## An item slot's frame, drawn whole at the slot's size. Empty: a flat slot in [member slot_color].
+@export var slot_frame: Texture2D
+## An item slot under the pointer. Empty: the slot frame lightened.
+@export var slot_hover_frame: Texture2D
+## The chosen item slot. Empty: the slot frame tinted in the accent.
+@export var slot_selected_frame: Texture2D
+## A portrait's frame ([PortraitFrame]), drawn over the portrait. Empty: none.
+@export var portrait_frame: Texture2D
+## Where a portrait shows inside its frame (its alpha). Empty: the whole square.
+@export var portrait_mask: Texture2D
+## The plate behind a menu's chosen entry ([constant MENU_ITEM_SELECTED]), sliced as the button frame is. Empty: the button hover
+## frame, else a box in the accent.
+@export var menu_item_frame: Texture2D
+## A rule ([Divider]: between menu entries, under titles), drawn its control's height and stretched along its length with
+## [member divider_cap] kept at each end. Empty: a line in the accent fading out at both ends.
+@export var divider: Texture2D
+## How far in the divider's end caps reach, in pixels of the image.
+@export_range(0, 512, 1) var divider_cap := 32
+## Drawn at a divider's middle. Empty: a small diamond in the accent.
+@export var divider_emblem: Texture2D
+## Drawn over screens' big titles (a crest, a sunburst). Empty: none.
+@export var title_ornament: Texture2D
 ## A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
 @export var window_overlay: PackedScene
 
@@ -402,6 +466,25 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opac
 	slot.border_color = border_color
 	slot.set_border_width_all(1)
 	theme.set_stylebox(&"panel", ITEM_SLOT, slot)
+	var slot_hover := slot.duplicate() as StyleBoxFlat
+	slot_hover.border_color = accent_color.lerp(border_color, 0.5)
+	var slot_chosen := slot.duplicate() as StyleBoxFlat
+	slot_chosen.border_color = accent_color
+	slot_chosen.set_border_width_all(2)
+	theme.set_type_variation(ITEM_SLOT_HOVER, &"PanelContainer")
+	theme.set_stylebox(&"panel", ITEM_SLOT_HOVER, slot_hover)
+	theme.set_type_variation(ITEM_SLOT_SELECTED, &"PanelContainer")
+	theme.set_stylebox(&"panel", ITEM_SLOT_SELECTED, slot_chosen)
+	if slot_frame:
+		var whole := func(texture: Texture2D, tint: Color) -> StyleBoxTexture:
+			var box := StyleBoxTexture.new()
+			box.texture = texture
+			box.modulate_color = tint
+			box.set_content_margin_all(maxf(2.0, 0.08 * 52.0)) # the icon inside its border, at a usual slot size
+			return box
+		theme.set_stylebox(&"panel", ITEM_SLOT, whole.call(slot_frame, Color.WHITE))
+		theme.set_stylebox(&"panel", ITEM_SLOT_HOVER, whole.call(slot_hover_frame, Color.WHITE) if slot_hover_frame else whole.call(slot_frame, Color(1.25, 1.25, 1.25)))
+		theme.set_stylebox(&"panel", ITEM_SLOT_SELECTED, whole.call(slot_selected_frame, Color.WHITE) if slot_selected_frame else whole.call(slot_frame, Color.WHITE.lerp(accent_color, 0.5)))
 	_add_graph_nodes(theme)
 	_add_toggle_icons(theme)
 	if panel_frame:
@@ -418,11 +501,70 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opac
 	_add_scroll_bars(theme)
 	if close_button_frame:
 		_add_close_button_art(theme)
+	_add_menu_styles(theme)
 	_centre_text(theme, body)
 	_balance_dropdowns(theme)
 	if theme_overrides:
 		theme.merge_with(theme_overrides)
 	return theme
+
+
+# Titles, menu entries and key caps.
+func _add_menu_styles(theme: Theme) -> void:
+	theme.set_type_variation(TITLE, &"Label")
+	theme.set_font_size(&"font_size", TITLE, title_size)
+	if heading_font:
+		theme.set_font(&"font", TITLE, heading_font)
+	theme.set_color(&"font_shadow_color", TITLE, Color(0, 0, 0, 0.6))
+	theme.set_constant(&"shadow_offset_y", TITLE, 2)
+	theme.set_constant(&"shadow_outline_size", TITLE, 4)
+	# Menu entries: bare text with room on the left for the plate's trim and on the right for the arrow.
+	var room := Vector2(maxf(button_padding * 2.0, menu_item_size * 0.9), menu_item_size * 0.3)
+	var bare := StyleBoxEmpty.new()
+	bare.content_margin_left = room.x
+	bare.content_margin_right = menu_item_size * 1.6
+	bare.content_margin_top = room.y
+	bare.content_margin_bottom = room.y
+	var plate_art: Texture2D = menu_item_frame if menu_item_frame else (button_hover_frame if button_hover_frame else button_frame)
+	var plate: StyleBox
+	if plate_art:
+		var scale_by := button_frame_scale if button_frame_scale > 0.0 else frame_scale
+		var margins := Vector2(button_frame_margin_x if button_frame_margin_x >= 0 else frame_margin,
+			button_frame_margin_y if button_frame_margin_y >= 0 else frame_margin) * scale_by
+		plate = _sliced(plate_art, scale_by, margins, Vector2.ZERO, Color.WHITE)
+	else:
+		var flat := _box(accent_color, 0, 0)
+		flat.bg_color.a = 0.22
+		flat.border_color = accent_color
+		flat.set_border_width_all(1)
+		plate = flat
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		plate.set_content_margin(side, bare.get_content_margin(side))
+	for variation in [MENU_ITEM, MENU_ITEM_SELECTED]:
+		theme.set_type_variation(variation, &"Button")
+		theme.set_font_size(&"font_size", variation, menu_item_size)
+		if heading_font:
+			theme.set_font(&"font", variation, heading_font)
+		var look: StyleBox = plate if variation == MENU_ITEM_SELECTED else bare
+		for state in [&"normal", &"hover", &"pressed", &"hover_pressed"]:
+			theme.set_stylebox(state, variation, look)
+		theme.set_stylebox(&"disabled", variation, bare)
+		theme.set_stylebox(&"focus", variation, StyleBoxEmpty.new()) # the plate is the focus
+		theme.set_color(&"font_shadow_color", variation, Color(0, 0, 0, 0.55))
+		theme.set_constant(&"shadow_outline_size", variation, 3)
+	# Key caps.
+	theme.set_type_variation(KEY_CAP, &"Label")
+	var cap := StyleBoxFlat.new()
+	cap.bg_color = Color(panel_color.darkened(0.2), 0.88)
+	cap.border_color = accent_color
+	cap.set_border_width_all(1)
+	cap.set_corner_radius_all(4)
+	cap.content_margin_left = 7
+	cap.content_margin_right = 7
+	cap.content_margin_top = 1
+	cap.content_margin_bottom = 2
+	theme.set_stylebox(&"normal", KEY_CAP, cap)
+	theme.set_font_size(&"font_size", KEY_CAP, small_size)
 
 
 # Optical centring: Godot centres a button's line box (the font's ascent and descent), so a font with tall ascenders draws its
@@ -469,20 +611,32 @@ func _balance_dropdowns(theme: Theme) -> void:
 		theme.set_stylebox(state, &"OptionButton", box)
 
 
-## How far (pixels, down positive) [param font]'s capitals sit from the middle of its line box at [param size]: what centring
-## them needs. From the capital H's height.
+## How far (pixels, down positive) [param font]'s text sits from the middle of its line box at [param size]: what centring it
+## needs. Text is centred midway between its capitals and its x-height (the typographer's compromise): labels are mostly
+## lowercase, whose weight sits lower than the capitals', and centring on the capitals alone left them looking low. From the
+## heights of the font's capital H and lowercase x.
 static func optical_shift(font: Font, size: int) -> float:
+	var cap_height := _glyph_height(font, size, "H")
+	var x_height := _glyph_height(font, size, "x")
+	if cap_height <= 0.0:
+		return 0.0
+	if x_height <= 0.0:
+		x_height = cap_height
+	return roundf((font.get_descent(size) - font.get_ascent(size)) / 2.0 + (cap_height + x_height) / 4.0)
+
+
+# How far a glyph reaches above the baseline, in pixels at size: 0 if the font hasn't it.
+static func _glyph_height(font: Font, size: int, letter: String) -> float:
 	var server := TextServerManager.get_primary_interface()
 	if font == null or server == null or font.get_rids().is_empty():
 		return 0.0
 	var rid: RID = font.get_rids()[0]
-	var glyph := server.font_get_glyph_index(rid, size, "H".unicode_at(0), 0)
+	var glyph := server.font_get_glyph_index(rid, size, letter.unicode_at(0), 0)
+	if glyph == 0:
+		return 0.0
 	var at := Vector2i(size, 0)
 	server.font_render_glyph(rid, at, glyph)
-	var cap_height := -server.font_get_glyph_offset(rid, at, glyph).y
-	if cap_height <= 0.0:
-		return 0.0
-	return roundf((font.get_descent(size) - font.get_ascent(size) + cap_height) / 2.0)
+	return -server.font_get_glyph_offset(rid, at, glyph).y
 
 
 # Sliders: a thin sunken track, the part up to the handle filled in the accent, and a handle (the skin's art, or a knob drawn in
@@ -622,7 +776,7 @@ func _add_button_frames(theme: Theme) -> void:
 		&"hover": [button_hover_frame, Color.WHITE] if button_hover_frame else [button_frame, Color.WHITE.lerp(accent_color, 0.35)],
 		&"pressed": [button_pressed_frame, Color.WHITE] if button_pressed_frame else [button_frame, accent_color],
 		# Faded rather than darkened, so it reads as unavailable on light skins too.
-		&"disabled": [button_frame, Color(1, 1, 1, 0.45)],
+		&"disabled": [button_disabled_frame, Color.WHITE] if button_disabled_frame else [button_frame, Color(1, 1, 1, 0.45)],
 	}
 	for type in [&"Button", &"OptionButton", &"MenuButton"]:
 		for state in looks:
@@ -667,8 +821,15 @@ func _add_tab_frames(theme: Theme) -> void:
 	var chosen_texture := tab_selected_frame if tab_selected_frame else tab_frame
 	var chosen_tint := Color.WHITE if tab_selected_frame else Color.WHITE.lerp(accent_color, 0.6)
 	var other := _sliced(tab_frame, scale_by, margins, padding, Color.WHITE)
-	var hovered := _sliced(tab_frame, scale_by, margins, padding, Color(1.25, 1.25, 1.25))
+	var hovered := _sliced(tab_hover_frame, scale_by, margins, padding, Color.WHITE) if tab_hover_frame \
+		else _sliced(tab_frame, scale_by, margins, padding, Color(1.25, 1.25, 1.25))
 	var chosen := _sliced(chosen_texture, scale_by, margins, padding, chosen_tint)
+	# Each side's own content margin where the skin gives one.
+	var sides := [tab_content_left, tab_content_top, tab_content_right, tab_content_bottom]
+	for box in [other, hovered, chosen]:
+		for i in 4:
+			if sides[i] >= 0:
+				box.set_content_margin(i, sides[i] * scale_by)
 	for type in [&"TabContainer", &"TabBar"]:
 		theme.set_stylebox(&"tab_selected", type, chosen)
 		theme.set_stylebox(&"tab_unselected", type, other)
@@ -741,6 +902,12 @@ func _frame_box(texture: Texture2D, tint: Color, padding: int) -> StyleBoxTextur
 # One side's content margin in pixels of the image: its own, or the frame margin.
 func _content_side(side: int) -> float:
 	return float(side) if side >= 0 else float(frame_margin)
+
+
+## [param texture] resized (smoothly) to [param scale_by] of its size, kept for the next time: the art itself at 1. Meters and other
+## art drawn at a size of their own use it, so art is resized once, not every frame.
+func scaled_art(texture: Texture2D, scale_by: float) -> Texture2D:
+	return _scaled_frame(texture, scale_by)
 
 
 # The frame resized to scale_by (smoothly), kept for the next restyle; the frame itself at a scale of 1.

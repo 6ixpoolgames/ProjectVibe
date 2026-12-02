@@ -1,0 +1,101 @@
+[gd_resource type="Resource" script_class="UISkin" format=3]
+
+[ext_resource type="FontFile" path="res://assets/fonts/literata/Literata-Variable.ttf" id="1_4duau"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_button_disabled.png" id="2_xrcjf"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_button.png" id="3_lcul8"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_button_hover.png" id="4_vqvgc"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_button_pressed.png" id="5_5c2bt"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/click.wav" id="6_uksdl"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_close_button.png" id="7_bgkhb"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_close_button_hover.png" id="8_hh4qp"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/close.wav" id="9_vw7b2"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_divider.png" id="10_7loq7"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_emblem_divider.png" id="11_2oklh"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/error.wav" id="12_ljvrk"]
+[ext_resource type="FontFile" path="res://assets/fonts/cinzel/Cinzel-Variable.ttf" id="13_t0drw"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/hover.wav" id="14_stm8i"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_bar_fill_health.png" id="15_mdxd1"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_icon_threshold_tick.png" id="16_hurq7"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_bar_track.png" id="17_ut66o"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/open.wav" id="18_oh46t"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_panel_frame.png" id="19_6johm"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_portrait_frame.png" id="20_eew31"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_portrait_mask.png" id="21_dh7x6"]
+[ext_resource type="Script" path="res://assets/scripts/ui/UISkin.gd" id="22_liw6d"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_scroll_grip.png" id="23_nslyd"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_scroll_track.png" id="24_6evqp"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_slider_handle.png" id="25_rchbp"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_item_slot.png" id="26_frbty"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_item_slot_hover.png" id="27_afmp3"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_item_slot_selected.png" id="28_f02sm"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_tab.png" id="29_i7vyb"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_tab_hover.png" id="30_pwejy"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/runic/runic_tab_selected.png" id="31_yr4ri"]
+
+[resource]
+script = ExtResource("22_liw6d")
+body_font = ExtResource("1_4duau")
+heading_font = ExtResource("13_t0drw")
+body_size = 17
+heading_size = 24
+text_color = Color(0.9137255, 0.8745098, 0.78431374, 1)
+muted_text_color = Color(0.65882355, 0.6117647, 0.5254902, 1)
+panel_color = Color(0.07058824, 0.10980392, 0.15686275, 1)
+button_color = Color(0.14117648, 0.08235294, 0.14117648, 1)
+accent_color = Color(0.85882354, 0.6784314, 0.36078432, 1)
+border_color = Color(0.41960785, 0.30980393, 0.14901961, 1)
+rarity_colors = PackedColorArray(0.62, 0.64, 0.68, 1, 0.4, 0.8, 0.4, 1, 0.35, 0.6, 1, 1, 0.7, 0.45, 0.95, 1, 1, 0.6, 0.2, 1)
+slot_color = Color(0.039215688, 0.0627451, 0.09411765, 1)
+meter_track = ExtResource("17_ut66o")
+meter_fill = ExtResource("15_mdxd1")
+meter_tick = ExtResource("16_hurq7")
+panel_frame = ExtResource("19_6johm")
+button_frame = ExtResource("3_lcul8")
+button_hover_frame = ExtResource("4_vqvgc")
+button_pressed_frame = ExtResource("5_5c2bt")
+button_disabled_frame = ExtResource("2_xrcjf")
+button_frame_margin_x = 56
+button_frame_margin_y = 22
+button_frame_scale = 0.3
+button_content_left = 62
+button_content_top = 22
+button_content_right = 62
+button_content_bottom = 22
+frame_margin = 88
+frame_scale = 0.25
+frame_content_left = 56
+frame_content_top = 56
+frame_content_right = 56
+frame_content_bottom = 56
+tab_frame = ExtResource("29_i7vyb")
+tab_selected_frame = ExtResource("31_yr4ri")
+tab_hover_frame = ExtResource("30_pwejy")
+tab_frame_margin_x = 56
+tab_frame_margin_y = 24
+tab_content_left = 62
+tab_content_top = 22
+tab_content_right = 62
+tab_content_bottom = 30
+tab_frame_scale = 0.3
+close_button_frame = ExtResource("7_bgkhb")
+close_button_hover_frame = ExtResource("8_hh4qp")
+slider_handle = ExtResource("25_rchbp")
+slider_handle_size = 20
+scroll_track_frame = ExtResource("24_6evqp")
+scroll_grip_frame = ExtResource("23_nslyd")
+scroll_frame_margin = 28
+slot_frame = ExtResource("26_frbty")
+slot_hover_frame = ExtResource("27_afmp3")
+slot_selected_frame = ExtResource("28_f02sm")
+portrait_frame = ExtResource("20_eew31")
+portrait_mask = ExtResource("21_dh7x6")
+menu_item_frame = ExtResource("4_vqvgc")
+divider = ExtResource("10_7loq7")
+divider_cap = 40
+divider_emblem = ExtResource("11_2oklh")
+hover_sound = ExtResource("14_stm8i")
+click_sound = ExtResource("6_uksdl")
+open_sound = ExtResource("18_oh46t")
+close_sound = ExtResource("9_vw7b2")
+error_sound = ExtResource("12_ljvrk")
+transition_strength = 0.4

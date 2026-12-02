@@ -23,6 +23,12 @@ enum Show {
 @export_range(5.0, 300.0, 1.0, "suffix:m") var max_distance := 35.0
 ## The health bar's width, in pixels.
 @export_range(30.0, 300.0, 1.0, "suffix:px") var bar_width := 90.0
+## Plates show their name over the bar. Off: the bar alone.
+@export var show_names := true
+## Plates' bars draw the skin's meter art ([member StatBar.use_skin_art]). Off: flat bars.
+@export var meter_art := true
+## The bar's height, in pixels.
+@export_range(3.0, 30.0, 1.0, "suffix:px") var bar_height := 7.0
 ## Plates shrink with distance down to this share of their size, at [member max_distance].
 @export_range(0.2, 1.0, 0.05) var far_scale := 0.6
 
@@ -50,9 +56,11 @@ func track(target: Node3D, plate_name: String, offset := Vector3(0, 2.2, 0)) -> 
 	name_label.text = plate_name
 	name_label.theme_type_variation = UISkin.HUD_SMALL
 	name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	name_label.visible = show_names
 	root.add_child(name_label)
 	var bar := StatBar.new()
-	bar.custom_minimum_size = Vector2(bar_width, 7)
+	bar.custom_minimum_size = Vector2(bar_width, bar_height)
+	bar.use_skin_art = meter_art
 	bar.show_readout = false
 	root.add_child(bar)
 	add_child(root)

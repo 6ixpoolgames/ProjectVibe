@@ -45,7 +45,13 @@ func _watch(pawn: Pawn) -> void:
 		"dead": pawn.is_dead(), "heard": {}, "away": false}
 	if pawn.ability_manager:
 		pawn.ability_manager.ability_started.connect(_on_ability_started.bind(pawn))
-	pawn.tree_exiting.connect(func() -> void: _pawns.erase(pawn.get_instance_id()))
+	# By id through a bound method, not a lambda holding the pawn: as a game quits, a pawn can say it's leaving while it's being
+	# freed, and a lambda's hold on it is gone by then (an error at quit).
+	pawn.tree_exiting.connect(_forget.bind(pawn.get_instance_id()))
+
+
+func _forget(pawn_id: int) -> void:
+	_pawns.erase(pawn_id)
 
 
 func _on_ability_started(ability: AbilityBase, pawn: Pawn) -> void:
