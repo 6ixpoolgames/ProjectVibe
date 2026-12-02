@@ -8,6 +8,10 @@
 # Numbers: for each clip, over every frame at 30 a second, the lowest sole socket (foot_l, foot_r) above the model's origin (the
 # pawn's feet), the head top at the clip's start, and the smallest side-to-side gap between the knees (negative: they've crossed).
 # Shots: the models side by side, posed at each time of one clip, saved as <folder>/<clip>_<t>.png.
+# For the dashboard (tools/animation/dashboard_card.py): --ik puts the framework's FootIK on (numbers and shots as the game shows them;
+# measured a frame after posing, since modifiers run in the skeleton's update); --only <clip,clip> limits the clips; --json <path>
+# writes the numbers and the rig's facts (contacts and heel pitch, sockets, spring-bone chains, triangles); --each <folder> <fraction>
+# shoots every clip at that fraction of its length, as <folder>/<clip>.png.
 extends SceneTree
 
 var _models: Array[Node3D] = []
@@ -18,6 +22,14 @@ var _shot_folder := ""
 var _wait := 0
 var _feet := false
 var _boots := ""
+var _ik := false
+var _only: PackedStringArray = []
+var _json_path := ""
+var _each_fraction := -1.0
+var _feet_ik: Array = []     # per model: its FootIK, or null
+var _samples := []           # [model, clip, time, first frame of its clip] still to read, with --ik
+var _sampled := {}           # model -> clip -> {lowest, head, knee_gap, length}
+var _seen := {}              # model -> bone -> point in the model's space, as of its skeleton's last update
 
 
 func _initialize() -> void:
@@ -43,6 +55,19 @@ func _initialize() -> void:
 		elif args[i] == "--feet":
 			_feet = true
 			i += 1
+		elif args[i] == "--ik":
+			_ik = true
+			i += 1
+		elif args[i] == "--only":
+			_only = args[i + 1].split(",")
+			i += 2
+		elif args[i] == "--json":
+			_json_path = args[i + 1]
+			i += 2
+		elif args[i] == "--each":
+			_shot_folder = args[i + 1]
+			_each_fraction = float(args[i + 2])
+			i += 3
 		else:
 			paths.append(args[i])
 			i += 1
@@ -52,27 +77,121 @@ func _initialize() -> void:
 		model.position = Vector3((n - (paths.size() - 1) * 0.5) * 1.1, 0, 0)
 		root.add_child(model)
 		_models.append(model)
-		_players.append(model.find_children("*", "AnimationPlayer", true, false)[0])
+		var found := model.find_children("*", "AnimationPlayer", true, false)
+		var player_here: AnimationPlayer = found[0] if not found.is_empty() else AnimationPlayer.new()
+		if found.is_empty():
+			model.add_child(player_here) # a character with no clips of her own (Nightshade)
+		_players.append(player_here)
 		_skeletons.append(model.find_children("*", "Skeleton3D", true, false)[0])
+		_feet_ik.append(FootIK.add_to(_skeletons[n], model) if _ik else null)
+		if _ik:
+			_seen[n] = {}
+			_skeletons[n].skeleton_updated.connect(_remember.bind(n))
 		if not library_path.is_empty():
 			var holder: Node = load(library_path).instantiate()
 			var player: AnimationPlayer = holder.find_children("*", "AnimationPlayer", true, false)[0]
 			_players[n].add_animation_library("ual", player.get_animation_library(""))
 			holder.free()
+	if _ik and _shot_folder.is_empty():
+		for n in _models.size():
+			for clip in _clips(n):
+				var length := _players[n].get_animation(clip).length
+				for f in range(0, int(ceil(length * 30.0)) + 1, 2):
+					_samples.append([n, clip, minf(f / 30.0, length), f == 0])
 	if _shot_folder.is_empty():
 		return
 	DirAccess.make_dir_recursive_absolute(_shot_folder)
 	_build_stage()
+	if _each_fraction >= 0.0:
+		for clip in _clips(0):
+			_shots.append([clip, _players[0].get_animation(clip).length * _each_fraction, clip.replace("/", "_")])
 	for t in shot_times:
 		_shots.append([shot_clip, t])
+
+
+## The clips to look at: the model's own, the library's when one is given, limited by --only.
+func _clips(n: int) -> PackedStringArray:
+	var names := _players[n].get_animation_list()
+	if _only.is_empty():
+		return names
+	var kept: PackedStringArray = []
+	for clip in names:
+		if clip in _only:
+			kept.append(clip)
+	return kept
+
+
+func _remember(n: int) -> void:
+	for bone in ["foot_l", "foot_r", "head_top", "LeftLowerLeg", "RightLowerLeg"]:
+		_seen[n][bone] = _point(n, bone)
+
+
+## One --ik sample: posed on one frame, read on the next (after the skeleton's modifiers).
+func _sample_step() -> bool:
+	if _wait == 1:
+		var sample: Array = _samples.pop_front()
+		var n: int = sample[0]
+		var seen: Dictionary = _seen[n]
+		var per_model: Dictionary = _sampled.get_or_add(n, {})
+		var row: Dictionary = per_model.get_or_add(sample[1], {"lowest": INF, "head": 0.0, "knee_gap": INF,
+				"length": _players[n].get_animation(sample[1]).length})
+		row.lowest = minf(row.lowest, minf(seen.foot_l.y, seen.foot_r.y))
+		if sample[3]:
+			row.head = seen.head_top.y
+		row.knee_gap = minf(row.knee_gap, seen.LeftLowerLeg.x - seen.RightLowerLeg.x)
+		_wait = 0
+	if _samples.is_empty():
+		return true
+	var next: Array = _samples[0]
+	_pose(next[0], next[1], next[2])
+	_wait = 1
+	return false
+
+
+## The rig's facts for the dashboard: its ground contacts and heel pitch, sockets, spring-bone chains and triangles.
+func _rig_facts(n: int) -> Dictionary:
+	var skeleton := _skeletons[n]
+	var sockets := []
+	for socket in ["palm_l", "palm_r", "foot_l", "foot_r", "chest", "head_top", "weapon"]:
+		if skeleton.find_bone(socket) >= 0:
+			sockets.append(socket)
+	var triangles := 0
+	for mesh: MeshInstance3D in _models[n].find_children("*", "MeshInstance3D", true, false):
+		if mesh.mesh == null:
+			continue
+		for s in mesh.mesh.get_surface_count():
+			var arrays := mesh.mesh.surface_get_arrays(s)
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			triangles += (indices.size() if not indices.is_empty() else (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()) / 3
+	var feet: FootIK = _feet_ik[n] if _ik else FootIK.add_to(skeleton, _models[n])
+	return {"contacts": FootIK.has_contacts(skeleton), "heel_pitch": rad_to_deg(feet.heel_pitch[0]) if feet else 0.0,
+		"sockets": sockets, "spring_chains": CharacterSpringBones.chains_of(skeleton).size(), "triangles": triangles}
+
+
+func _write_json() -> void:
+	if _json_path.is_empty():
+		return
+	var out := []
+	for n in _models.size():
+		var clips := []
+		for clip in _clips(n):
+			var row: Dictionary = _sampled.get(n, {}).get(clip, {})
+			if row.is_empty():
+				continue
+			clips.append({"clip": clip, "length": snappedf(row.length, 0.01), "lowest_sole": snappedf(row.lowest, 0.001),
+				"head_top": snappedf(row.head, 0.001), "knee_gap": snappedf(row.knee_gap, 0.001)})
+		out.append({"model": String(_models[n].name), "foot_ik": _ik, "rig": _rig_facts(n), "clips": clips})
+	var file := FileAccess.open(_json_path, FileAccess.WRITE)
+	file.store_string(JSON.stringify(out, "  "))
+	file.close()
+	print("CLIPCHECK wrote ", _json_path)
 
 
 func _measure(n: int) -> void:
 	var player := _players[n]
 	var skeleton := _skeletons[n]
 	print("CLIPCHECK model %s, skeleton %s" % [_models[n].name, skeleton.name])
-	var names := player.get_animation_list()
-	for clip in names:
+	for clip in _clips(n):
 		var length := player.get_animation(clip).length
 		var lowest := INF
 		var knee_gap := INF
@@ -90,6 +209,7 @@ func _measure(n: int) -> void:
 				heel_drop = maxf(heel_drop, _heel_drop(n))
 			# Side to side in the model's own space (she faces +Z, so her left is +X): negative once the knees have swapped sides.
 			knee_gap = minf(knee_gap, l.x - r.x)
+		_sampled.get_or_add(n, {})[clip] = {"lowest": lowest, "head": head, "knee_gap": knee_gap, "length": length}
 		var heel_text := "" if _boots.is_empty() else "  heel below ball %+.3f" % heel_drop
 		print("CLIPCHECK   %-14s %.2fs  lowest sole %+.3f  head top %.3f  knee gap %+.3f%s" % [clip, length, lowest, head, knee_gap, heel_text])
 
@@ -188,9 +308,19 @@ func _build_stage() -> void:
 
 func _process(_delta: float) -> bool:
 	if _shot_folder.is_empty():
+		if _ik:
+			if not _sample_step():
+				return false
+			for n in _sampled:
+				for clip in _sampled[n]:
+					var row: Dictionary = _sampled[n][clip]
+					print("CLIPCHECK   %-14s %.2fs  lowest sole %+.3f  head top %.3f  knee gap %+.3f  (foot IK)" % [clip, row.length, row.lowest, row.head, row.knee_gap])
+			_write_json()
+			return true
 		# Measured on the first frame: the models only join the tree once setup has finished.
 		for n in _models.size():
 			_measure(n)
+		_write_json()
 		return true
 	if _shots.is_empty():
 		return true
@@ -202,7 +332,7 @@ func _process(_delta: float) -> bool:
 		return false
 	_wait -= 1
 	if _wait == 0:
-		var path := _shot_folder.path_join("%s_%.2f.png" % [String(shot[0]).replace("/", "_"), shot[1]])
+		var path := _shot_folder.path_join("%s.png" % shot[2] if shot.size() > 2 else "%s_%.2f.png" % [String(shot[0]).replace("/", "_"), shot[1]])
 		root.get_viewport().get_texture().get_image().save_png(path)
 		print("CLIPCHECK saved ", path)
 		_shots.pop_front()
