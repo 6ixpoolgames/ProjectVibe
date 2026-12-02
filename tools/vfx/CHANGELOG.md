@@ -9,7 +9,7 @@ Newest first.
 
 - **MP4s:** `make_previews.py` writes an MP4 beside each preview GIF when `imageio-ffmpeg` is installed: full colour, about half the GIF's size, and steppable or slowed in a video player. The dashboard card shows the MP4 when there is one.
 - **The effect inspector:** `inspect_effects.gd` builds every house effect at Ultra, Medium and Low and records, per layer, where it runs (GPU or CPU, and why) and what each preset builds. The card shows it as a table, with CPU layers and dropped layers marked. The dashboard buttons refresh it.
-- **Cost history:** each new `measure_cpu` run is kept, with the commit it ran on, in `measure_history.json` beside the card (the last 30). The card shows the last six side by side and marks an effect that grew by more than 10%. When the dashboard gains a chart section (proposed to gameplay-net), it'll be drawn there instead.
+- **Cost history:** each new `measure_cpu` run is kept, with the commit it ran on, in `measure_history.json` beside the card (the last 30). The card shows the last six side by side and marks an effect that grew by more than 10%. It's drawn as charts (the dashboard's chart section), grouped by size: projectiles and casts, impacts and shields, and abilities. Video items carry their frame rate, so the player's frame step is one frame.
 ## 2026-12-02: the dashboard card
 
 - **`dashboard_card.py`** writes VFX's card for the studio dashboard:
