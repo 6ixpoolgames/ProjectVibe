@@ -4,7 +4,7 @@
 
 Lines of dialogue revealed letter by letter (the typewriter effect), with inline tags for pauses, speed, mood, events and a voice made in code from the text.
 
-**Status:** partly built, tier 0: steps 1 to 5 of the build order (the line data, the markup, the reveal schedule, the text box, the sample, the mumble voice, and recorded voices). Not yet: the owner's own recordings (the code is tested on generated stand-ins), a C++ synthesizer for many voices at once, saving the player's settings, branching conversations.
+**Status:** partly built, tier 0: steps 0 to 5 of the build order (the line data, the markup, the reveal schedule, the text box, the sample, the mumble voice, and recorded voices). Not yet: the owner's own recordings (the code is tested on generated stand-ins), a C++ synthesizer for many voices at once, saving the player's settings, branching conversations.
 
 | File | What it's for |
 |---|---|

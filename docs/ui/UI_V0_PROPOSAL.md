@@ -23,7 +23,7 @@
 | The dialogue sample | Built on the framework: the dialogue is a screen, its panels are windows, tooltips everywhere, the voice tuner heard live | the owner |
 | Other areas' screens | Diagnostics, replay, AI debug and the net bench stay with their owners; moving them onto the framework is offered later, with each owner's agreement | Claude, following the owner's "stay UI mainly" |
 
-## 2. Today
+## 2. Before (2026-11-30)
 
 Every screen builds its own UI in code, with no shared theme, no scaling, layer numbers picked by hand, and debug keys that clash (F5 is both the diagnostics projectile trace and the net bench's "worst network"). Details: v0.1's survey, kept in section 9. The only reusable UI pieces are `MatchOptionsPanel` and the dialogue box.
 

@@ -1,10 +1,10 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-12-01: a proposal for hooking the pawn to an animation state machine and to VFX cues,
-for the owner to review before anything is built. Not yet reviewed by the art/animation or VFX sessions. -->
+<!-- Written by Claude (claude-opus-5-5), 2026-12-01: a proposal for hooking the pawn to an animation state machine and to VFX cues;
+agreed and built (status below). -->
 
 # Animation and VFX hooks on the pawn: proposal
 
 **Status:** agreed (the owner, 2026-12-01: every recommendation; gameplay-net builds the shared state machine, art and VFX tune it). v0 built the same day: [animation/README.md](../../assets/scripts/animation/README.md). The VFX side (cues, markers, sockets) was agreed in
-[VFX_PROPOSAL.md](../vfx/VFX_PROPOSAL.md); this fits the pawn to it. Art/animation and VFX should review it before building.
+[VFX_PROPOSAL.md](../vfx/VFX_PROPOSAL.md); this fits the pawn to it. Foot IK and the head look were added since (FootIK, HeadLook; animation changelog).
 
 **What it covers:** roadmap item 6 (animation v0), on the pawn: the character models art is making, an animation state machine
 driving them from gameplay, and the hooks VFX's cues fire from. Not the clips themselves, the effects themselves, or the design studio.

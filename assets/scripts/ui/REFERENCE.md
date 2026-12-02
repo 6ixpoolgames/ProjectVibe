@@ -346,19 +346,15 @@ The player's own UI settings: how big the UI is, which font it uses, and how see
 
 `res://assets/scripts/ui/UIPreset.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) ([method
-UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
+A game's UI setup: its skin and its screens by name. The GameMode hands one to [`UIManagerSingleton`](#uimanagersingleton) (`UIManagerSingleton.apply_preset()`); with none, the base preset is used, so a game gets a working pause and options menu with nothing set.
 
 ### Settings and properties
 
 - `skin: UISkin`: The look. Empty: the game's default skin, or the base skin if there's none.
-- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the
-  same name (a game's own pause menu, say).
+- `screens: Dictionary[StringName, PackedScene]` = `{}`: The game's screens by name: what `UIManagerSingleton.open()` opens. Added to `BASE_SCREENS`, replacing any with the same name (a game's own pause menu, say).
 - `pause_screen: StringName` = `&"pause_menu"`: The screen Escape opens when nothing is open to close. Empty: Escape opens nothing.
-- `pause_entries: MenuEntry[]` = `[]`: The pause menu's entries, top to bottom ([`MenuEntry`](#menuentry)). Empty: `base_pause_entries()` (Resume, Settings, Quit). A game lists
-  the base entries it keeps and adds its own (Equipment, Quit to Title).
-- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base
-  pages it keeps and adds its own.
+- `pause_entries: MenuEntry[]` = `[]`: The pause menu's entries, top to bottom ([`MenuEntry`](#menuentry)). Empty: `base_pause_entries()` (Resume, Settings, Quit). A game lists the base entries it keeps and adds its own (Equipment, Quit to Title).
+- `option_pages: Script[]` = `[]`: The options menu's pages, in order: scripts extending [`OptionsPage`](#optionspage). Empty: `BASE_OPTION_PAGES`. A game lists the base pages it keeps and adds its own.
 
 ### Constants
 
@@ -371,8 +367,7 @@ UIManagerSingleton.apply_preset]); with none, the base preset is used, so a game
 - `skin_in_use() -> UISkin`: The skin, or the game's default skin (`UISkin.DEFAULT_PATH`) if none is set, or the base skin if there's no default.
 - `option_pages_in_use() -> Script[]`: The options menu's pages in use: `option_pages`, or the base ones.
 - `pause_entries_in_use() -> MenuEntry[]`: The pause menu's entries in use: `pause_entries`, or the base ones.
-- `base_pause_entries() -> MenuEntry[]` *(static)*: The base pause menu's entries: Resume, Settings (the options menu) and Quit (asking first). New ones each call, so a game can
-  change its copies.
+- `base_pause_entries() -> MenuEntry[]` *(static)*: The base pause menu's entries: Resume, Settings (the options menu) and Quit (asking first). New ones each call, so a game can change its copies.
 
 ## UIScreen
 
@@ -831,9 +826,7 @@ The player's HUD: a screen on the HUD layer holding [`ScreenRegions`](#screenreg
 
 `res://assets/scripts/ui/hud/Nameplates.gd`, extends [`Control`](https://docs.godotengine.org/en/stable/classes/class_control.html)
 
-Nameplates: a name and a health bar over characters in the world, drawn on the HUD (sharp at any distance, in the skin's look),
-following each one on screen. Shown always, or only once hurt or picked out (`show_when`); hidden past `max_distance` and
-behind the camera.
+Nameplates: a name and a health bar over characters in the world, drawn on the HUD (sharp at any distance, in the skin's look), following each one on screen. Shown always, or only once hurt or picked out (`show_when`); hidden past `max_distance` and behind the camera.
 
 ```gdscript
 nameplates.track(goblin, "Goblin", Vector3.UP * 2.3)
@@ -859,8 +852,7 @@ nameplates.set_highlighted(goblin, true)   # the player's target, say
 
 ### Functions
 
-- `track(target: Node3D, plate_name: String, offset: Vector3 = Vector3(0, 2.2, 0)) -> void`: Puts a plate over `target` reading `plate_name`, `offset` above its origin. It goes when the target leaves the
-  tree.
+- `track(target: Node3D, plate_name: String, offset: Vector3 = Vector3(0, 2.2, 0)) -> void`: Puts a plate over `target` reading `plate_name`, `offset` above its origin. It goes when the target leaves the tree.
 - `untrack(target: Node3D) -> void`: Takes `target`'s plate away.
 - `set_health(target: Node3D, current: float, most: float) -> void`: Sets the bar of `target`'s plate: `current` of `most`.
 - `set_highlighted(target: Node3D, on: bool) -> void`: Picks `target`'s plate out (the player's target): shown whatever `show_when` says, and brighter.
@@ -872,13 +864,8 @@ nameplates.set_highlighted(goblin, true)   # the player's target, say
 
 `res://assets/scripts/ui/hud/PawnWorldHUD.gd`, extends [`GameModeModule`](../game_mode/REFERENCE.md#gamemodemodule)
 
-The HUD over pawns in the world: a nameplate on each ([`Nameplates`](#nameplates)) and floating numbers for the damage and healing they take
-([`FloatingCombatText`](#floatingcombattext)). A module of GameMode; it puts both on the HUD (`UIManagerSingleton.hud()`).
-
-It works from what every machine has: a pawn's Health going down is damage, up is healing, so a client shows hits as the
-server's snapshots bring them. Hits of at least `heavy_hit_share` of a pawn's Health show as heavy (the critical style); a
-game that reports real critical hits calls `FloatingCombatText.show_number()` itself. Pawns farther than
-`watch_range` from the camera aren't watched. The pawn this machine's player drives gets no plate (its Health is the HUD's).
+The HUD over pawns in the world: a nameplate on each ([`Nameplates`](#nameplates)) and floating numbers for the damage and healing they take ([`FloatingCombatText`](#floatingcombattext)). A module of GameMode; it puts both on the HUD (`UIManagerSingleton.hud()`).
+It works from what every machine has: a pawn's Health going down is damage, up is healing, so a client shows hits as the server's snapshots bring them. Hits of at least `heavy_hit_share` of a pawn's Health show as heavy (the critical style); a game that reports real critical hits calls `FloatingCombatText.show_number()` itself. Pawns farther than `watch_range` from the camera aren't watched. The pawn this machine's player drives gets no plate (its Health is the HUD's).
 
 ### Settings and properties
 
@@ -892,17 +879,14 @@ game that reports real critical hits calls `FloatingCombatText.show_number()` it
 
 ### Constants
 
-- `NAME_META = &"display_name"`: The meta a game sets on a pawn to name it on its plate (`pawn.set_meta(PawnWorldHUD.NAME_META, "Nightshade")`), over
-  its definition's name.
+- `NAME_META = &"display_name"`: The meta a game sets on a pawn to name it on its plate (`pawn.set_meta(PawnWorldHUD.NAME_META, "Nightshade")`), over its definition's name.
 - `Plates.OTHERS = 0`
 - `Plates.NONE = 1`
 
 ### Functions
 
-- `report_change(pawn: Object, point: Vector3, change: float, most: float) -> void`: Shows a change of `change` Health on `pawn` at `point`: a damage number (heavy when it's a big share of
-  `most`) or a heal.
-- `display_name(pawn: Node) -> String` *(static)*: A pawn's name on its plate: the name the game gave it (`NAME_META`), else its definition's name, else its node name
-  without the numbers Godot adds.
+- `report_change(pawn: Object, point: Vector3, change: float, most: float) -> void`: Shows a change of `change` Health on `pawn` at `point`: a damage number (heavy when it's a big share of `most`) or a heal.
+- `display_name(pawn: Node) -> String` *(static)*: A pawn's name on its plate: the name the game gave it (`NAME_META`), else its definition's name, else its node name without the numbers Godot adds.
 
 ## PortraitFrame
 
@@ -1092,12 +1076,9 @@ grid.bind(backpack)   # an InventoryViewModel
 
 `res://assets/scripts/ui/inventory/ItemSlot.gd`, extends [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)
 
-One slot of an inventory: an item's icon, its stack count, an edge in its rarity's colour, a cooldown sweep, and its rich tooltip.
-Items drag between slots (of any grid, any window); a drop the inventory refuses plays the skin's error sound. Right-click lists
-the item's actions; a double-click does the first.
+One slot of an inventory: an item's icon, its stack count, an edge in its rarity's colour, a cooldown sweep, and its rich tooltip. Items drag between slots (of any grid, any window); a drop the inventory refuses plays the skin's error sound. Right-click lists the item's actions; a double-click does the first.
 
-[`ItemGrid`](#itemgrid) makes and reuses these; it binds each to an inventory and an index with `bind()`. The look is the skin's
-(`UISkin.ITEM_SLOT`, `UISkin.rarity_colors`).
+[`ItemGrid`](#itemgrid) makes and reuses these; it binds each to an inventory and an index with `bind()`. The look is the skin's (`UISkin.ITEM_SLOT`, `UISkin.rarity_colors`).
 
 ### Settings and properties
 
@@ -1115,12 +1096,10 @@ the item's actions; a double-click does the first.
 
 ### Functions
 
-- `bind(shown_inventory: InventoryViewModel, slot_index: int) -> void`: Shows slot `slot_index` of `shown_inventory`, and follows its changes (so a slot on its own, an equipment slot say,
-  stays up to date).
+- `bind(shown_inventory: InventoryViewModel, slot_index: int) -> void`: Shows slot `slot_index` of `shown_inventory`, and follows its changes (so a slot on its own, an equipment slot say, stays up to date).
 - `refresh() -> void`: Shows the slot's item as it is now.
 - `item() -> ItemView`: The item it shows, or null.
-- `drag_data() -> Variant`: What dragging this slot carries (`{"inventory", "index"}`), or null if it's empty: what a drop target receives. A
-  keyboard or gamepad move can use it too.
+- `drag_data() -> Variant`: What dragging this slot carries (`{"inventory", "index"}`), or null if it's empty: what a drop target receives. A keyboard or gamepad move can use it too.
 
 ## ItemView
 
@@ -1338,13 +1317,8 @@ The base options menu: one tab per [`OptionsPage`](#optionspage) in the preset (
 
 `res://assets/scripts/ui/screens/PauseMenu.gd`, extends [`UIScreen`](#uiscreen)
 
-The base pause menu: a column down the left over a shade, the title over a rule, the preset's entries ([member
-UIPreset.pause_entries]: Resume, Settings and Quit unless the game lists its own), the keys at the bottom left ([`KeyPromptBar`](#keypromptbar)) and
-the player's objectives at the bottom right ([`ObjectivePanel`](#objectivepanel)). The game shows through on the right. Escape opens it when nothing
-else is open (`UIPreset.pause_screen`).
-
-A game changes its entries in its preset, not here: an Equipment entry opening its own screen, a Quit to Title the game handles
-(`UIManagerSingleton.menu_action`). A game wanting another layout gives its own scene the same name in its preset.
+The base pause menu: a column down the left over a shade, the title over a rule, the preset's entries (`UIPreset.pause_entries`: Resume, Settings and Quit unless the game lists its own), the keys at the bottom left ([`KeyPromptBar`](#keypromptbar)) and the player's objectives at the bottom right ([`ObjectivePanel`](#objectivepanel)). The game shows through on the right. Escape opens it when nothing else is open (`UIPreset.pause_screen`).
+A game changes its entries in its preset, not here: an Equipment entry opening its own screen, a Quit to Title the game handles (`UIManagerSingleton.menu_action`). A game wanting another layout gives its own scene the same name in its preset.
 
 ### Settings and properties
 

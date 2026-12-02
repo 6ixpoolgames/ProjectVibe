@@ -4,7 +4,9 @@
 
 ## Now
 
-**The pawn redesign** (item 5a below): steps 1 to 9 of pawn spec 16.10 built by 2026-11-29 (step 8, memory and senses: [MEMORY_AND_SENSES_PROPOSAL.md](pawn/MEMORY_AND_SENSES_PROPOSAL.md)). Step 9, entities, built 2026-11-29 ([ENTITIES_PROPOSAL.md](pawn/ENTITIES_PROPOSAL.md)). Next is step 10, units, proposed in [UNITS_PROPOSAL.md](pawn/UNITS_PROPOSAL.md) and to be discussed before building. A refresher: [PAWN_CHECKPOINT.md](pawn/PAWN_CHECKPOINT.md).
+**The pawn redesign is finished** (item 5a below): all eleven steps of pawn spec 16.10 built by 2026-11-30, the last two being units and content ([UNITS_PROPOSAL.md](pawn/UNITS_PROPOSAL.md)). The 2026-11-28 snapshot [PAWN_CHECKPOINT.md](pawn/PAWN_CHECKPOINT.md) is kept as history.
+
+**Current work, by department** (2026-12-02): gameplay-net, the netcode review to-dos and save/load steps 2 to 5 (To-do below) and the C++ side of effects; animation, foot IK and the head look (built), then tuning; VFX, graphics quality settings and a polish pass before the first playtest; UI and dialogue, the HUD and menus (built) and audio's next steps (occlusion, the mix: [AUDIO_SPEC.md](audio/AUDIO_SPEC.md)); art, characters and their handbooks ([docs/art/](art/README.md)).
 
 **Diagnostics v0** *(built; was "Now" from 2026-11-16)* *(the owner's call, 2026-11-16: "make a v0 diagnostic suite next", before the roadmap below, so that work is measured as it goes)*. **Built** (docs/diagnostics/DIAGNOSTICS_SPEC.md), with replay safeguards (replay spec 3.1). Next: the owner's run at their workstation, with the editor and 3 instances, to read the session logs. It comes first because the mass battle's frame rate in play (under 30 fps from the editor, with 3 instances) couldn't be reproduced outside the editor, and a proper set of tools is needed to see where the time goes wherever the game runs.
 
@@ -80,10 +82,13 @@ Owner's decisions, 2026-11-16:
    - cheaper drawing
    - waddle and held-item profiles as data
    - built to accept other ways of animating later: keyframe tools, IK, data-driven animation, particles and other effects
-7. **Effects handler v0.**
-8. **UI v0** *(the owner's call, 2026-11-16)*: readable on-screen text and panels, without the overlaps and overruns of today's debug overlays.
+7. **Effects handler v0.** *(Visual effects became VFX v0, built: see Done recently. A handler for gameplay effects beyond visuals is still open.)*
+8. **UI v0** *(the owner's call, 2026-11-16; built 2026-11-30, then the HUD pass and menus from reusable parts on 2026-12-02: [UI_V0_PROPOSAL.md](ui/UI_V0_PROPOSAL.md), `assets/scripts/ui/`)*: readable on-screen text and panels, without the overlaps and overruns of today's debug overlays.
 
 ## Done recently
+
+- **Dialogue, audio and save/load step 1** *(2026-11-30 to 12-01)*: the typewriter and the mumble voice (steps 0 to 5: [DIALOGUE_PROPOSAL.md](dialogue/DIALOGUE_PROPOSAL.md)); sounds as data, pawns' sounds, the voice in the world and rooms ([AUDIO_SPEC.md](audio/AUDIO_SPEC.md)); saving entities by identity ([SAVE_LOAD_PROPOSAL.md](save_load/SAVE_LOAD_PROPOSAL.md), step 1). The original to-do, as logged:
+  - **Dialogue: the typewriter and the mumble voice** *(the owner, 2026-11-30)*. Text revealed letter by letter, with a voice made in code: syllables, one tone per character modulated into consonants, formant vowels, prosody from punctuation. Agreed in [DIALOGUE_PROPOSAL.md](dialogue/DIALOGUE_PROPOSAL.md) (2026-11-30); steps 0 to 5 (the bus layout; line data, markup and reveal schedule; the text box and `dialogue_sample`; syllables and the speech melody; the synthesized voice and its tuner; recorded voices, tested on stand-ins) built the same day. Next: the owner's recordings (three held vowels and three beeps per character, `assets/audio/voices/README.md`), then tuning by ear.
 
 - **VFX v0** *(the vfx instance, 2026-12-01 to 12-02; [docs/vfx/](vfx/VFX_RUNTIME.md))*:
   - **The fork:** maneki-vfx, forked (`addons/maneki_vfx/`).
@@ -136,8 +141,6 @@ Owner's decisions, 2026-11-16:
 ## To-do *(logged as they come up, so nothing is lost)*
 
 - **Reusing pawn nodes (pooling)** *(the owner, 2026-11-29: "probably worth doing eventually")*. A despawned pawn parked by type and handed to the next spawn of that type, instead of built again. It would save about 3 ms of a mass battle spawn's 6.3 ms (building the scene and the parts' `_ready`), on top of the spawn caches of 2026-11-29. Its cost is the reset contract: every component's live state back to as-new, signal connections from outside dropped, references by instance id (generation counters), nodes added in play, and a test that a reused pawn matches a fresh one. The spawn profile (starting values per pawn type, open to perks) goes with `PawnDefinition` in pawn spec 16.10 step 10.
-
-- **Dialogue: the typewriter and the mumble voice** *(the owner, 2026-11-30)*. Text revealed letter by letter, with a voice made in code: syllables, one tone per character modulated into consonants, formant vowels, prosody from punctuation. Agreed in [DIALOGUE_PROPOSAL.md](dialogue/DIALOGUE_PROPOSAL.md) (2026-11-30); steps 0 to 5 (the bus layout; line data, markup and reveal schedule; the text box and `dialogue_sample`; syllables and the speech melody; the synthesized voice and its tuner; recorded voices, tested on stand-ins) built the same day. Next: the owner's recordings (three held vowels and three beeps per character, `assets/audio/voices/README.md`), then tuning by ear.
 
 - **Netcode review follow-ups** *(the owner, 2026-12-01: "log this as Todo for now"; from the review whose fixes went in as 09677f5)*.
   - **Build deadlines by relevance.** The owner: the snapshot interval and the other network timings are the hard cap on how long a spawn can wait to be built, especially a relevant one, while less relevant ones have leeway to miss cycles. Since 09677f5 a queued spawn's full snapshot entries are acknowledged while it waits, so waiting costs the network nothing, and one the client can't read a delta for is built next. Still open: a deadline per spawn from its relevance (in view and near: within a snapshot interval or two; far or out of view: as the frame budget allows), in place of the fixed `max_builds_per_frame` with its three ranks. `netcode/NetSpawnQueue.gd`.

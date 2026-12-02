@@ -1,10 +1,10 @@
 # Dialogue Proposal v0.1 (the typewriter and the mumble voice; agreed; steps 0 to 5 built 2026-11-30)
 
-*Written by Claude (claude-opus-5-5), 2026-11-30, from the owner's decisions the same day. A proposal: nothing here is built.*
+*Written by Claude (claude-opus-5-5), 2026-11-30, from the owner's decisions the same day. Steps 0 to 5 are built: [dialogue README](../../assets/scripts/dialogue/README.md).*
 
 **Why it exists.** NPCs need to talk. The owner wants dialogue text revealed letter by letter (the standard name is the **typewriter effect**) with a **mumble voice**: gibberish speech made in code from the text being revealed, as in Animal Crossing, Undertale or Celeste. The owner asked for the typewriter to be built properly from the start, not as a sample, so this covers both.
 
-**Today:** the base has no dialogue, no text reveal and no audio code. The UI system holds one piece, the match options panel.
+**Before (2026-11-30):** the base had no dialogue, no text reveal and no audio code. The UI system holds one piece, the match options panel.
 
 ## 1. Decided
 

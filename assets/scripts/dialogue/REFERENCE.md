@@ -92,8 +92,7 @@ Lines are usually made in code (`make()`) or by a conversation system, so a save
 
 `res://assets/scripts/dialogue/DialogueMarkup.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-Reads a line's text: takes out the dialogue tags and gives back the BBCode for the label, the text as the label shows it, and what
-the tags say about each visible character.
+Reads a line's text: takes out the dialogue tags and gives back the BBCode for the label, the text as the label shows it, and what the tags say about each visible character.
 
 The dialogue tags, in BBCode's style:
 
@@ -107,9 +106,7 @@ The dialogue tags, in BBCode's style:
 
 `[event=name]` reached when the text gets there, for the game to hook.
 
-Godot's own BBCode (`[b]`, `[color]`, `[wave]`...) is kept for the label. A tag neither knows is
-left in, and the label shows it as written, so a typo is seen, not lost. Positions are counted in visible characters, as a
-[`RichTextLabel`](https://docs.godotengine.org/en/stable/classes/class_richtextlabel.html)'s `RichTextLabel.visible_characters` counts them.
+Godot's own BBCode (`[b]`, `[color]`, `[wave]`...) is kept for the label. A tag neither knows is left in, and the label shows it as written, so a typo is seen, not lost. Positions are counted in visible characters, as a [`RichTextLabel`](https://docs.godotengine.org/en/stable/classes/class_richtextlabel.html)'s `RichTextLabel.visible_characters` counts them.
 
 ### Constants
 
@@ -391,8 +388,7 @@ The defaults come from how each kind is made in real speech, simplified. A [`Voi
 
 `res://assets/scripts/dialogue/voice/VoiceEvent.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-One sound the voice will make: a syllable with its time, pitch and loudness worked out by [`VoiceScheduler`](#voicescheduler). What the synthesizer
-plays.
+One sound the voice will make: a syllable with its time, pitch and loudness worked out by [`VoiceScheduler`](#voicescheduler). What the synthesizer plays.
 
 ### Settings and properties
 
@@ -451,12 +447,9 @@ How a mood changes a voice: offsets on its pitch, range, loudness and brightness
 
 `res://assets/scripts/dialogue/voice/VoiceProfile.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-One character's voice: the dials the dialogue voice reads to turn their lines into sound. One per character, on their
-[`DialogueSpeaker`](#dialoguespeaker).
+One character's voice: the dials the dialogue voice reads to turn their lines into sound. One per character, on their [`DialogueSpeaker`](#dialoguespeaker).
 
-Two kinds of dial: the tone (its waveform, how strongly it's shaped into vowels, the consonants, vibrato) and the speech melody, or
-prosody (pitch, how it moves over a sentence, how loud punctuation and capitals make it). The defaults make a pleasant mid voice,
-so a new speaker sounds right with nothing set.
+Two kinds of dial: the tone (its waveform, how strongly it's shaped into vowels, the consonants, vibrato) and the speech melody, or prosody (pitch, how it moves over a sentence, how loud punctuation and capitals make it). The defaults make a pleasant mid voice, so a new speaker sounds right with nothing set.
 
 ### Settings and properties
 
@@ -464,8 +457,7 @@ so a new speaker sounds right with nothing set.
 - `recording: VoiceRecording`: The character's recordings ([`VoiceRecordingImporter`](#voicerecordingimporter) makes them), for `Source.HELD_TONES` and `Source.BEEPS`.
 - `waveform: int` = `1`: The shape of the tone.
 - `pulse_width: float` = `0.3`: For `Waveform.PULSE`: the share of each cycle spent high. 0.5 is hollow, 0.1 thin and nasal.
-- `formant_shift: float` = `1.0`: Scales every vowel's resonances: below 1 for a big creature, above for a small one. Separate from pitch, so a small character can
-  have a deep voice.
+- `formant_shift: float` = `1.0`: Scales every vowel's resonances: below 1 for a big creature, above for a small one. Separate from pitch, so a small character can have a deep voice.
 - `formant_strength: float` = `0.8`: How strongly the tone is shaped into vowels: 0 is the plain tone (a beep), 1 full vowels.
 - `consonant_strength: float` = `1.0`: How strongly consonants shape each syllable: 0 gives plain beeps, 1 full consonants.
 - `noise_mix: float` = `0.0`: Real noise mixed into hissing consonants (s, f, sh) on top of the tone's own hiss. 0 keeps the voice to the one tone.
@@ -477,8 +469,7 @@ so a new speaker sounds right with nothing set.
 - `volume_db: float` = `0.0`: The voice's volume.
 - `bus: StringName` = `&"Voice"`: The audio bus it plays on.
 - `base_pitch_hz: float` = `180.0`: The voice's usual pitch. About 110 Hz is a low male voice, 200 a high one, 220 to 300 a female or young voice.
-- `pitch_range: float` = `4.0`: How far syllables' pitches spread around it, in semitones: each syllable is somewhere in this span, the same place every time
-  the same word comes up.
+- `pitch_range: float` = `4.0`: How far syllables' pitches spread around it, in semitones: each syllable is somewhere in this span, the same place every time the same word comes up.
 - `declination: float` = `2.0`: How far pitch drifts down over a sentence, in semitones by its last syllable. Resets at the next sentence.
 - `question_rise: float` = `4.0`: How far a question's last syllable rises, in semitones (the one before rises half as far).
 - `voice_seed: int` = `0`: Mixed into every word's sound: two voices with the same settings and a different seed say the same word differently.
@@ -502,8 +493,7 @@ so a new speaker sounds right with nothing set.
 
 ### Functions
 
-- `source_in_use() -> int`: The source it really plays from: `source`, or the synthesizer if the recording it needs is missing (warning once per
-  profile).
+- `source_in_use() -> int`: The source it really plays from: `source`, or the synthesizer if the recording it needs is missing (warning once per profile).
 
 ## VoiceRecording
 
@@ -565,19 +555,16 @@ The files, in one folder, named after the character: `<name>_aah.wav`, `<name>_e
 
 `res://assets/scripts/dialogue/voice/VoiceScheduler.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-Turns a line's syllables into [`VoiceEvent`](#voiceevent)s: when each sounds and for how long (from the [`RevealSchedule`](#revealschedule), so the voice follows the
-text), and its pitch, loudness and brightness (the speech melody, or prosody, from the [`VoiceProfile`](#voiceprofile)).
+Turns a line's syllables into [`VoiceEvent`](#voiceevent)s: when each sounds and for how long (from the [`RevealSchedule`](#revealschedule), so the voice follows the text), and its pitch, loudness and brightness (the speech melody, or prosody, from the [`VoiceProfile`](#voiceprofile)).
 
 The rules, each a dial on the profile:
-- Each syllable's pitch is somewhere in `VoiceProfile.pitch_range`, picked from its word's hash: the same word always
-sounds the same, on every machine.
+- Each syllable's pitch is somewhere in `VoiceProfile.pitch_range`, picked from its word's hash: the same word always sounds the same, on every machine.
 - Pitch drifts down over a sentence (`VoiceProfile.declination`) and resets at the next.
 - A question's last syllable rises (`VoiceProfile.question_rise`), the one before half as far.
 - A sentence ending in ! is louder, brighter and livelier; a word in CAPITALS louder and higher.
 - Moods change pitch, range, loudness and brightness ([`VoiceMood`](#voicemood)).
 - At most `VoiceProfile.max_syllables_per_second`, skipping evenly; syllables with too little time aren't voiced.
-- For a voice made of beeps, each syllable's beep is picked from its word, and it lasts the beep's own length at its pitch (cut
-short only by the next syllable), not `VoiceProfile.syllable_length_max`.
+- For a voice made of beeps, each syllable's beep is picked from its word, and it lasts the beep's own length at its pitch (cut short only by the next syllable), not `VoiceProfile.syllable_length_max`.
 
 ### Constants
 
@@ -616,18 +603,9 @@ One syllable of a line, as [`SyllableSplitter`](#syllablesplitter) finds it: whe
 
 Makes the mumble voice's sound: renders [`VoiceEvent`](#voiceevent)s into audio frames, one syllable at a time, from one tone.
 
-The source-filter model: a tone (the source: `VoiceProfile.waveform` at the event's pitch, with vibrato) shaped into a vowel
-by two band-pass filters at its first two resonances, or formants (the filter). Consonants are gestures on that same tone
-([`VoiceGesture`](#voicegesture)): a gap in its loudness, frequency modulation deep enough to hiss, a low-pass, a tremolo, a slide of the formants.
-
-With a recording (`VoiceProfile.source`), the tone is the character's own: their held vowels, looped at the event's pitch
-and crossfaded to match its vowel, with the same consonant gestures (the hiss swings the read position back and forth, the
-sampled form of frequency modulation); or one of their beeps, played whole at the event's pitch.
-
-It plays one note at a time: a note never starts before the last has ended, so sounds can't pile up. `fade_out()` ends what's
-sounding within `FADE_SECONDS` and drops what's waiting. Frames come from `render()`, which moves `frame` on;
-live, [`DialogueVoice`](#dialoguevoice) feeds them to the audio server, and offline `render_events()` writes a whole line into one buffer (for
-tests and WAV files). The same notes always give the same frames.
+The source-filter model: a tone (the source: `VoiceProfile.waveform` at the event's pitch, with vibrato) shaped into a vowel by two band-pass filters at its first two resonances, or formants (the filter). Consonants are gestures on that same tone ([`VoiceGesture`](#voicegesture)): a gap in its loudness, frequency modulation deep enough to hiss, a low-pass, a tremolo, a slide of the formants.
+With a recording (`VoiceProfile.source`), the tone is the character's own: their held vowels, looped at the event's pitch and crossfaded to match its vowel, with the same consonant gestures (the hiss swings the read position back and forth, the sampled form of frequency modulation); or one of their beeps, played whole at the event's pitch.
+It plays one note at a time: a note never starts before the last has ended, so sounds can't pile up. `fade_out()` ends what's sounding within `FADE_SECONDS` and drops what's waiting. Frames come from `render()`, which moves `frame` on; live, [`DialogueVoice`](#dialoguevoice) feeds them to the audio server, and offline `render_events()` writes a whole line into one buffer (for tests and WAV files). The same notes always give the same frames.
 
 ### Settings and properties
 
@@ -657,8 +635,7 @@ tests and WAV files). The same notes always give the same frames.
 - `set_profile(voice_profile: VoiceProfile) -> void`: Speaks in `voice_profile` from now on. Notes already queued take it too.
 - `render_events(events: VoiceEvent[], voice_profile: VoiceProfile, rate: float = 22050.0) -> PackedVector2Array` *(static)*: Renders `events` (a whole line, timed from its start) into one buffer, with the tail of the last syllable.
 - `to_wav(frames: PackedVector2Array, rate: float = 22050.0) -> AudioStreamWAV` *(static)*: `frames` as a 16-bit WAV stream, ready to play or save with `AudioStreamWAV.save_to_wav()`.
-- `add_note(event: VoiceEvent, start_frame: int, seconds: float) -> Vector2i`: Queues `event` to sound from `start_frame` for `seconds`. It starts no earlier than the frame being rendered
-  and the end of the note before it. Gives the frames it got, as (start, end).
+- `add_note(event: VoiceEvent, start_frame: int, seconds: float) -> Vector2i`: Queues `event` to sound from `start_frame` for `seconds`. It starts no earlier than the frame being rendered and the end of the note before it. Gives the frames it got, as (start, end).
 - `fade_out(at_frame: int = -1) -> void`: Ends what's sounding within `FADE_SECONDS` of `at_frame` (or of now, if that's later), and drops what's waiting.
 - `busy_until() -> int`: The frame after the last queued note ends, or `frame` if nothing is queued.
 - `is_busy() -> bool`: True while a note is sounding or waiting.

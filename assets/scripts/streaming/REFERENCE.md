@@ -72,7 +72,7 @@ Marks something as keeping the world loaded around it.
 
 A [`ChunkStreamer`](#chunkstreamer) finds every source and loads chunks around the active ones. Add this as a child of whatever should keep the world loaded (an RTS camera, a spawner); it follows its parent, so it needs no code. Turn `active` off when it shouldn't count. A pawn's is a [`PawnStreamingSource`](#pawnstreamingsource), a default part, which counts while a player has the pawn.
 
-**The source contract.** Anything in `GROUP` with these counts as a source; the chunk streamer, [`TerrainNavFeeder`](../world/REFERENCE.md#terrainnavfeeder), AIActivationManager and the replay read sources only through them:
+**The source contract.** Anything in `GROUP` with these counts as a source; the chunk streamer, [`TerrainNavFeeder`](../world/REFERENCE.md#terrainnavfeeder), SignificanceManager and the replay read sources only through them:
 - `global_position`, `load_distance`, `nav_distance` (metres).
 - `counts_on_this_machine() -> bool` and `distance_moved_since_last_check() -> float`.
 

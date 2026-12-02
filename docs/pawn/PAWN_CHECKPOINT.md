@@ -2,6 +2,8 @@
 
 # Pawn checkpoint (2026-11-28)
 
+**Status:** a historical snapshot of 2026-11-28, kept as it was. The pawn redesign has since finished: all eleven steps of pawn spec 16.10 are built (units and content on 2026-11-30). What's current is [pawn spec 16.10](PAWN_SPEC.md) and the [roadmap](../ROADMAP.md).
+
 A refresher, not a spec. The design is [pawn spec 16](PAWN_SPEC.md); the reasons behind it are in [REDESIGN_LOG.md](REDESIGN_LOG.md).
 
 ## In one minute

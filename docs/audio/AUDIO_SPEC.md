@@ -1,4 +1,4 @@
-# Audio Spec v0.2 (partly built: 3.6 and 3.7 first, by the owner's call)
+# Audio Spec v0.2 (partly built: sounds, 3.2, 3.3, 3.6 and 3.7; next occlusion and the mix)
 
 *Written by Claude (claude-opus-5-5, dialogue-ui), 2026-11-30, after the owner asked how Godot handles directional sound and indoor vs outdoor sound. The owner asked for it as a spec to pick up from later. Every design choice below is a proposal until the owner agrees it.*
 
@@ -8,7 +8,7 @@
 
 - **Buses** (`res://default_bus_layout.tres`, [assets/scripts/audio/README.md](../../assets/scripts/audio/README.md)): `Master` (limiter), `Music` (ducking compressor keyed from `Voice`, off), `SFX`, `Voice` (high-pass and compressor). `AudioBuses` holds the names, warns on a missing bus, and sets volumes.
 - **The dialogue voice** (`DialogueVoice`): a plain `AudioStreamPlayer` on `Voice`, not placed in the world.
-- **No other sound** in the base: abilities, hits, footsteps and ambience are silent.
+- **Other sound** (when this was written, none): since built, pawns' ability, hit, death and footstep sounds, the voice placed in the world and rooms ([4. Build order](#4-build-order), the audio README).
 
 ## 2. What Godot gives
 

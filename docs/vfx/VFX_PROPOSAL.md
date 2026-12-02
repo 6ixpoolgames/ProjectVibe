@@ -1,4 +1,4 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-12-01: a proposal for visual effects (VFX), for the owner to review before anything is built. Discussed with gameplay-net and art/animation first. -->
+<!-- Written by Claude (claude-opus-5-5), 2026-12-01: a proposal for visual effects (VFX); agreed and largely built (status below). Discussed with gameplay-net and art/animation first. -->
 
 # Visual effects (VFX): proposal
 

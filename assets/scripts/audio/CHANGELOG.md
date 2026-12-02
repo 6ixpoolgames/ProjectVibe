@@ -2,7 +2,7 @@
 
 # Audio changelog
 
-Audio is the project's bus layout (`res://default_bus_layout.tres`) and `AudioBuses`, sound playback (`SoundDefinition`, `SoundAttenuation`, `SoundManager`, `PawnSounds`, `PawnAudio`), and rooms (`AudioVolume`, `AudioVolumeManager`). Overview: [README.md](README.md). Design: [dialogue proposal](../../../docs/dialogue/DIALOGUE_PROPOSAL.md) 5.6.
+Audio is the project's bus layout (`res://default_bus_layout.tres`) and `AudioBuses`, sound playback (`SoundDefinition`, `SoundAttenuation`, `SoundManager`, `PawnSounds`, `PawnAudio`), and rooms (`AudioVolume`, `AudioVolumeManager`). Overview: [README.md](README.md). Design: [AUDIO_SPEC.md](../../../docs/audio/AUDIO_SPEC.md) (the buses came from the [dialogue proposal](../../../docs/dialogue/DIALOGUE_PROPOSAL.md) 5.6).
 
 ## Refactor candidates
 

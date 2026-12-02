@@ -34,7 +34,7 @@ A Godot 4.7 base for real-time 3D games (GDScript, with hot paths in a C++ GDExt
 
 ## Map
 
-Each system's README has the detail. Specs are in `docs/` (pawn, netcode, navigation, scaling, streaming, replay, diagnostics, world, wiki, tags, and the ability and state store specs the refactor follows, on the `refactor/tick-core` branch); the plan is `docs/ROADMAP.md`; how the modules connect, today and after the refactor, is `docs/ARCHITECTURE.md`; every class is listed in `docs/CLASS_INDEX.md`.
+Each system's README has the detail. Designs are in `docs/`, by department (pawn, abilities, state store, scaling, navigation, netcode, world, streaming, replay, diagnostics, tags, save and load, art, animation, VFX, UI, dialogue, audio, wiki; on the wiki under Designs); the plan is `docs/ROADMAP.md`; how the modules connect is `docs/ARCHITECTURE.md`; every class is listed in `docs/CLASS_INDEX.md`.
 
 | Folder (`assets/scripts/`) | What it is |
 |---|---|
@@ -59,10 +59,12 @@ Each system's README has the detail. Specs are in `docs/` (pawn, netcode, naviga
 | `units/` | Units as data: `PawnDefinition` (a unit's archetype), `Faction`, `SpawnList` |
 | `save_load/` | Saving a running game and loading it back (`SaveGame`): entities by identity and saved state |
 | `animation/` | Characters drawn and animated from gameplay: `PawnAnimator` (a pawn part), `CharacterLook`, the shared humanoid graph (`AnimationSetup`), clips named by abilities and effects (`ActionClip`), cues and sockets for VFX (`GameplayCues`) |
+| `vfx/` | Visual effects in the game: `VfxManager` plays effects from gameplay cues (keyed for rollback and replay, budgets, sockets, pooling, quality presets); the runtime is the maneki-vfx fork in `addons/maneki_vfx/`, with C++ in `native/src/vfx/` |
+| `audio/`, `dialogue/` | Buses, sounds as data (`SoundDefinition`, `SoundManager`, `PawnAudio`) and rooms; dialogue's typewriter text and mumble voice |
 | `terrain/`, `streaming/`, `world/` | Chunked low-poly terrain, chunk streaming, putting a level together |
 | `jobs/`, `platform/`, `tags/`, `resources/`, `ui/`, `visuals/` | Worker threads, run environment, tag bits, designer resources, menus, toy visuals |
 
-Samples (`assets/scenes/samples/`, scripts in `assets/scripts/samples/`): `pawn_sample` (the main scene), `arena_sample`, `faction_arena_sample`, `mass_battle_sample`, `net_sample`, and one per system. Native classes (`native/src/`): `NavServer`, `AIFactTable`, `AIMemoryWriter`, `AIPawnGrid`, `AISensingJob`, `AIDecider`, `SightGeometry`, `EntityTable`, `JobScheduler`, `StateStore`, `NetCodec`, `CrowdBatch`, `ReplayMotionPacker`, `VisualPlacement`.
+Samples (`assets/scenes/samples/`, scripts in `assets/scripts/samples/`): `pawn_sample` (the main scene), `arena_sample`, `faction_arena_sample`, `mass_battle_sample`, `net_sample`, and one per system. Native classes (`native/src/`): `NavServer`, `NavHooks`, `AIFactTable`, `AIMemoryWriter`, `AIPawnGrid`, `AISensingJob`, `AIDecider`, `SightGeometry`, `EntityTable`, `JobScheduler`, `StateStore`, `NetCodec`, `CrowdBatch`, `ReplayMotionPacker`, `VisualPlacement`, `VfxStrips`, `VfxCurves`.
 
 ## Legacy
 

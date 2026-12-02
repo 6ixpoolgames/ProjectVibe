@@ -1,10 +1,10 @@
 # Step 9: entities (proposal)
 
-**Status:** agreed with the owner (2026-11-29), "the most forward facing version, so we can be done with this for a while", with the decisions below (each marked *Decided*). **Built (2026-11-29):** 9a to 9h, each with an *As built* note below; the parts' history is in the entities, pawn, game_mode, netcode, tags and native changelogs. Pawn spec 16.10 step 9; its outline is agreed in 16.2 ("one join point", "linger is general", "sleeping until the next deadline", `facing`) and 16.9 ("the entity registry and the entity table", "tags on any entity", "the significance manager"). This works the outline down to parts, in build order, with what's there today, and lists the decisions for the owner at the end.
+**Status:** built (2026-11-29, 9a to 9h); the design now lives in pawn spec 16.9 and the [entities README](../../assets/scripts/entities/README.md), and this is kept for its decisions. Agreed with the owner (2026-11-29), "the most forward facing version, so we can be done with this for a while", with the decisions below (each marked *Decided*). **Built (2026-11-29):** 9a to 9h, each with an *As built* note below; the parts' history is in the entities, pawn, game_mode, netcode, tags and native changelogs. Pawn spec 16.10 step 9; its outline is agreed in 16.2 ("one join point", "linger is general", "sleeping until the next deadline", `facing`) and 16.9 ("the entity registry and the entity table", "tags on any entity", "the significance manager"). This works the outline down to parts, in build order, with what's there today, and lists the decisions for the owner at the end.
 
 The goal: anything in the world that matters to gameplay (a pawn, a projectile, a door, a dropped item) is an **entity**. It joins once, it has one number, and the systems that care about it find it in one table, without each one reaching into nodes.
 
-## Today, in short
+## Before the build (2026-11-29), in short
 
 - **Joining.** `Pawn._enter_tree` reaches five services itself: `SharedPawnTable.join`, `CrowdMover.add_pawn`, `PawnInitializer.initialize`, `TickDriver.register`, and `AIActivationManager.add_pawn` when it comes back into the tree. `TeamRegistry` counts teams from the tree's `node_added` and `node_removed`. Anything that isn't a pawn joins none of these.
 - **The pawn table** (`PawnTable`, C++ only, made by `SharedPawnTable`):

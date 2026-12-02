@@ -32,8 +32,8 @@ Registered in `src/register_types.cpp`.
 |---|---|---|
 | `NavServer` (engine singleton) | Builds the nav mesh in tiles from input layers, around streaming interests; path searches now or queued, links (jumps, drops, placed) | `world/TerrainNavFeeder` (also ticks it), `world/BodyNavFeeder`, `NavigationManager`, `NavLinkModule`, `NavMarkerManager`, `CrowdMover`, `diagnostics/NavDebugView` |
 | `NavHooks` (Resource) | How a level piece feeds nav: add, carve or surface; order; material to surface names | `TerrainNavFeeder`, `BodyNavFeeder` |
-| `PawnTable` | One table of plain pawn data, a slot per pawn, read once a tick; optional and pushed columns | `SharedPawnTable` (makes it), `AISensingManager`, `Stat` (pushed columns) |
-| `AIPawnGrid` | Who's near whom, from the table: sensing's search and hits (`find_touching`) | `SharedPawnTable` (makes it), `AISensingManager`, `HitQuery` |
+| `EntityTable` | One table of plain pawn data, a slot per pawn, read once a tick; optional and pushed columns | `SharedEntityTable` (makes it), `AISensingManager`, `Stat` (pushed columns) |
+| `AIPawnGrid` | Who's near whom, from the table: sensing's search and hits (`find_touching`) | `SharedEntityTable` (makes it), `AISensingManager`, `HitQuery` |
 | `JobScheduler` | The worker threads every per-tick job shares, learning what each job costs | `jobs/TickJobs` (makes it) |
 | `AISensingJob` | Sensing's search, visibility and line of sight on the workers | `AISensingManager` |
 | `AIFactTable` | Facts about entities, a row per entity and a column per fact: AI memory, blackboards, shared tables; `run_query` for `AIQuery` | `AIFactTables` (makes it; twin: `AIFactTableGD`), `AIMemory`, `AIManager`, `AIQuery`, `AIInputs` |
@@ -44,6 +44,8 @@ Registered in `src/register_types.cpp`.
 | `NetCodec` | Snapshot encoding and delta snapshots' change check | `NetworkSession`, `NetPackets` (fallback `NetPackets`) |
 | `StateStore` | The central record of every entity's state, tick by tick: layouts, frames, the commit at the end of a tick | `TickDriver` (twin: `StateStoreGD`) |
 | `ReplayMotionPacker` | The replay's motion channel packing, byte for byte as GDScript | `ReplayMotionChannel` (fallback: its own GDScript) |
+| `VfxStrips` | The effects runtime's beam strips and jagged lines (the runtime's hash, bit for bit) | `addons/maneki_vfx/runtime/beam.gd` (twin: its GDScript) |
+| `VfxCurves` | An effect layer's values over its life, read once into slots; places a 3D layer and lights a light in one call | `addons/maneki_vfx/runtime/layers.gd`, `light.gd` (twin: `values.gd` and their GDScript) |
 | `VisualPlacement` | Places every pawn's Visual between its last two runs, once a frame, and fades corrections | `VisualPlacer` (twin: `VisualPlacementGD`) |
 
 Inside only, not seen by GDScript: the nav pipeline (`InputStore`, `TileManager`, `GroundBuilder`, `GroundDomain`, `PathQueue`, `SpanField`, `providers`, nav's own `WorkerPool`), and shared headers: `state_encoding.h` (the rounding steps `NetCodec` and `StateStore` share with `StateEncoding.gd`), `change_guard.h` (see below), `fade_math.h` (fades, shared by memory and the decider), `ai_sight_rules.h` (sight rules, shared by sensing and memory) and `stable_qsort.h` (Recast's and Detour's stable sort).
@@ -54,7 +56,7 @@ Two sets of worker threads, and one rule: **workers only read plain data that ca
 
 - **NavServer's own `WorkerPool`** builds nav tiles. A build gets a snapshot of its inputs (references, not copies), so the main thread can keep submitting. Finished builds are swapped in only in `NavServer.tick`, phase 2, on the main thread: each on its landing tick, `build_delay_ticks` nav ticks after it started, in the order they started, the tick waiting for any still running (state store spec 13.12), so the same tiles land on the same ticks on any machine; `get_landed_tiles()` says which. Path searches run there too, after the commits.
 - **`JobScheduler`** runs everything else (`AISensingJob`, `CrowdBatch`): a job is cut into batches of about 100 µs, idle workers take the next batch, and `finish()` runs what's left on the main thread. With 0 workers everything runs on the main thread and gives the same answers. Worker count: cores minus one, minus one more on a machine that draws the game, at most 8 (`TickJobs.set_worker_count` to fix it).
-- **`ChangeGuard`** keeps that rule for the shared data (`PawnTable`, `AIPawnGrid`, `SightGeometry`): each job reading one adds itself to its guard, and the data calls `before_change()` before any change, which finishes every reader first.
+- **`ChangeGuard`** keeps that rule for the shared data (`EntityTable`, `AIPawnGrid`, `SightGeometry`): each job reading one adds itself to its guard, and the data calls `before_change()` before any change, which finishes every reader first.
 - **`GroundDomain::move_along_surface`** (`CrowdBatch`) reads the nav mesh on workers; that's safe because the mesh only changes in `NavServer.tick`, and each worker has its own Detour query object.
 
 ## Tests

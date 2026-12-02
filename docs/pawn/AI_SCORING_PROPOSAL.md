@@ -1,8 +1,8 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-11-27. A proposal for the owner's review; once agreed it folds into pawn spec 10.7, 10.8 and 16.5. -->
+<!-- Written by Claude (claude-opus-5-5), 2026-11-27. A proposal, now built and folded into pawn spec 10.7, 10.8 and 10.13; kept for its reasons and measurements. -->
 
 # AI scoring: one model, cheaper decisions (proposal)
 
-**Status:** built 2026-11-27, folded into pawn spec 10.7, 10.8 and 10.13 and scaling spec 6.2. Replaces the scoring parts of pawn spec 10.7/10.8 and the score curves of scaling spec 6.2.
+**Status:** built 2026-11-27; superseded by the spec (kept for the reasons and measurements). Folded into pawn spec 10.7, 10.8 and 10.13 and scaling spec 6.2. Replaces the scoring parts of pawn spec 10.7/10.8 and the score curves of scaling spec 6.2.
 
 **As built:**
 - **The setting is `base_score`, not `score`.** On the node, `score` is the `score()` method, so `get("score")` would return the method.

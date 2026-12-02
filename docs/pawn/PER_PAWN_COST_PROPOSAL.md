@@ -1,8 +1,8 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-11-27. A proposal for the owner's review; once agreed, what's built goes into the systems' changelogs and pawn spec 15. -->
+<!-- Written by Claude (claude-opus-5-5), 2026-11-27. A proposal; what's built is in the systems' changelogs and pawn spec 15. -->
 
 # Per-pawn GDScript cost (proposal)
 
-**Status:** part A built 2026-11-28 (A5 built, measured and undone); B and C not started.
+**Status:** part A built 2026-11-28 (A5 built, measured and undone). B waits until after tier 0. C's pawn pooling is a ROADMAP to-do; spawn caches were built instead (spawns 12.8 to 6.3 ms).
 
 **As built: A saved about 0.44 ms a tick, not the 1.5 to 2 estimated.** Measured with the profiling suite (size 25, 3 runs each), against a baseline taken just before:
 

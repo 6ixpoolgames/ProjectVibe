@@ -4,7 +4,7 @@
 
 **What this is:** a map of the framework, today and after the coming refactor, with diagrams. Each system's README has the detail; the refactor's design is in [STATE_STORE_SPEC.md](state_store/STATE_STORE_SPEC.md), [ABILITY_SPEC.md](abilities/ABILITY_SPEC.md) and, for the pawn, its components, the AI, abilities and effects, [pawn spec 16](pawn/PAWN_SPEC.md) (the pawn redesign, agreed 2026-11-24). The plan is in [ROADMAP.md](ROADMAP.md).
 
-**Status:** today's map is checked against the code (the audit, 2026-11-19); the problems it lists are as found then. The map after the refactor is the agreed direction, built in part on `refactor/tick-core` (the store and its commit, pushed columns, the landing schedule, the one pass that places what's drawn; state store spec 13.4-13.12): it changes as the specs do.
+**Status (2026-12-02):** the refactor and the pawn redesign are built and merged into master, so **section 3, "After the refactor", is the shape of the code today**, and section 2 is the map from before it, kept with the audit that led to it (2026-11-19). Systems added since are not drawn here: entities, units, status, steps, save and load, animation, VFX (with `VfxStrips` and `VfxCurves` in C++), UI, audio and dialogue. [CLAUDE.md](../CLAUDE.md)'s map and the wiki's systems list name every one, and each system's README has its pieces.
 
 ## 1. The big picture
 
@@ -36,8 +36,7 @@ flowchart LR
     CM[ControllerManager]
     AIC[AIController]
     AM[AbilityManager + abilities + steps]
-    EM[StatusManager]
-    SM[StatusManager + stats]
+    SM[StatusManager + effects + stats]
     NAV[PathFollower, in the controllers]
     AICTX[AIManager + AIController, memory, senses, states, behaviours]
     TSC[TickStateComponent]
@@ -53,7 +52,7 @@ flowchart LR
     DIAG[DiagnosticsManager]
   end
   subgraph native[C++ library]
-    PT[PawnTable + AIPawnGrid]
+    PT[EntityTable + AIPawnGrid]
     MEM[AIFactTable + AIMemoryWriter]
     BD[AIDecider, one per pawn]
     SENSE[AISensingJob]
@@ -65,7 +64,7 @@ flowchart LR
   end
   TD -->|calls each participant| P & TSC & NE & CROWD
   P --> AICTX --> AIC --> CM --> AM
-  AM --> EM --> SM
+  AM --> SM
   AICTX --> BD
   AICTX --> MEM
   SENSE --> PT
@@ -258,6 +257,8 @@ flowchart TB
 | `native/src/` | The C++ library | The store (built) |
 
 ## 5. Order of work
+
+*All built by 2026-11-30; kept as the order it was done in.*
 
 1. The measurements (state store spec 13) and these docs, on master.
 2. Branch from master. Rewrite in place (the owner's call, 2026-11-19): the tick driver and the store, the pawn and the movement pass, abilities v2, the AI on the store, netcode on the store, replay and diagnostics, the directors onto ticks.

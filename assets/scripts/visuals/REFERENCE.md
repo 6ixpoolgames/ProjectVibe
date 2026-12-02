@@ -69,3 +69,7 @@ Visual only: once per rendered frame, only reads the pawn, changes nothing simul
 - `air_tilt_degrees: float` = `8.0`: While off the ground: how far it tilts back, in degrees.
 - `death_fall_degrees: float` = `90.0`: When it dies: how far it falls over onto its side, in degrees (90 is flat).
 - `ease_rate: float` = `12.0`: How quickly it eases toward a new lean or tilt: higher is snappier. Each frame it closes this fraction of the gap per second, roughly; 12 settles in about a quarter of a second.
+
+### Functions
+
+- `set_toy(scene: PackedScene, color: Color) -> void`: Another model and stand colour, built now: for a game that dresses one body scene by its faction (the mass battle sample).

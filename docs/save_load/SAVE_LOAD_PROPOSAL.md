@@ -1,8 +1,8 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-11-30: a proposal for save and load, for the owner to review before anything is built. -->
+<!-- Written by Claude (claude-opus-5-5), 2026-11-30: a proposal for save and load; agreed, partly built (status below). -->
 
 # Save and load: proposal
 
-**Status:** agreed (the owner, 2026-11-30): every recommendation below, except that AI memory **is** saved (decision 2). Nothing built yet.
+**Status:** agreed (the owner, 2026-11-30): every recommendation below, except that AI memory **is** saved (decision 2). Step 1 built 2026-12-01 (entities saved by identity, with their state: [save_load README](../../assets/scripts/save_load/README.md)); steps 2 to 5 to come (ROADMAP, to-do).
 
 **Goal:** save a running game (offline, or on the server or host) and load it back so it carries on as if nothing happened. That covers checkpoints, autosaves and quitting mid-game. A player-hosted world must stay loadable long after any official service ends (netcode targets).
 
