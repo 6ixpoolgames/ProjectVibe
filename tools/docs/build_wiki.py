@@ -5,7 +5,7 @@
 #
 # Run from the project folder:
 #   python tools/docs/build_wiki.py              builds the site into build/wiki/site/ (open index.html there)
-#   python tools/docs/build_wiki.py --serve      serves it at http://127.0.0.1:8765 and keeps it up to date while you edit
+#   python tools/docs/build_wiki.py --serve      serves it at http://127.0.0.1:8770 (8765 is the studio dashboard) and keeps it up to date while you edit
 #   python tools/docs/build_wiki.py --references first runs make_reference.py for every system (that runs Godot)
 # MkDocs and its Material theme: python -m pip install mkdocs-material. build/ isn't committed.
 #
@@ -388,7 +388,7 @@ def build_site() -> int:
         return 0
     command = [sys.executable, "-m", "mkdocs", "build", "-f", os.path.join(BUILD, "mkdocs.yml")]
     if "--serve" in sys.argv:
-        command = [sys.executable, "-m", "mkdocs", "serve", "-a", "127.0.0.1:8765", "-f", os.path.join(BUILD, "mkdocs.yml")]
+        command = [sys.executable, "-m", "mkdocs", "serve", "-a", "127.0.0.1:8770", "-f", os.path.join(BUILD, "mkdocs.yml")]
     return subprocess.run(command).returncode
 
 
