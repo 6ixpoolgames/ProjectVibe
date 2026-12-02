@@ -15,7 +15,7 @@ to_godot() {
 effects=()
 for effect in "$@"; do effects+=("$(to_godot "$effect")"); done
 mkdir -p build
-bash tools/godot_run.sh --path . --resolution 1280x720 res://tools/vfx/vfx_measure.tscn -- "${effects[@]}" \
+bash tools/godot_run.sh --path . --resolution "${VFX_MEASURE_SIZE:-1280x720}" res://tools/vfx/vfx_measure.tscn -- "${effects[@]}" \
   --copies "${VFX_MEASURE_COPIES:-20}" --seconds "${VFX_MEASURE_SECONDS:-3}" --out res://build/vfx_measure.json 2>&1 \
   | grep -E "^vfx_measure|^effect |^[a-z0-9_]+ +[0-9.]+ |SCRIPT ERROR|Parse Error"
 exit "${PIPESTATUS[0]}"

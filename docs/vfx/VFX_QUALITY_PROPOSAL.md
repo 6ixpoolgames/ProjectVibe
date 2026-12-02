@@ -2,7 +2,7 @@
 
 # VFX quality settings
 
-**Status:** proposed by the vfx instance and approved by the owner on 2026-12-02, after the effects performance work (route B on the GPU, route A in C++; [VFX_RUNTIME.md](VFX_RUNTIME.md)). Nothing here is built yet. The first step is measuring.
+**Status:** proposed by the vfx instance and approved by the owner on 2026-12-02, after the effects performance work (route B on the GPU, route A in C++; [VFX_RUNTIME.md](VFX_RUNTIME.md)). Step 1, measuring, is done (below). Nothing is built yet.
 
 **The goal:** effects scale down on weaker GPUs through a few dials, grouped into presets for the graphics settings menu. Gameplay information is never lost: a telegraph, a guard and an impact still read on the lowest preset.
 
@@ -36,7 +36,37 @@ Every layer already has a role: core, glow, sparks, smoke, debris, flash, distor
 
 Every dial applies when an effect is built, compiled or played, never per frame. Changing quality rebuilds the cached effects and empties the pool.
 
-## Presets (to be set from measurements)
+## Measured (step 1, 2026-12-02)
+
+Each dial was emulated on copies of the 13 house effects (`tools/vfx/quality_variants.py`) and measured with `tools/vfx/measure.sh` on the owner's PC, in three set-ups:
+- a spread grid of 30 at 1280×720;
+- 12 stacked close to the camera (`VFX_MEASURE_CLOSE=1`), where overdraw shows;
+- the close set-up at 3840×2160 (`VFX_MEASURE_SIZE`): nine times the pixels to fill, as a stand-in for a weaker GPU.
+
+| Dial | What it saved | Verdict |
+|---|---|---|
+| **Effect lights off** | 12–58% of a lit effect's frame cost: missile hit 58%, ground seal 44%, shield 34%, casts 12–32%. That's CPU and driver time, which every machine pays | **The dial that matters most** |
+| **Ambient and smoke dropped** | 38–50% on effects that have such layers (shield, ground seal); nothing on the rest | **Worth having** |
+| **Glow size 0.6** | GPU only, on large effects at high resolution: the shield 16% at 4K; too small to measure elsewhere | **Worth having on Low** |
+| **Particle density 0.35** | Nothing measurable, even at 4K close up: our bursts are small | **Not in the presets for now.** Build it if an effect with heavy particles arrives |
+| **Noise octaves ≤ 1** | Nothing measurable | **Not in the presets for now** |
+
+**What costs the GPU at all:** large screen coverage. At 4K close up, the shield (its bubble and wards) costs 0.10 ms per copy and the smash telegraph (a large ground shape) 0.04 ms; everything else costs under 0.02 ms. Coverage, not particles or shader detail, is what a weak GPU will feel. Authors should keep big layers few and soft.
+
+## Presets (from the measurements)
+
+| Dial | Ultra | High | Medium | Low |
+|---|---|---|---|---|
+| Effect lights | all | hero only | none | none |
+| Dropped roles | none | none | ambient, smoke | ambient, smoke, distortion |
+| Glow size | 1.0 | 1.0 | 1.0 | 0.7 |
+| Distance falloff | 1.0 | 1.0 | 0.7 | 0.5 |
+| Max live effects | 96 | 96 | 64 | 40 |
+| Screen distortion | on | on | off | off |
+
+Particle density and noise detail are left out until an effect needs them (see the measurements above). The first proposal's table follows for the record.
+
+## Presets as first proposed
 
 | Dial | Ultra | High | Medium | Low |
 |---|---|---|---|---|

@@ -92,7 +92,8 @@ Owner's decisions, 2026-11-16:
   - **Performance** (with gameplay-net): time curves, held clocks, particles and beams on the GPU (route B), and the per-frame glue going to C++ (route A, in progress). A bolt went from 1.65 ms to 71 µs a frame.
   - **Next:**
     - graphics quality settings for effects ([VFX_QUALITY_PROPOSAL.md](vfx/VFX_QUALITY_PROPOSAL.md), approved 2026-12-02: measure first);
-    - impact effects for melee hit cues.
+    - impact effects for melee hit cues;
+    - **before the first playtest:** a visual polish pass on each effect *(the owner, 2026-12-02)*. Until then, VFX work is workflows and tooling, and effects stay first passes.
 
 - Pawn spec 8.15 (`65792c8`): parry, heroes, Go To Point, the mass battle, and the fix for a hero falling through unloaded ground.
 - Replay v0 (`60d6bc9`): recorder, reader and viewer, with motion version 2 at 2.7 MB a minute for 153 pawns.

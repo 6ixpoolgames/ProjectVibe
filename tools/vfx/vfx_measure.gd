@@ -11,6 +11,7 @@ extends Node3D
 const Vfx = preload("res://addons/maneki_vfx/maneki_vfx.gd")
 
 var _copies := 20
+var _close := OS.get_environment("VFX_MEASURE_CLOSE") == "1"
 var _seconds := 3.0
 var _camera: Camera3D
 
@@ -69,10 +70,12 @@ func _build_stage() -> void:
 	world_env.environment = env
 	add_child(world_env)
 	_camera = Camera3D.new()
-	_camera.position = Vector3(0, 6, 9)
+	# VFX_MEASURE_CLOSE=1: the fill-rate case, a crowded fight up close. The camera sits 3 m away and the copies are stacked
+	# within half a metre of each other, so their layers overlap on screen and overdraw shows in the GPU time.
+	_camera.position = Vector3(0, 1.4, 3.0) if _close else Vector3(0, 6, 9)
 	_camera.current = true
 	add_child(_camera)
-	_camera.look_at(Vector3(0, 0.8, 0), Vector3.UP)
+	_camera.look_at(Vector3(0, 0.9, 0) if _close else Vector3(0, 0.8, 0), Vector3.UP)
 
 
 func _measure(path: String, baseline: Dictionary):
@@ -97,7 +100,8 @@ func _measure(path: String, baseline: Dictionary):
 	add_child(holder)
 	var columns := ceili(sqrt(_copies))
 	for c in _copies:
-		var at := Vector3((c % columns - (columns - 1) * 0.5) * 2.2, 0, (c / columns - (columns - 1) * 0.5) * 2.2)
+		var spacing := 0.12 if _close else 2.2
+		var at := Vector3((c % columns - (columns - 1) * 0.5) * spacing, 0, (c / columns - (columns - 1) * 0.5) * spacing)
 		_keep_playing(path, holder, at, c + 1, spec)
 	await _frames(15)
 	var loaded := await _sample(_seconds)

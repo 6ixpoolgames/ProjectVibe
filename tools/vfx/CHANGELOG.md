@@ -2,6 +2,13 @@
 
 Newest first.
 
+
+## 2026-12-02: quality variants; close-up and high-resolution measures
+
+- `quality_variants.py` writes copies of effects with the planned quality dials applied (lights off, roles dropped, glow size, particle density, noise octaves, and the Medium and Low presets), so their cost can be measured before the dials exist.
+- `measure.sh`:
+  - `VFX_MEASURE_CLOSE=1` stacks the copies close to the camera, the fill-rate case;
+  - `VFX_MEASURE_SIZE` sets the resolution (3840x2160 stands in for a weaker GPU).
 ## 2026-12-02: measure_cpu reports the first spawn apart
 
 - `measure_cpu.gd` spawns one copy first (it compiles the shaders), then measures warm spawns and updates. It had averaged the cold spawn into every copy.
