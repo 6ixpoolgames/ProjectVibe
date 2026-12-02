@@ -14,6 +14,7 @@ Several Claude instances may work on this project at the same time, each on its 
 | `ui-dialogue` | UI and dialogue (text, vocalizations) | `dialogue/`, `audio/`, `ui/`, `tools/audio/`, `docs/dialogue/`, `default_bus_layout.tres`, the dialogue sample |
 | `vfx` | Visual effects | `addons/maneki_vfx/` (the fork), `assets/vfx/`, `assets/scripts/vfx/`, `tools/vfx/`, `docs/vfx/`. Agents outside this table (Codex, Antigravity) draft effects in the workspace's `art/wip/vfx/` and hand them over: `docs/vfx/VFX_STANDARDS.md` |
 | `animation` | Character animation: rigs, clips, IK, animation direction | `tools/animation/` (check tools), `assets/3d/animations/` (shared clip library, bone maps), the character retarget and physics samples; in the art workspace, the rig scripts (`tools/blender_pipeline/courier/rig/`). The animation runtime (`assets/scripts/animation/`) stays gameplay-net's: changes there go to it for review |
+| `art` | Character art: the base head, the shader face, face sets and profiles, art handbooks | `docs/art/REQUESTS_CONCEPT_AND_FACE.md`, `docs/art/SHADER_FACE.md`; in the art workspace, `tools/blender_pipeline/face/` and the head and face scripts in `tools/blender_pipeline/nightshade/` |
 
 A new instance picks a short name for its area, adds a row here in its first commit, and says so in a note.
 
