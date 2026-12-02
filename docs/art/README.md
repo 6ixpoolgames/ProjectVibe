@@ -4,7 +4,7 @@
 
 The art department's documentation: how characters, outfits, props and animations are made, and how they get into the game. It's published on the wiki under **Designs → Art**.
 
-**Status:** in use. Handbooks so far: [Outfit and body workflow](OUTFIT_WORKFLOW.md) (making outfits and setting proportions on the shared base body).
+**Status:** in use. Handbooks so far: [Outfit and body workflow](OUTFIT_WORKFLOW.md) (making outfits and setting proportions on the shared base body), [The shader face](SHADER_FACE.md) (the shared base head and the 2D face drawn on it), and the [concept and face-request standard](REQUESTS_CONCEPT_AND_FACE.md) (what concept sheets and face sets must look like).
 
 ## Where art lives
 
