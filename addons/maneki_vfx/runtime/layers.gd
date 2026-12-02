@@ -13,7 +13,25 @@ const PRIORITY_MAX := 127
 
 
 class Base extends RefCounted:
+	## Slots in [member curves]: the values a layer reads every redraw. A new layer kind adds its own after these.
+	const SLOT_POSITION := 0
+	const SLOT_ROTATION := 1
+	const SLOT_SCALE := 2
+	const SLOT_OPACITY := 3
+	const SLOT_SIZE := 4
+	const SLOT_ENERGY := 5
+	const SLOT_RANGE := 6
+	const SLOT_COLOR := 7
+	## Layers read their values with the C++ library (VfxCurves) when it's there. Off runs the GDScript twin (values.gd), for
+	## comparing or measuring; it takes effect for layers set up after it changes.
+	static var use_native_curves := true
+	static var _curves_known := false
+	static var _curves_there := false
+
 	var def: Dictionary
+	## Its values over its life, read once from its definition, in C++ (VfxCurves); null without the library.
+	var curves = null
+	var _has_size := false
 	var ctx
 	var node: Node
 	var binding
@@ -42,6 +60,35 @@ class Base extends RefCounted:
 		start = float(def.get("start", 0.0))
 		life = float(def.get("life", 0.0))
 		own_style = def.get("_style")
+		_has_size = def.has("size")
+		curves = _new_curves()
+		if curves != null:
+			# The defaults are the ones the GDScript reads use (def.get(key, default)).
+			curves.set_slot(SLOT_POSITION, def.get("position", 0))
+			curves.set_slot(SLOT_ROTATION, def.get("rotation", 0))
+			curves.set_slot(SLOT_SCALE, def.get("scale", 1))
+			curves.set_slot(SLOT_OPACITY, def.get("opacity", 1))
+			if _has_size:
+				curves.set_slot(SLOT_SIZE, def["size"])
+
+	static func _new_curves():
+		if not _curves_known:
+			_curves_known = true
+			_curves_there = ClassDB.class_exists(&"VfxCurves")
+		return ClassDB.instantiate(&"VfxCurves") if use_native_curves and _curves_there else null
+
+	# Values.f of def[key] (default fallback) at u, from the C++ curves when there.
+	func _f(slot: int, key: String, fallback, u: float) -> float:
+		return curves.f(slot, u) if curves != null else Values.f(def.get(key, fallback), u)
+
+	func _v3(slot: int, key: String, fallback, u: float) -> Vector3:
+		return curves.v3(slot, u) if curves != null else Values.v3(def.get(key, fallback), u)
+
+	# Its size at u: its "size", or fallback across when it has none.
+	func _size(u: float, fallback: float) -> Vector2:
+		if curves != null:
+			return curves.v2(SLOT_SIZE, u) if _has_size else Vector2(fallback, fallback)
+		return Values.v2(def.get("size", fallback), u)
 
 	## [method tail], worked out once: a layer's tail is fixed once it's built.
 	func tail_once() -> float:
@@ -80,6 +127,9 @@ class Base extends RefCounted:
 			_span(u)
 
 	func _place_local(u: float, extra_scale: Vector2, use_rotation: bool) -> void:
+		if is_3d and curves != null:
+			curves.place_3d(node, u, _follow(), extra_scale, use_rotation, SLOT_POSITION, SLOT_ROTATION, SLOT_SCALE)
+			return
 		if is_3d:
 			var n: Node3D = node
 			n.position = Values.v3(def.get("position", 0), u) + _follow()
@@ -139,8 +189,8 @@ class Base extends RefCounted:
 	func _flat_size(u: float, fallback) -> void:
 		if not is_3d or def.get("plane", "xy") != "xz" or def.get("billboard", true):
 			return
-		var size := Values.v2(def.get("size", fallback), u)
-		var s := Values.v3(def.get("scale", 1), u)
+		var size := _size(u, fallback)
+		var s := _v3(SLOT_SCALE, "scale", 1, u)
 		(node as Node3D).scale = Vector3(max(s.x * size.x, 0.00001), max(s.y, 0.00001), max(s.z * size.y, 0.00001))
 
 	func _bind(options: Dictionary = {}) -> void:
@@ -263,10 +313,10 @@ class Sprite extends Base:
 		if gpu:
 			_gpu_place()
 			return
-		_place(u, Values.v2(def.get("size", 1), u), not billboard, 1)
+		_place(u, _size(u, 1), not billboard, 1)
 		if billboard:
-			binding.put("u_roll", deg_to_rad(Values.v3(def.get("rotation", 0), u).z))
-		binding.update(u, _clock(time, abs_time), Values.f(def.get("opacity", 1), u))
+			binding.put("u_roll", deg_to_rad(_v3(SLOT_ROTATION, "rotation", 0, u).z))
+		binding.update(u, _clock(time, abs_time), _f(SLOT_OPACITY, "opacity", 1, u))
 
 
 class Distortion extends Base:
@@ -280,11 +330,11 @@ class Distortion extends Base:
 			(node as Node2D).z_index = -1
 
 	func apply(u: float, time: float, abs_time: float) -> void:
-		_place(u, Values.v2(def.get("size", 2), u), not billboard, 2)
+		_place(u, _size(u, 2), not billboard, 2)
 		if billboard:
-			binding.put("u_roll", deg_to_rad(Values.v3(def.get("rotation", 0), u).z))
+			binding.put("u_roll", deg_to_rad(_v3(SLOT_ROTATION, "rotation", 0, u).z))
 		binding.put("u_amount", Values.f(def.get("amount", 0.03), u))
-		binding.update(u, _clock(time, abs_time), Values.f(def.get("opacity", 1), u))
+		binding.update(u, _clock(time, abs_time), _f(SLOT_OPACITY, "opacity", 1, u))
 
 
 class Trail extends Base:

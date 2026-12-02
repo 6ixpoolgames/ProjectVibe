@@ -16,6 +16,12 @@ Newest first. The runtime fork (`addons/maneki_vfx/`), the house effects (`asset
 | Where | What and why |
 |---|---|
 
+## 2026-12-02: layer values in C++
+
+- **Layers read their values with C++** (gameplay-net, route A): position, rotation, scale, opacity and size, and a light's energy, range, colour and flicker, are read once at setup and evaluated by `VfxCurves` (native/src/vfx/). Placing a 3D layer and lighting a light are one C++ call each. The GDScript stays as the twin (`Base.use_native_curves`), and `vfx_native_selftest` compares the two: identical.
+- **Per copy per frame**, GDScript then C++: cast 116 to 90 µs, dart 125 to 98, bolt 186 to 160, missile hit 51 to 37, shield 63 to 53. Effects drawn wholly on the GPU are unchanged.
+- **For new layer kinds:** read values with `_f(slot, key, default, u)` and `_v3(...)`, and add slots after `Base.SLOT_COLOR`. A beam's or a burst's own values can move the same way.
+
 ## 2026-12-02: points worked out once a redraw
 
 - **Point cache** (gameplay-net): while an effect redraws, each point is turned into the effect's space once, and the effect's inverse transform once. The off-screen check, beams and following layers had each worked them out again. Projectiles about 10% cheaper per frame (bolt 205 to 185 µs, dart 126 to 118; FORK.md).

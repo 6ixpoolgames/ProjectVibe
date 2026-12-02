@@ -1,6 +1,7 @@
 ## Written by Claude (claude-opus-5-5), 2026-12-02 (gameplay-net, the VFX split's C++ side): headless self-test comparing the effects
-## runtime's C++ (native/src/vfx/: VfxStrips) with its GDScript twin (addons/maneki_vfx/runtime/beam.gd): the hash, jagged lines in
-## 3D and 2D, the width curve, and the strip mesh's arrays, over many random inputs; then how much faster C++ builds a beam's strip.
+## runtime's C++ (native/src/vfx/: VfxStrips, VfxCurves) with its GDScript twins (addons/maneki_vfx/runtime/beam.gd, values.gd,
+## layers.gd, light.gd): the hash, jagged lines in 3D and 2D, the width curve, the strip mesh's arrays, layer values of every shape,
+## and real effects' layers placed and lit both ways, over many random inputs; then how much faster C++ builds a beam's strip.
 ## Skipped with a note where the C++ library isn't loaded.
 ## Exits 0 on success, 1 on failure. Run from the project folder:
 ##   godot --headless --path . "res://assets/scripts/vfx/tests/vfx_native_selftest.tscn"
@@ -15,7 +16,7 @@ const ROUNDS := 200
 
 func _ready() -> void:
 	print("--- VFX native self-test ---")
-	if not ClassDB.class_exists(&"VfxStrips"):
+	if not ClassDB.class_exists(&"VfxStrips") or not ClassDB.class_exists(&"VfxCurves"):
 		print("    (the C++ library isn't loaded: nothing to compare)")
 		print("--- ALL PASSED ---")
 		get_tree().quit(0)
@@ -29,6 +30,9 @@ func _ready() -> void:
 	_test_displace(rng, false)
 	_test_build(rng, true)
 	_test_build(rng, false)
+	_test_values(rng)
+	_test_flicker(rng)
+	_test_layers()
 	_measure(rng)
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -136,6 +140,115 @@ func _test_build(rng: RandomNumberGenerator, is_3d: bool) -> void:
 
 
 # How much faster the strip is built in C++: a jagged beam with forks, as an effect rebuilds it each frame the camera moves.
+# A random value as effect files hold them: a number, a list of 1 to 4 numbers, or a curve of either, with eases.
+func _random_value(rng: RandomNumberGenerator, depth := 0):
+	var kind := rng.randi_range(0, 3 if depth == 0 else 1)
+	match kind:
+		0:
+			return rng.randf_range(-3, 3)
+		1:
+			var list := []
+			for i in rng.randi_range(1, 4):
+				list.append(rng.randf_range(-3, 3))
+			return list
+	var keys := []
+	var t := 0.0
+	for i in rng.randi_range(1, 5):
+		var key := [t, _random_value(rng, 1)]
+		if rng.randf() < 0.5:
+			key.append(Values.EASES[rng.randi_range(0, Values.EASES.size() - 1)])
+		keys.append(key)
+		t += rng.randf_range(0.0, 0.4) # a zero-length span now and then
+	var curve := {"curve": keys}
+	if rng.randf() < 0.5:
+		curve["ease"] = Values.EASES[rng.randi_range(0, Values.EASES.size() - 1)]
+	return curve
+
+
+func _test_values(rng: RandomNumberGenerator) -> void:
+	var curves = ClassDB.instantiate(&"VfxCurves")
+	var worst := 0.0
+	for i in ROUNDS:
+		var value = _random_value(rng)
+		var colour = Values.resolve_color(Color(rng.randf(), rng.randf(), rng.randf()) if rng.randf() < 0.3 else {"curve": [[0.0, "#ff8040"], [rng.randf(), "#2040ff"], [1.0, [0.1, 0.9, 0.3, 0.5]]]}, {})
+		curves.set_slot(0, value)
+		curves.set_slot(7, colour)
+		for k in 8:
+			var u := rng.randf_range(-0.2, 1.2)
+			worst = maxf(worst, absf(curves.f(0, u) - Values.f(value, u)))
+			worst = maxf(worst, (curves.v2(0, u) as Vector2).distance_to(Values.v2(value, u)))
+			worst = maxf(worst, (curves.v3(0, u) as Vector3).distance_to(Values.v3(value, u)))
+			var a: Color = curves.col(7, u)
+			var b: Color = Values.col(colour, u)
+			worst = maxf(worst, Vector4(a.r - b.r, a.g - b.g, a.b - b.b, a.a - b.a).length())
+	_check(worst < 0.000001, "values: numbers, lists, colours and curves read the same in C++ and GDScript (worst %.8f)" % worst)
+
+
+func _test_flicker(rng: RandomNumberGenerator) -> void:
+	var curves = ClassDB.instantiate(&"VfxCurves")
+	var worst := 0.0
+	for i in ROUNDS:
+		var clock := rng.randf_range(-5, 50)
+		var amount := rng.randf_range(0, 1)
+		var rate := rng.randf_range(1, 30)
+		var seed := rng.randi_range(-1000, 1000)
+		var script := 1.0 - amount * (0.65 * Rand.noise1(clock * rate, seed, 0) + 0.35 * Rand.noise1(clock * rate * 2.7, seed, 1))
+		worst = maxf(worst, absf(curves.flicker(clock, amount, rate, seed) - script))
+	_check(worst < 0.000001, "flicker: a light's flicker is the same in C++ and GDScript (worst %.8f)" % worst)
+
+
+# Real effects' CPU layers, placed and lit with their C++ curves and again with the GDScript: the same node values.
+func _test_layers() -> void:
+	const Vfx = preload("res://addons/maneki_vfx/maneki_vfx.gd")
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.position = Vector3(0, 2, 8)
+	var worst := 0.0
+	var compared := {}
+	for path in ["res://assets/vfx/eldritch/eldritch_blast_bolt.vfx.json", "res://assets/vfx/eldritch/eldritch_blast_cast.vfx.json",
+			"res://assets/vfx/courier/courier_missile_dart.vfx.json", "res://assets/vfx/courier/courier_shield.vfx.json"]:
+		var p: Node3D = Vfx.create(path, {"seed": 7})
+		add_child(p)
+		p.process_mode = Node.PROCESS_MODE_DISABLED
+		p.global_transform = Transform3D(Basis(Vector3.UP, 0.4).scaled(Vector3.ONE * 1.3), Vector3(1, 0.5, -2))
+		if p.spec().get("points", {}).has("head"):
+			p.set_point("head", Vector3(2, 1.2, -2))
+			p.set_point("tail", Vector3(1.4, 1.1, -2.2))
+			p.set_point("tail_far", Vector3(0.6, 1.0, -2.4))
+		for layer in p.core.layers:
+			if layer.gpu or layer.curves == null or not (layer.node is Node3D):
+				continue
+			var kind := String(layer.def.get("type", ""))
+			if not (kind in ["sprite", "mesh_shell", "distortion", "light"]):
+				continue
+			compared[kind] = true
+			for k in 6:
+				var u := float(k) / 5.0
+				layer.apply(u, u * 0.5, u * 0.5)
+				var native := _node_values(layer.node)
+				var keep = layer.curves
+				layer.curves = null
+				layer.apply(u, u * 0.5, u * 0.5)
+				layer.curves = keep
+				var script := _node_values(layer.node)
+				for i in native.size():
+					worst = maxf(worst, absf(native[i] - script[i]))
+		p.free()
+	cam.free()
+	_check(compared.has("light") and compared.has("sprite") and worst < 0.0001, "layers: real effects' %s placed and lit the same in C++ and GDScript (worst %.7f)" % [compared.keys(), worst])
+
+
+# What a layer's redraw sets on its node, as numbers.
+func _node_values(node: Node3D) -> Array:
+	var out := []
+	for v in [node.position, node.rotation_degrees, node.scale]:
+		out.append_array([v.x, v.y, v.z])
+	if node is OmniLight3D:
+		var l := node as OmniLight3D
+		out.append_array([l.light_energy, l.light_color.r, l.light_color.g, l.light_color.b, l.omni_range])
+	return out
+
+
 func _measure(rng: RandomNumberGenerator) -> void:
 	var beam := _beam(true)
 	var lines := []

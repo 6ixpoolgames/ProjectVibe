@@ -56,7 +56,7 @@ The CPU does nothing for it per frame. Its clock values are set only at play, se
 
 These are `instance uniform`s on the layer's node, so every copy of a layer shares one material.
 
-**On the CPU** (route A; gameplay-net is porting the per-frame glue to C++, `native/src/vfx/`). Each redraw, the core evaluates the layer's curves and sets its node and material.
+**On the CPU** (route A, in C++ where it pays: `native/src/vfx/`). Each redraw, the core evaluates the layer's curves and sets its node and material. A layer's position, rotation, scale, opacity and size, and a light's energy, range and colour, are read once at setup into a `VfxCurves`. Placing a 3D layer or lighting a light is then one C++ call (`Base.curves`, slots `Base.SLOT_*`; the GDScript is the twin).
 
 **Which path a layer takes.** A layer is driven on the GPU when all of these hold:
 - It's 3D.
@@ -101,20 +101,20 @@ Curves are compiled as piecewise functions with the same eases as `Values.ease_f
 
 | Effect | Before the work | Now | Now, on twos |
 |---|---|---|---|
-| Eldritch bolt (projectile) | 1,650 µs | 185 µs | 67 µs |
-| Missile dart (projectile) | 800 µs | 122 µs | 47 µs |
-| Eldritch cast | 149 µs | 111 µs | 34 µs |
+| Eldritch bolt (projectile) | 1,650 µs | 160 µs | 71 µs |
+| Missile dart (projectile) | 800 µs | 98 µs | 43 µs |
+| Eldritch cast | 149 µs | 90 µs | 31 µs |
 | Eldritch impact | 140 µs | 46 µs | 17 µs |
-| Shield (held) | 200 µs | 58 µs | 22 µs |
+| Shield (held) | 200 µs | 53 µs | 22 µs |
 | Guard (held) | 54 µs | 19 µs | 9 µs |
 | Dash | 65 µs | 14 µs | 8 µs |
 
 **What's left on the CPU:**
-- for projectiles, the layers that follow points (each point is worked out once a redraw, then shared by the off-screen check, beams and following layers);
-- lights;
-- the core's own per-frame bookkeeping.
+- Projectiles' jagged beams (built as strips by `VfxStrips`) and their beams' glue. Each beam passes its ends to the shader only when they change.
+- The core's own per-frame bookkeeping: events, frame steps and culling. Each point is worked out once per redraw.
+- Bursts' own values, and 2D layers, still read in GDScript.
 
-That's route A's C++ port.
+Route A ported the layer values and lights; the rest can move the same way when a game needs it.
 
 GPU cost is a few hundredths of a millisecond per effect (`tools/vfx/measure.sh`). The graphics settings proposal deals with it on weaker machines.
 

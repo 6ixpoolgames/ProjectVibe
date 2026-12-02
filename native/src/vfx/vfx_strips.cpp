@@ -1,6 +1,7 @@
 // Written by Claude (claude-opus-5-5), 2026-12-02. History: native/CHANGELOG.md.
 // See vfx_strips.h. Every loop follows beam.gd's GDScript twin step for step, in the same order, so the two give the same numbers.
 #include "vfx_strips.h"
+#include "vfx_ease.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/math.hpp>
@@ -17,60 +18,11 @@ using namespace godot;
 
 namespace {
 
+using vfx::Ease;
+using vfx::ease_fn;
+using vfx::ease_of;
+
 constexpr uint64_t MASK = 0xffffffffULL;
-
-// values.gd's eases, by number (names are read once, as a curve is read).
-enum Ease { LINEAR, IN, OUT, IN_OUT, HOLD, EXPO_IN, EXPO_OUT, BACK_OUT };
-
-Ease ease_of(const String &name) {
-	if (name == "in") {
-		return IN;
-	}
-	if (name == "out") {
-		return OUT;
-	}
-	if (name == "in_out") {
-		return IN_OUT;
-	}
-	if (name == "hold") {
-		return HOLD;
-	}
-	if (name == "expo_in") {
-		return EXPO_IN;
-	}
-	if (name == "expo_out") {
-		return EXPO_OUT;
-	}
-	if (name == "back_out") {
-		return BACK_OUT;
-	}
-	return LINEAR; // values.gd: any other name is linear
-}
-
-// values.gd's ease_fn.
-double ease_fn(Ease ease, double x) {
-	switch (ease) {
-		case IN:
-			return x * x;
-		case OUT:
-			return 1.0 - (1.0 - x) * (1.0 - x);
-		case IN_OUT:
-			return x * x * (3.0 - 2.0 * x);
-		case HOLD:
-			return x >= 1.0 ? 1.0 : 0.0;
-		case EXPO_IN:
-			return x <= 0.0 ? 0.0 : std::pow(2.0, 10.0 * (x - 1.0));
-		case EXPO_OUT:
-			return x >= 1.0 ? 1.0 : 1.0 - std::pow(2.0, -10.0 * x);
-		case BACK_OUT: {
-			const double c = 1.70158;
-			const double y = x - 1.0;
-			return 1.0 + (c + 1.0) * y * y * y + c * y * y;
-		}
-		default:
-			return x;
-	}
-}
 
 // A key's value as values.gd's f reads it: a list by its first number.
 double first_number(const Variant &value) {

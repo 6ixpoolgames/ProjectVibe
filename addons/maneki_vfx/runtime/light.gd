@@ -7,6 +7,9 @@ const FALLOFF_SIZE := 256
 static var _falloff: Texture2D
 
 var _color
+var _flicker := 0.0 # its flicker's amount, rate and seed, read once
+var _flicker_rate := 10.0
+var _flicker_seed := 1
 
 
 func build(parent: Node) -> void:
@@ -26,6 +29,13 @@ func build(parent: Node) -> void:
 	node.name = def["id"]
 	parent.add_child(node)
 	_color = Values.resolve_color(def.get("color", "$primary"), ctx.palette)
+	_flicker = float(def.get("flicker", 0.0))
+	_flicker_rate = float(def.get("flicker_rate", 10.0))
+	_flicker_seed = int(def.get("seed", 1))
+	if curves != null:
+		curves.set_slot(SLOT_ENERGY, def.get("energy", 2.0))
+		curves.set_slot(SLOT_RANGE, def.get("range", 4.0))
+		curves.set_slot(SLOT_COLOR, _color)
 
 
 static func falloff() -> Texture2D:
@@ -53,6 +63,10 @@ func flicker_at(clock: float) -> float:
 
 func apply(u: float, time: float, abs_time: float) -> void:
 	_place(u)
+	if is_3d and curves != null:
+		var flicker: float = curves.flicker(_clock(time, abs_time), _flicker, _flicker_rate, _flicker_seed) if _flicker > 0.0 else 1.0
+		curves.light_3d(node, u, float(ctx.style.get("emission_scale", 1.0)), flicker, SLOT_ENERGY, SLOT_OPACITY, SLOT_COLOR, SLOT_RANGE)
+		return
 	var energy := Values.f(def.get("energy", 2.0), u) * Values.f(def.get("opacity", 1), u) * float(ctx.style.get("emission_scale", 1.0)) * flicker_at(_clock(time, abs_time))
 	var c := Values.col(_color, u)
 	var peak := maxf(maxf(c.r, c.g), maxf(c.b, 1.0))

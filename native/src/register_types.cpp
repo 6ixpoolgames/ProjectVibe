@@ -17,6 +17,7 @@
 #include "ai_decider.h" // AI behaviour decisions in C++, scaling spec 6.2
 #include "visual_placement.h" // every pawn's Visual placed between ticks, in one call a frame
 #include "vfx/vfx_strips.h" // the effects runtime's beam strips and jagged lines
+#include "vfx/vfx_curves.h" // the effects runtime's layer values over their life, placing layers and lights
 
 #include <gdextension_interface.h>
 #include <godot_cpp/classes/engine.hpp>
@@ -48,6 +49,7 @@ static void initialize_navcore(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(AIDecider);
 	GDREGISTER_CLASS(VisualPlacement);
 	GDREGISTER_CLASS(VfxStrips);
+	GDREGISTER_CLASS(VfxCurves);
 	g_nav_server = memnew(NavServer);
 	Engine::get_singleton()->register_singleton("NavServer", g_nav_server);
 }
