@@ -185,7 +185,7 @@ Foot IK on ground contacts: puts each character's heels into every clip and keep
 
 Clips are flat-footed: the export takes a character's own heel out, and shared clips come from characters without heels. The rig marks where the footwear meets the ground as she stands: `heel_l`/`heel_r` under the heel's tip and `toe_l`/`toe_r` under the front of the sole (tools/blender_pipeline/courier/rig/rig_build.py in the art workspace). After the animation, each foot is tipped about its ankle by the heel's pitch (the heel-to-toe line's slope with the foot flat in the rest pose, read once, so no setting), its toes are kept at their angle, and on the ground a contact that would go below the floor lifts the foot onto it; then a two-bone leg IK (Godot's [`TwoBoneIK3D`](https://docs.godotengine.org/en/stable/classes/class_twoboneik3d.html)) bends the leg to reach, and the feet and toes are put back as tipped. A character's heel comes from her own footwear.
 
-On uneven ground (`ground_height`), each planted foot also follows the ground under it: it moves by the ground's height there (relative to the pawn's feet), tilts with the slope from heel to toe, and the hips drop, smoothly, by as much as the lower foot needs so the leg can reach it.
+On uneven ground (`ground_height`), each planted foot also follows the ground under it: it moves by the ground's height there (relative to the pawn's feet), lies along it (pitched with the slope from heel to toe and rolled with it from side to side, within `max_foot_tilt`), and the hips drop, smoothly, by as much as the lower foot needs so the leg can reach it.
 
 The [`PawnAnimator`](#pawnanimator) adds it to a character whose look asks for it (`CharacterLook.foot_ik`) and whose rig has the contacts, ahead of the spring bones, and runs it on near pawns (`AnimationSetup.ik_up_to`). The floor is the plane through the `ground` node's origin (the pawn's feet).
 
@@ -199,6 +199,8 @@ feet.set_on(false)                               # off: the clips' flat feet
 - `ground: Node3D` = `null`: The pawn's feet: the floor is the horizontal plane through this node's origin, where `ground_height` has no answer; null: the skeleton's.
 - `ground_height: Callable` = `Callable()`: The ground's height under a point, `(x: float, z: float) -> float` in world units (a terrain's `TerrainGenerator.height_at()`); empty: the flat floor through `ground`.
 - `max_step: float` = `0.35`: Ground further than this from the pawn's feet is ignored (a ledge's edge, or terrain not built there yet), metres.
+- `sole_half_width: float` = `0.04`: Half the sole's width, metres: the ground is sampled this far either side of the middle of the sole to roll the foot with a slope that runs across it.
+- `max_foot_tilt: float` = `30.0`: How far a foot tilts at most to lie on the ground (pitch and roll together), degrees: an ankle only bends so far.
 - `hips_seconds: float` = `0.08`: How quickly the hips follow the ground, seconds: a short smoothing, so stepping over a crease doesn't jolt the body.
 - `grounded: bool` = `true`: On the ground: feet follow it and contacts are kept above it. Off (jumping, falling), the feet are only tipped.
 - `heel_pitch: Array` = `[...]`: The heel's pitch per side, in radians, read from the rest pose.

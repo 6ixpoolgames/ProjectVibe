@@ -275,15 +275,17 @@ func _test_foot_ik(mannequin: Pawn) -> void:
 		for name: String in ["heel_l", "toe_l", "heel_r", "toe_r"]:
 			seen_at[name] = skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone(name)).origin
 			seen[name] = seen_at[name].y
+		seen_at["LeftFoot"] = skeleton.global_transform.basis * skeleton.get_bone_global_pose(skeleton.find_bone("LeftFoot")).basis
 	skeleton.skeleton_updated.connect(remember)
 	await _frames(3)
 	var level := absf(seen.get("heel_l", 9.0) - seen.get("toe_l", -9.0)) < 0.005 and absf(seen.get("heel_r", 9.0) - seen.get("toe_r", -9.0)) < 0.005
 	var lowest: float = seen.values().min() if not seen.is_empty() else -1.0
 	_check(level and lowest > -0.002 and lowest < 0.005, "after the IK, each foot's heel and toe sit level on the floor (lowest %.3f m)" % lowest)
-	# Uneven ground: under the left foot 5 cm up, under the right 8 cm down (the hips drop so that leg reaches); then a slope rising
-	# toward the toes. Each contact should end on the ground under it.
+	# Uneven ground: under the left foot 5 cm up, under the right 8 cm down (the hips drop so that leg reaches); a slope rising toward
+	# the toes; and one rising across the feet. Each contact should end on the ground under it.
 	for case: Array in [["a step", func(x: float, _z: float) -> float: return 0.05 if x > 0.0 else -0.08],
-			["a slope", func(_x: float, z: float) -> float: return 0.25 * z]]:
+			["a slope", func(_x: float, z: float) -> float: return 0.25 * z],
+			["a slope across the feet", func(x: float, _z: float) -> float: return 0.25 * x]]:
 		feet.ground_height = case[1]
 		await _frames(30)
 		var worst := 0.0
@@ -291,6 +293,10 @@ func _test_foot_ik(mannequin: Pawn) -> void:
 			var at: Vector3 = seen_at.get(name, Vector3(0, 9, 0))
 			worst = maxf(worst, absf(at.y - float(case[1].call(at.x, at.z))))
 		_check(worst < 0.006, "on %s, each contact sits on the ground under it (off by at most %.1f mm)" % [case[0], worst * 1000.0])
+	# On the slope across, the sole also rolls with it: the foot's left-right axis climbs as the ground does (atan 0.25, 14 degrees).
+	var lateral: Vector3 = (seen_at.get("LeftFoot", Basis()) as Basis).x.normalized()
+	var roll := rad_to_deg(asin(clampf(lateral.y, -1.0, 1.0)))
+	_check(absf(absf(roll) - rad_to_deg(atan(0.25))) < 2.0, "and the foot rolls with a slope across it (%.1f of 14.0 degrees)" % absf(roll))
 	skeleton.skeleton_updated.disconnect(remember)
 	skeleton.queue_free()
 	floor_node.queue_free()

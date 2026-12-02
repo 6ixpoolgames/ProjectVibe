@@ -15,6 +15,13 @@ a day, L more.
 
 ## 2026-12-02
 
+- **Foot roll.** On a slope that runs across the feet, each sole now rolls with it too: the ground's plane under a foot comes from
+  four heights (heel, toe, and `FootIK.sole_half_width`, 4 cm, either side of the sole), and the foot is turned about its ankle to lie
+  on it, toes included, within `FootIK.max_foot_tilt` (30°). This replaces the pitch-only tilt; flat ground is unchanged. One more
+  pair of ground queries a foot. `animation_selftest`: on a 14° slope across the feet, contacts on the ground and the foot rolled
+  14° (46). `tools/animation/foot_ik_slope.gd` takes `across`.
+- **Animation standards** (`docs/animation/ANIMATION_STANDARDS.md`): the twelve principles of animation, adapted for a game the
+  player controls, as the standard for clips we make ourselves, with a checklist for every clip (the owner's request).
 - **Head look** (`HeadLook`). The neck, head and eyes turn where the pawn looks: three of Godot's `LookAtModifier3D`s, the neck taking
   40% (up to 30°), the head the rest (70° from the neck, 82° from the body; 40° up and down), the eyes 25°; eased over 0.15 s; axes
   from the rest pose, so any humanoid rig. `PawnAnimator` aims it each update at the controller's look direction (a pawn drawn from

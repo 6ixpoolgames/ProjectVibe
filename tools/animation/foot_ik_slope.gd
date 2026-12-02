@@ -1,7 +1,8 @@
 # Written by Claude (claude-opus-5-5), 2026-12-02. A check tool, not part of the framework: a character on a slope, side on, without
 # foot IK (left) and with it (right, the framework's FootIK), posed at a clip's time and saved as a screenshot.
 #   bash tools/godot_run.sh --path . --resolution 1000x600 --script res://tools/animation/foot_ik_slope.gd -- <model.glb> <library.glb> <slope degrees> <folder> <clip> <time>
-# The slope rises toward the characters' front. Clips from the library are "ual/<name>".
+# The slope rises toward the characters' front; with a last argument "across", they face the camera and it rises across them, from
+# their right to their left. Clips from the library are "ual/<name>".
 extends SceneTree
 
 var _models: Array[Node3D] = []
@@ -13,7 +14,8 @@ var _out := ""
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	var slope := deg_to_rad(float(args[2]))
-	_out = args[3].path_join("slope_%s_%s_%s.png" % [args[2], args[4].replace("/", "_"), args[5]])
+	var across := args.size() > 6 and args[6] == "across"
+	_out = args[3].path_join("slope_%s%s_%s_%s.png" % [args[2], "_across" if across else "", args[4].replace("/", "_"), args[5]])
 	DirAccess.make_dir_recursive_absolute(args[3])
 	var holder: Node = load(args[1]).instantiate()
 	var library: AnimationLibrary = (holder.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer).get_animation_library("")
@@ -23,7 +25,7 @@ func _initialize() -> void:
 		var model: Node3D = load(args[0]).instantiate()
 		var x := -0.45 + n * 0.9
 		model.position = Vector3(x, rise.call(x, 0.0), 0)
-		model.rotation.y = PI * 0.5 # side on: the character's front (+Z) faces +X, up the slope
+		model.rotation.y = 0.0 if across else PI * 0.5 # across: facing the camera; else side on, her front (+Z) up the slope
 		root.add_child(model)
 		var found := model.find_children("*", "AnimationPlayer", true, false)
 		var player: AnimationPlayer = found[0] if not found.is_empty() else AnimationPlayer.new()

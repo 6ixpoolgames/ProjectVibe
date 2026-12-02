@@ -9,8 +9,8 @@
 ## below the floor lifts the foot onto it; then a two-bone leg IK (Godot's [TwoBoneIK3D]) bends the leg to reach, and the feet and
 ## toes are put back as tipped. A character's heel comes from her own footwear.
 ## [br]On uneven ground ([member ground_height]), each planted foot also follows the ground under it: it moves by the ground's height
-## there (relative to the pawn's feet), tilts with the slope from heel to toe, and the hips drop, smoothly, by as much as the lower
-## foot needs so the leg can reach it.
+## there (relative to the pawn's feet), lies along it (pitched with the slope from heel to toe and rolled with it from side to side,
+## within [member max_foot_tilt]), and the hips drop, smoothly, by as much as the lower foot needs so the leg can reach it.
 ## [br]The [PawnAnimator] adds it to a character whose look asks for it ([member CharacterLook.foot_ik]) and whose rig has the
 ## contacts, ahead of the spring bones, and runs it on near pawns ([member AnimationSetup.ik_up_to]). The floor is the plane through
 ## the [member ground] node's origin (the pawn's feet).
@@ -33,6 +33,11 @@ var ground: Node3D = null
 var ground_height := Callable()
 ## Ground further than this from the pawn's feet is ignored (a ledge's edge, or terrain not built there yet), metres.
 var max_step := 0.35
+## Half the sole's width, metres: the ground is sampled this far either side of the middle of the sole to roll the foot with a slope
+## that runs across it.
+var sole_half_width := 0.04
+## How far a foot tilts at most to lie on the ground (pitch and roll together), degrees: an ankle only bends so far.
+var max_foot_tilt := 30.0
 ## How quickly the hips follow the ground, seconds: a short smoothing, so stepping over a crease doesn't jolt the body.
 var hips_seconds := 0.08
 ## On the ground: feet follow it and contacts are kept above it. Off (jumping, falling), the feet are only tipped.
@@ -137,16 +142,31 @@ func _process_modification_with_delta(delta: float) -> void:
 		if grounded:
 			var heel_ground := _ground_at(to_world * heel, floor_y)
 			var toe_ground := _ground_at(to_world * toe, floor_y)
-			# Follow the ground: the whole foot moves by the ground's height under it, and tilts with its slope about the ankle.
+			# Follow the ground: the whole foot moves by the ground's height under it, and lies along it, turned about the ankle: pitched
+			# with the slope from heel to toe and rolled with it from side to side. The ground's plane comes from four heights: under the
+			# heel, under the toe, and either side of the middle of the sole.
 			var heel_w := to_world * heel
 			var toe_w := to_world * toe
-			var run := Vector2(toe_w.x - heel_w.x, toe_w.z - heel_w.z).length()
-			if run > 0.01 and not is_equal_approx(heel_ground, toe_ground):
-				var tilt := Basis(_axis[s], -atan2(toe_ground - heel_ground, run)) # uphill: toes up
-				tipped.basis = tilt * tipped.basis
-				kept_toes.origin = tipped.origin + tilt * (kept_toes.origin - tipped.origin)
-				heel = tipped.origin + tilt * (heel - tipped.origin)
-				toe = tipped.origin + tilt * (toe - tipped.origin)
+			var along := Vector3(toe_w.x - heel_w.x, 0.0, toe_w.z - heel_w.z)
+			if along.length() > 0.01:
+				var across := Vector3.UP.cross(along).normalized() * sole_half_width
+				var middle := (heel_w + toe_w) * 0.5
+				var side_a := middle + across
+				var side_b := middle - across
+				var lengthwise := Vector3(along.x, toe_ground - heel_ground, along.z)
+				var sideways := Vector3(side_a.x - side_b.x, _ground_at(side_a, floor_y) - _ground_at(side_b, floor_y), side_a.z - side_b.z)
+				var normal := sideways.cross(lengthwise).normalized()
+				if normal.y < 0.0:
+					normal = -normal
+				var angle := minf(Vector3.UP.angle_to(normal), deg_to_rad(max_foot_tilt))
+				if angle > 0.0001:
+					# The turn that lays the sole on the ground, made in the world and carried into the skeleton's space.
+					var world_basis := to_world.basis.orthonormalized()
+					var tilt := world_basis.inverse() * Basis(Vector3.UP.cross(normal).normalized(), angle) * world_basis
+					tipped.basis = tilt * tipped.basis
+					kept_toes = Transform3D(tilt * kept_toes.basis, tipped.origin + tilt * (kept_toes.origin - tipped.origin))
+					heel = tipped.origin + tilt * (heel - tipped.origin)
+					toe = tipped.origin + tilt * (toe - tipped.origin)
 			var follow := (heel_ground + toe_ground) * 0.5 - floor_y
 			# Then no contact below the ground under it (clips from other characters, crouches, landings).
 			var heel_y := (to_world * heel).y + follow

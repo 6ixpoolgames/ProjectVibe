@@ -63,8 +63,9 @@ Skeleton modifiers run after the tree, in this order:
      that would go below the floor (the plane through the pawn's feet) lifts the foot onto it. Godot's `TwoBoneIK3D` bends the legs to
      reach, and a last step puts the feet back as tipped.
    - **Uneven ground:** on a terrain (`TerrainGenerator.height_at`, the one built there), each planted foot follows the ground under
-     it: it moves by the ground's height there, tilts with the slope from heel to toe, and the hips drop, smoothed, by as much as the
-     lower foot needs. Ground more than `max_step` (35 cm) from the pawn's feet is ignored (a ledge, an unbuilt chunk). No terrain: the
+     it: it moves by the ground's height there, lies along it (pitched from heel to toe and rolled from side to side, from four ground
+     heights: heel, toe and either side of the sole; at most `max_foot_tilt`, 30°), and the hips drop, smoothed, by as much as the lower
+     foot needs. Ground more than `max_step` (35 cm) from the pawn's feet is ignored (a ledge, an unbuilt chunk). No terrain: the
      flat floor through the pawn's feet.
    - **Without it** (a far pawn, or a rig without contacts such as the mannequin), the clips' flat feet show.
 2. **Head look** (`HeadLook`, on a look with `head_look`, the default, whose rig has a neck and head):
