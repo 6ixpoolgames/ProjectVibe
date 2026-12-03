@@ -404,8 +404,9 @@ bool StateStore::commit_one(Layout &layout, int64_t slot, int64_t tick, bool may
 	if (may_carry && entity.carry_forward && !entity.changed && row_held(layout, slot, entity.generation, entity.depth, tick - 1)) {
 		const Variant *before = layout.cells.data() + size_t((slot * m_depth + frame_of(tick - 1)) * width);
 		Variant *cells = layout.cells.data() + size_t(row * width);
+		// Shared, not copied: a value the store holds is never changed in place (every way out copies it), so frames can share one.
 		for (int64_t c = 0; c < width; c++) {
-			cells[c] = layout.pushed[c] ? copy_value(entity.pushed[c]) : copy_value(before[c]);
+			cells[c] = layout.pushed[c] ? entity.pushed[c] : before[c];
 		}
 		layout.row_tick[row] = tick;
 		layout.row_generation[row] = entity.generation;
@@ -432,7 +433,7 @@ bool StateStore::commit_one(Layout &layout, int64_t slot, int64_t tick, bool may
 	const bool has_written = entity.written_tick == tick;
 	for (int64_t c = 0; c < width; c++) {
 		if (layout.pushed[c]) {
-			cells[c] = copy_value(entity.pushed[c]);
+			cells[c] = entity.pushed[c]; // shared: copied once when pushed, never changed in place
 			continue;
 		}
 		if (has_written && entity.written_mask[c]) {
@@ -812,7 +813,8 @@ int64_t StateStore::frame_of(int64_t tick) const {
 	return frame < 0 ? frame + m_depth : frame;
 }
 
-// StateEncoding.copy_value: containers are copied, so every frame keeps its own contents.
+// StateEncoding.copy_value: containers are copied on the way in and on the way out, so nothing outside can change a held value.
+// Inside, a held value is never changed in place, so frames and pushed values share one copy.
 Variant StateStore::copy_value(const Variant &value) {
 	const Variant::Type type = value.get_type();
 	if (type == Variant::ARRAY || type == Variant::DICTIONARY || type >= Variant::PACKED_BYTE_ARRAY) {

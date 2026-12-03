@@ -633,8 +633,9 @@ func _commit_one(layout: _Layout, slot: int, tick: int, may_carry: bool) -> bool
 		var row_now := slot * _depth + _frame_of(tick)
 		var base_now := row_now * layout.width
 		var base_before := (slot * _depth + _frame_of(tick - 1)) * layout.width
+		# Shared, not copied: a value the store holds is never changed in place (every way out copies it), so frames can share one.
 		for c in layout.width:
-			layout.cells[base_now + c] = StateEncoding.copy_value(entity.pushed[c] if layout.pushed[c] else layout.cells[base_before + c])
+			layout.cells[base_now + c] = entity.pushed[c] if layout.pushed[c] else layout.cells[base_before + c]
 		layout.row_tick[row_now] = tick
 		layout.row_generation[row_now] = entity.generation
 		entity.newest = maxi(entity.newest, tick)
@@ -657,7 +658,7 @@ func _commit_one(layout: _Layout, slot: int, tick: int, may_carry: bool) -> bool
 	var has_written := entity.written_tick == tick
 	for c in layout.width:
 		if layout.pushed[c]:
-			layout.cells[base + c] = StateEncoding.copy_value(entity.pushed[c])
+			layout.cells[base + c] = entity.pushed[c] # shared: copied once when pushed, never changed in place
 			continue
 		if has_written and entity.written_mask[c] == 1:
 			layout.cells[base + c] = entity.written[c] # written through this tick, already rounded and copied: no node read

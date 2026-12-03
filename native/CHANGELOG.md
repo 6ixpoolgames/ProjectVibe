@@ -6,6 +6,10 @@ now, this says how it got here and why. -->
 
 navcore is the C++ GDExtension in `native/src/`: the Recast/Detour nav library (`NavServer`) and the C++ hot paths for AI, the pawn table, worker jobs, netcode, replay and the crowd mover. Overview and build steps: [README.md](README.md). Designs: [NAV_SPEC.md](../docs/navigation/NAV_SPEC.md), [SCALING_SPEC.md](../docs/scaling/SCALING_SPEC.md). The GDScript side of nav has its own changelog: [navigation/CHANGELOG.md](../assets/scripts/navigation/CHANGELOG.md).
 
+
+## 2026-12-03
+
+- **`StateStore`: commits share held values instead of deep-copying them** (carried rows and pushed values), with its twin `StateStoreGD`; commit ~0.97 to ~0.2 ms a tick at ~100 pawns. See `assets/scripts/state_store/CHANGELOG.md`.
 ## Refactor candidates
 
 Code that works but doesn't yet fit the project's goals (reusable, extensible, efficient, designer friendly). Each is marked `REFACTOR:` in the code. Sizes are rough: S an hour or two, M a day, L more.
