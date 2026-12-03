@@ -132,6 +132,7 @@ func _ready() -> void:
 		elif argument.begins_with("--ranged-share="): # Claude 2026-11-23
 			ranged_share = float(argument.trim_prefix("--ranged-share="))
 	starts_with_loading = true # Claude 2026-12-03: offline, behind a loading screen (ArenaSample._start_match_loading)
+	guards_overload = true # Claude 2026-12-03: online, holds for a moment when the server can't keep up (ArenaSample._start_overload_guard)
 	if quit_after_ticks > 0:
 		var last_tick := TickDriver.tick + quit_after_ticks
 		TickDriver.after_tick.connect(func(_dt: float, tick: int) -> void:

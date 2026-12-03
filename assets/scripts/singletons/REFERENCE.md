@@ -246,7 +246,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `entity_despawned(entity_id: int)`: An entity was removed on this machine.
 - `entity_owner_changed(entity: NetworkEntity)`: An entity has a new owner, on every machine.
 - `connection_ended(peer: int, reason: String, details: Dictionary)`: A connection ended, and why, for diagnostics. peer is 1 on a client (sent just before `disconnected`); on a server, once per client that goes, and 0 when the server stops. details: seconds_connected, seconds_since_heard, rtt_ms, loss_percent (-1: never measured).
-- `match_state_received(status: int, countdown_left: float)`: Client: the server's match start changed (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) on the server sent it): `status` is a `NetPackets.MatchStatus`, `countdown_left` the seconds left when it's counting down. While the server is held this machine doesn't tick; once it has begun, the clock settles again as on joining and play begins here.
+- `match_state_received(status: int, countdown_left: float)`: Client: the server's match start or hold changed (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) or an [`OverloadGuard`](../game_mode/REFERENCE.md#overloadguard) on the server sent it): `status` is a `NetPackets.MatchStatus`, `countdown_left` the seconds left when it's counting down. While the server is held this machine doesn't tick; once it runs again, the clock settles again as on joining (and play begins here, after a match start).
 
 ### Constants
 
@@ -333,7 +333,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `_is_in_snapshot(entity: NetworkEntity, tick: int) -> bool`: Whether an entity goes in this tick's snapshot: it does if it recorded this tick, even with no state list (only save_state() data or sync properties). A paused entity records nothing, so it's left out.
 - `get_relevancy_distance() -> float`: The distance entities are relevant within, in metres (`relevancy_distance`); 0 when everything is.
 - `get_queued_spawn_count() -> int`: Client: how many spawns are waiting to be built (`max_builds_per_frame`).
-- `send_match_state(status: int, countdown_left: float = 0.0) -> void`: Server: tells every client where the match start is (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) calls it on each change), and any client welcomed later while it isn't `NetPackets.MatchStatus.BEGUN`. `status`: a `NetPackets.MatchStatus`; `countdown_left`: seconds, when counting down.
+- `send_match_state(status: int, countdown_left: float = 0.0) -> void`: Server: tells every client where the match start is, or that play is held (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) or an [`OverloadGuard`](../game_mode/REFERENCE.md#overloadguard) calls it on each change), and any client welcomed later while it isn't `NetPackets.MatchStatus.BEGUN`. `status`: a `NetPackets.MatchStatus`; `countdown_left`: seconds, when counting down.
 - `peers_loaded() -> bool`: Server: true when every client past the handshake has been told of every entity it should know of and says it has built them all (LOADED): the loading barrier. True with no clients.
 - `get_loading_peers() -> int[]`: Server: the clients still loading (see `peers_loaded()`).
 - `is_server_held() -> bool`: Client: true while its server is in a loading phase, so this machine doesn't tick.
@@ -402,6 +402,7 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `after_simulate(dt: float, tick: int)`: Sent after every participant has simulated and the `scheduler`'s actions due then (hits) have run, before anything is recorded (pawn spec 15.1). Not sent during a replay.
 - `after_tick_loop()`: Sent once a frame, after the frame's last tick.
 - `slowed_changed(slowed: bool)`: Sent when the game starts or stops running slower than real time: `sim_speed` fell below `slowed_below`, or came back above it. A game can show it (a "server busy" indicator); on a client, the netcode follows the server's pace on its own.
+- `holds_changed(reasons: StringName[])`: Sent when the game is held or let go (`hold()`, `release()`): `reasons` is every reason holding it now, empty once it runs again.
 - `play_began(tick: int)`: Sent when play begins (`begin_play()`): tick play starts, and every entity has had its `_begin_play()`.
 - `after_rollback(from_tick: int, to_tick: int)`: Sent when a rollback's replay is over: it went back to from_tick and replayed up to to_tick.
 - `rollback_state_loaded(from_tick: int)`: State is back to from_tick and the replay is about to run. A correction can move a pawn here, and anything that must be ready before it moves (the ground, say) gets its chance now.
@@ -426,6 +427,10 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `is_registered(participant: Object) -> bool`: True if this participant is registered.
 - `get_participant_count() -> int`: How many participants are registered.
 - `advance(elapsed: float) -> void`: Feeds elapsed time in and runs the ticks it covers, at most `max_ticks_per_frame` (the rest is dropped and counted). Called every physics frame while `active`; tests call it directly.
+- `hold(reason: StringName) -> void`: Holds the game, for a reason (a pause, an [`OverloadGuard`](../game_mode/REFERENCE.md#overloadguard) letting the server catch up): no ticks run until every reason is let go (`release()`); the time isn't owed. Unlike a loading phase, play has begun, so nothing waits for `_begin_play()`. Holding twice for one reason does nothing.
+- `release(reason: StringName) -> void`: Lets go of one reason for holding the game; ticks run again once none is left. Letting go of one not held does nothing.
+- `is_held() -> bool`: True while any reason holds the game (`hold()`).
+- `get_hold_reasons() -> StringName[]`: Every reason holding the game now: a copy.
 - `wait_to_begin_play() -> void`: Starts a loading phase (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) does this): no ticks run until `begin_play()`, so streaming, spawning and building the world can take as many frames as they need without the game moving; entities joining meanwhile wait for their `_begin_play()` (`EntityRegistry.wait_for_begin_play()`). Tools that build the world in this phase do it outside ticks (ChunkStreamer.land_wanted_now, the spawners through SpawnManager's loading budget).
 - `begin_play() -> void`: Ends the loading phase: records every entity's row for the current tick (the state play starts from, as a load does), then every entity gets `_begin_play()` (`EntityRegistry.begin_play()`), `play_began` is sent, and ticks run from the next frame. Does nothing outside a loading phase.
 - `step() -> void`: Runs exactly one tick now, whatever the time. For tests and tools.

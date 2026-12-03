@@ -41,9 +41,9 @@ signal entity_owner_changed(entity: NetworkEntity)
 ## A connection ended, and why, for diagnostics. peer is 1 on a client (sent just before [signal disconnected]); on a server, once per client
 ## that goes, and 0 when the server stops. details: seconds_connected, seconds_since_heard, rtt_ms, loss_percent (-1: never measured).
 signal connection_ended(peer: int, reason: String, details: Dictionary)
-## Client: the server's match start changed (a [MatchStarter] on the server sent it): [param status] is a
+## Client: the server's match start or hold changed (a [MatchStarter] or an [OverloadGuard] on the server sent it): [param status] is a
 ## [enum NetPackets.MatchStatus], [param countdown_left] the seconds left when it's counting down. While the server is held this machine
-## doesn't tick; once it has begun, the clock settles again as on joining and play begins here.
+## doesn't tick; once it runs again, the clock settles again as on joining (and play begins here, after a match start).
 signal match_state_received(status: int, countdown_left: float)
 
 ## Whether this machine is offline, a server, or a client.
@@ -389,14 +389,14 @@ func _process(_delta: float) -> void:
 	_pump()
 	if not spawn_queue.is_empty():
 		spawn_queue.build()
-	if _mode == Mode.SERVER and _driver and _driver.waiting_to_begin_play:
+	if _mode == Mode.SERVER and _driver and (_driver.waiting_to_begin_play or _driver.is_held()):
 		_introduce_while_held()
 	elif _mode == Mode.CLIENT and _server_held:
 		_report_loaded()
 
 
-# Server, in a loading phase: no ticks run, so clients are told of entities a frame at a time instead of a tick at a time, and they
-# can build the world while it's built here.
+# Server, in a loading phase or held: no ticks run, so clients are told of entities a frame at a time instead of a tick at a time,
+# and they can build the world while it's built here (or catch up while it's held).
 func _introduce_while_held() -> void:
 	_held_frames += 1
 	if _held_frames % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 1:
@@ -1553,12 +1553,15 @@ func get_queued_spawn_count() -> int:
 
 # --- Match start (the loading barrier) ----------------------------------------------------------
 
-## Server: tells every client where the match start is (a [MatchStarter] calls it on each change), and any client welcomed later
-## while it isn't [constant NetPackets.MatchStatus.BEGUN]. [param status]: a [enum NetPackets.MatchStatus]; [param countdown_left]:
+## Server: tells every client where the match start is, or that play is held (a [MatchStarter] or an [OverloadGuard] calls it on each
+## change), and any client welcomed later while it isn't [constant NetPackets.MatchStatus.BEGUN]. [param status]: a [enum NetPackets.MatchStatus]; [param countdown_left]:
 ## seconds, when counting down.
 func send_match_state(status: int, countdown_left: float = 0.0) -> void:
 	if _mode != Mode.SERVER:
 		return
+	if _match_status == NetPackets.MatchStatus.BEGUN and status != NetPackets.MatchStatus.BEGUN:
+		for peer: int in _peers: # a new hold: each client says afresh what it has built
+			_peers[peer].built_count = -1
 	_match_status = status
 	_match_countdown_end_usec = Time.get_ticks_usec() + int(maxf(countdown_left, 0.0) * 1000000.0)
 	_held_frames = 0
@@ -1616,6 +1619,8 @@ func _on_match_state(peer: int, bytes: PackedByteArray) -> void:
 			_held_frames = 0
 			_clock_ready = false
 			_driver.active = false
+		# A match start waits to begin play; a hold in play (busy, waiting for players) only stops the ticks.
+		if (status == NetPackets.MatchStatus.LOADING or status == NetPackets.MatchStatus.COUNTDOWN) and not _driver.waiting_to_begin_play:
 			_driver.wait_to_begin_play()
 	elif _server_held:
 		_server_held = false

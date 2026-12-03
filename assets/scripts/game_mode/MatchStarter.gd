@@ -126,7 +126,7 @@ func _on_server_state(status: int, countdown_left: float) -> void:
 			_last_shown = -1
 			_set_state(MatchState.COUNTDOWN)
 			set_process(true)
-		_:
+		NetPackets.MatchStatus.BEGUN: # a hold in play (busy, waiting for players) is OverloadGuard's, not the match start's
 			if _state == MatchState.LOADING or _state == MatchState.COUNTDOWN:
 				set_process(false)
 				_countdown_left = 0.0

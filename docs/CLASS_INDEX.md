@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 349 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 350 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -209,6 +209,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [ObjectiveViewModel](../assets/scripts/ui/REFERENCE.md#objectiveviewmodel) | [ui](../assets/scripts/ui/README.md) | UIViewModel | What the player is doing now, as the UI shows it: a heading (the place, or the quest) and its objectives, each done or not. The game fills one and hands it to [member UIManagerSingleton.objectives]; every [ObjectivePanel] (the HUD's tracker, the pause menu's corner) shows it. Nothing here is the game's quest itself. [codeblock] var tracker := ObjectiveViewModel.new() tracker.title = "Marsh Sanctum" tracker.set_objectives(PackedStringArray(["Clear the boardwalk"])) UIManager.objectives = tracker tracker.set_done(0, true) [/codeblock] |
 | [OptionsMenu](../assets/scripts/ui/REFERENCE.md#optionsmenu) | [ui](../assets/scripts/ui/README.md) | UIScreen | The base options menu: one tab per [OptionsPage] in the preset ([method UIPreset.option_pages_in_use]): Interface, Audio and Dialogue by default. Changes show at once; every page saves when the menu closes. Each setting has a tooltip saying what it does. |
 | [OptionsPage](../assets/scripts/ui/REFERENCE.md#optionspage) | [ui](../assets/scripts/ui/README.md) | ScrollContainer | One tab of the options menu: a titled set of rows, one per setting, each with a label and a tooltip that says what it does. |
+| [OverloadGuard](../assets/scripts/game_mode/REFERENCE.md#overloadguard) | [game_mode](../assets/scripts/game_mode/README.md) | GameModeModule | Holds the game for a moment when the server can't keep up, so it can catch up, with a reason a game can show ("server busy", "waiting for players"). |
 | [OwnedTags](../assets/scripts/tags/REFERENCE.md#ownedtags) | [tags](../assets/scripts/tags/README.md) | Node | The tags an entity owns right now, counted: what a [TagQuery] asks about ("is it in combat, dead, out of ammo?"). Tag spec 3. |
 | [ParryAbility](../assets/scripts/abilities/REFERENCE.md#parryability) | [abilities](../assets/scripts/abilities/README.md) | AbilityBase | Parry and guard on one button: a perfect parry, then a parry, then a guard while the button is held. |
 | [ParryDefinition](../assets/scripts/abilities/REFERENCE.md#parrydefinition) | [abilities](../assets/scripts/abilities/README.md) | AbilityDefinition | A parry's settings. |

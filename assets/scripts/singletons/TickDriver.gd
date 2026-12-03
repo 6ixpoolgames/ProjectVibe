@@ -30,6 +30,9 @@ signal after_tick_loop
 ## Sent when the game starts or stops running slower than real time: [member sim_speed] fell below [member slowed_below], or came back
 ## above it. A game can show it (a "server busy" indicator); on a client, the netcode follows the server's pace on its own.
 signal slowed_changed(slowed: bool)
+## Sent when the game is held or let go ([method hold], [method release]): [param reasons] is every reason holding it now, empty once
+## it runs again.
+signal holds_changed(reasons: Array[StringName])
 ## Sent when play begins ([method begin_play]): tick play starts, and every entity has had its [code]_begin_play()[/code].
 signal play_began(tick: int)
 ## Sent when a rollback's replay is over: it went back to from_tick and replayed up to to_tick.
@@ -104,6 +107,7 @@ var sim_speed := 1.0
 var slowed := false
 ## True during a loading phase: from [method wait_to_begin_play] until [method begin_play]. No ticks run; time is dropped, not owed.
 var waiting_to_begin_play := false
+var _holds: Array[StringName] = [] # why the game is held (hold), in the order they came
 ## Ticks run since the driver started, rollback replays left out; for diagnostics. Unlike [member tick], a jump ([method set_tick])
 ## doesn't move it.
 var ticks_run: int = 0
@@ -214,7 +218,7 @@ func _process(delta: float) -> void:
 	_ticks_this_frame = 0
 	var last_frame := _last_frame_usec
 	_note_frame_length()
-	if not active or waiting_to_begin_play or not (is_inside_tree() and get_parent() == get_tree().root):
+	if not active or waiting_to_begin_play or not _holds.is_empty() or not (is_inside_tree() and get_parent() == get_tree().root):
 		return
 	# Wall clock, not delta: when Godot drops time at its catch-up limit it also shortens the frame's delta to match, which would hide
 	# the slowdown. Under --fixed-fps there's no wall clock to follow, so delta it is.
@@ -355,8 +359,8 @@ func _phases_of(o: Object) -> int:
 ## Feeds elapsed time in and runs the ticks it covers, at most [member max_ticks_per_frame] (the rest is dropped and counted). Called every
 ## physics frame while [member active]; tests call it directly.
 func advance(elapsed: float) -> void:
-	if waiting_to_begin_play:
-		return # a loading phase: the time isn't owed, so it's not counted as dropped either
+	if waiting_to_begin_play or not _holds.is_empty():
+		return # a loading phase or a hold: the time isn't owed, so it's not counted as dropped either
 	var dt := get_tick_dt()
 	_accumulator += elapsed * tick_factor
 	_fed_this_frame += elapsed * tick_factor
@@ -381,6 +385,36 @@ func advance(elapsed: float) -> void:
 		dropped_ticks += skipped
 		_accumulator -= skipped * dt
 	after_tick_loop.emit()
+
+
+## Holds the game, for a reason (a pause, an [OverloadGuard] letting the server catch up): no ticks run until every reason is let go
+## ([method release]); the time isn't owed. Unlike a loading phase, play has begun, so nothing waits for [code]_begin_play()[/code].
+## Holding twice for one reason does nothing.
+func hold(reason: StringName) -> void:
+	if _holds.has(reason):
+		return
+	_holds.append(reason)
+	_accumulator = 0.0
+	holds_changed.emit(_holds.duplicate())
+
+
+## Lets go of one reason for holding the game; ticks run again once none is left. Letting go of one not held does nothing.
+func release(reason: StringName) -> void:
+	if not _holds.has(reason):
+		return
+	_holds.erase(reason)
+	_accumulator = 0.0
+	holds_changed.emit(_holds.duplicate())
+
+
+## True while any reason holds the game ([method hold]).
+func is_held() -> bool:
+	return not _holds.is_empty()
+
+
+## Every reason holding the game now: a copy.
+func get_hold_reasons() -> Array[StringName]:
+	return _holds.duplicate()
 
 
 ## Starts a loading phase (a [MatchStarter] does this): no ticks run until [method begin_play], so streaming, spawning and building the

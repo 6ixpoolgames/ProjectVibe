@@ -24,6 +24,7 @@ The game's rules, in small optional pieces: who spawns where, who controls which
    ├─ SpawnManager ───────── pawns in at SpawnPoints; players back after dying
    ├─ TeamRegistry ───────── how many pawns on each team
    ├─ MatchStarter ───────── a game's loading phase: holds the ticks, builds the world, counts down, begins play (added by the game)
+   ├─ OverloadGuard ──────── holds the game for a moment when the server can't keep up (added by the game)
    └─ modules from other folders: replay/ReplayRecorder, movement/CrowdMover, diagnostics/DiagnosticsManager
 ```
 
@@ -35,6 +36,7 @@ The game's rules, in small optional pieces: who spawns where, who controls which
 - **`SpawnManager`**: spawns through `NetworkSession`, picks a free spot at a `SpawnPoint` for the pawn's team, and brings players back. Works with `spawning/PawnSpawner`.
 - **`TeamRegistry`**: counts pawns per team, so AI sensing can skip looking when there's nobody on another team.
 - **`MatchStarter`**: not started by default; a game adds it for a loading phase (the mass battle sample does, offline). `start_match()` holds the tick driver, lands the ground under every entity and spawner and around the streaming sources, fills the spawners a few pawns a frame, waits for every entity to be ready, counts down, then begins play: every entity's `_begin_play()` (Unreal's BeginPlay; `EntityRegistry`) and ticks from the next frame. A loading screen listens to `state_changed` and `countdown_changed`. Spawning, streaming and building cost nothing in play this way, and the start is the same on every run (the determinism check covers it). Online it's a loading barrier: the server's clients are held with it, told of the entities meanwhile, and it waits until they've built them (or `client_wait_seconds`); a client calls `follow_server()` so its loading screen mirrors the server's.
+- **`OverloadGuard`**: not started by default; a game adds it. When the game has run below half speed for 2 s (`TickDriver.sim_speed`, the catch-up budget's slowdown), it holds the ticks for a moment so work outside ticks can finish, then, on a server, while clients are still building what they were sent; its clients are held with it. `hold_changed` gives the reason for an indicator ("server busy", "waiting for players"). It won't hold again for 10 s, so a game that's simply too heavy stays slow rather than stopping over and over.
 
 ## How to use it
 
@@ -77,4 +79,4 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 
 ## Tests
 
-`game_mode/tests/`: `game_mode_selftest` (loading modules, odd settings, match options, the AI switch-off), `pawn_initializer_selftest`, `spawn_manager_selftest`, `team_registry_selftest`, `match_starter_selftest` (the loading phase, on the mass battle). Possession is checked in `pawn/tests/possession_selftest` and, over real connections, `net_pawn_selftest`; tick steps in `pawn/tests/tick_step_selftest`. Run them with `bash tools/run_tests.sh <name>`.
+`game_mode/tests/`: `game_mode_selftest` (loading modules, odd settings, match options, the AI switch-off), `pawn_initializer_selftest`, `spawn_manager_selftest`, `team_registry_selftest`, `match_starter_selftest` (the loading phase, on the mass battle), `overload_guard_selftest`. Possession is checked in `pawn/tests/possession_selftest` and, over real connections, `net_pawn_selftest`; tick steps in `pawn/tests/tick_step_selftest`. Run them with `bash tools/run_tests.sh <name>`.

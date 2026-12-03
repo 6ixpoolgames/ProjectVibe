@@ -14,11 +14,12 @@ extends RefCounted
 const PROTOCOL_VERSION := 8
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
-## MATCH_STATE: the server's match start (loading, countdown, begun) for its clients; LOADED: a client, while the server is held, saying
-## how many entities it has built (the loading barrier).
+## MATCH_STATE: the server's match start (loading, countdown, begun) or a hold in play (busy, waiting for players) for its clients;
+## LOADED: a client, while the server is held, saying how many entities it has built (the loading barrier).
 enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK, VIEW, MATCH_STATE, LOADED }
-## MATCH_STATE's states: play has begun (or there's no loading phase), the world is loading, counting down.
-enum MatchStatus { BEGUN = 0, LOADING = 1, COUNTDOWN = 2 }
+## MATCH_STATE's states: play has begun or runs again (or there's no loading phase), the world is loading, counting down; held in play
+## because the server is overloaded, or because players are still building what they were sent ([OverloadGuard]).
+enum MatchStatus { BEGUN = 0, LOADING = 1, COUNTDOWN = 2, BUSY = 3, WAITING_FOR_PLAYERS = 4 }
 ## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
 const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW]
 

@@ -43,6 +43,7 @@ func _ready() -> void:
 	_test_helpers()
 	_test_autoload()
 	_test_begin_play()
+	_test_holds()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -230,6 +231,27 @@ func _test_begin_play() -> void:
 	_check(d.tick == 3, "then ticks run from where they were held")
 	d.begin_play()
 	_check(began == [2], "begin_play outside a loading phase does nothing")
+	d.free()
+
+
+# Claude 2026-12-03: holds by reason: no ticks while any is held, the time not owed; play has begun, so nothing waits.
+func _test_holds() -> void:
+	var d := _driver()
+	var heard := []
+	d.holds_changed.connect(func(reasons: Array[StringName]) -> void: heard.append(reasons))
+	d.hold(&"pause")
+	d.hold(&"pause")
+	d.hold(&"busy")
+	_check(d.is_held() and d.get_hold_reasons() == [&"pause", &"busy"] and heard.size() == 2, "held for two reasons; the same one twice counts once")
+	d.advance(3.0 / 60.0)
+	_check(d.tick == 0 and d.dropped_ticks == 0, "held: no tick runs, and the time isn't owed")
+	d.release(&"pause")
+	d.advance(1.0 / 60.0)
+	_check(d.tick == 0, "still held by the other reason")
+	d.release(&"busy")
+	_check(not d.is_held() and heard.back() == [], "let go of both: running, and holds_changed says so with no reasons")
+	d.advance(1.0 / 60.0)
+	_check(d.tick == 1 and EntityRegistry.has_begun_play(), "then ticks run; a hold never touched begin play")
 	d.free()
 
 

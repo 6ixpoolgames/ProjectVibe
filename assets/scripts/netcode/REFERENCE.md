@@ -168,6 +168,8 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `MatchStatus.BEGUN = 0`
 - `MatchStatus.LOADING = 1`
 - `MatchStatus.COUNTDOWN = 2`
+- `MatchStatus.BUSY = 3`
+- `MatchStatus.WAITING_FOR_PLAYERS = 4`
 - `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
 - `BAD = &"__net_bad_packet__"`: What `read_value()` returns for a broken packet. Stop reading when you see it.
 - `MAX_LIST_SIZE = 255`: The most values one list can hold: its count is one byte.

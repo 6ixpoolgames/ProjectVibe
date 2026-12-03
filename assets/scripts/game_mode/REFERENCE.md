@@ -7,6 +7,7 @@ Every class in `assets/scripts/game_mode/`, from its doc comments. The overview 
 - [GameModeModule](#gamemodemodule)
 - [LoadLadder](#loadladder)
 - [MatchStarter](#matchstarter)
+- [OverloadGuard](#overloadguard)
 - [PawnInitializer](#pawninitializer)
 - [PossessionCoordinator](#possessioncoordinator)
 - [SignificanceManager](#significancemanager)
@@ -107,6 +108,48 @@ starter.state_changed.connect(_on_match_state)
 - `get_countdown_left() -> float`: Real seconds left in the countdown; 0 outside it.
 - `start_match() -> void`: Holds the ticks and starts loading. Call it before placing the players and switching the spawners on (or in the same frame), so they're part of the loading. Does nothing while a start is under way; after one, it starts the next match (a level loaded again).
 - `follow_server() -> void`: A client: mirrors its server's match start (`NetworkSessionSingleton.match_state_received`) in this starter's states and signals, for its loading screen. The [`NetworkSession`](https://docs.godotengine.org/en/stable/classes/class_networksession.html) holds and begins this machine's ticks itself.
+
+## OverloadGuard
+
+`res://assets/scripts/game_mode/OverloadGuard.gd`, extends [`GameModeModule`](#gamemodemodule)
+
+Holds the game for a moment when the server can't keep up, so it can catch up, with a reason a game can show ("server busy", "waiting for players").
+
+A module of GameMode that a game adds (the mass battle sample does). The catch-up budget already slows the game when ticks cost too much (`TickDriverSingleton.sim_speed`); when it stays below `hold_below_speed` for `slow_seconds`, this holds the ticks (`TickDriverSingleton.hold()`) for at least `min_hold_seconds`: work that isn't ticks (a burst of spawns to build, chunks, worker jobs) finishes meanwhile. On a server it then keeps holding while clients are still building what they were sent (`NetworkSessionSingleton.peers_loaded()`), up to `max_hold_seconds`, and its clients are held with it (`NetworkSessionSingleton.send_match_state()`: busy, then waiting for players, then running). It won't hold again within `cooldown_seconds`. A hold only helps when the overload passes: a game that is simply too heavy stays slow.
+
+Only on a server by default (`offline_too` for a game alone). A client calls `follow_server()` to hear its server's holds, for the same indicator.
+
+```gdscript
+var guard := OverloadGuard.new()
+GameMode.add_module(guard)
+guard.hold_changed.connect(_show_hold)   # reason NONE: running again
+```
+
+### Settings and properties
+
+- `enabled: bool` = `true`: Off: it never holds (and lets go if it is holding).
+- `offline_too: bool` = `false`: On: it also holds a game played alone. Off: only a server's.
+- `hold_below_speed: float` = `0.5`: Holds when the game runs slower than this share of real time (`TickDriverSingleton.sim_speed`)...
+- `slow_seconds: float` = `2.0`: ...for this many real seconds in a row.
+- `min_hold_seconds: float` = `1.0`: The shortest hold, in real seconds.
+- `max_hold_seconds: float` = `5.0`: The longest hold, in real seconds, however many players are still building.
+- `cooldown_seconds: float` = `10.0`: Real seconds after a hold ends before it may hold again, so a game that stays slow isn't stopped over and over.
+
+### Signals
+
+- `hold_changed(reason: int)`: Sent when the game is held, when the reason changes, and with NONE when it runs again.
+
+### Constants
+
+- `Reason.NONE = 0`: not held
+- `Reason.BUSY = 1`: the server is catching up
+- `Reason.WAITING_FOR_PLAYERS = 2`: the server has caught up; players are still building what they were sent
+- `HOLD_REASON = &"overload_guard"`: The reason it gives the tick driver (`TickDriverSingleton.hold()`).
+
+### Functions
+
+- `get_reason() -> int`: Why the game is held now; NONE when it isn't.
+- `follow_server() -> void`: A client: hears its server's holds (`NetworkSessionSingleton.match_state_received`) and sends `hold_changed` for them. The [`NetworkSession`](https://docs.godotengine.org/en/stable/classes/class_networksession.html) stops and starts this machine's ticks itself.
 
 ## PawnInitializer
 

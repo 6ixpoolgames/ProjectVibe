@@ -62,6 +62,12 @@ var starts_with_loading := false
 var _match_starter: MatchStarter = null # Claude 2026-12-03
 var _loading_screen: CanvasLayer = null # Claude 2026-12-03: the test bed's own fade and countdown, until the UI framework has one
 var _loading_screen_listeners: Array = [] # Claude 2026-12-03: [on countdown, on state], connected to the match starter
+## Claude 2026-12-03: online, an OverloadGuard holds the game for a moment when the server can't keep up, and a line at the top says
+## why ("Server busy", "Waiting for players"). The mass battle turns it on.
+var guards_overload := false
+var _overload_guard: OverloadGuard = null
+var _hold_note: Label = null
+var _on_hold_changed := Callable()
 
 @onready var _status: Label = $Display/Status
 @onready var _menu: Control = $Display/Menu
@@ -246,6 +252,34 @@ func _start_match_loading(follow := false) -> void:
 		_match_starter.start_match()
 
 
+## Claude 2026-12-03: the overload guard (see guards_overload) and its line at the top of the screen. follow: a client, hearing its server's.
+func _start_overload_guard(follow := false) -> void:
+	_overload_guard = GameMode.get_module(OverloadGuard) as OverloadGuard
+	if _overload_guard == null:
+		_overload_guard = OverloadGuard.new()
+		GameMode.add_module(_overload_guard)
+	if _hold_note == null:
+		var layer := CanvasLayer.new()
+		layer.layer = 49
+		_hold_note = Label.new()
+		_hold_note.add_theme_font_size_override(&"font_size", 28)
+		_hold_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_hold_note.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+		_hold_note.offset_top = 40.0
+		_hold_note.visible = false
+		layer.add_child(_hold_note)
+		add_child(layer)
+	_on_hold_changed = func(reason: OverloadGuard.Reason) -> void:
+		if not is_instance_valid(_hold_note):
+			return
+		_hold_note.visible = reason != OverloadGuard.Reason.NONE
+		_hold_note.text = "Server busy: catching up" if reason == OverloadGuard.Reason.BUSY else "Waiting for players"
+	if not _overload_guard.hold_changed.is_connected(_on_hold_changed):
+		_overload_guard.hold_changed.connect(_on_hold_changed)
+	if follow:
+		_overload_guard.follow_server()
+
+
 ## Claude 2026-12-03: lets go of the match starter's signals (the module outlives the level).
 func _stop_listening_to_match_starter() -> void:
 	if _match_starter and _loading_screen_listeners.size() == 2:
@@ -271,6 +305,8 @@ func _host(dedicated: bool = false) -> void:
 	_start_recording("host") # Claude 2026-11-15
 	if starts_with_loading: # Claude 2026-12-03: before the host's player and the spawners, so they're part of the loading
 		_start_match_loading()
+	if guards_overload: # Claude 2026-12-03
+		_start_overload_guard()
 	if not dedicated:
 		_on_player_connected(NetworkSession.get_local_peer())
 	_start_spawners() # Claude 2026-11-10: was _spawn_wave()
@@ -311,6 +347,8 @@ func _join(address: String) -> void:
 	NetworkSession.join(address if address != "" else "127.0.0.1", _port) # Claude 2026-11-09: was PORT
 	if starts_with_loading: # Claude 2026-12-03: mirrors the server's match start, if it's starting one
 		_start_match_loading(true)
+	if guards_overload: # Claude 2026-12-03: hears the server's holds
+		_start_overload_guard(true)
 
 
 ## Claude 2026-11-15: starts a replay recording, if this game has a recorder (GameMode.replay_recorder). role: "host" or "client".
@@ -715,6 +753,8 @@ func _exit_tree() -> void:
 	if _match_starter and _match_starter.get_state() in [MatchStarter.MatchState.LOADING, MatchStarter.MatchState.COUNTDOWN]:
 		GameMode.remove_module(_match_starter)
 	_stop_listening_to_match_starter()
+	if _overload_guard and _on_hold_changed.is_valid() and _overload_guard.hold_changed.is_connected(_on_hold_changed): # Claude 2026-12-03
+		_overload_guard.hold_changed.disconnect(_on_hold_changed)
 	# Claude 2026-11-16: the game's own pawn defaults back (see _use_level_defaults).
 	if _defaults_before and GameMode.pawn_initializer:
 		GameMode.pawn_initializer.defaults = _defaults_before
