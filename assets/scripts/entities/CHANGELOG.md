@@ -12,6 +12,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-03
+
+- **Begin play** (the owner's design, 2026-12-03: hold the tick driver at frame 0, load everything, then a "full ready" for everything before tick 1; Unreal's BeginPlay). An entity with `_begin_play()` gets it once in its life, after its `_ready`: at `begin_play()` for those joined in a loading phase (`wait_for_begin_play()`, both called by the tick driver), and right after its ready for one joining once play has begun, which is from the start when there's no loading phase. Once only, even if it leaves and joins again (moved in the tree); one joined before it's ready waits for its ready. `has_begun_play()`.
+
 ## 2026-11-29
 
 - **Steps 9c to 9h** (the rest of docs/pawn/ENTITIES_PROPOSAL.md): `EntityTableGD` gains `add_typed_column` and tags columns (words per tag category, `set_tag_words`), as the C++ table does with `column_types.h`; `SharedEntityTable` adds the `owned_tags` column as it makes the table, and `push_tags` for `OwnedTags`, which works under any entity now (tags changelog). The rest of step 9 is in the pawn (facing, sleeping, linger), netcode (the `lingers` flag) and game_mode (`SignificanceManager`, `LoadLadder`) changelogs.

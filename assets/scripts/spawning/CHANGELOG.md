@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 
 
+## 2026-12-03
+
+- **`PawnSpawner.GROUP`, `is_filled()`, `update_now()`**, for `MatchStarter`'s loading phase: every spawner is in the group, says when it has nothing to spawn, and spawns what's missing now, outside a tick, within the spawn manager's loading budget.
+
 ## 2026-12-02
 
 - **Spawners refill once a tick, not once a frame** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md), so a frame running two ticks spawns as two frames of one would, and replays agree. A revived pawn counts towards `keep_alive` again, and its replacement is dropped if it hasn't come.

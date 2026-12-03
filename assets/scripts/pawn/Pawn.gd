@@ -18,6 +18,8 @@ extends CharacterBody3D
 signal team_changed(pawn: Pawn, old_team: int, new_team: int)
 ## Sent for each gameplay event this pawn receives ([method send_event]): Health running out, damage taken, and a game's own.
 signal gameplay_event_received(event: GameplayEventData)
+## Sent once, when play begins for this pawn (its [method _begin_play]), after its parts have had theirs.
+signal play_began(pawn: Pawn)
 
 ## On, GameMode's PawnInitializer adds every default part this pawn's scene doesn't already have. Off, the pawn gets only what its
 ## scene has.
@@ -255,6 +257,16 @@ func _ready() -> void:
 	# A player's pawn runs every tick, so a player taking it changes when it next runs. unbind(2) drops the signal's arguments.
 	if controller_manager:
 		controller_manager.possession_changed.connect(_forget_due_tick.unbind(2))
+
+
+## Play begins for this pawn ([EntityRegistry], Unreal's BeginPlay): once in its life, after its [code]_ready[/code], when the match
+## starts or, spawned later, right after its ready. Each of its direct children with a [code]_begin_play()[/code] gets it, in order, then
+## [signal play_began] is sent. For work that needs the whole world there (other pawns, the ground), not just the pawn's own parts.
+func _begin_play() -> void:
+	for child in get_children():
+		if child.has_method(&"_begin_play"):
+			child._begin_play()
+	play_began.emit(self)
 
 
 # --- Things other scripts can call ---

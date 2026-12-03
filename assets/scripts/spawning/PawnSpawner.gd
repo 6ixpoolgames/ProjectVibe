@@ -14,6 +14,9 @@
 class_name PawnSpawner
 extends Node3D
 
+## The group every PawnSpawner is in, so a [MatchStarter] can fill them all while loading.
+const GROUP := &"pawn_spawners"
+
 ## Sent for each pawn it spawns.
 signal spawned(pawn: Pawn)
 ## Sent when one of its pawns dies.
@@ -56,6 +59,10 @@ var _spawned_total := 0
 var _warned := false
 
 
+func _init() -> void:
+	add_to_group(GROUP)
+
+
 func _ready() -> void:
 	var driver := get_node_or_null("/root/TickDriver")
 	if driver:
@@ -69,6 +76,24 @@ func _ready() -> void:
 ## Fills up now, without waiting for the replacements' delays, as fast as [member SpawnManager.max_spawns_per_tick] allows.
 func refill_now() -> void:
 	_waiting.clear()
+	_update()
+
+
+## True when it has nothing to spawn now: switched off, at [member keep_alive] (counting replacements waiting), or at its
+## [member total_limit]. A [MatchStarter] waits for this while loading.
+func is_filled() -> bool:
+	if not active or (total_limit > 0 and _spawned_total >= total_limit):
+		return true
+	var alive := 0
+	for id in _alive:
+		if instance_from_id(id) != null:
+			alive += 1
+	return keep_alive - alive - _waiting.size() <= 0
+
+
+## Spawns what's missing now, as fast as the spawn manager's budget allows, without waiting for the next tick: for a loading phase,
+## where no ticks run.
+func update_now() -> void:
 	_update()
 
 

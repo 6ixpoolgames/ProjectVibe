@@ -23,6 +23,7 @@ The game's rules, in small optional pieces: who spawns where, who controls which
    ├─ SignificanceManager ── freezes AI where the ground isn't loaded; each pawn's tick step
    ├─ SpawnManager ───────── pawns in at SpawnPoints; players back after dying
    ├─ TeamRegistry ───────── how many pawns on each team
+   ├─ MatchStarter ───────── a game's loading phase: holds the ticks, builds the world, counts down, begins play (added by the game)
    └─ modules from other folders: replay/ReplayRecorder, movement/CrowdMover, diagnostics/DiagnosticsManager
 ```
 
@@ -33,6 +34,7 @@ The game's rules, in small optional pieces: who spawns where, who controls which
 - **`SignificanceManager`**: watches every pawn, freezes AI pawns (`Pawn.set_frozen`) where the chunks around them aren't built, and sets how often the rest run (`Pawn.tick_step`) by distance from the viewers and `TickDriver.load_step`.
 - **`SpawnManager`**: spawns through `NetworkSession`, picks a free spot at a `SpawnPoint` for the pawn's team, and brings players back. Works with `spawning/PawnSpawner`.
 - **`TeamRegistry`**: counts pawns per team, so AI sensing can skip looking when there's nobody on another team.
+- **`MatchStarter`**: not started by default; a game adds it for a loading phase (the mass battle sample does, offline). `start_match()` holds the tick driver, lands the ground under every entity and spawner and around the streaming sources, fills the spawners a few pawns a frame, waits for every entity to be ready, counts down, then begins play: every entity's `_begin_play()` (Unreal's BeginPlay; `EntityRegistry`) and ticks from the next frame. A loading screen listens to `state_changed` and `countdown_changed`. Spawning, streaming and building cost nothing in play this way, and the start is the same on every run (the determinism check covers it). Clients don't wait for it yet.
 
 ## How to use it
 
@@ -75,4 +77,4 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 
 ## Tests
 
-`game_mode/tests/`: `game_mode_selftest` (loading modules, odd settings, match options, the AI switch-off), `pawn_initializer_selftest`, `spawn_manager_selftest`, `team_registry_selftest`. Possession is checked in `pawn/tests/possession_selftest` and, over real connections, `net_pawn_selftest`; tick steps in `pawn/tests/tick_step_selftest`. Run them with `bash tools/run_tests.sh <name>`.
+`game_mode/tests/`: `game_mode_selftest` (loading modules, odd settings, match options, the AI switch-off), `pawn_initializer_selftest`, `spawn_manager_selftest`, `team_registry_selftest`, `match_starter_selftest` (the loading phase, on the mass battle). Possession is checked in `pawn/tests/possession_selftest` and, over real connections, `net_pawn_selftest`; tick steps in `pawn/tests/tick_step_selftest`. Run them with `bash tools/run_tests.sh <name>`.

@@ -17,6 +17,10 @@
 ##   --gdscript-tables        AI memory, blackboards and shared tables in GDScript (AIFactTableGD), not the C++ AIFactTable
 ##   --gdscript-memory        the C++ tables, but memory applies what senses notice in GDScript (AIMemory.apply), not AIMemoryWriter
 ##                            (Claude 2026-11-29, step 8j: run once with and once without, then --compare, to check the twins agree)
+##   --catch-up-budget=X --max-ticks-per-frame=N --frame-delay-ms=MS   (Claude 2026-12-03) catch-up and dilation: run WITHOUT
+##                            --fixed-fps (it makes Godot ignore its catch-up limit), with frames slowed by MS so ticks fall behind;
+##                            a tiny budget (0.01) runs 1 tick a frame and drops the rest, budget 0 catches up to N. --compare with a
+##                            --fixed-fps 60 run: the ticks must agree whatever the frames did
 ##   --dump=PATH --dump-from=T --dump-to=T   every row of those ticks, as text
 ## For finding where two machines part:
 ##   --trace=NAME --trace-from=T --trace-to=T   one pawn, unrounded, at each stage of those ticks (PATH.trace): position, velocity,
@@ -47,6 +51,12 @@ var _out_path := ""
 var _terrain_seed := -1
 var _ladder := false
 var _workers := -2 # -2: leave the machine's setting
+var _frame_delay_usec := 0 # Claude 2026-12-03: --frame-delay-ms, a slow machine's frames, so ticks fall behind and catch up
+
+
+func _process(_delta: float) -> void:
+	if _frame_delay_usec > 0:
+		OS.delay_usec(_frame_delay_usec)
 var _dump_path := ""
 var _dump_from := -1
 var _dump_to := -1
@@ -115,6 +125,12 @@ func _ready() -> void:
 				_nav_dump_tick = int(value)
 			"paths-to":
 				_paths_to = int(value)
+			"catch-up-budget": # Claude 2026-12-03: with a low --fixed-fps, frames that drop ticks (TickDriver.catch_up_budget)
+				TickDriver.catch_up_budget = float(value)
+			"max-ticks-per-frame": # Claude 2026-12-03 (--fixed-fps ignores it: Godot's catch-up limit only works in real time)
+				TickDriver.max_ticks_per_frame = int(value)
+			"frame-delay-ms": # Claude 2026-12-03: run without --fixed-fps, so frames this slow put ticks behind
+				_frame_delay_usec = int(float(value) * 1000.0)
 			"record-orders":
 				_record_orders_path = value
 			"replay-orders":
@@ -385,5 +401,5 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 			print("--- Orders recorded: %d, of which %d outside their pawn's own AI step ---" % [_orders_recorded, _orders_outside])
 		if _replay_orders_path != "":
 			print("--- Orders played: %d; skipped, given outside their pawn's AI step: %d ---" % [_orders_played, _orders_skipped])
-		print("--- Wrote %d ticks (%d to %d) ---" % [_written, _first_tick, tick])
+		print("--- Wrote %d ticks (%d to %d) in %d frames, %d dropped, sim_speed %.2f ---" % [_written, _first_tick, tick, Engine.get_process_frames(), TickDriver.dropped_ticks, TickDriver.sim_speed])
 		get_tree().quit(0)

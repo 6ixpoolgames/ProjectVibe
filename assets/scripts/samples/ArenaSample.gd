@@ -56,6 +56,13 @@ const DEBUG_COOLDOWNS := {"MeleeAttack": 48, "Jump": 60, "Dash": 360, "Sprint": 
 ## Claude 2026-11-09: the players' team. Every other team is AI (faction_arena_sample has two).
 const PLAYER_TEAM := 0
 
+## Claude 2026-12-03: offline, the match starts behind a loading screen (MatchStarter): ticks are held while the ground and the
+## spawners' first pawns go in, then a countdown, then play begins. The mass battle turns it on. --countdown=N changes the countdown.
+var starts_with_loading := false
+var _match_starter: MatchStarter = null # Claude 2026-12-03
+var _loading_screen: CanvasLayer = null # Claude 2026-12-03: the test bed's own fade and countdown, until the UI framework has one
+var _loading_screen_listeners: Array = [] # Claude 2026-12-03: [on countdown, on state], connected to the match starter
+
 @onready var _status: Label = $Display/Status
 @onready var _menu: Control = $Display/Menu
 @onready var _address: LineEdit = $Display/Menu/Box/Address
@@ -176,10 +183,69 @@ func _unhandled_key_input(event: InputEvent) -> void:
 
 func _start_offline() -> void:
 	_menu.hide()
+	if starts_with_loading: # Claude 2026-12-03: before the player and the spawners, so they're part of the loading
+		_start_match_loading()
 	_start_recording("host") # Claude 2026-11-15: offline recordings go with the host's, since this machine decides the game
 	# Claude 2026-11-10: at the PlayerStart, possessed, and brought back after dying, by SpawnManager.
 	_player_pawn = GameMode.spawn_manager.spawn_player(0)
 	_start_spawners()
+
+
+## Claude 2026-12-03: the loading phase (MatchStarter) and a plain loading screen for it: black with "Loading" while the world goes in,
+## fading in over the countdown's numbers, then "Fight!". The UI framework's loading screen replaces this once it has one.
+func _start_match_loading() -> void:
+	_match_starter = GameMode.get_module(MatchStarter) as MatchStarter
+	if _match_starter == null:
+		_match_starter = MatchStarter.new()
+		GameMode.add_module(_match_starter)
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--countdown="):
+			_match_starter.countdown_seconds = float(argument.trim_prefix("--countdown="))
+	_loading_screen = CanvasLayer.new()
+	_loading_screen.layer = 50
+	var black := ColorRect.new()
+	black.color = Color.BLACK
+	black.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_loading_screen.add_child(black)
+	var words := Label.new()
+	words.text = "Loading"
+	words.add_theme_font_size_override(&"font_size", 64)
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	words.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_loading_screen.add_child(words)
+	add_child(_loading_screen)
+	# The module outlives this level (GameMode keeps it), so its signals let go of these once play begins or the level goes.
+	var on_count := func(left: int) -> void:
+		if is_instance_valid(words):
+			words.text = str(left) if left > 0 else "Fight!"
+	var on_state := func(state: MatchStarter.MatchState) -> void:
+		if not is_instance_valid(_loading_screen):
+			return
+		if state == MatchStarter.MatchState.COUNTDOWN:
+			create_tween().tween_property(black, "color:a", 0.0, maxf(_match_starter.countdown_seconds, 0.1))
+		elif state == MatchStarter.MatchState.IN_PROGRESS:
+			black.color.a = 0.0
+			words.text = "Fight!"
+			var tween := create_tween()
+			tween.tween_property(words, "modulate:a", 0.0, 0.8).set_delay(0.4)
+			tween.tween_callback(_loading_screen.queue_free)
+			_stop_listening_to_match_starter()
+	_match_starter.countdown_changed.connect(on_count)
+	_match_starter.state_changed.connect(on_state)
+	_loading_screen_listeners = [on_count, on_state]
+	_match_starter.start_match()
+
+
+## Claude 2026-12-03: lets go of the match starter's signals (the module outlives the level).
+func _stop_listening_to_match_starter() -> void:
+	if _match_starter and _loading_screen_listeners.size() == 2:
+		if _match_starter.countdown_changed.is_connected(_loading_screen_listeners[0]):
+			_match_starter.countdown_changed.disconnect(_loading_screen_listeners[0])
+		if _match_starter.state_changed.is_connected(_loading_screen_listeners[1]):
+			_match_starter.state_changed.disconnect(_loading_screen_listeners[1])
+	_loading_screen_listeners = []
 
 
 ## Claude 2026-11-17: dedicated: a server with no player of its own, as a game's dedicated server is; only clients' players get pawns
@@ -633,6 +699,10 @@ func _ai_brain() -> PackedScene:
 
 
 func _exit_tree() -> void:
+	# Claude 2026-12-03: leaving mid-load mustn't leave the game held (removing the module begins play).
+	if _match_starter and _match_starter.get_state() in [MatchStarter.MatchState.LOADING, MatchStarter.MatchState.COUNTDOWN]:
+		GameMode.remove_module(_match_starter)
+	_stop_listening_to_match_starter()
 	# Claude 2026-11-16: the game's own pawn defaults back (see _use_level_defaults).
 	if _defaults_before and GameMode.pawn_initializer:
 		GameMode.pawn_initializer.defaults = _defaults_before

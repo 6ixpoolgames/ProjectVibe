@@ -6,6 +6,7 @@ Every class in `assets/scripts/game_mode/`, from its doc comments. The overview 
 
 - [GameModeModule](#gamemodemodule)
 - [LoadLadder](#loadladder)
+- [MatchStarter](#matchstarter)
 - [PawnInitializer](#pawninitializer)
 - [PossessionCoordinator](#possessioncoordinator)
 - [SignificanceManager](#significancemanager)
@@ -56,6 +57,51 @@ A designer resource the [`SignificanceManager`](#significancemanager) owns and h
 ### Functions
 
 - `next_step(share: float, load_average: float, step: int, driver: Node) -> int`: The step for the next tick, from this tick's share of its budget, the driver's smoothed load and the step now. driver: for its tick rate (`TickDriverSingleton.ticks_at_rate()`).
+
+## MatchStarter
+
+`res://assets/scripts/game_mode/MatchStarter.gd`, extends [`GameModeModule`](#gamemodemodule)
+
+Starts a match behind a loading screen: holds the ticks, builds the world, counts down, then play begins (Unreal's match states and BeginPlay).
+
+A module of GameMode that a game adds when it wants a loading phase (`GameMode.add_module(MatchStarter.new())`, or in the modules setting). `start_match()` holds the [`TickDriver`](https://docs.godotengine.org/en/stable/classes/class_tickdriver.html) at the current tick (`TickDriverSingleton.wait_to_begin_play()`), then, a frame at a time and within `loading_ms_per_frame`:
+- lands the ground under every entity and spawner, and around every streaming source (`ChunkStreamer.land_wanted_now()`);
+- once the ground is in, fills every [`PawnSpawner`](../spawning/REFERENCE.md#pawnspawner) (`SpawnManager.max_spawns_per_loading_frame` pawns a frame);
+- waits until every joined entity is ready.
+
+Then it counts down `countdown_seconds` of real time, the world still held, and begins play: every entity's `_begin_play()`, and ticks from the next frame. A loading screen listens to `state_changed` and `countdown_changed` (fade in at COUNTDOWN). Nav still lands on ticks, as it always has. Offline and on a host; a client doesn't wait for it yet (the network loading barrier is the next step).
+
+```gdscript
+var starter := MatchStarter.new()
+GameMode.add_module(starter)
+starter.start_match()            # after placing the players and switching the spawners on
+starter.state_changed.connect(_on_match_state)
+```
+
+### Settings and properties
+
+- `countdown_seconds: float` = `3.0`: Real seconds counted down between loading and play. 0: play begins as soon as the world is built.
+- `loading_ms_per_frame: float` = `8.0`: How long loading may spend landing ground each frame, in milliseconds (spawning has its own budget, in pawns a frame). Loading runs behind a loading screen, so long frames are fine, but a fade or a spinner stays smoother with shorter ones.
+- `min_loading_frames: int` = `2`: Loading frames at least, so work deferred to the next frame (a spawner switched on, a node added late) is in.
+- `stall_frames: int` = `60`: Frames with spawners not filled and no new pawn before loading stops waiting for them (no room left at a spawner, nothing it can spawn): it warns, and they go on filling on ticks.
+
+### Signals
+
+- `state_changed(state: int)`: Sent when the state changes.
+- `countdown_changed(seconds_left: int)`: Sent in the countdown each time the whole seconds left change (3, 2, 1), then 0 as play begins.
+
+### Constants
+
+- `MatchState.WAITING_TO_START = 0`: before `start_match()`: ticks run as usual (a menu)
+- `MatchState.LOADING = 1`: ticks held; building the world
+- `MatchState.COUNTDOWN = 2`: the world is built and still held; counting down
+- `MatchState.IN_PROGRESS = 3`: play has begun
+
+### Functions
+
+- `get_state() -> int`: Where the match is.
+- `get_countdown_left() -> float`: Real seconds left in the countdown; 0 outside it.
+- `start_match() -> void`: Holds the ticks and starts loading. Call it before placing the players and switching the spawners on (or in the same frame), so they're part of the loading. Does nothing while a start is under way; after one, it starts the next match (a level loaded again).
 
 ## PawnInitializer
 
@@ -206,6 +252,7 @@ Points are chosen by team and group, shuffled with the tick's random numbers (re
 - `pawn_layers: int` = `2`: The physics layers pawns are on, for the free-spot check. Pawns use layer 2.
 - `claim_ticks: int` = `2`: For how many ticks a spot it handed out counts as taken, until physics has stepped and sees the pawn there itself. 2 covers a frame that runs two ticks.
 - `max_spawns_per_tick: int` = `4`: The most pawns spawners ([`PawnSpawner`](../spawning/REFERENCE.md#pawnspawner)) may spawn in one tick; the rest wait for the next ticks, so a big wave is spread out instead of landing in one frame (a pawn costs about 3 ms to spawn; a client builds it too, NetworkSession.max_introductions_per_tick). Lower is smoother, higher fills faster. 0: no limit. Players' pawns (`spawn_player()`) are never held back, but count towards it.
+- `max_spawns_per_loading_frame: int` = `4`: In a loading phase (before play begins, `TickDriverSingleton.wait_to_begin_play()`) no ticks run, so spawners spawn this many a frame instead, behind the loading screen. 0: no limit.
 
 ### Signals
 
@@ -232,7 +279,7 @@ Points are chosen by team and group, shuffled with the tick's random numbers (re
 - `_is_free(world_node: Node3D, feet: Vector3) -> bool`: True if no pawn body is within clearance_radius of a new pawn's middle here, and no spot handed out lately is within twice clearance_radius (two pawns' worth), since physics doesn't see those pawns yet.
 - `_claim(feet: Vector3) -> void`: Remembers a spot a pawn was just put on, for claim_ticks ticks (see the README).
 - `_team_of(type_name: String) -> int`: A pawn type's team, read from its scene once: an instance is made, read and freed, without entering the tree.
-- `spawns_left_this_tick() -> int`: How many more pawns spawners may spawn this tick (`max_spawns_per_tick`); a large number with no limit.
+- `spawns_left_this_tick() -> int`: How many more pawns spawners may spawn this tick (`max_spawns_per_tick`), or this frame in a loading phase (`max_spawns_per_loading_frame`); a large number with no limit.
 
 ## TeamAttitude
 

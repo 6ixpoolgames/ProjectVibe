@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 348 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 349 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -170,6 +170,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [LookAtStep](../assets/scripts/steps/REFERENCE.md#lookatstep) | [steps](../assets/scripts/steps/README.md) | InputStep | Looks at a point, or keeps looking at a target, aimed from the pawn's eyes (pawn spec 16.7's LookAt). |
 | [LookInDirectionStep](../assets/scripts/steps/REFERENCE.md#lookindirectionstep) | [steps](../assets/scripts/steps/README.md) | InputStep | Looks one way, as a yaw and pitch in degrees, until stopped or for its length (pawn spec 16.7's LookInDirection). |
 | [MatchOptionsPanel](../assets/scripts/ui/REFERENCE.md#matchoptionspanel) | [ui](../assets/scripts/ui/README.md) | VBoxContainer | A start menu's match options, built from the settings themselves. |
+| [MatchStarter](../assets/scripts/game_mode/REFERENCE.md#matchstarter) | [game_mode](../assets/scripts/game_mode/README.md) | GameModeModule | Starts a match behind a loading screen: holds the ticks, builds the world, counts down, then play begins (Unreal's match states and BeginPlay). |
 | [MeleeAttackAbility](../assets/scripts/abilities/REFERENCE.md#meleeattackability) | [abilities](../assets/scripts/abilities/README.md) | AbilityBase | A melee swing: an action bound to &"primary", built from steps. |
 | [MeleeAttackDefinition](../assets/scripts/abilities/REFERENCE.md#meleeattackdefinition) | [abilities](../assets/scripts/abilities/README.md) | AbilityDefinition | A melee attack's settings: its timings, reach and sweep. |
 | [MeleeSweepStep](../assets/scripts/abilities/REFERENCE.md#meleesweepstep) | [abilities](../assets/scripts/abilities/README.md) | AbilityStep | An attack's hit window: a hit sphere moves along a path over length_ticks, and pawns it touches are hit. |

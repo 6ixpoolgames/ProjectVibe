@@ -41,9 +41,15 @@ spawner.get_alive()            # its living pawns
 - `spawned(pawn: Pawn)`: Sent for each pawn it spawns.
 - `pawn_died(pawn: Pawn)`: Sent when one of its pawns dies.
 
+### Constants
+
+- `GROUP = &"pawn_spawners"`: The group every PawnSpawner is in, so a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) can fill them all while loading.
+
 ### Functions
 
 - `refill_now() -> void`: Fills up now, without waiting for the replacements' delays, as fast as `SpawnManager.max_spawns_per_tick` allows.
+- `is_filled() -> bool`: True when it has nothing to spawn now: switched off, at `keep_alive` (counting replacements waiting), or at its `total_limit`. A [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) waits for this while loading.
+- `update_now() -> void`: Spawns what's missing now, as fast as the spawn manager's budget allows, without waiting for the next tick: for a loading phase, where no ticks run.
 - `get_alive() -> Pawn[]`: Its living pawns.
 - `get_spawned_total() -> int`: How many it has spawned in all.
 

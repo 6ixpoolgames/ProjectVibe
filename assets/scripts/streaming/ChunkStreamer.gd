@@ -171,6 +171,42 @@ func _build_ground_under_sources() -> void:
 				_build_now(key)
 
 
+## For a loading phase (before play begins, [method TickDriverSingleton.wait_to_begin_play]): lands, now, the ground under every point
+## given and every joined entity (each counts as a source for this, so whatever is placed in the world has ground), then every chunk
+## inside a source's load_distance, nearest first, until [param budget_usec] is used up (at least one chunk). True once none is left.
+## The landings are recorded on the current tick, as [method land_now]'s are.
+func land_wanted_now(budget_usec: int, points: PackedVector3Array = PackedVector3Array()) -> bool:
+	if not is_instance_valid(terrain) or not terrain.is_inside_tree() or not terrain.is_node_ready():
+		return true
+	var started := Time.get_ticks_usec()
+	var wanted: Array[Vector2i] = []
+	var all_points := points.duplicate()
+	for entity in EntityRegistry.get_entities():
+		var placed := entity as Node3D
+		if placed and placed.is_inside_tree():
+			all_points.append(placed.global_position)
+	for at in all_points:
+		# The chunk under it and, near an edge, the next one: as the ground guarantee does for sources.
+		for corner: Vector3 in [Vector3(-MIN_GROUND_REACH, 0.0, -MIN_GROUND_REACH), Vector3(MIN_GROUND_REACH, 0.0, -MIN_GROUND_REACH),
+				Vector3(-MIN_GROUND_REACH, 0.0, MIN_GROUND_REACH), Vector3(MIN_GROUND_REACH, 0.0, MIN_GROUND_REACH)]:
+			var key := terrain.chunk_of(at + corner)
+			if not terrain.has_chunk(key) and not wanted.has(key):
+				wanted.append(key)
+	var scores := _score_chunks(_active_sources())
+	var near: Array[Vector2i] = []
+	for key: Vector2i in scores:
+		if scores[key] <= 0.0 and not terrain.has_chunk(key) and not wanted.has(key):
+			near.append(key)
+	near.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return scores[a] < scores[b] if scores[a] != scores[b] else (a.x < b.x if a.x != b.x else a.y < b.y))
+	wanted.append_array(near)
+	for i in wanted.size():
+		if i > 0 and Time.get_ticks_usec() - started >= budget_usec:
+			return false
+		_build_now(wanted[i])
+	return true
+
+
 ## Builds and lands this chunk right now, for code that needs its ground at once (a spawn): with the tick driver it lands on this tick,
 ## recorded like any landing. Nothing to do for a chunk already landed.
 func land_now(key: Vector2i) -> void:

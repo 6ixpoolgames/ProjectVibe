@@ -45,6 +45,7 @@ With the tick driver running, chunks land on ticks (state store spec 13.12): wha
 - `get_stats() -> Dictionary`: How things stand right now, as numbers for tests, stress runs and on-screen displays.
 - `refresh_now() -> void`: Checks the sources now, instead of waiting for the next refresh. With the tick driver, before the next tick.
 - `get_landing_tick(key: Vector2i) -> int`: The tick a chunk is due to land on, or -1 if none is scheduled.
+- `land_wanted_now(budget_usec: int, points: PackedVector3Array = PackedVector3Array()) -> bool`: For a loading phase (before play begins, `TickDriverSingleton.wait_to_begin_play()`): lands, now, the ground under every point given and every joined entity (each counts as a source for this, so whatever is placed in the world has ground), then every chunk inside a source's load_distance, nearest first, until `budget_usec` is used up (at least one chunk). True once none is left. The landings are recorded on the current tick, as `land_now()`'s are.
 - `land_now(key: Vector2i) -> void`: Builds and lands this chunk right now, for code that needs its ground at once (a spawn): with the tick driver it lands on this tick, recorded like any landing. Nothing to do for a chunk already landed.
 
 ## PawnStreamingSource

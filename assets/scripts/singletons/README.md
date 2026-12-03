@@ -31,6 +31,8 @@ Everything that simulates registers with `TickDriver` and gets called once a tic
 |---|---|---|
 | `tick_rate` (or project setting `project_base/network/tick_rate`, or `-- --tick-rate=30`) | the physics rate | Ticks per second, chosen before a match |
 | `max_ticks_per_frame` | 3 | Most ticks one frame may run; the rest of the time is dropped |
+| `catch_up_budget` | 1.0 | A frame starts no more ticks than fit before their recent cost reaches this share of a tick's length (the catch-up spiral's brake) |
+| `slowed_below` | 0.9 | `sim_speed` below this sends `slowed_changed(true)` |
 | `load_ladder_enabled` | on | When overloaded, AI pawns run every 2nd or 4th tick |
 | `load_step_override` | automatic | Forces the load step (tests pin it to 1) |
 | `history_depth` | 64 | Ticks of history the state store keeps |
@@ -50,7 +52,7 @@ One tick runs: `before_tick`, every `_tick_input`, every `_tick_capture_input`, 
 - Gotcha: if a participant also defines `_physics_process` (a fallback for when there's no driver), turn it off with `set_physics_process(false)` in `_ready`, not `_enter_tree`. Godot switches it on at ready, and the object would tick twice. See `samples/TickSamplePawn.gd`.
 
 **Time.**
-- At most `max_ticks_per_frame` ticks a frame; time beyond that is dropped (the game slows down instead of freezing) and counted in `dropped_ticks`.
+- At most `max_ticks_per_frame` ticks a frame, and no more than start before their recent cost reaches `catch_up_budget` of a tick's length (the first always runs; set through Godot's own catch-up limit, so no physics step runs without a tick); time beyond that is dropped (the game slows down instead of freezing) and counted in `dropped_ticks`. `sim_speed` says how fast the game has run lately against real time.
 - `tick_factor` scales how fast ticks happen (time dilation). The netcode nudges it on clients; it is 1.0 offline and on the server.
 - A frame with more than one tick (dilation, catching up, or a tick rate above the physics rate) calls each participant's optional `_sync_collision()` between its ticks, so bodies collide with each other's latest positions. Frames with one tick pay nothing. `step()` is for tests and doesn't do this. Only entities with a `TickStateComponent` get it.
 - `active = false` pauses ticking, and nothing builds up while paused.

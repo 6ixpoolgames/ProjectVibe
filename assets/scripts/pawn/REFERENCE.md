@@ -60,6 +60,7 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 
 - `team_changed(pawn: Pawn, old_team: int, new_team: int)`: Sent when this pawn's team changes, for the TeamRegistry (GameMode.team_registry), which keeps the counts.
 - `gameplay_event_received(event: GameplayEventData)`: Sent for each gameplay event this pawn receives (`send_event()`): Health running out, damage taken, and a game's own.
+- `play_began(pawn: Pawn)`: Sent once, when play begins for this pawn (its `_begin_play()`), after its parts have had theirs.
 
 ### Constants
 
@@ -68,6 +69,7 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 
 ### Functions
 
+- `_begin_play() -> void`: Play begins for this pawn ([`EntityRegistry`](../entities/REFERENCE.md#entityregistry), Unreal's BeginPlay): once in its life, after its `_ready`, when the match starts or, spawned later, right after its ready. Each of its direct children with a `_begin_play()` gets it, in order, then `play_began` is sent. For work that needs the whole world there (other pawns, the ground), not just the pawn's own parts.
 - `is_keeping_world_loaded() -> bool`: True while this pawn keeps the world loaded around it on this machine: its `streaming_source` counts (a player has it, or its keeps_world_loaded is on, and it's simulated here). The AI switch-off leaves such a pawn on.
 - `get_visual() -> Node3D`: The node that follows the body smoothly, for hanging things from. With no Visual, it's the body.
 - `_on_lingering_started(lingering: NetworkEntity) -> void`: Its entity was despawned while its projectiles still fly (NetworkSession.despawn): it lingers until they end, hidden, not ticking and not colliding, so their hits still have their ability, and frees itself the tick after the last ends.

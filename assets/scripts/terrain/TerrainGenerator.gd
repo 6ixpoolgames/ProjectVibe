@@ -910,6 +910,14 @@ func _rebuild_collision(key: Vector2i, triangles: PackedVector3Array, live := tr
 		_add_collision_to_scene(key)
 
 
+# A held chunk's collision body is out of the scene, so freeing the terrain wouldn't free it: it's freed here.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		for collision_node: CollisionShape3D in _collision_nodes.values():
+			if is_instance_valid(collision_node) and collision_node.get_parent() and collision_node.get_parent().get_parent() == null:
+				collision_node.get_parent().free()
+
+
 # Puts a chunk's collision body in the scene, if it isn't, and announces it.
 func _add_collision_to_scene(key: Vector2i) -> void:
 	var collision_node: CollisionShape3D = _collision_nodes.get(key)

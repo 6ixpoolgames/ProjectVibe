@@ -27,6 +27,11 @@ signal after_tick(dt: float, tick: int)
 signal after_simulate(dt: float, tick: int)
 ## Sent once a frame, after the frame's last tick.
 signal after_tick_loop
+## Sent when the game starts or stops running slower than real time: [member sim_speed] fell below [member slowed_below], or came back
+## above it. A game can show it (a "server busy" indicator); on a client, the netcode follows the server's pace on its own.
+signal slowed_changed(slowed: bool)
+## Sent when play begins ([method begin_play]): tick play starts, and every entity has had its [code]_begin_play()[/code].
+signal play_began(tick: int)
 ## Sent when a rollback's replay is over: it went back to from_tick and replayed up to to_tick.
 signal after_rollback(from_tick: int, to_tick: int)
 ## State is back to from_tick and the replay is about to run. A correction can move a pawn here, and anything that must be ready
@@ -51,6 +56,14 @@ const REFERENCE_RATE := 60
 	set(value):
 		max_ticks_per_frame = maxi(1, value)
 		_apply_physics_rate()
+## The catch-up budget, as a share of one tick's length (1.0: 16.7 ms at 60): a frame starts no more ticks than fit before their recent
+## cost reaches it (the first always runs), and the rest of the time is dropped, so a slow machine runs the game slower instead of
+## spending every frame catching up (the catch-up spiral: more ticks a frame, longer frames, more ticks due). Lower keeps frames shorter
+## and slows the game sooner. 0: no budget, only [member max_ticks_per_frame]. Only the autoload uses it, through Godot's
+## [code]max_physics_steps_per_frame[/code], so no physics step runs without a tick ([method ticks_within_budget]).
+@export_range(0.0, 4.0, 0.05) var catch_up_budget := 1.0
+## [member sim_speed] below this counts as slowed ([signal slowed_changed]).
+@export_range(0.0, 1.0, 0.01) var slowed_below := 0.9
 ## On, the autoload sets Godot's physics rate to the tick rate, so there is one tick per physics step. Off, physics keeps the project's
 ## rate with ticks at another.
 @export var physics_follows_tick_rate := true
@@ -84,6 +97,13 @@ var tick: int = 0
 var tick_factor: float = 1.0
 ## Ticks dropped by the [member max_ticks_per_frame] limit, plus time Godot dropped beyond its own limit; for diagnostics.
 var dropped_ticks: int = 0
+## How fast the game has run lately against real time, from 0 to 1, over half-second windows: 1.0 runs every tick due, 0.7 runs 7 in 10
+## (the rest dropped by the catch-up budget or [member max_ticks_per_frame]). Only the autoload measures it; 1.0 elsewhere.
+var sim_speed := 1.0
+## True while [member sim_speed] is below [member slowed_below].
+var slowed := false
+## True during a loading phase: from [method wait_to_begin_play] until [method begin_play]. No ticks run; time is dropped, not owed.
+var waiting_to_begin_play := false
 ## Ticks run since the driver started, rollback replays left out; for diagnostics. Unlike [member tick], a jump ([method set_tick])
 ## doesn't move it.
 var ticks_run: int = 0
@@ -106,6 +126,14 @@ var _last_frame_usec := 0 # when the last rendered frame's _process ran, for its
 var _frame_share := 0.0 # the last rendered frame's length as a share of a tick, when it ran clearly over one; else 0
 const FRAME_SHARE_CAP := 1.5 # the most one overrunning frame counts as, as a share of a tick
 var _physics_steps_this_frame := 0 # physics steps since the last rendered frame
+var _fed_this_frame := 0.0 # game time advance() was fed since the last rendered frame
+var _ticks_this_frame := 0 # ticks advance() ran since the last rendered frame
+var _tick_usec_average := 0.0 # what a tick has cost lately, for the catch-up budget
+var _steps_allowed := 3 # Godot's catch-up limit this frame: max_ticks_per_frame, or fewer under the catch-up budget
+var _speed_window_time := 0.0 # sim_speed's window: game time due
+var _speed_window_ticks := 0 # and ticks run
+const SPEED_WINDOW := 0.5 # seconds of game time per sim_speed reading
+var _fixed_fps := OS.get_cmdline_args().has("--fixed-fps") # frames are a fixed length, not the wall clock's
 # REFACTOR: profile is a second way of timing work beside diagnostics' PerfScopes, with its own names and its own switch. One timing
 # tool would be one place to look and one thing to learn (reusable).
 ## On, each tick phase adds up its time in microseconds into [member profile], for finding what's slow. Off, it costs a few flag checks
@@ -179,14 +207,63 @@ func _physics_process(delta: float) -> void:
 # (a frame that ran the most steps and was longer than they cover) in dropped_ticks. Only the autoload, which sets Godot's limit.
 func _process(delta: float) -> void:
 	var steps := _physics_steps_this_frame
+	var fed := _fed_this_frame
+	var ran := _ticks_this_frame
 	_physics_steps_this_frame = 0
+	_fed_this_frame = 0.0
+	_ticks_this_frame = 0
+	var last_frame := _last_frame_usec
 	_note_frame_length()
-	if not active or steps < max_ticks_per_frame or not (is_inside_tree() and get_parent() == get_tree().root):
+	if not active or waiting_to_begin_play or not (is_inside_tree() and get_parent() == get_tree().root):
 		return
+	# Wall clock, not delta: when Godot drops time at its catch-up limit it also shortens the frame's delta to match, which would hide
+	# the slowdown. Under --fixed-fps there's no wall clock to follow, so delta it is.
+	var real := float(_last_frame_usec - last_frame) / 1000000.0 if last_frame > 0 and not _fixed_fps else delta
+	real = minf(real, 1.0) # a hitch (loading, a breakpoint) isn't a slowed game
+	_note_speed(real * tick_factor, ran)
+	var limit := _steps_allowed
+	_apply_catch_up_budget()
+	if steps < limit:
+		return
+	# What advance() dropped is counted there; this is only what Godot never fed it.
 	var dt := get_tick_dt()
-	var behind := delta * tick_factor - steps * dt
+	var behind := real * tick_factor - fed
 	if behind >= dt:
 		dropped_ticks += int(behind / dt)
+
+
+## How many ticks the next frame may run under [member catch_up_budget], for ticks costing about [param tick_usec] each: as many as
+## start before the budget is spent (the first always runs), at most [member max_ticks_per_frame]. With no budget, that limit.
+func ticks_within_budget(tick_usec: float) -> int:
+	if catch_up_budget <= 0.0 or tick_usec <= 0.0:
+		return max_ticks_per_frame
+	return clampi(ceili(catch_up_budget * get_tick_dt() * 1000000.0 / tick_usec), 1, max_ticks_per_frame)
+
+
+# The budget works through Godot's own catch-up limit, set for the next frame from what ticks have cost lately: Godot then drops the
+# time itself. Dropping it in advance() instead left Godot stepping the physics engine on steps that ran no tick, which moved bodies
+# between ticks and broke determinism (the determinism check at 20 fps with the budget: an archer apart from tick 412).
+func _apply_catch_up_budget() -> void:
+	if not physics_follows_tick_rate:
+		return
+	_steps_allowed = ticks_within_budget(_tick_usec_average)
+	if Engine.max_physics_steps_per_frame != _steps_allowed:
+		Engine.max_physics_steps_per_frame = _steps_allowed
+
+
+# sim_speed: ticks run against ticks due, over windows of SPEED_WINDOW, and slowed_changed when it crosses slowed_below.
+func _note_speed(due_time: float, ran: int) -> void:
+	_speed_window_time += due_time
+	_speed_window_ticks += ran
+	if _speed_window_time < SPEED_WINDOW:
+		return
+	sim_speed = clampf(_speed_window_ticks * get_tick_dt() / _speed_window_time, 0.0, 1.0)
+	_speed_window_time = 0.0
+	_speed_window_ticks = 0
+	var now_slowed := sim_speed < slowed_below
+	if now_slowed != slowed:
+		slowed = now_slowed
+		slowed_changed.emit(slowed)
 
 
 # --- Registry ----------------------------------------------------------------------------------
@@ -278,8 +355,11 @@ func _phases_of(o: Object) -> int:
 ## Feeds elapsed time in and runs the ticks it covers, at most [member max_ticks_per_frame] (the rest is dropped and counted). Called every
 ## physics frame while [member active]; tests call it directly.
 func advance(elapsed: float) -> void:
+	if waiting_to_begin_play:
+		return # a loading phase: the time isn't owed, so it's not counted as dropped either
 	var dt := get_tick_dt()
 	_accumulator += elapsed * tick_factor
+	_fed_this_frame += elapsed * tick_factor
 	if _accumulator < dt:
 		return
 	before_tick_loop.emit()
@@ -289,14 +369,41 @@ func advance(elapsed: float) -> void:
 		# (up to 21 cm in testing; netcode spec 4.2). Frames with one tick pay nothing.
 		if ran > 0:
 			_sync_collision_world()
+		var started := Time.get_ticks_usec()
 		_run_tick(dt)
+		_tick_usec_average = lerpf(_tick_usec_average, float(Time.get_ticks_usec() - started), 0.1) if _tick_usec_average > 0.0 \
+			else float(Time.get_ticks_usec() - started)
+		_ticks_this_frame += 1
 		_accumulator -= dt
 		ran += 1
-	if _accumulator >= dt: # hit the limit: drop the rest so we don't fall further behind
+	if _accumulator >= dt: # hit a limit: drop the rest so we don't fall further behind
 		var skipped := int(_accumulator / dt)
 		dropped_ticks += skipped
 		_accumulator -= skipped * dt
 	after_tick_loop.emit()
+
+
+## Starts a loading phase (a [MatchStarter] does this): no ticks run until [method begin_play], so streaming, spawning and building the
+## world can take as many frames as they need without the game moving; entities joining meanwhile wait for their
+## [code]_begin_play()[/code] ([method EntityRegistry.wait_for_begin_play]). Tools that build the world in this phase do it outside ticks
+## (ChunkStreamer.land_wanted_now, the spawners through SpawnManager's loading budget).
+func wait_to_begin_play() -> void:
+	waiting_to_begin_play = true
+	_accumulator = 0.0
+	EntityRegistry.wait_for_begin_play()
+
+
+## Ends the loading phase: records every entity's row for the current tick (the state play starts from, as a load does), then every
+## entity gets [code]_begin_play()[/code] ([method EntityRegistry.begin_play]), [signal play_began] is sent, and ticks run from the next
+## frame. Does nothing outside a loading phase.
+func begin_play() -> void:
+	if not waiting_to_begin_play:
+		return
+	commit_now(tick)
+	waiting_to_begin_play = false
+	_accumulator = 0.0
+	EntityRegistry.begin_play()
+	play_began.emit(tick)
 
 
 ## Runs exactly one tick now, whatever the time. For tests and tools.
@@ -734,4 +841,5 @@ func _apply_physics_rate() -> void:
 	if Engine.physics_ticks_per_second != _rate:
 		Engine.physics_ticks_per_second = _rate
 	# Godot's catch-up limit follows this one, so a frame never runs more ticks than max_ticks_per_frame (see there).
+	_steps_allowed = max_ticks_per_frame
 	Engine.max_physics_steps_per_frame = max_ticks_per_frame

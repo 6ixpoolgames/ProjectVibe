@@ -131,6 +131,7 @@ func _ready() -> void:
 			TickDriver.load_step_override = 1
 		elif argument.begins_with("--ranged-share="): # Claude 2026-11-23
 			ranged_share = float(argument.trim_prefix("--ranged-share="))
+	starts_with_loading = true # Claude 2026-12-03: offline, behind a loading screen (ArenaSample._start_match_loading)
 	if quit_after_ticks > 0:
 		var last_tick := TickDriver.tick + quit_after_ticks
 		TickDriver.after_tick.connect(func(_dt: float, tick: int) -> void:

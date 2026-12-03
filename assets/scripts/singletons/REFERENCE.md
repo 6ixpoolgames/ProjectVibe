@@ -363,6 +363,8 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 
 - `tick_rate: int` = `0`: Ticks per second; 0 is the project setting, else the physics rate. Fixed before a match (scaling spec 7): clients take the server's in the handshake. A dedicated server can set it with `-- --tick-rate=30`.
 - `max_ticks_per_frame: int` = `3`: Most ticks one frame may run; the rest of the time is dropped (the game slows down instead of freezing). The autoload sets Godot's `max_physics_steps_per_frame` to match, since that limit is the one that really counts.
+- `catch_up_budget: float` = `1.0`: The catch-up budget, as a share of one tick's length (1.0: 16.7 ms at 60): a frame starts no more ticks than fit before their recent cost reaches it (the first always runs), and the rest of the time is dropped, so a slow machine runs the game slower instead of spending every frame catching up (the catch-up spiral: more ticks a frame, longer frames, more ticks due). Lower keeps frames shorter and slows the game sooner. 0: no budget, only `max_ticks_per_frame`. Only the autoload uses it, through Godot's `max_physics_steps_per_frame`, so no physics step runs without a tick (`ticks_within_budget()`).
+- `slowed_below: float` = `0.9`: `sim_speed` below this counts as slowed (`slowed_changed`).
 - `physics_follows_tick_rate: bool` = `true`: On, the autoload sets Godot's physics rate to the tick rate, so there is one tick per physics step. Off, physics keeps the project's rate with ticks at another.
 - `active: bool` = `true`: False pauses ticking.
 - `history_depth: int` = `64`: Ticks of history `store` keeps: the deepest any reader needs (rollback, lag compensation, snapshot baselines). Applies while the store is empty, so set it before entities arrive.
@@ -374,6 +376,9 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `tick: int` = `0`: Current tick number: the last tick that ran, 0 before any. Change it only with `set_tick()`.
 - `tick_factor: float` = `1.0`: Time dilation multiplier: how fast ticks happen. 1.0 offline and on the server; on a client the netcode nudges it to keep its clock right.
 - `dropped_ticks: int` = `0`: Ticks dropped by the `max_ticks_per_frame` limit, plus time Godot dropped beyond its own limit; for diagnostics.
+- `sim_speed: float` = `1.0`: How fast the game has run lately against real time, from 0 to 1, over half-second windows: 1.0 runs every tick due, 0.7 runs 7 in 10 (the rest dropped by the catch-up budget or `max_ticks_per_frame`). Only the autoload measures it; 1.0 elsewhere.
+- `slowed: bool` = `false`: True while `sim_speed` is below `slowed_below`.
+- `waiting_to_begin_play: bool` = `false`: True during a loading phase: from `wait_to_begin_play()` until `begin_play()`. No ticks run; time is dropped, not owed.
 - `ticks_run: int` = `0`: Ticks run since the driver started, rollback replays left out; for diagnostics. Unlike `tick`, a jump (`set_tick()`) doesn't move it.
 - `load_ladder: Object` = `null`: The load ladder's rule (a [`LoadLadder`](../game_mode/REFERENCE.md#loadladder)), which the [`SignificanceManager`](../game_mode/REFERENCE.md#significancemanager) sets while it runs; null: the step stays at 1 (unless `load_step_override` says otherwise). The driver measures the load and applies the step; the rule decides it.
 - `load_step_override: int` = `0`: 0: automatic. 1, 2 or 4: forced, for testing a level or a game that wants one.
@@ -391,6 +396,8 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `after_tick(dt: float, tick: int)`: Sent at the end of each tick, after every phase. A rollback from here counts this tick as finished.
 - `after_simulate(dt: float, tick: int)`: Sent after every participant has simulated and the `scheduler`'s actions due then (hits) have run, before anything is recorded (pawn spec 15.1). Not sent during a replay.
 - `after_tick_loop()`: Sent once a frame, after the frame's last tick.
+- `slowed_changed(slowed: bool)`: Sent when the game starts or stops running slower than real time: `sim_speed` fell below `slowed_below`, or came back above it. A game can show it (a "server busy" indicator); on a client, the netcode follows the server's pace on its own.
+- `play_began(tick: int)`: Sent when play begins (`begin_play()`): tick play starts, and every entity has had its `_begin_play()`.
 - `after_rollback(from_tick: int, to_tick: int)`: Sent when a rollback's replay is over: it went back to from_tick and replayed up to to_tick.
 - `rollback_state_loaded(from_tick: int)`: State is back to from_tick and the replay is about to run. A correction can move a pawn here, and anything that must be ready before it moves (the ground, say) gets its chance now.
 - `load_step_changed(step: int)`: Sent when `load_step` changes (see the load ladder in the README).
@@ -400,10 +407,12 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `TICK_RATE_SETTING = "project_base/network/tick_rate"`: The project setting for the tick rate. 0 or missing: the project's physics rate.
 - `REFERENCE_RATE = 60`: Settings counted in ticks are written for 60 ticks a second, whatever rate a game runs at. `ticks_at_rate()` turns one into ticks at this match's rate.
 - `FRAME_SHARE_CAP = 1.5`
+- `SPEED_WINDOW = 0.5`
 - `PROFILE_COUNTS = Array[String](["ticks", "rollbacks", "rollback_ticks"])`: The entries of `profile` that count things. The rest are times in microseconds.
 
 ### Functions
 
+- `ticks_within_budget(tick_usec: float) -> int`: How many ticks the next frame may run under `catch_up_budget`, for ticks costing about `tick_usec` each: as many as start before the budget is spent (the first always runs), at most `max_ticks_per_frame`. With no budget, that limit.
 - `register(participant: Object, order: int = 0) -> void`: Adds a participant. `order`: lower runs first within each phase; equal order keeps registration order. Registering twice changes nothing; during a tick it takes effect next tick. Gotcha: a participant that also has _physics_process must turn it off in _ready, not _enter_tree, or it ticks twice.
 - `replace_store(new_store: Object) -> void`: Swaps in a new, empty store (null: a fresh one of the kind `use_native_store` picks). The driver makes its first store with it; tests use it to compare the two kinds. Entities already recorded stay in the old one, so call it before they arrive.
 - `unregister(participant: Object) -> void`: Removes a participant. During a tick its calls stop at once (a pawn despawned mid-tick isn't simulated or recorded). Freed ones are dropped by themselves.
@@ -412,6 +421,8 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `is_registered(participant: Object) -> bool`: True if this participant is registered.
 - `get_participant_count() -> int`: How many participants are registered.
 - `advance(elapsed: float) -> void`: Feeds elapsed time in and runs the ticks it covers, at most `max_ticks_per_frame` (the rest is dropped and counted). Called every physics frame while `active`; tests call it directly.
+- `wait_to_begin_play() -> void`: Starts a loading phase (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) does this): no ticks run until `begin_play()`, so streaming, spawning and building the world can take as many frames as they need without the game moving; entities joining meanwhile wait for their `_begin_play()` (`EntityRegistry.wait_for_begin_play()`). Tools that build the world in this phase do it outside ticks (ChunkStreamer.land_wanted_now, the spawners through SpawnManager's loading budget).
+- `begin_play() -> void`: Ends the loading phase: records every entity's row for the current tick (the state play starts from, as a load does), then every entity gets `_begin_play()` (`EntityRegistry.begin_play()`), `play_began` is sent, and ticks run from the next frame. Does nothing outside a loading phase.
 - `step() -> void`: Runs exactly one tick now, whatever the time. For tests and tools.
 - `get_tick_rate() -> int`: Ticks per second this match runs at.
 - `ticks_at_rate(reference_ticks: int) -> int`: A setting counted in ticks at the reference rate (60 a second) as ticks at this match's rate, so it lasts the same time: round(ticks × rate ÷ 60), at least 1 if the setting is above 0; 0 and negative come back unchanged. An 8-tick wind-up is 4 ticks at 30.

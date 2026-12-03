@@ -38,9 +38,11 @@ func _ready() -> void:
 	print("--- Tick driver self-test ---")
 	_test_phases_and_order()
 	_test_timing()
+	_test_catch_up_budget()
 	_test_registry_changes()
 	_test_helpers()
 	_test_autoload()
+	_test_begin_play()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -136,6 +138,22 @@ func _test_timing() -> void:
 	d.free()
 
 
+# Claude 2026-12-03: the catch-up budget, as the number of ticks the next frame may run (the autoload hands it to Godot's own
+# catch-up limit, so no physics step runs without a tick). 16.7 ms at 60 with a budget of 1.0.
+func _test_catch_up_budget() -> void:
+	var d := _driver()
+	d.max_ticks_per_frame = 3
+	_check(d.ticks_within_budget(10000.0) == 2, "10 ms ticks: 2 start before 16.7 ms is spent")
+	_check(d.ticks_within_budget(20000.0) == 1, "20 ms ticks: the first always runs, no more")
+	_check(d.ticks_within_budget(2000.0) == 3, "cheap ticks: max_ticks_per_frame still caps")
+	_check(d.ticks_within_budget(0.0) == 3, "no cost measured yet: max_ticks_per_frame")
+	d.catch_up_budget = 0.5
+	_check(d.ticks_within_budget(10000.0) == 1, "a budget of half a tick: 1 tick of 10 ms")
+	d.catch_up_budget = 0.0
+	_check(d.ticks_within_budget(20000.0) == 3, "budget 0: only max_ticks_per_frame")
+	d.free()
+
+
 func _test_registry_changes() -> void:
 	var d := _driver()
 	_log.clear()
@@ -193,6 +211,26 @@ func _test_autoload() -> void:
 	_check(n is TickDriverSingleton, "TickDriver autoload exists")
 	if n:
 		_check(n.get_tick_rate() == Engine.physics_ticks_per_second, "autoload defaults to one tick per physics frame")
+
+
+# Claude 2026-12-03: a loading phase holds the ticks without owing the time; begin play records the start and lets them run.
+func _test_begin_play() -> void:
+	var d := _driver()
+	var began := []
+	d.play_began.connect(func(t: int) -> void: began.append(t))
+	d.advance(2.0 / 60.0)
+	_check(d.tick == 2, "before a loading phase, ticks run")
+	d.wait_to_begin_play()
+	_check(not EntityRegistry.has_begun_play(), "the loading phase tells the entity registry")
+	d.advance(5.0 / 60.0)
+	_check(d.tick == 2 and d.dropped_ticks == 0, "loading: no tick runs, and the time isn't owed or counted as dropped")
+	d.begin_play()
+	_check(began == [2] and EntityRegistry.has_begun_play(), "begin_play: play_began on the held tick, and the registry has begun play")
+	d.advance(1.0 / 60.0)
+	_check(d.tick == 3, "then ticks run from where they were held")
+	d.begin_play()
+	_check(began == [2], "begin_play outside a loading phase does nothing")
+	d.free()
 
 
 func _check(ok: bool, what: String) -> void:

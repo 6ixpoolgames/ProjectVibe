@@ -140,6 +140,20 @@ Owner's decisions, 2026-11-16:
 
 ## To-do *(logged as they come up, so nothing is lost)*
 
+- **Per-pawn cost: design around fewer full-brain pawns** *(the owner, 2026-12-03: "write it down as to do"; slim everything down in the meantime)*. Profiling ([scaling spec 0.2](scaling/SCALING_SPEC.md)) after many cut passes:
+  - **AI: accept the per-pawn brain's cost.** Each pawn's own brain is what makes the AI good (~30 µs a pawn a tick). Rather than forcing it to also serve huge crowds, the base promises a number of full-brain pawns at load step 1 (today ~95 at 50% of the tick, limit ~170), and the netcode's 1000-pawn aspiration becomes full brains up to that number and **horde AI** beyond it: an option a game picks, with one brain per group, flow fields instead of a path per pawn, and per-pawn work only near players. To decide: the promised number, and horde AI's design (after tier 1).
+  - **Input-based replay** *(agreed 2026-12-03)*: record inputs and orders, re-simulate, with staggered per-entity state corrections every few ticks that also detect desyncs. Replaces per-tick state recording (~0.57 ms a tick). A proposal comes first.
+  - **Host snapshot sending** (~2 ms a tick for one client) grows with every client: measure with several bot clients against the 100-200 player target.
+  - **Entity interpolation on clients** (applying snapshots to remote pawns and smoothing them between snapshots, 3-4 ms a tick at ~100 pawns): grows with how many pawns each client is shown.
+  - **Spawning**: pacing spawns only moves the cost (8 a tick on the host, 4 builds a frame on clients) and the packed-scene cache lost in battle; a match start hold covers the start and joining, pooling (below) is what makes mid-match spawns cheaper, and the hold is where its stock would be built.
+  - **Abilities** (~2.3 ms a tick): the scaling spec's lever B, built-in abilities in C++, is a design to discuss.
+- **Match start, after the offline loading phase** *(built offline 2026-12-03: `MatchStarter`, begin play)*:
+  - **The network loading barrier**: clients load and report ready, the server holds until all have (or a timeout), then sends "begin play at tick N"; late joiners load on their own while the server runs. A packet in both codecs.
+  - **A held game for overload** (the owner's freeze idea): below a `sim_speed` floor for a while, hold the ticks with a "server busy" or "waiting for player" indicator, sent to clients. Needs the same packet.
+  - **Nav in the loading phase**: nav still lands on ticks after play begins, as before; pumping NavServer while loading would have AI paths ready on tick 1.
+  - **The loading screen proper** is the UI framework's: the mass battle's black fade and numbers are a test bed's stand-in, driven by `MatchStarter.state_changed` and `countdown_changed`.
+  - **Pooling's stock** can be built in the loading phase (see pooling below).
+
 - **Reusing pawn nodes (pooling)** *(the owner, 2026-11-29: "probably worth doing eventually")*. A despawned pawn parked by type and handed to the next spawn of that type, instead of built again. It would save about 3 ms of a mass battle spawn's 6.3 ms (building the scene and the parts' `_ready`), on top of the spawn caches of 2026-11-29. Its cost is the reset contract: every component's live state back to as-new, signal connections from outside dropped, references by instance id (generation counters), nodes added in play, and a test that a reused pawn matches a fresh one. The spawn profile (starting values per pawn type, open to perks) goes with `PawnDefinition` in pawn spec 16.10 step 10.
 
 - **Netcode review follow-ups** *(the owner, 2026-12-01: "log this as Todo for now"; from the review whose fixes went in as 09677f5)*.

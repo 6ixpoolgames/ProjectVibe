@@ -1,6 +1,6 @@
 <!-- Written by Claude (claude-opus-5-5), 2026-11-09: the tier 1 plan for running many more pawns on a server: plain data, worker threads and the owner's scheduler. From the 2026-11-09 discussion with the owner. A draft to agree, nothing built. -->
 
-# Scaling Spec v0.9 (tier 1, being built)
+# Scaling Spec v1.1 (tier 1, being built)
 
 **Status:** agreed by the owner on 2026-11-09 ("Ok. Proceed") and being built, step by step (section 10). **Built:** step 1, the pawn table (3.1); step 2, the job scheduler, the table's columns and the sensing job (3.2, 4.2); step 3, the contract's exceptions (5.1); step 4, line of sight in C++ (6.1); step 6, the tick rate chosen per match (7.2). Step 5 is under way: 5a to 5c built, 5d in part (6.2). The groundwork it stands on is pawn spec 15.
 **Scope:** how a server runs many more pawns: a shared table of plain pawn data, worker threads with the owner's scheduler, the AI on workers, simulating far-away pawns less often, crowd movement for AI units, and per-client network work. Clients change little.
@@ -18,6 +18,7 @@
 - v0.9 (2026-11-09): step 5 set aside for now, the owner's call: the built-in behaviours score with fixed numbers, not curves, so considerations as data would be a new scoring system, and decisions were only about 0.7 ms a tick at 200 pawns. Step 6 built (7.2): physics steps at the tick rate too; the netcode's margins stay in whole ticks.
 - v1.0 (2026-11-17, Claude, a draft for the owner): step 5 revisited after the mass battle measurements (AI 7.4 of 23.2 ms at 600 pawns): AI decisions in C++ on the worker threads, deciding split from acting (6.2), with four questions.
 - v0.8 (2026-11-09): step 4 built (6.1). The terrain is triangles, not a heightmap, so line of sight holds the same triangles physics has, and triangle meshes are exact instead of bounding boxes. Recording what's seen stays on the main thread for now (6.1).
+- v1.1 (2026-12-03, Claude): working targets and measured hotspots (0.2). The owner's call: the targets steer, they aren't a bar; if incremental cuts don't get close, pivot to a larger change.
 
 ---
 
@@ -85,6 +86,34 @@ The owner asked whether 500 fighting units on a 4-core dedicated server is reach
 - The network tests haven't been run at 30 yet.
 
 Open question 7.
+
+### 0.2 Working targets and hotspots *(2026-12-03)*
+
+**Targets steer the work, they aren't a bar** (the owner's call): if incremental cuts aren't getting close, pivot to a larger change (a 30 Hz tick, built-in abilities in C++, crowd movement) rather than chasing small savings.
+
+| Target | Where it was (2026-12-02, owner's PC) |
+|---|---|
+| **Tick:** 100 units (`--size=25`) at load step 1, under 50% of the tick (8.3 ms), about 80 µs a pawn | ~10.5 ms (62-65%), load step 2-4, ~105 µs a pawn. Flat since 2026-11-28 (10.5 ms after the per-pawn cuts, `docs/pawn/PER_PAWN_COST_PROPOSAL.md`); it doubled from 5.0 ms between 11-19 and 11-28 as AI memory and senses, ability steps, the state store and replay recording landed |
+| **Player host:** a windowed host with 100 animated units and effects holds 60 fps: about one tick a frame, per-frame scripts ≤ 3 ms, drawing CPU ≤ 3 ms | ~48 ms frames (20 fps), 2.8 ticks a frame (catch-up loop), per-frame scripts ~9-10 ms. With the catch-up budget (2026-12-03): 23-26 fps, 2 ticks a frame, the game at ~82% speed; a networked host's tick is ~10-12 ms, so 2 ticks plus ~10 ms of per-frame scripts is the frame |
+| **Dedicated server:** builds and runs nothing visual | Met: animator, toys, swords and effects switch off with no display (`RunEnvironment.runs_visuals`, `VfxManager.draws`) |
+
+**Hotspots to assess** (`mass_battle_measure -- --size=25 --spawn-distance=40 --scopes`, headless, ms a tick; scopes add some overhead):
+
+| Hotspot | Cost | Notes |
+|---|---|---|
+| AI (`ai`) | ~3.0 | deciding 1.1 (behaviour 0.6, state 0.3, target 0.27, C++ 0.3), sensing 0.95 (sight refresh 0.26, hearing full pass 0.17, sight full pass 0.16), behaviour ticks 0.35, running checks 0.2, activation 0.13 |
+| Abilities (`pawn.abilities`) | ~2.3 | actions 0.8, locomotion 0.33 |
+| Input (`pawn.input`) | ~1.2 | behaviour steps 0.7 |
+| State store commit | ~0.2 | was ~1.0: containers deep-copied on every commit, fixed 2026-12-03 |
+| After the tick | 1.2-1.7 | replay recording 0.57, the spawner 0.36 (spawn waves), the sight job start 0.12, terrain nav feeder 0.05 |
+| Crowd movement | ~0.5 | |
+| Before the tick | ~0.25 | significance manager 0.14, chunk streamer 0.1 |
+| Unscoped in input and simulate | ~0.4 each | per-pawn calls outside the scopes, spread thin |
+| Spawning | 3.5-4 ms a unit | 0.7 building, ~3.1 entering the tree (gameplay parts, not visuals); the 60-100 ms worst frames in waves |
+| Host only: sending snapshots | 1.6-2.0 | one client |
+| Client: placing remote pawns | 3-4 | per tick |
+| Host only: per-frame scripts | ~10 ms a frame | character animation ~6 (the player's camera close in, so many near-tier characters with foot IK and head look; ~0.5 offline with a far camera), `VfxManager`'s ability watcher ~3 (every pawn's abilities fetched and hashed each frame), effect updates ~0.9, smoothing 0.4, diagnostics 0.35. Offline in a window with mannequins: 59 fps, scripts 3.4 ms; the catch-up loop is a host problem |
+| Character animation, per character (mannequins, ~100 forced to one tier) | near ~75-87 µs a frame; frozen ~5.5 µs | near: `AnimationTree.advance` ~30-38 µs (the engine), the animator's reads and parameter writes ~20-25 µs (GDScript), the rest of `update` ~20 µs; foot IK and head look run as skeleton modifiers outside the pass (~20-25 µs more, animation's measure). The tier is by distance only, so a crowd around the player's camera puts ~70 characters on near. Candidates: a cap on how many are near (nearest N, the rest mid), reads and writes only when their inputs change |
 
 ---
 

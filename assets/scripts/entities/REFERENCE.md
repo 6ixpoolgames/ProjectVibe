@@ -35,6 +35,8 @@ One join point for every entity: a pawn, a projectile, anything that matters to 
 
 A static class with no autoload, like [`EntityNumber`](#entitynumber): every entity uses it, whichever game modules run. The entity table ([`SharedEntityTable`](#sharedentitytable)) is told first; then each subscriber, by priority (lower first, then the order they subscribed), and on leaving in the reverse order. A subscriber is any object with `entity_joined(entity: Node)` and `entity_left(entity: Node)`; it may ask for pawns only, and to hear of an entity only once it's ready (its parts set up). One that subscribes late hears at once about every entity already joined, so a module starting mid-game catches up. The standard idea: Unreal's world registering actors, an ECS world's "entity created". Design: docs/pawn/ENTITIES_PROPOSAL.md, "The entity registry".
 
+**Begin play** (Unreal's BeginPlay): an entity with a `_begin_play()` function gets it once in its life, after its `_ready`, when the game starts: every entity joined during the loading phase when `begin_play()` runs (the [`TickDriver`](https://docs.godotengine.org/en/stable/classes/class_tickdriver.html) calls it as tick play begins), and one joining after that as soon as it's ready. With no loading phase, play has begun from the start, so every entity gets it right after its ready.
+
 ```gdscript
 func _enter_tree() -> void:
     EntityRegistry.join(self)
@@ -57,6 +59,9 @@ EntityRegistry.subscribe(self, EntityRegistry.Order.CROWD, true)   # a crowd mov
 - `is_joined(entity: Node) -> bool` *(static)*: True while the entity is joined.
 - `count() -> int` *(static)*: How many entities are joined.
 - `get_entities() -> Node[]` *(static)*: Every joined entity, in the order they joined: a copy.
+- `has_begun_play() -> bool` *(static)*: True once play has begun: from the start, unless a loading phase called `wait_for_begin_play()` and `begin_play()` hasn't run yet.
+- `wait_for_begin_play() -> void` *(static)*: Starts a loading phase: entities joining from now on wait for `begin_play()`. The [`TickDriver`](https://docs.godotengine.org/en/stable/classes/class_tickdriver.html) calls it (`TickDriverSingleton.wait_to_begin_play()`); entities that have begun play already aren't affected.
+- `begin_play() -> void` *(static)*: Play begins: every joined entity that hasn't had it gets `_begin_play()`, in the order they joined (one not ready yet, once it is), and so does every entity joining later. The [`TickDriver`](https://docs.godotengine.org/en/stable/classes/class_tickdriver.html) calls it (`TickDriverSingleton.begin_play()`).
 - `subscribe(target: Object, order: int, pawns_only: bool = false, when_ready: bool = false) -> void` *(static)*: Starts telling a subscriber about entities, at this place in the order; it hears about every entity already joined at once. pawns_only: only [`Pawn`](../pawn/REFERENCE.md#pawn)s. when_ready: an entity not ready yet is told about once it is. Subscribing twice does nothing.
 - `unsubscribe(target: Object) -> void` *(static)*: Stops telling a subscriber. It isn't told that the joined entities left: it's the one going.
 

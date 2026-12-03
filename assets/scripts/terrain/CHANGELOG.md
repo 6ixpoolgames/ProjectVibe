@@ -15,6 +15,10 @@ None in this folder yet. Related: `TerrainSettings`, which describes a terrain, 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-03
+
+- **A held chunk's collision body no longer leaks when the terrain is freed.** Built but not yet published, it's out of the scene (`_rebuild_collision` with live off), so freeing the terrain didn't free it: 4 bodies and shapes leaked when `match_starter_selftest` left the mass battle soon after it started. Freed on `NOTIFICATION_PREDELETE` now.
+
 ## 2026-12-02
 
 - **`has_ground_around` checks every chunk in reach** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md), not only the corners: a margin wider than a chunk has middle ones. No arrays are made per call.

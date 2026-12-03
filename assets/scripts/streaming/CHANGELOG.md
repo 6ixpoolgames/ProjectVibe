@@ -15,6 +15,10 @@ None in this folder yet. Serving one terrain only is a "not yet" (streaming spec
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-03
+
+- **`ChunkStreamer.land_wanted_now(budget_usec, points)`**, for a loading phase: lands the ground under every point given and every joined entity (each counts as a source for this), then every chunk inside a source's load distance, nearest first, within the budget; true once none is left. Landings are recorded on the held tick, as `land_now`'s are. The determinism check agrees run to run, and in real time at the slowest catch-up dilation against `--fixed-fps 60`, with the mass battle's loading start.
+
 ## 2026-11-23
 
 - **Script warnings:** a local named `ready` renamed (it shadowed the `ready` signal).

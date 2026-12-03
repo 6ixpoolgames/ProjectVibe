@@ -15,6 +15,10 @@ None at the moment.
 
 
 
+## 2026-12-03
+
+- **`Pawn._begin_play()` and `play_began`**: play beginning for a pawn (EntityRegistry's begin play) goes to each of its direct children that has `_begin_play()`, in order, then `play_began` is sent. For work that needs the whole world in place, not just the pawn's own parts.
+
 ## 2026-12-02 (late)
 
 - **Look replication, off by default** (`Pawn.replicate_look`, `look_send_degrees`): a multiplayer game that wants other players to see where a pawn looks turns it on, and the pawn adds its look yaw and pitch (`shown_look_yaw`, `shown_look_pitch`, 16-bit angles, pushed) to its network state, refreshed only once the controller's look turns `look_send_degrees` (3 by default). Off, the look isn't in its state at all, so it costs no bandwidth, and machines drawing it turn its head along its facing. Single player is the same either way. Test: `pawn_selftest` (off adds nothing; on follows past the threshold and holds under it).

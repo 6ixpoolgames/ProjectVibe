@@ -41,6 +41,9 @@ signal player_respawned(peer: int, pawn: Pawn)
 ## instead of landing in one frame (a pawn costs about 3 ms to spawn; a client builds it too, NetworkSession.max_introductions_per_tick). Lower is smoother, higher fills faster. 0: no limit. Players'
 ## pawns ([method spawn_player]) are never held back, but count towards it.
 @export_range(0, 64, 1, "or_greater") var max_spawns_per_tick := 4
+## In a loading phase (before play begins, [method TickDriverSingleton.wait_to_begin_play]) no ticks run, so spawners spawn this many
+## a frame instead, behind the loading screen. 0: no limit.
+@export_range(0, 64, 1, "or_greater") var max_spawns_per_loading_frame := 4
 
 ## Separates these rolls from other users of the same tick's random numbers (DeterministicRandom).
 const RANDOM_SALT := 7151
@@ -307,8 +310,12 @@ func _claim(feet: Vector3) -> void:
 	_claimed.append([_driver.tick if _driver else 0, feet])
 
 
-# Drops claims older than claim_ticks, by which time physics has stepped and sees those pawns itself.
+# Drops claims older than claim_ticks, by which time physics has stepped and sees those pawns itself. In a loading phase every claim
+# stays until play begins: the tick stands still, and how many physics steps run between loading frames depends on the machine, so
+# the claims alone decide, the same way on every run.
 func _forget_old_claims() -> void:
+	if _loading():
+		return
 	var now: int = _driver.tick if _driver else 0
 	_claimed = _claimed.filter(func(claim: Array) -> bool: return now - int(claim[0]) < claim_ticks)
 
@@ -330,16 +337,28 @@ func _team_of_scene(scene: PackedScene, key: String) -> int:
 	return _team_of_type[key]
 
 
-## How many more pawns spawners may spawn this tick ([member max_spawns_per_tick]); a large number with no limit.
+## How many more pawns spawners may spawn this tick ([member max_spawns_per_tick]), or this frame in a loading phase
+## ([member max_spawns_per_loading_frame]); a large number with no limit.
 func spawns_left_this_tick() -> int:
-	if max_spawns_per_tick <= 0:
+	var limit := max_spawns_per_loading_frame if _loading() else max_spawns_per_tick
+	if limit <= 0:
 		return 1 << 30
-	var now: int = _driver.tick if _driver else 0
-	return max_spawns_per_tick - (_spawned_in_tick if _counted_tick == now else 0)
+	return limit - (_spawned_in_tick if _counted_tick == _budget_key() else 0)
+
+
+# The tick the spawn budget counts for; in a loading phase, where the tick stands still, the frame (negative, so it never matches a tick).
+func _budget_key() -> int:
+	if _loading():
+		return -1 - Engine.get_process_frames()
+	return _driver.tick if _driver else 0
+
+
+func _loading() -> bool:
+	return _driver != null and _driver.waiting_to_begin_play
 
 
 func _count_spawn() -> void:
-	var now: int = _driver.tick if _driver else 0
+	var now := _budget_key()
 	if _counted_tick != now:
 		_counted_tick = now
 		_spawned_in_tick = 0

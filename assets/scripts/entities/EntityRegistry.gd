@@ -9,6 +9,10 @@
 ## One that subscribes late hears at once about every entity already joined, so a module starting mid-game catches up. The standard
 ## idea: Unreal's world registering actors, an ECS world's "entity created". Design: docs/pawn/ENTITIES_PROPOSAL.md, "The entity
 ## registry".
+## [br][b]Begin play[/b] (Unreal's BeginPlay): an entity with a [code]_begin_play()[/code] function gets it once in its life, after its
+## [code]_ready[/code], when the game starts: every entity joined during the loading phase when [method begin_play] runs (the
+## [TickDriver] calls it as tick play begins), and one joining after that as soon as it's ready. With no loading phase, play has begun
+## from the start, so every entity gets it right after its ready.
 ## [codeblock]
 ## func _enter_tree() -> void:
 ##     EntityRegistry.join(self)
@@ -39,6 +43,9 @@ static var _seq := 0
 static var _joined: Array[Node] = [] # in the order they joined
 static var _joined_ids := {} # instance id -> true
 static var _waiting_ready := {} # "subscriber id:entity id" -> the callable waiting for the entity's ready
+static var _has_begun_play := true
+const _BEGUN_META := &"_entity_has_begun_play" # on an entity once it's had _begin_play, so it only ever gets it once
+const _WAITING_META := &"_entity_begin_play_waits" # on an entity waiting for its ready before its _begin_play
 
 
 ## Joins an entity: the entity table, then every subscriber in order. Joining twice does nothing.
@@ -50,6 +57,8 @@ static func join(entity: Node) -> void:
 	SharedEntityTable.join(entity)
 	for subscriber in _subscribers:
 		_tell_joined(subscriber, entity)
+	if _has_begun_play:
+		_begin_play_once_ready(entity)
 
 
 ## Leaves: every subscriber in the reverse order, then the entity table. Leaving when not joined does nothing.
@@ -76,6 +85,27 @@ static func count() -> int:
 ## Every joined entity, in the order they joined: a copy.
 static func get_entities() -> Array[Node]:
 	return _joined.duplicate()
+
+
+## True once play has begun: from the start, unless a loading phase called [method wait_for_begin_play] and [method begin_play] hasn't
+## run yet.
+static func has_begun_play() -> bool:
+	return _has_begun_play
+
+
+## Starts a loading phase: entities joining from now on wait for [method begin_play]. The [TickDriver] calls it
+## ([method TickDriverSingleton.wait_to_begin_play]); entities that have begun play already aren't affected.
+static func wait_for_begin_play() -> void:
+	_has_begun_play = false
+
+
+## Play begins: every joined entity that hasn't had it gets [code]_begin_play()[/code], in the order they joined (one not ready yet, once
+## it is), and so does every entity joining later. The [TickDriver] calls it ([method TickDriverSingleton.begin_play]).
+static func begin_play() -> void:
+	_has_begun_play = true
+	for entity in _joined.duplicate():
+		if is_instance_valid(entity):
+			_begin_play_once_ready(entity)
 
 
 ## Starts telling a subscriber about entities, at this place in the order; it hears about every entity already joined at once.
@@ -136,6 +166,27 @@ static func _tell_left(subscriber: Subscriber, entity: Node) -> void:
 				entity.ready.disconnect(later) # it left before it was ready: never told it joined
 		return
 	subscriber.target.entity_left(entity)
+
+
+# _begin_play once in an entity's life, after its _ready: now if it's ready, else when it is (if it's still joined then).
+static func _begin_play_once_ready(entity: Node) -> void:
+	if entity.has_meta(_BEGUN_META) or not entity.has_method(&"_begin_play"):
+		return
+	if not entity.is_node_ready():
+		if not entity.has_meta(_WAITING_META): # one wait, however often it's asked
+			entity.set_meta(_WAITING_META, true)
+			entity.ready.connect(_begin_play_when_ready.bind(entity), CONNECT_ONE_SHOT)
+		return
+	entity.set_meta(_BEGUN_META, true)
+	entity._begin_play()
+
+
+static func _begin_play_when_ready(entity: Node) -> void:
+	if not is_instance_valid(entity):
+		return
+	entity.remove_meta(_WAITING_META)
+	if is_joined(entity) and _has_begun_play:
+		_begin_play_once_ready(entity)
 
 
 # A when_ready subscriber hears of an entity once it's ready, if both are still there.
