@@ -309,6 +309,25 @@ func _test_delta_round_trip() -> void:
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, [second - first, 0, 1 << 3, 9]) == null, "delta: a change to an entry past the end of the list: refused")
 	var gone: Array = decode.call(session.snapshot_sender.entity_bytes(entity, second, first - 5000, none)[0])
 	_check(gone.size() > 1 and not (gone[0] & NetworkSessionSingleton.DELTA_ID_BIT), "delta: a baseline tick the server no longer has: sent in full instead")
+	# Claude 2026-12-03: the C++ encoding (NetCodec.encode_entity, reading the store's rows in place) gives the same bytes as its
+	# GDScript twin, in every case above.
+	if session._codec != null:
+		var sender := session.snapshot_sender
+		var side := sender._side_lists(entity, second)
+		var cases := [[second, first, none], [third, second, none], [second, first, hidden], [second, -1, hidden], [second, first - 5000, none],
+			[first, -1, none], [third + 100, -1, none]]
+		var differing := []
+		for c: Array in cases:
+			var fast: Array = session._codec.encode_entity(state.get_store(), state.get_store_handle(), c[0], c[1], entity.entity_id,
+				NetworkSessionSingleton.DELTA_ID_BIT, NetworkSessionSingleton.DELTA_MASK_BITS, c[2], state.get_state_encodings(), sender._side_lists(entity, c[0]))
+			var slow: Array = sender._entity_bytes_gd(entity, c[0], c[1], c[2], sender._side_lists(entity, c[0]))
+			if fast.is_empty() or fast != slow:
+				differing.append(c)
+		_check(differing.is_empty(), "C++ encoding: the same bytes and unchanged flag as GDScript in all %d cases (differing: %s)" % [cases.size(), str(differing)])
+		var not_a_store := Node.new()
+		_check(not side.is_empty() and session._codec.encode_entity(not_a_store, 0, second, first, 1, 0, 32, none, [], side).is_empty(),
+			"C++ encoding: given a store that isn't the C++ one, it declines, and GDScript encodes")
+		not_a_store.free()
 	session.snapshot_receiver.baselines.erase(9003)
 	root.free()
 

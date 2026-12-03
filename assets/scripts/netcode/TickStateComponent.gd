@@ -343,6 +343,12 @@ func get_store_handle() -> int:
 	return _handle
 
 
+## The state store this entity's history is in (the tick driver's), or null. The snapshot sender hands it to the C++ codec, which reads
+## the rows in place ([method NetCodec.encode_entity]).
+func get_store() -> Object:
+	return _store
+
+
 ## A pushed entry's new value (see the class description), recorded from this tick's commit on. The owner's setter calls it. Rounded
 ## to the entry's encoding, and written back to the property if rounding changed it, as a commit would. Unknown keys are ignored.
 func push_value(key: String, value: Variant) -> void:

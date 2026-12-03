@@ -2,6 +2,7 @@
 // NetCodec: snapshot encoding in C++. Described in net_codec.h. Every rule here copies assets/scripts/netcode/NetPackets.gd,
 // and tests/net_codec_selftest fails if the two ever give different bytes or values. Change them together.
 #include "net_codec.h"
+#include "state_store.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
@@ -969,6 +970,69 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 	return result;
 }
 
+Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
+		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras) {
+	Array result;
+	StateStore *states = Object::cast_to<StateStore>(store);
+	if (states == nullptr || extras.size() < 5) {
+		return result; // the GDScript store (--gdscript-store): GDScript encodes
+	}
+	// Plain Arrays over the held rows: each Variant is shared, not copied (a held value is never changed in place), so this costs a
+	// pointer per entry, where get_row deep-copied every container.
+	int64_t width = 0;
+	const Variant *now_cells = states->peek_row(handle, tick, width);
+	Array now;
+	if (now_cells != nullptr) {
+		now.resize(width);
+		for (int64_t c = 0; c < width; c++) {
+			now[c] = now_cells[c];
+		}
+	}
+	const Array no_encodings;
+	if (baseline >= 0 && !now.is_empty()) {
+		int64_t then_width = 0;
+		const Variant *then_cells = states->peek_row(handle, baseline, then_width);
+		if (then_cells != nullptr && then_width == width) {
+			Array then;
+			then.resize(width);
+			for (int64_t c = 0; c < width; c++) {
+				then[c] = then_cells[c];
+			}
+			const Array lists = delta_state(now, then, state_encodings, tick - baseline, mask_bits, hidden);
+			if (!lists.is_empty()) {
+				const Array values = lists[0];
+				begin_write();
+				put_u32(uint32_t(entity_id | delta_id_bit));
+				write_list(values, lists[1]);
+				write_list(extras[0], extras[1]);
+				write_list(extras[2], extras[3]);
+				write_list(extras[4], no_encodings);
+				result.push_back(get_written());
+				result.push_back(values.size() == 1 + (width + mask_bits - 1) / mask_bits);
+				return result;
+			}
+		}
+	}
+	// In full: the entries this client isn't sent go as missing (null), as NetDeltas.without_hidden does.
+	if (!hidden.is_empty() && !now.is_empty()) {
+		now = now.duplicate(); // a shallow copy: only the hidden places change
+		for (int64_t k = 0; k < hidden.size(); ++k) {
+			if (hidden[k] >= 0 && hidden[k] < now.size()) {
+				now[hidden[k]] = Variant();
+			}
+		}
+	}
+	begin_write();
+	put_u32(uint32_t(entity_id));
+	write_list(now, state_encodings);
+	write_list(extras[0], extras[1]);
+	write_list(extras[2], extras[3]);
+	write_list(extras[4], no_encodings);
+	result.push_back(get_written());
+	result.push_back(false);
+	return result;
+}
+
 void NetCodec::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_protocol_version"), &NetCodec::get_protocol_version);
 	ClassDB::bind_method(D_METHOD("begin_write"), &NetCodec::begin_write);
@@ -981,6 +1045,8 @@ void NetCodec::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("read_u32"), &NetCodec::read_u32);
 	ClassDB::bind_method(D_METHOD("read_list"), &NetCodec::read_list);
 	ClassDB::bind_method(D_METHOD("read_world", "bytes", "start", "count"), &NetCodec::read_world);
+	ClassDB::bind_method(D_METHOD("encode_entity", "store", "handle", "tick", "baseline", "entity_id", "delta_id_bit", "mask_bits", "hidden",
+			"state_encodings", "extras"), &NetCodec::encode_entity);
 	ClassDB::bind_method(D_METHOD("delta_state", "now", "then", "encodings", "ticks_back", "mask_bits", "hidden"), &NetCodec::delta_state,
 			DEFVAL(PackedInt32Array()));
 }

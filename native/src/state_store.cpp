@@ -530,6 +530,17 @@ Array StateStore::get_row(int64_t handle, int64_t tick) const {
 	return out;
 }
 
+const Variant *StateStore::peek_row(int64_t handle, int64_t tick, int64_t &width) const {
+	width = 0;
+	if (!has_row(handle, tick)) {
+		return nullptr;
+	}
+	const int64_t slot = handle & SLOT_MASK;
+	const Layout &layout = m_layouts[(handle >> SLOT_BITS) & LAYOUT_MASK];
+	width = layout.width;
+	return layout.cells.data() + size_t((slot * m_depth + frame_of(tick)) * layout.width);
+}
+
 Variant StateStore::get_value(int64_t handle, int64_t column, int64_t tick) const {
 	if (!has_row(handle, tick)) {
 		return Variant();

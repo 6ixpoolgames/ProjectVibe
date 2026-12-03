@@ -39,13 +39,16 @@ func send(tick: int) -> void:
 	for entity: NetworkEntity in session.get_entities():
 		missed_by_peer[entity.owner_peer] = int(missed_by_peer.get(entity.owner_peer, 0)) + entity.missed_inputs
 	# Each entity's server-only values (sync and custom) as sent now, and the tick they last changed: an entity is left out of a
-	# client's snapshot only if these didn't change since its baseline either.
+	# client's snapshot only if these didn't change since its baseline either. Its lists beside the state, gathered once a snapshot
+	# for every client's encodings of it (entity_bytes).
+	var lists_of: Dictionary = {} # entity id -> [sync values, sync encodings, input values, input encodings, custom values]
 	for entity: NetworkEntity in in_snapshot:
 		var extras := [entity.state.get_sync_values(), entity.state.get_custom_values(tick)]
 		var sent: Variant = extras_sent.get(entity.entity_id)
 		if sent == null or sent != extras:
 			extras_sent[entity.entity_id] = extras
 			extras_changed_at[entity.entity_id] = tick
+		lists_of[entity.entity_id] = _side_lists(entity, tick, extras[0], extras[1])
 	# Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is "in full". Holds [bytes, unchanged].
 	var encoded: Dictionary = {}
 	session.stats["snapshots_encoded"] += 1
@@ -78,7 +81,7 @@ func send(tick: int) -> void:
 				baseline = -1
 			var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
 			if not encoded.has(key):
-				encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates))
+				encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id])
 			var made: Array = encoded[key]
 			# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
 			if made[1] and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
@@ -149,13 +152,19 @@ func send(tick: int) -> void:
 			session._send(peer, packet.data_array, false)
 
 
-## One entity's lists for the codec, as write_world takes them, with the given id and state list.
-func _snapshot_entry(entity: NetworkEntity, tick: int, id: int, state_values: Array, state_encodings: Array) -> Array:
-	return [id, state_values, state_encodings, entity.state.get_sync_values(), entity.state.get_sync_encodings(),
+## An entity's lists beside its state, as write_world takes them: [sync values, sync encodings, input values, input encodings, custom
+## values]. sync and custom: already read this tick, or null to read them.
+func _side_lists(entity: NetworkEntity, tick: int, sync: Variant = null, custom: Variant = null) -> Array:
+	return [sync if sync != null else entity.state.get_sync_values(), entity.state.get_sync_encodings(),
 		# Other clients predicting this entity need to know what it wants. An empty list keeps it small otherwise.
 		entity.state.get_input_values(tick) if (entity.is_predicted or session.default_predicted) else [], entity.state.get_input_encodings(),
 		# What save_state returned, so clients can correct it. One byte if there's none.
-		entity.state.get_custom_values(tick)]
+		custom if custom != null else entity.state.get_custom_values(tick)]
+
+
+## One entity's lists for the codec, as write_world takes them, with the given id and state list.
+func _snapshot_entry(id: int, state_values: Array, state_encodings: Array, side: Array) -> Array:
+	return [id, state_values, state_encodings, side[0], side[1], side[2], side[3], side[4]]
 
 
 func _encode_entities(entries: Array) -> PackedByteArray:
@@ -164,8 +173,22 @@ func _encode_entities(entries: Array) -> PackedByteArray:
 
 ## An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too
 ## long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is
-## true for a delta with no changed state entry.
-func entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array) -> Array:
+## true for a delta with no changed state entry. side: its lists beside the state ([method _side_lists]), read here if not given.
+## In C++ when the library and the C++ state store are there ([method NetCodec.encode_entity], reading the rows in place); else
+## [method _entity_bytes_gd], its twin, which gives the same bytes.
+func entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array = []) -> Array:
+	if side.is_empty():
+		side = _side_lists(entity, tick)
+	if session._codec != null:
+		var made: Array = session._codec.encode_entity(entity.state.get_store(), entity.state.get_store_handle(), tick, baseline,
+			entity.entity_id, session.DELTA_ID_BIT, session.DELTA_MASK_BITS, hidden, entity.state.get_state_encodings(), side)
+		if not made.is_empty():
+			return made
+	return _entity_bytes_gd(entity, tick, baseline, hidden, side)
+
+
+## The GDScript twin of [method NetCodec.encode_entity]: the same bytes, from the rows copied out of the store.
+func _entity_bytes_gd(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array) -> Array:
 	var now := entity.state.get_state_values(tick)
 	if baseline >= 0 and not now.is_empty() and entity.state.has_state(baseline):
 		var then := entity.state.get_state_values(baseline)
@@ -177,8 +200,8 @@ func entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: Packe
 				else NetDeltas.delta_state_lists(now, then, encodings, tick - baseline, hidden)
 			if not lists.is_empty():
 				var unchanged: bool = (lists[0] as Array).size() == 1 + ceili(now.size() / float(session.DELTA_MASK_BITS))
-				return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id | session.DELTA_ID_BIT, lists[0], lists[1])), unchanged]
-	return [_encode_entities(_snapshot_entry(entity, tick, entity.entity_id, NetDeltas.without_hidden(now, hidden), entity.state.get_state_encodings())), false]
+				return [_encode_entities(_snapshot_entry(entity.entity_id | session.DELTA_ID_BIT, lists[0], lists[1], side)), unchanged]
+	return [_encode_entities(_snapshot_entry(entity.entity_id, NetDeltas.without_hidden(now, hidden), entity.state.get_state_encodings(), side)), false]
 
 
 ## Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at

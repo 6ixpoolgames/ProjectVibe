@@ -100,6 +100,9 @@ public:
 	bool has_row(int64_t handle, int64_t tick) const;
 	// A copy of the row (containers copied too), or empty if the history doesn't hold it.
 	Array get_row(int64_t handle, int64_t tick) const;
+	// C++ only (not bound): the row as it's held, read in place, with its width; nullptr if the history doesn't hold it. For NetCodec's
+	// snapshot encoding, which only reads: a held value is never changed in place, and nothing may be written through this.
+	const Variant *peek_row(int64_t handle, int64_t tick, int64_t &width) const;
 	Variant get_value(int64_t handle, int64_t column, int64_t tick) const;
 	// Overwrites one value in a held row (a correction from the server). False if the row isn't held.
 	bool set_value(int64_t handle, int64_t column, int64_t tick, const Variant &value);

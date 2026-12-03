@@ -57,6 +57,14 @@ public:
 	Array delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits,
 			const PackedInt32Array &hidden = PackedInt32Array()) const;
 
+	// One entity encoded for a client's snapshot, its state read straight from the C++ StateStore (no copies out to GDScript and
+	// back): the twin of NetSnapshotSender._entity_bytes_gd, which tests/net_session_selftest compares it with byte for byte. As a
+	// delta from baseline when the store holds both rows (id | delta_id_bit, then delta_state's list), else in full with the hidden
+	// entries missing. extras: [sync values, sync encodings, input values, input encodings, custom values], as write_world takes them.
+	// Returns [bytes, unchanged] (unchanged: a delta with no changed entry), or an empty Array when store isn't the C++ StateStore.
+	Array encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
+			int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras);
+
 protected:
 	static void _bind_methods();
 
