@@ -115,6 +115,19 @@ Open question 7.
 | Host only: per-frame scripts | ~10 ms a frame | character animation ~6 (the player's camera close in, so many near-tier characters with foot IK and head look; ~0.5 offline with a far camera), `VfxManager`'s ability watcher ~3 (every pawn's abilities fetched and hashed each frame), effect updates ~0.9, smoothing 0.4, diagnostics 0.35. Offline in a window with mannequins: 59 fps, scripts 3.4 ms; the catch-up loop is a host problem |
 | Character animation, per character (mannequins, ~100 forced to one tier) | near ~75-87 µs a frame; frozen ~5.5 µs | near: `AnimationTree.advance` ~30-38 µs (the engine), the animator's reads and parameter writes ~20-25 µs (GDScript), the rest of `update` ~20 µs; foot IK and head look run as skeleton modifiers outside the pass (~20-25 µs more, animation's measure). The tier is by distance only, so a crowd around the player's camera puts ~70 characters on near. Candidates: a cap on how many are near (nearest N, the rest mid), reads and writes only when their inputs change |
 
+**The full picture, 2026-12-03 (evening)**, after the state store, catch-up budget, loading phase and snapshot work (`mass_battle_measure -- --scopes` offline; `mass_battle_net_measure -- --size=25 --spawn-distance=40` with 4 headless clients, a dedicated server with 4, and a windowed host with mannequins and 1 client; rows from 20 s on; every client sees all ~95 pawns):
+
+| Machine | Per tick (ms) | Per frame | Netcode's share |
+|---|---|---|---|
+| Offline, headless | 8-10.5: input and AI 3.4-5.6, simulate 2.5-3.5, after the tick 1.0-1.3, before 0.25, commit 0.2, record 0.13 | | none |
+| Host, 4 clients, headless | 10.3-11.6 (load step 4): input and AI 3.5-4.1, simulate 2.4-2.9, reading clients' inputs 0.65-0.7, sending snapshots 1.5-1.7, the rest ~2 | | ~2.3 ms, ~21% of the tick |
+| Dedicated server, 4 clients | 11.2-12.1 (load step 4): the same parts | | ~2.3 ms, ~20% |
+| Client (any of the 4) | 5.1-5.8: placing remote pawns 2.8-3.3, reading snapshots 0.8-1.0, its own pawn ~0.3, the rest ~1.2 | 7.3-7.5 ms headless | ~3.9 ms, ~70% of the tick |
+| Windowed host, mannequins, 1 client | 9.1-9.3, 2 ticks a frame (the catch-up budget) | 36-37 ms (28 fps): ticks ~18.5, per-frame scripts 10.2-11.3 (animation and effects), drawing and the rest ~4.3 | ~1.2 ms a tick, ~7% of the frame |
+
+Reading it: on a server, netcode is a fifth of the tick and grows with clients (sending ~0.25 ms and reading inputs ~0.15 ms per client); the simulation (AI and abilities, ~6-7 ms a tick) is most of it. On a client, netcode is most of the tick: placing the server's pawns and reading snapshots. A player-host's 60 fps needs the tick near 5 ms and per-frame scripts near 3 ms; netcode alone can't get it there.
+
+
 ---
 
 ## 1. Where the time goes now
