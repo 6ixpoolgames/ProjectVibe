@@ -88,6 +88,9 @@ func _run() -> void:
 	arena.spawn_distance = _spawn_distance
 	await get_tree().physics_frame
 	arena._start_offline()
+	# Claude 2026-12-03: the mass battle starts behind a loading phase now (MatchStarter): measure from when play begins.
+	while TickDriver.waiting_to_begin_play:
+		await get_tree().physics_frame
 	var rate := TickDriver.get_tick_rate()
 	_interval = maxi(1, roundi(float(rate) / _snapshot_rate))
 	print("[cost] %d a faction, spawns %d m out, %d s counted from %d s, %d ticks a second, a snapshot every %d ticks" % [_size,

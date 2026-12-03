@@ -144,6 +144,9 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	arena._start_offline()
+	# Claude 2026-12-03: the mass battle starts behind a loading phase now (MatchStarter): measure from when play begins.
+	while TickDriver.waiting_to_begin_play:
+		await get_tree().physics_frame
 	if _decisions_path != "": # Claude 2026-11-17
 		_decisions = AIDecisionRecorder.new()
 		_decisions.max_records = 2000000 # a whole run, at any size here

@@ -58,6 +58,9 @@ func _run() -> void:
 	add_child(arena)
 	await get_tree().physics_frame
 	arena._start_offline()
+	# Claude 2026-12-03: the mass battle starts behind a loading phase now (MatchStarter): measure from when play begins.
+	while TickDriver.waiting_to_begin_play:
+		await get_tree().physics_frame
 	# --no-crowd: every pawn moves by physics, so re-running doesn't miss the crowd mover's batch (which a rollback doesn't run).
 	if _no_crowd and CrowdMover.current:
 		CrowdMover.current.enabled = false

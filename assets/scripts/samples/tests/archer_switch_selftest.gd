@@ -25,6 +25,9 @@ func _ready() -> void:
 	add_child(_arena)
 	await get_tree().physics_frame
 	_arena._start_offline()
+	# Claude 2026-12-03: the mass battle starts behind a loading phase now (MatchStarter): the seconds count from when play begins.
+	while TickDriver.waiting_to_begin_play:
+		await get_tree().physics_frame
 	for i in SECONDS * TickDriver.get_tick_rate():
 		await get_tree().physics_frame
 		if i % 30 == 0:
