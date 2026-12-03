@@ -23,6 +23,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 ## 2026-12-03
 
 - **`StateStore`: commits share held values instead of deep-copying them** (carried rows and pushed values), with its twin `StateStoreGD`; commit ~0.97 to ~0.2 ms a tick at ~100 pawns. See `assets/scripts/state_store/CHANGELOG.md`.
+- **New `NetSnapshotBuilder`**: each client's snapshot packets in one call (`build_for_peer`), encodings shared between the clients of a snapshot; twin of `NetSnapshotSender._build_for_peer_gd`. Sending ~0.25 ms per extra client (was ~0.4 after `encode_entity`, ~0.7 before). See `assets/scripts/netcode/CHANGELOG.md`.
 - **`NetCodec.encode_entity`**: one entity encoded for a client's snapshot, its rows read in place from the C++ `StateStore` (new C++-only `StateStore::peek_row`) instead of copied out to GDScript and back; delta or full as `NetSnapshotSender._entity_bytes_gd`, its twin. Snapshot sending ~40% cheaper at 1 to 8 clients. See `assets/scripts/netcode/CHANGELOG.md`.
 - **`NetCodec`: protocol 8** (the loading barrier's two new packet types, MATCH_STATE and LOADED; the codec's formats are unchanged), with `NetPackets.PROTOCOL_VERSION`.
 

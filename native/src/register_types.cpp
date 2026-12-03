@@ -7,6 +7,7 @@
 #include "nav_hooks.h"
 #include "nav_server.h"
 #include "net_codec.h" // snapshot encoding in C++, NetworkSession's fast path
+#include "net_snapshot_builder.h" // each client's snapshot packets in one call
 #include "state_store.h" // the central record of every entity's state, tick by tick
 #include "entity_table.h" // the shared table of plain entity data, pawn spec 16.9 (was PawnTable)
 #include "job_scheduler.h" // worker threads for plain-data jobs, scaling spec step 2
@@ -36,6 +37,7 @@ static void initialize_navcore(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(NavHooks);
 	GDREGISTER_CLASS(NavServer);
 	GDREGISTER_CLASS(NetCodec);
+	GDREGISTER_CLASS(NetSnapshotBuilder);
 	GDREGISTER_CLASS(AIFactTable);
 	GDREGISTER_CLASS(EntityTable); // before AIPawnGrid, which uses it
 	GDREGISTER_CLASS(AIPawnGrid);

@@ -328,8 +328,49 @@ func _test_delta_round_trip() -> void:
 		_check(not side.is_empty() and session._codec.encode_entity(not_a_store, 0, second, first, 1, 0, 32, none, [], side).is_empty(),
 			"C++ encoding: given a store that isn't the C++ one, it declines, and GDScript encodes")
 		not_a_store.free()
+		_compare_builders(entity, state, first, second, third)
 	session.snapshot_receiver.baselines.erase(9003)
 	root.free()
+
+
+# Claude 2026-12-03: a client's whole snapshot built by NetSnapshotBuilder (C++) and by NetSnapshotSender._build_for_peer_gd, its twin:
+# the same packets, parts, left-out entities, counts and record updates. The one entity three times over (ids repeat, which both
+# treat alike), so a tiny byte budget leaves some out and the next snapshot sends those first; a client that draws it, one that owns
+# it, one whose baseline is from before a change of owner, and one whose baseline hasn't changed (left out as unchanged).
+func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: int, second: int, third: int) -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var sender := session.snapshot_sender
+	var in_snapshot: Array[NetworkEntity] = [entity, entity, entity]
+	var lists_of := {entity.entity_id: sender._side_lists(entity, third)}
+	sender.extras_changed_at[entity.entity_id] = first
+	var header := PackedByteArray([NetPackets.Type.SNAPSHOT, 1, 2, 3])
+	var cases := [ # [peer, baseline, simulates before, view since, left out before, budget]
+		[5, second, null, -1, {}, 0], [5, third - 1, null, -1, {}, 0], [5, first, false, -1, {}, 1], [entity.owner_peer, second, null, -1, {}, 0],
+		[5, second, true, -1, {}, 0], [5, second, null, third, {entity.entity_id: true}, 40], [5, -1, null, -1, {}, 0]]
+	var differing := []
+	for c: Array in cases:
+		var records := []
+		for side in 2:
+			var info := NetworkSessionSingleton.PeerRecord.new()
+			info.known = {entity.entity_id: true}
+			info.baselines = {entity.entity_id: c[1]} if c[1] >= 0 else {}
+			if c[2] != null:
+				info.simulates = {entity.entity_id: c[2]}
+			if c[3] >= 0:
+				info.view_since = {entity.entity_id: c[3]}
+			info.left_out = (c[4] as Dictionary).duplicate()
+			records.append(info)
+		var builder: Object = sender._native_builder(third, in_snapshot, lists_of)
+		var fast: Dictionary = builder.build_for_peer(c[0], records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
+			records[0].left_out, c[5], header)
+		var slow: Dictionary = sender._build_for_peer_gd(c[0], records[1], third, in_snapshot, lists_of, {}, c[5], header)
+		var same: bool = Array(fast["packets"]) == Array(slow["packets"]) and Array(fast["part_ids"]) == Array(slow["part_ids"]) \
+			and fast["left_out"] == slow["left_out"] and fast["skipped_unchanged"] == slow["skipped_unchanged"] \
+			and fast["entity_bytes"] == slow["entity_bytes"] and records[0].simulates == records[1].simulates and records[0].view_since == records[1].view_since
+		if not same:
+			differing.append(c)
+	_check(differing.is_empty(), "C++ snapshot builder: the same packets, parts, left-out entities and record updates as GDScript in all %d cases (differing: %s)" % [cases.size(), str(differing)])
+	sender.extras_changed_at.erase(entity.entity_id)
 
 
 # Claude 2026-11-16 (audit double-check): a snapshot's entities cut into parts: full parts in order, an entity bigger than a part alone.

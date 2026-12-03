@@ -1,0 +1,81 @@
+// Written by Claude (claude-opus-5-5), 2026-12-03. History: native/CHANGELOG.md.
+// NetSnapshotBuilder: builds each client's snapshot packets on the server in one call per client, reading entity state in place from
+// the C++ StateStore. The twin of NetSnapshotSender._build_for_peer_gd in GDScript, which gives the same packets
+// (tests/net_session_selftest compares them). NetSnapshotSender makes one per snapshot when the library and the C++ store are there.
+//
+// Why this exists: the per-client loop in GDScript (baselines, encodings, ordering, cutting into parts, packets) was most of a snapshot
+// send once encoding itself had moved to C++ (netcode changelog, 2026-12-03); it grows with every client.
+#pragma once
+
+#include "net_codec.h"
+
+#include <godot_cpp/classes/ref.hpp>
+#include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+
+#include <cstdint>
+#include <unordered_map>
+#include <vector>
+
+namespace godot {
+
+class NetSnapshotBuilder : public RefCounted {
+	GDCLASS(NetSnapshotBuilder, RefCounted)
+
+public:
+	// Starts a snapshot: the codec that encodes, the C++ StateStore the rows are in, the tick, and the session's snapshot settings.
+	void begin(const Ref<NetCodec> &codec, Object *store, int64_t tick, bool delta_enabled, int64_t max_baseline_age, bool skip_unchanged,
+			int64_t unchanged_refresh_ticks, int64_t part_bytes, int64_t max_parts, int64_t delta_id_bit, int64_t mask_bits);
+	// One entity in the snapshot, in the order they go: its id, store handle, owner, whether every client simulates it (predicted),
+	// its state encodings, the entries hidden from a client that simulates it and from one that only draws it, its lists beside the
+	// state ([sync values, sync encodings, input values, input encodings, custom values]) and the tick those last changed.
+	void add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
+			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at);
+	// One client's snapshot: as NetSnapshotSender._build_for_peer_gd. known, baselines, simulates, view_since and left_out_before are
+	// the client's records (entity id -> ...); simulates and view_since are updated in place. Encodings are shared between the clients of
+	// this snapshot. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
+	Dictionary build_for_peer(int64_t peer, const Dictionary &known, const Dictionary &baselines, Dictionary simulates, Dictionary view_since,
+			const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header);
+	// How many encodings this snapshot has made, for diagnostics.
+	int64_t get_encoding_count() const;
+
+protected:
+	static void _bind_methods();
+
+private:
+	struct EntityInfo {
+		int64_t id = 0;
+		int64_t handle = -1;
+		int64_t owner = 0;
+		bool predicted = false;
+		Array encodings;
+		PackedInt32Array hidden_simulating;
+		PackedInt32Array hidden_drawing;
+		Array side;
+		int64_t side_changed_at = 0;
+	};
+	struct Encoded {
+		PackedByteArray bytes;
+		bool unchanged = false;
+	};
+
+	Ref<NetCodec> m_codec;
+	Object *m_store = nullptr;
+	int64_t m_tick = 0;
+	bool m_delta_enabled = true;
+	int64_t m_max_baseline_age = 48;
+	bool m_skip_unchanged = true;
+	int64_t m_refresh_ticks = 24;
+	int64_t m_part_bytes = 1100;
+	int64_t m_max_parts = 255;
+	int64_t m_delta_id_bit = 0;
+	int64_t m_mask_bits = 32;
+	std::vector<EntityInfo> m_entities;
+	// (entity index, baseline, simulates) packed in one key -> its encoding.
+	std::unordered_map<uint64_t, Encoded> m_encoded;
+};
+
+} // namespace godot

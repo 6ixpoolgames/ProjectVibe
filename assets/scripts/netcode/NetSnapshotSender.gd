@@ -49,86 +49,22 @@ func send(tick: int) -> void:
 			extras_sent[entity.entity_id] = extras
 			extras_changed_at[entity.entity_id] = tick
 		lists_of[entity.entity_id] = _side_lists(entity, tick, extras[0], extras[1])
-	# Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is "in full". Holds [bytes, unchanged].
-	var encoded: Dictionary = {}
 	session.stats["snapshots_encoded"] += 1
 	# The server's load, the same for every client and part, worked out once.
 	var load_byte := clampi(roundi(session._driver.load_average * 100.0), 0, 255)
+	# Per snapshot as they really go: every snapshot interval of ticks (30 ticks at a rate of 20 gives every 2 ticks, 15 a second).
+	var budget: int = roundi(float(session.snapshot_bytes_per_second) * session.get_snapshot_interval() / session._driver.get_tick_rate()) if session.snapshot_bytes_per_second > 0 else 0
+	# Each client's snapshot in one C++ call (NetSnapshotBuilder) when the library and the C++ state store are there; else in GDScript,
+	# its twin (_build_for_peer_gd), which gives the same packets.
+	var builder: Object = _native_builder(tick, in_snapshot, lists_of)
+	# GDScript's encodings, shared between clients. Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is
+	# "in full". Holds [bytes, unchanged].
+	var encoded: Dictionary = {}
 	for peer: int in session._peers:
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed:
 			continue
-		var baselines: Dictionary = info.baselines
-		var sent_parts: Dictionary = info.sent_parts
-		var chunks: Array[PackedByteArray] = []
-		var ids := PackedInt32Array()
-		for entity: NetworkEntity in in_snapshot:
-			if not info.known.has(entity.entity_id):
-				continue # not told of it yet (NetRelevancy.introduce)
-			# A client that simulates it (its owner, or anyone when it's predicted) gets every entry; one that only draws it, not the
-			# owner_only ones. Others predicting it need its input too, so it's never left out for them.
-			var predicted := entity.is_predicted or session.default_predicted
-			var simulates := predicted or entity.owner_peer == peer
-			var baseline: int = baselines.get(entity.entity_id, -1) if session.delta_snapshots_enabled else -1
-			if baseline >= tick or tick - baseline > session.DELTA_MAX_BASELINE_AGE:
-				baseline = -1
-			# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full, and
-			# no baseline from before the change is used afterwards, even one acknowledged later (the client's copy of it lacks them).
-			if info.simulates.get(entity.entity_id, simulates) != simulates:
-				info.view_since[entity.entity_id] = tick
-			info.simulates[entity.entity_id] = simulates
-			if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
-				baseline = -1
-			var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
-			if not encoded.has(key):
-				encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id])
-			var made: Array = encoded[key]
-			# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
-			if made[1] and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
-					and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
-				session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + 1
-				continue
-			chunks.append(made[0])
-			ids.append(entity.entity_id)
-		# In order: the client's own entities, then those the last snapshot had no room for, then the rest, so a snapshot over its
-		# budget or its parts never leaves the same ones out twice.
-		var own: Array[PackedByteArray] = []
-		var own_ids := PackedInt32Array()
-		var waited: Array[PackedByteArray] = []
-		var waited_ids := PackedInt32Array()
-		var rest: Array[PackedByteArray] = []
-		var rest_ids := PackedInt32Array()
-		for k in ids.size():
-			var owned: bool = session._entities.has(ids[k]) and (session._entities[ids[k]] as NetworkEntity).owner_peer == peer
-			if owned:
-				own.append(chunks[k])
-				own_ids.append(ids[k])
-			elif info.left_out.has(ids[k]):
-				waited.append(chunks[k])
-				waited_ids.append(ids[k])
-			else:
-				rest.append(chunks[k])
-				rest_ids.append(ids[k])
-		own.append_array(waited)
-		own.append_array(rest)
-		own_ids.append_array(waited_ids)
-		own_ids.append_array(rest_ids)
-		chunks = own
-		ids = own_ids
-		info.left_out = {}
-		# Per snapshot as they really go: every snapshot interval of ticks (30 ticks at a rate of 20 gives every 2 ticks, 15 a second).
-		var budget: int = roundi(float(session.snapshot_bytes_per_second) * session.get_snapshot_interval() / session._driver.get_tick_rate()) if session.snapshot_bytes_per_second > 0 else 0
-		var parts := cut_into_parts(chunks, ids, info.left_out, budget)
-		session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + info.left_out.size()
-		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
-		var part_ids: Array[PackedInt32Array] = []
-		for part in parts:
-			part_ids.append(part.ids)
-		sent_parts[tick] = part_ids
-		for old_tick: int in sent_parts.keys():
-			if old_tick < tick - session.DELTA_MAX_BASELINE_AGE:
-				sent_parts.erase(old_tick)
-		# The header, the same for every part of this client's snapshot, made once; each part adds its number.
+		# The header, the same for every part of this client's snapshot; each part adds its number.
 		var margins := margins_to_report(info, tick)
 		var header := NetPackets.new_buffer()
 		header.put_u8(NetPackets.Type.SNAPSHOT)
@@ -139,17 +75,117 @@ func send(tick: int) -> void:
 		header.put_u8(server_features)
 		header.put_u8(load_byte) # the server's tick load (percent of the budget) and load step, for clients' diagnostics
 		header.put_u8(session._driver.load_step)
-		var header_bytes := header.data_array
+		var built: Dictionary = builder.build_for_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, budget,
+			header.data_array) if builder else _build_for_peer_gd(peer, info, tick, in_snapshot, lists_of, encoded, budget, header.data_array)
+		info.left_out = built["left_out"]
+		session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + int(built["skipped_unchanged"])
+		session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + info.left_out.size()
+		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
+		var sent_parts: Dictionary = info.sent_parts
+		sent_parts[tick] = built["part_ids"]
+		for old_tick: int in sent_parts.keys():
+			if old_tick < tick - session.DELTA_MAX_BASELINE_AGE:
+				sent_parts.erase(old_tick)
 		session.stats["snapshots_sent"] += 1 # one per client, with the bytes it carries below
-		for i in parts.size():
-			var packet := NetPackets.new_buffer()
-			packet.put_data(header_bytes)
-			packet.put_u8(i) # which part this is, and how many there are
-			packet.put_u8(parts.size())
-			packet.put_u16(parts[i].ids.size())
-			packet.put_data(parts[i].bytes)
-			session.stats["snapshot_bytes"] += parts[i].bytes.size()
-			session._send(peer, packet.data_array, false)
+		session.stats["snapshot_bytes"] += int(built["entity_bytes"])
+		for packet: PackedByteArray in built["packets"]:
+			session._send(peer, packet, false)
+
+
+# The C++ builder for this snapshot, with every entity in it added, or null when the library or the C++ state store isn't there.
+func _native_builder(tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dictionary) -> Object:
+	if session._codec == null or not ClassDB.class_exists(&"NetSnapshotBuilder") or in_snapshot.is_empty() \
+			or not ClassDB.is_parent_class(in_snapshot[0].state.get_store().get_class(), &"StateStore"):
+		return null
+	var builder: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
+	builder.begin(session._codec, in_snapshot[0].state.get_store(), tick, session.delta_snapshots_enabled, session.DELTA_MAX_BASELINE_AGE,
+		session.skip_unchanged_entities, session.unchanged_refresh_ticks, session.SNAPSHOT_PART_BYTES, session.MAX_SNAPSHOT_PARTS,
+		session.DELTA_ID_BIT, session.DELTA_MASK_BITS)
+	for entity: NetworkEntity in in_snapshot:
+		builder.add_entity(entity.entity_id, entity.state.get_store_handle(), entity.owner_peer, entity.is_predicted or session.default_predicted,
+			entity.state.get_state_encodings(), entity.state.get_hidden_entries(true), entity.state.get_hidden_entries(false),
+			lists_of[entity.entity_id], int(extras_changed_at.get(entity.entity_id, tick)))
+	return builder
+
+
+## One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each
+## entity's baseline for this client, encodes it (sharing encoded between clients), leaves out the unchanged, puts the client's own first,
+## then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. Updates
+## info.simulates and info.view_since. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
+func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dictionary,
+		encoded: Dictionary, budget: int, header_bytes: PackedByteArray) -> Dictionary:
+	var baselines: Dictionary = info.baselines
+	var chunks: Array[PackedByteArray] = []
+	var ids := PackedInt32Array()
+	var owners := PackedInt32Array()
+	var skipped := 0
+	for entity: NetworkEntity in in_snapshot:
+		if not info.known.has(entity.entity_id):
+			continue # not told of it yet (NetRelevancy.introduce)
+		# A client that simulates it (its owner, or anyone when it's predicted) gets every entry; one that only draws it, not the
+		# owner_only ones. Others predicting it need its input too, so it's never left out for them.
+		var predicted := entity.is_predicted or session.default_predicted
+		var simulates := predicted or entity.owner_peer == peer
+		var baseline: int = baselines.get(entity.entity_id, -1) if session.delta_snapshots_enabled else -1
+		if baseline >= tick or tick - baseline > session.DELTA_MAX_BASELINE_AGE:
+			baseline = -1
+		# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full, and
+		# no baseline from before the change is used afterwards, even one acknowledged later (the client's copy of it lacks them).
+		if info.simulates.get(entity.entity_id, simulates) != simulates:
+			info.view_since[entity.entity_id] = tick
+		info.simulates[entity.entity_id] = simulates
+		if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
+			baseline = -1
+		var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
+		if not encoded.has(key):
+			encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id])
+		var made: Array = encoded[key]
+		# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
+		if made[1] and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
+				and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
+			skipped += 1
+			continue
+		chunks.append(made[0])
+		ids.append(entity.entity_id)
+		owners.append(entity.owner_peer)
+	# In order: the client's own entities, then those the last snapshot had no room for, then the rest, so a snapshot over its
+	# budget or its parts never leaves the same ones out twice.
+	var own: Array[PackedByteArray] = []
+	var own_ids := PackedInt32Array()
+	var waited: Array[PackedByteArray] = []
+	var waited_ids := PackedInt32Array()
+	var rest: Array[PackedByteArray] = []
+	var rest_ids := PackedInt32Array()
+	for k in ids.size():
+		if owners[k] == peer:
+			own.append(chunks[k])
+			own_ids.append(ids[k])
+		elif info.left_out.has(ids[k]):
+			waited.append(chunks[k])
+			waited_ids.append(ids[k])
+		else:
+			rest.append(chunks[k])
+			rest_ids.append(ids[k])
+	own.append_array(waited)
+	own.append_array(rest)
+	own_ids.append_array(waited_ids)
+	own_ids.append_array(rest_ids)
+	var left_out := {}
+	var parts := cut_into_parts(own, own_ids, left_out, budget)
+	var part_ids: Array[PackedInt32Array] = []
+	var packets: Array[PackedByteArray] = []
+	var entity_byte_count := 0
+	for i in parts.size():
+		part_ids.append(parts[i].ids)
+		var packet := NetPackets.new_buffer()
+		packet.put_data(header_bytes)
+		packet.put_u8(i) # which part this is, and how many there are
+		packet.put_u8(parts.size())
+		packet.put_u16(parts[i].ids.size())
+		packet.put_data(parts[i].bytes)
+		entity_byte_count += parts[i].bytes.size()
+		packets.append(packet.data_array)
+	return {"packets": packets, "part_ids": part_ids, "left_out": left_out, "skipped_unchanged": skipped, "entity_bytes": entity_byte_count}
 
 
 ## An entity's lists beside its state, as write_world takes them: [sync values, sync encodings, input values, input encodings, custom
