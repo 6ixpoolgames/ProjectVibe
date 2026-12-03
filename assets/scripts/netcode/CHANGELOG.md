@@ -18,6 +18,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-03
+
+- **The loading barrier, protocol 8** (the owner's call: the match start offline first, then the network). A server in a loading phase ([MatchStarter](../game_mode/MatchStarter.gd), `TickDriver.wait_to_begin_play`) tells its clients with a new `MATCH_STATE` packet (loading, counting down with the seconds left, begun), sent on every change and to a client welcomed meanwhile (`send_match_state`). While held it tells clients of entities a frame at a time, since no ticks run (`_introduce_while_held`). A held client stops ticking and waits to begin play, builds what it's told of, and reports how many entities it has with a new `LOADED` packet each time that changes; the server counts a client as loaded once it has been told of everything relevant and the client says it has built that many (`peers_loaded`, `get_loading_peers`). Begun, the client's clock settles again from fresh pings, as on joining (the samples taken while held say nothing about the server's pace), and play begins there as it starts ticking; `joined` is sent once a session. Leaving while held lets the machine play on its own. `match_state_received` for a client's loading screen; `is_server_held`. Checked: `net_session_selftest` (both sides), and the networked mass battle (`mass_battle_net_measure -- --countdown=8`): the host held ~8 s, the client built the armies without ticking, then both played.
+
 ## 2026-12-02
 
 - **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).

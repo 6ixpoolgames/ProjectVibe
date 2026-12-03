@@ -41,6 +41,10 @@ signal entity_owner_changed(entity: NetworkEntity)
 ## A connection ended, and why, for diagnostics. peer is 1 on a client (sent just before [signal disconnected]); on a server, once per client
 ## that goes, and 0 when the server stops. details: seconds_connected, seconds_since_heard, rtt_ms, loss_percent (-1: never measured).
 signal connection_ended(peer: int, reason: String, details: Dictionary)
+## Client: the server's match start changed (a [MatchStarter] on the server sent it): [param status] is a
+## [enum NetPackets.MatchStatus], [param countdown_left] the seconds left when it's counting down. While the server is held this machine
+## doesn't tick; once it has begun, the clock settles again as on joining and play begins here.
+signal match_state_received(status: int, countdown_left: float)
 
 ## Whether this machine is offline, a server, or a client.
 enum Mode { OFFLINE, SERVER, CLIENT }
@@ -274,6 +278,7 @@ class PeerRecord:
 	var has_view := false             # it has sent its view (VIEW packets)
 	var view_position := Vector3.ZERO # its camera, for relevancy and priority
 	var view_yaw := 0.0               # its camera's facing, in radians
+	var built_count := -1             # while the server is held: how many entities it says it has built (LOADED); -1 none yet
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -317,6 +322,12 @@ var _hash_is_cached := false
 var _content_hash_parts := {}        # name -> Callable returning a String, in the order added (add_content_hash_part)
 var _clock := NetClock.new()
 var _clock_ready := false
+var _match_status := 0 # server: the match start its clients were last told (NetPackets.MatchStatus); client: the server's
+var _match_countdown_end_usec := 0 # server: when the countdown it sent ends, so a client welcomed during it hears what's left
+var _server_held := false # client: the server is in a loading phase, so this machine doesn't tick
+var _built_sent := -1 # client: the count it last sent in LOADED
+var _held_frames := 0 # client and server: frames spent held, for pacing what's done in them
+var _has_joined := false # client: joined was sent this session
 var _next_ping_usec := 0
 ## Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
 var relevancy: NetRelevancy = null
@@ -378,6 +389,35 @@ func _process(_delta: float) -> void:
 	_pump()
 	if not spawn_queue.is_empty():
 		spawn_queue.build()
+	if _mode == Mode.SERVER and _driver and _driver.waiting_to_begin_play:
+		_introduce_while_held()
+	elif _mode == Mode.CLIENT and _server_held:
+		_report_loaded()
+
+
+# Server, in a loading phase: no ticks run, so clients are told of entities a frame at a time instead of a tick at a time, and they
+# can build the world while it's built here.
+func _introduce_while_held() -> void:
+	_held_frames += 1
+	if _held_frames % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 1:
+		relevancy.update()
+	relevancy.introduce()
+
+
+# Client, while the server is held: once its queue of spawns is built, it says how many entities it has (LOADED), each time that
+# changes, so the server knows it has everything it was told of.
+func _report_loaded() -> void:
+	_held_frames += 1
+	if not spawn_queue.is_empty() or _held_frames % 10 != 0:
+		return
+	var built := _entities.size()
+	if built == _built_sent:
+		return
+	_built_sent = built
+	var buffer := NetPackets.new_buffer()
+	buffer.put_u8(NetPackets.Type.LOADED)
+	buffer.put_u32(built)
+	_send(1, buffer.data_array, true)
 
 
 func _physics_process(_delta: float) -> void:
@@ -501,6 +541,13 @@ func leave() -> void:
 		_driver.tick_rate = _tick_rate_before_join # the server's rate was for its match; offline and the next host run at our own
 	_tick_rate_before_join = -1
 	_clock_ready = false
+	_match_status = NetPackets.MatchStatus.BEGUN
+	_built_sent = -1
+	_held_frames = 0
+	_has_joined = false
+	if _server_held and _driver and _driver.waiting_to_begin_play:
+		_driver.begin_play() # a client held by its server goes back to playing on its own
+	_server_held = false
 	snapshot_receiver.newest_snapshot_tick = -1
 	server_load_percent = -1
 	server_load_step = -1
@@ -1016,6 +1063,10 @@ func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
 			snapshot_sender.on_ack(peer, bytes)
 		NetPackets.Type.VIEW:
 			relevancy.on_view(peer, bytes)
+		NetPackets.Type.MATCH_STATE:
+			_on_match_state(peer, bytes)
+		NetPackets.Type.LOADED:
+			_on_loaded(peer, bytes)
 		NetPackets.Type.INPUT, NetPackets.Type.SNAPSHOT:
 			var from_peer: int = _inbox_counts.get(peer, 0)
 			if not _driver.active:
@@ -1120,6 +1171,8 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 	# Every entity there is waits its turn (NetRelevancy.introduce): a crowded game arrives over several frames, its own entities first.
 	relevancy.update_peer(peer, _peers[peer], relevancy.get_distance())
 	channels.send_world_catch_up(peer)
+	if _match_status != NetPackets.MatchStatus.BEGUN: # it joined during a match start, so it waits with the others
+		_send(peer, _match_state_packet(), true)
 	player_connected.emit(peer)
 
 
@@ -1190,12 +1243,16 @@ func _on_pong(peer: int, bytes: PackedByteArray) -> void:
 	var now := Time.get_ticks_usec()
 	_clock.add_sample(sent, now, server_tick, _tick_usec())
 	_follow_server_pace()
-	if not _clock_ready:
+	if not _clock_ready and not _server_held:
 		if _clock.get_sample_count() >= SAMPLES_BEFORE_TICKING:
 			_clock_ready = true
 			_driver.set_tick(_target_tick(now))
 			_driver.active = true
-			joined.emit()
+			if _driver.waiting_to_begin_play:
+				_driver.begin_play() # the server's match start is over: play begins here too
+			if not _has_joined: # once a session: settling again after a match start isn't joining again
+				_has_joined = true
+				joined.emit()
 
 
 # Client: the server's measured pace becomes part of this machine's tick speed, beside dilation.
@@ -1492,6 +1549,89 @@ func get_relevancy_distance() -> float:
 ## Client: how many spawns are waiting to be built ([member max_builds_per_frame]).
 func get_queued_spawn_count() -> int:
 	return spawn_queue.size()
+
+
+# --- Match start (the loading barrier) ----------------------------------------------------------
+
+## Server: tells every client where the match start is (a [MatchStarter] calls it on each change), and any client welcomed later
+## while it isn't [constant NetPackets.MatchStatus.BEGUN]. [param status]: a [enum NetPackets.MatchStatus]; [param countdown_left]:
+## seconds, when counting down.
+func send_match_state(status: int, countdown_left: float = 0.0) -> void:
+	if _mode != Mode.SERVER:
+		return
+	_match_status = status
+	_match_countdown_end_usec = Time.get_ticks_usec() + int(maxf(countdown_left, 0.0) * 1000000.0)
+	_held_frames = 0
+	var packet := _match_state_packet()
+	for peer: int in _peers:
+		if _peers[peer].welcomed and not _peers[peer].dropping:
+			_send(peer, packet, true)
+
+
+## Server: true when every client past the handshake has been told of every entity it should know of and says it has built them all
+## (LOADED): the loading barrier. True with no clients.
+func peers_loaded() -> bool:
+	return get_loading_peers().is_empty()
+
+
+## Server: the clients still loading (see [method peers_loaded]).
+func get_loading_peers() -> Array[int]:
+	var loading: Array[int] = []
+	for peer: int in _peers:
+		var info: PeerRecord = _peers[peer]
+		if info.welcomed and not info.dropping and (not info.waiting.is_empty() or info.built_count < info.known.size()):
+			loading.append(peer)
+	return loading
+
+
+## Client: true while its server is in a loading phase, so this machine doesn't tick.
+func is_server_held() -> bool:
+	return _server_held
+
+
+func _match_state_packet() -> PackedByteArray:
+	var buffer := NetPackets.new_buffer()
+	buffer.put_u8(NetPackets.Type.MATCH_STATE)
+	buffer.put_u8(_match_status)
+	var left_msec := maxi(0, (_match_countdown_end_usec - Time.get_ticks_usec()) / 1000) if _match_status == NetPackets.MatchStatus.COUNTDOWN else 0
+	buffer.put_u16(mini(left_msec, 65535))
+	return buffer.data_array
+
+
+# Client: the server is held (loading, counting down): stop ticking, and wait for begin play. Begun: the clock settles again from fresh
+# pings, as on joining (the samples taken while it was held say nothing about its pace), and _on_pong begins play when it's ready.
+func _on_match_state(peer: int, bytes: PackedByteArray) -> void:
+	if _mode != Mode.CLIENT or peer != 1 or bytes.size() < 4:
+		stats["bad_packets"] += 1
+		return
+	var buffer := NetPackets.reader(bytes)
+	buffer.get_u8()
+	var status := buffer.get_u8()
+	var left := buffer.get_u16() / 1000.0
+	_match_status = status
+	if status != NetPackets.MatchStatus.BEGUN:
+		if not _server_held:
+			_server_held = true
+			_built_sent = -1
+			_held_frames = 0
+			_clock_ready = false
+			_driver.active = false
+			_driver.wait_to_begin_play()
+	elif _server_held:
+		_server_held = false
+		_clock.reset()
+		_next_ping_usec = 0
+	match_state_received.emit(status, left)
+
+
+# Server: a client held with it says how many entities it has built.
+func _on_loaded(peer: int, bytes: PackedByteArray) -> void:
+	if _mode != Mode.SERVER or bytes.size() < 5 or not _peers.has(peer):
+		stats["bad_packets"] += 1
+		return
+	var buffer := NetPackets.reader(bytes)
+	buffer.get_u8()
+	_peers[peer].built_count = buffer.get_u32()
 
 
 ## Server: true once this client has been told of this entity (sent its spawn); only then is it in that client's snapshots.

@@ -7,9 +7,6 @@ now, this says how it got here and why. -->
 navcore is the C++ GDExtension in `native/src/`: the Recast/Detour nav library (`NavServer`) and the C++ hot paths for AI, the pawn table, worker jobs, netcode, replay and the crowd mover. Overview and build steps: [README.md](README.md). Designs: [NAV_SPEC.md](../docs/navigation/NAV_SPEC.md), [SCALING_SPEC.md](../docs/scaling/SCALING_SPEC.md). The GDScript side of nav has its own changelog: [navigation/CHANGELOG.md](../assets/scripts/navigation/CHANGELOG.md).
 
 
-## 2026-12-03
-
-- **`StateStore`: commits share held values instead of deep-copying them** (carried rows and pushed values), with its twin `StateStoreGD`; commit ~0.97 to ~0.2 ms a tick at ~100 pawns. See `assets/scripts/state_store/CHANGELOG.md`.
 ## Refactor candidates
 
 Code that works but doesn't yet fit the project's goals (reusable, extensible, efficient, designer friendly). Each is marked `REFACTOR:` in the code. Sizes are rough: S an hour or two, M a day, L more.
@@ -22,6 +19,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Test hooks in `NavServer` | `debug_fail_tile_commits`, `debug_limit_path_corners`, `debug_log_path_steps` in `nav_server.h` (and `GroundDomain`, `PathQueue`) | Test code bound into the shipping class. A test-only build flag or subclass would keep them out | S |
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
+
+## 2026-12-03
+
+- **`StateStore`: commits share held values instead of deep-copying them** (carried rows and pushed values), with its twin `StateStoreGD`; commit ~0.97 to ~0.2 ms a tick at ~100 pawns. See `assets/scripts/state_store/CHANGELOG.md`.
+- **`NetCodec`: protocol 8** (the loading barrier's two new packet types, MATCH_STATE and LOADED; the codec's formats are unchanged), with `NetPackets.PROTOCOL_VERSION`.
 
 ## 2026-12-02
 - **Effect layers' values in C++** (`VfxCurves`, the VFX split's part A; gameplay-net). A layer's values over its life are read once from its definition into numbered slots: position, rotation, scale, opacity, size, and a light's energy, range and colour. A future layer kind adds its own slots. They're answered with values.gd's rules: `f`, `v2`, `v3`, `col`. Two calls do a whole step on a node: `place_3d` (layers.gd's `_place_local` in 3D) and `light_3d` (light.gd's apply in 3D, with `flicker`, rand.gd's noise bit for bit). Every 3D layer gets one at setup (`Base.curves`); 2D, spans and bursts' own values stay in GDScript. `vfx_native_selftest` compares random values of every shape and real effects' sprites and lights placed and lit both ways: identical. Effects with CPU sprites and lights cost 14-27% less per frame (cast 116 to 90 us per copy, dart 125 to 98, bolt 186 to 160, missile hit 51 to 37, shield 63 to 53). The eases moved to `vfx/vfx_ease.h`, shared with `VfxStrips`.

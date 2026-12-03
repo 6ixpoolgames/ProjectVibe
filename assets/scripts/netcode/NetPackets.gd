@@ -11,10 +11,14 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 7
+const PROTOCOL_VERSION := 8
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
-enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK, VIEW }
+## MATCH_STATE: the server's match start (loading, countdown, begun) for its clients; LOADED: a client, while the server is held, saying
+## how many entities it has built (the loading barrier).
+enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK, VIEW, MATCH_STATE, LOADED }
+## MATCH_STATE's states: play has begun (or there's no loading phase), the world is loading, counting down.
+enum MatchStatus { BEGUN = 0, LOADING = 1, COUNTDOWN = 2 }
 ## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
 const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW]
 

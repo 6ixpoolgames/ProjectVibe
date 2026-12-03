@@ -148,8 +148,8 @@ Owner's decisions, 2026-11-16:
   - **Spawning**: pacing spawns only moves the cost (8 a tick on the host, 4 builds a frame on clients) and the packed-scene cache lost in battle; a match start hold covers the start and joining, pooling (below) is what makes mid-match spawns cheaper, and the hold is where its stock would be built.
   - **Abilities** (~2.3 ms a tick): the scaling spec's lever B, built-in abilities in C++, is a design to discuss.
 - **Match start, after the offline loading phase** *(built offline 2026-12-03: `MatchStarter`, begin play)*:
-  - **The network loading barrier**: clients load and report ready, the server holds until all have (or a timeout), then sends "begin play at tick N"; late joiners load on their own while the server runs. A packet in both codecs.
-  - **A held game for overload** (the owner's freeze idea): below a `sim_speed` floor for a while, hold the ticks with a "server busy" or "waiting for player" indicator, sent to clients. Needs the same packet.
+  - **The network loading barrier**: *built 2026-12-03 (protocol 8, `MATCH_STATE` and `LOADED`).* Late joiners load on their own while the server runs, as before.
+  - **A held game for overload** (the owner's freeze idea): below a `sim_speed` floor for a while, hold the ticks with a "server busy" or "waiting for player" indicator, sent to clients. `MATCH_STATE` can carry it (a new status), and a held client already stops and settles again.
   - **Nav in the loading phase**: nav still lands on ticks after play begins, as before; pumping NavServer while loading would have AI paths ready on tick 1.
   - **The loading screen proper** is the UI framework's: the mass battle's black fade and numbers are a test bed's stand-in, driven by `MatchStarter.state_changed` and `countdown_changed`.
   - **Pooling's stock** can be built in the loading phase (see pooling below).

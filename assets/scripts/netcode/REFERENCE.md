@@ -148,7 +148,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 7`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 8`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`
@@ -163,6 +163,11 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Type.CLIENT_MESSAGE = 12`
 - `Type.ACK = 13`
 - `Type.VIEW = 14`
+- `Type.MATCH_STATE = 15`
+- `Type.LOADED = 16`
+- `MatchStatus.BEGUN = 0`
+- `MatchStatus.LOADING = 1`
+- `MatchStatus.COUNTDOWN = 2`
 - `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
 - `BAD = &"__net_bad_packet__"`: What `read_value()` returns for a broken packet. Stop reading when you see it.
 - `MAX_LIST_SIZE = 255`: The most values one list can hold: its count is one byte.

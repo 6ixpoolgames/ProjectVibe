@@ -192,8 +192,9 @@ func _start_offline() -> void:
 
 
 ## Claude 2026-12-03: the loading phase (MatchStarter) and a plain loading screen for it: black with "Loading" while the world goes in,
-## fading in over the countdown's numbers, then "Fight!". The UI framework's loading screen replaces this once it has one.
-func _start_match_loading() -> void:
+## fading in over the countdown's numbers, then "Fight!". The UI framework's loading screen replaces this once it has one. Hosting, the
+## clients wait with it (the loading barrier); joining (follow), it mirrors the server's and shows only if the server is starting a match.
+func _start_match_loading(follow := false) -> void:
 	_match_starter = GameMode.get_module(MatchStarter) as MatchStarter
 	if _match_starter == null:
 		_match_starter = MatchStarter.new()
@@ -215,6 +216,7 @@ func _start_match_loading() -> void:
 	words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	words.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_loading_screen.add_child(words)
+	_loading_screen.visible = not follow # a client shows it only once its server says it's starting a match
 	add_child(_loading_screen)
 	# The module outlives this level (GameMode keeps it), so its signals let go of these once play begins or the level goes.
 	var on_count := func(left: int) -> void:
@@ -223,7 +225,10 @@ func _start_match_loading() -> void:
 	var on_state := func(state: MatchStarter.MatchState) -> void:
 		if not is_instance_valid(_loading_screen):
 			return
-		if state == MatchStarter.MatchState.COUNTDOWN:
+		if state == MatchStarter.MatchState.LOADING:
+			_loading_screen.visible = true
+		elif state == MatchStarter.MatchState.COUNTDOWN:
+			_loading_screen.visible = true
 			create_tween().tween_property(black, "color:a", 0.0, maxf(_match_starter.countdown_seconds, 0.1))
 		elif state == MatchStarter.MatchState.IN_PROGRESS:
 			black.color.a = 0.0
@@ -235,7 +240,10 @@ func _start_match_loading() -> void:
 	_match_starter.countdown_changed.connect(on_count)
 	_match_starter.state_changed.connect(on_state)
 	_loading_screen_listeners = [on_count, on_state]
-	_match_starter.start_match()
+	if follow:
+		_match_starter.follow_server()
+	else:
+		_match_starter.start_match()
 
 
 ## Claude 2026-12-03: lets go of the match starter's signals (the module outlives the level).
@@ -261,6 +269,8 @@ func _host(dedicated: bool = false) -> void:
 	else:
 		_menu.hide()
 	_start_recording("host") # Claude 2026-11-15
+	if starts_with_loading: # Claude 2026-12-03: before the host's player and the spawners, so they're part of the loading
+		_start_match_loading()
 	if not dedicated:
 		_on_player_connected(NetworkSession.get_local_peer())
 	_start_spawners() # Claude 2026-11-10: was _spawn_wave()
@@ -299,6 +309,8 @@ F1: diagnostics keys. The sample's keys still work." % _port
 func _join(address: String) -> void:
 	_menu.hide()
 	NetworkSession.join(address if address != "" else "127.0.0.1", _port) # Claude 2026-11-09: was PORT
+	if starts_with_loading: # Claude 2026-12-03: mirrors the server's match start, if it's starting one
+		_start_match_loading(true)
 
 
 ## Claude 2026-11-15: starts a replay recording, if this game has a recorder (GameMode.replay_recorder). role: "host" or "client".

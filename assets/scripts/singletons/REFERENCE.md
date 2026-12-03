@@ -246,6 +246,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `entity_despawned(entity_id: int)`: An entity was removed on this machine.
 - `entity_owner_changed(entity: NetworkEntity)`: An entity has a new owner, on every machine.
 - `connection_ended(peer: int, reason: String, details: Dictionary)`: A connection ended, and why, for diagnostics. peer is 1 on a client (sent just before `disconnected`); on a server, once per client that goes, and 0 when the server stops. details: seconds_connected, seconds_since_heard, rtt_ms, loss_percent (-1: never measured).
+- `match_state_received(status: int, countdown_left: float)`: Client: the server's match start changed (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) on the server sent it): `status` is a `NetPackets.MatchStatus`, `countdown_left` the seconds left when it's counting down. While the server is held this machine doesn't tick; once it has begun, the clock settles again as on joining and play begins here.
 
 ### Constants
 
@@ -332,6 +333,10 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `_is_in_snapshot(entity: NetworkEntity, tick: int) -> bool`: Whether an entity goes in this tick's snapshot: it does if it recorded this tick, even with no state list (only save_state() data or sync properties). A paused entity records nothing, so it's left out.
 - `get_relevancy_distance() -> float`: The distance entities are relevant within, in metres (`relevancy_distance`); 0 when everything is.
 - `get_queued_spawn_count() -> int`: Client: how many spawns are waiting to be built (`max_builds_per_frame`).
+- `send_match_state(status: int, countdown_left: float = 0.0) -> void`: Server: tells every client where the match start is (a [`MatchStarter`](../game_mode/REFERENCE.md#matchstarter) calls it on each change), and any client welcomed later while it isn't `NetPackets.MatchStatus.BEGUN`. `status`: a `NetPackets.MatchStatus`; `countdown_left`: seconds, when counting down.
+- `peers_loaded() -> bool`: Server: true when every client past the handshake has been told of every entity it should know of and says it has built them all (LOADED): the loading barrier. True with no clients.
+- `get_loading_peers() -> int[]`: Server: the clients still loading (see `peers_loaded()`).
+- `is_server_held() -> bool`: Client: true while its server is in a loading phase, so this machine doesn't tick.
 - `peer_knows(peer: int, entity_id: int) -> bool`: Server: true once this client has been told of this entity (sent its spawn); only then is it in that client's snapshots.
 - `peer_waiting_count(peer: int) -> int`: Server: how many entities this client is still to be told of.
 - `_update_dilation(margin: int, margin_long: int) -> void`: Client: the server said how early our inputs arrived, at worst, over the last half second and the last 5. Too close over the short one: speed up, more the further out. Plenty to spare over the long one: slow down. Else normal speed; late costs inputs, early only a little.

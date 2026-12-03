@@ -10,12 +10,17 @@
 ## [br]- waits until every joined entity is ready.
 ## [br]Then it counts down [member countdown_seconds] of real time, the world still held, and begins play: every entity's
 ## [code]_begin_play()[/code], and ticks from the next frame. A loading screen listens to [signal state_changed] and
-## [signal countdown_changed] (fade in at COUNTDOWN). Nav still lands on ticks, as it always has. Offline and on a host; a client
-## doesn't wait for it yet (the network loading barrier is the next step).
+## [signal countdown_changed] (fade in at COUNTDOWN). Nav still lands on ticks, as it always has.
+## [br][b]Online[/b] (the loading barrier): on a server, every change is sent to the clients ([method NetworkSessionSingleton.send_match_state]),
+## who are told of the entities a frame at a time meanwhile, and loading also waits until every client has built them all
+## ([method NetworkSessionSingleton.peers_loaded]), or [member client_wait_seconds]. A client calls [method follow_server] instead of
+## start_match: its starter mirrors the server's states and countdown for its loading screen, and play begins there as its clock
+## settles after the server's begins. A client joining after play began just plays, as a late joiner always has.
 ## [codeblock]
 ## var starter := MatchStarter.new()
 ## GameMode.add_module(starter)
-## starter.start_match()            # after placing the players and switching the spawners on
+## starter.start_match()            # offline or hosting, before placing the players and switching the spawners on
+## starter.follow_server()          # joining: mirrors the server's
 ## starter.state_changed.connect(_on_match_state)
 ## [/codeblock]
 class_name MatchStarter
@@ -44,6 +49,9 @@ signal countdown_changed(seconds_left: int)
 ## Frames with spawners not filled and no new pawn before loading stops waiting for them (no room left at a spawner, nothing it can
 ## spawn): it warns, and they go on filling on ticks.
 @export_range(1, 600, 1, "or_greater") var stall_frames := 60
+## On a server: how long, once the world is built here, it waits for clients still loading before counting down anyway (they finish as
+## late joiners do). Real seconds.
+@export_range(0.0, 300.0, 1.0, "or_greater") var client_wait_seconds := 30.0
 
 var _state := MatchState.WAITING_TO_START
 var _frames := 0
@@ -52,6 +60,9 @@ var _last_shown := -1
 var _spawned_seen := -1
 var _frames_without_spawn := 0
 var _driver: Node = null
+var _session: Node = null
+var _built_at_usec := 0 # when the world was built here, for client_wait_seconds
+var _following := false # a client mirroring its server's match start
 
 
 func _init() -> void:
@@ -61,10 +72,14 @@ func _init() -> void:
 
 func _on_module_added(_game_mode: GameModeSingleton) -> void:
 	_driver = get_node_or_null("/root/TickDriver")
+	_session = get_node_or_null("/root/NetworkSession")
 
 
 func _on_module_removed(_game_mode: GameModeSingleton) -> void:
-	if _state == MatchState.LOADING or _state == MatchState.COUNTDOWN:
+	if _following:
+		_session.match_state_received.disconnect(_on_server_state)
+		_following = false
+	elif _state == MatchState.LOADING or _state == MatchState.COUNTDOWN:
 		_begin() # never leave the game held
 
 
@@ -85,10 +100,38 @@ func start_match() -> void:
 		return
 	_driver.wait_to_begin_play()
 	_frames = 0
+	_built_at_usec = 0
 	_spawned_seen = -1
 	_frames_without_spawn = 0
 	_set_state(MatchState.LOADING)
 	set_process(true)
+
+
+## A client: mirrors its server's match start ([signal NetworkSessionSingleton.match_state_received]) in this starter's states and
+## signals, for its loading screen. The [NetworkSession] holds and begins this machine's ticks itself.
+func follow_server() -> void:
+	if _following or _session == null:
+		return
+	_following = true
+	_session.match_state_received.connect(_on_server_state)
+
+
+func _on_server_state(status: int, countdown_left: float) -> void:
+	match status:
+		NetPackets.MatchStatus.LOADING:
+			if _state != MatchState.LOADING:
+				_set_state(MatchState.LOADING)
+		NetPackets.MatchStatus.COUNTDOWN:
+			_countdown_left = countdown_left
+			_last_shown = -1
+			_set_state(MatchState.COUNTDOWN)
+			set_process(true)
+		_:
+			if _state == MatchState.LOADING or _state == MatchState.COUNTDOWN:
+				set_process(false)
+				_countdown_left = 0.0
+				_set_state(MatchState.IN_PROGRESS)
+				countdown_changed.emit(0)
 
 
 func _process(delta: float) -> void:
@@ -101,7 +144,7 @@ func _process(delta: float) -> void:
 			if shown != _last_shown and shown > 0:
 				_last_shown = shown
 				countdown_changed.emit(shown)
-			if _countdown_left <= 0.0:
+			if _countdown_left <= 0.0 and not _following: # a client waits for its server's word
 				_begin()
 
 
@@ -128,6 +171,8 @@ func _load_a_frame() -> void:
 		if is_instance_valid(entity) and not entity.is_node_ready():
 			return
 	if _frames < min_loading_frames:
+		return
+	if not _clients_loaded():
 		return
 	if countdown_seconds <= 0.0:
 		_begin()
@@ -164,6 +209,19 @@ func _spawners_done(spawners: Array[PawnSpawner]) -> bool:
 	return true
 
 
+# On a server, the loading barrier: every client has built what it was told of, or client_wait_seconds have gone by since the world was
+# built here (warned). Offline, always true.
+func _clients_loaded() -> bool:
+	if _session == null or not _session.is_server() or _session.peers_loaded():
+		return true
+	if _built_at_usec == 0:
+		_built_at_usec = Time.get_ticks_usec()
+	if Time.get_ticks_usec() - _built_at_usec < int(client_wait_seconds * 1000000.0):
+		return false
+	push_warning("MatchStarter: clients %s still loading after %.0f s, so the countdown starts without them; they catch up as late joiners do." % [str(_session.get_loading_peers()), client_wait_seconds])
+	return true
+
+
 func _begin() -> void:
 	set_process(false)
 	_countdown_left = 0.0
@@ -175,4 +233,12 @@ func _begin() -> void:
 
 func _set_state(state: MatchState) -> void:
 	_state = state
+	if _session and _session.is_server() and not _following: # the loading barrier: the clients hear of every change
+		match state:
+			MatchState.LOADING:
+				_session.send_match_state(NetPackets.MatchStatus.LOADING)
+			MatchState.COUNTDOWN:
+				_session.send_match_state(NetPackets.MatchStatus.COUNTDOWN, _countdown_left)
+			MatchState.IN_PROGRESS:
+				_session.send_match_state(NetPackets.MatchStatus.BEGUN)
 	state_changed.emit(state)

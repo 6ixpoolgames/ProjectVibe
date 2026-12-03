@@ -41,6 +41,8 @@ func _ready() -> void:
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
 	_test_relevancy() # Claude 2026-11-30 (relevancy)
+	_test_match_start_barrier() # Claude 2026-12-03 (the loading barrier)
+	_test_client_held_by_server() # Claude 2026-12-03
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -534,6 +536,88 @@ class Catcher extends RefCounted:
 	func hold_outgoing(_peer: int, bytes: PackedByteArray, _reliable: bool) -> bool:
 		caught.append([int(bytes[0]), bytes.decode_u32(1) if bytes.size() >= 5 else -1])
 		return true
+
+
+## Keeps every packet sent, whole. Claude 2026-12-03.
+class WholeCatcher extends RefCounted:
+	var caught: Array = [] # [peer, bytes]
+	func hold_outgoing(peer: int, bytes: PackedByteArray, _reliable: bool) -> bool:
+		caught.append([peer, bytes])
+		return true
+	func hold_incoming(_peer: int, _bytes: PackedByteArray) -> bool:
+		return false
+	func release_due(_now_usec: int) -> void: # the session's frame asks; nothing is held back to release
+		pass
+	func clear() -> void:
+		caught.clear()
+
+
+# Claude 2026-12-03: the server's side of the loading barrier: the match state goes to every client, a client counts as loading until it
+# says it has built everything it was told of (LOADED), and while held, clients are told of entities a frame at a time.
+func _test_match_start_barrier() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	_check(session.host(_next_port()) == OK, "(hosting, for the loading barrier)")
+	var catcher := WholeCatcher.new()
+	var filter_before: Object = session.packet_filter
+	session.packet_filter = catcher
+	var peer := 600
+	var info := session._new_peer(true)
+	session._peers[peer] = info
+	session.send_match_state(NetPackets.MatchStatus.LOADING)
+	var sent: Array = catcher.caught.filter(func(c: Array) -> bool: return c[1][0] == NetPackets.Type.MATCH_STATE)
+	_check(sent.size() == 1 and sent[0][0] == peer and sent[0][1][1] == NetPackets.MatchStatus.LOADING, "the match state goes to each client (%s)" % str(sent))
+	_check(not session.peers_loaded() and session.get_loading_peers() == [peer], "a client that hasn't said it's loaded is loading")
+	session.handle_packet(peer, PackedByteArray([NetPackets.Type.LOADED, 0, 0, 0, 0]), true)
+	_check(session.peers_loaded(), "LOADED with everything it was told of (none): loaded")
+	info.known[77] = true
+	_check(not session.peers_loaded(), "told of one more entity: loading again until it says so")
+	session.handle_packet(peer, PackedByteArray([NetPackets.Type.LOADED, 1, 0, 0, 0]), true)
+	_check(session.peers_loaded(), "LOADED 1: loaded")
+	info.waiting[78] = true
+	_check(not session.peers_loaded(), "an entity it's still waiting to be told of: loading")
+	info.waiting.clear()
+	# Held: the entities go out a frame at a time. It has sent its view, so relevancy doesn't wait for one (view_wait_seconds).
+	info.has_view = true
+	var probe := Node3D.new()
+	var net := NetworkEntity.new()
+	net.name = "NetworkEntity"
+	probe.add_child(net)
+	net.owner = probe
+	var scene := PackedScene.new()
+	scene.pack(probe)
+	probe.free()
+	session.register_type("barrier_probe", scene)
+	TickDriver.wait_to_begin_play()
+	var root: Node = session.spawn("barrier_probe", 0, Vector3.ZERO)
+	var entity_id := (root.get_node("NetworkEntity") as NetworkEntity).entity_id
+	catcher.caught.clear()
+	session._process(0.0)
+	var spawns: Array = catcher.caught.filter(func(c: Array) -> bool: return c[1][0] == NetPackets.Type.SPAWN)
+	_check(spawns.size() == 1 and session.peer_knows(peer, entity_id), "held, a frame tells clients of entities, with no tick (%d spawns)" % spawns.size())
+	TickDriver.begin_play()
+	session._peers.erase(peer)
+	session.packet_filter = filter_before
+	session.leave()
+
+
+# Claude 2026-12-03: the client's side: held, it stops ticking and waits to begin play; begun, its clock settles again from fresh pings
+# (it ticks once they're in); leaving while held lets it play on its own.
+func _test_client_held_by_server() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	session._mode = NetworkSessionSingleton.Mode.CLIENT # pretend, as the world messages test does
+	var heard := []
+	var listen := func(status: int, left: float) -> void: heard.append([status, left])
+	session.match_state_received.connect(listen)
+	session.handle_packet(1, PackedByteArray([NetPackets.Type.MATCH_STATE, NetPackets.MatchStatus.LOADING, 0, 0]), true)
+	_check(session.is_server_held() and not TickDriver.active and TickDriver.waiting_to_begin_play, "held by its server: no ticking, waiting to begin play")
+	session.handle_packet(1, PackedByteArray([NetPackets.Type.MATCH_STATE, NetPackets.MatchStatus.COUNTDOWN, 0xB8, 0x0B]), true)
+	_check(heard.size() == 2 and heard[1][0] == NetPackets.MatchStatus.COUNTDOWN and is_equal_approx(heard[1][1], 3.0), "the countdown arrives with its seconds left (%s)" % str(heard))
+	session.handle_packet(1, PackedByteArray([NetPackets.Type.MATCH_STATE, NetPackets.MatchStatus.BEGUN, 0, 0]), true)
+	_check(not session.is_server_held() and not TickDriver.active and TickDriver.waiting_to_begin_play, "begun: no longer held, but it ticks only once its clock has settled again")
+	session.handle_packet(1, PackedByteArray([NetPackets.Type.MATCH_STATE, NetPackets.MatchStatus.LOADING, 0, 0]), true)
+	session.leave()
+	_check(TickDriver.active and not TickDriver.waiting_to_begin_play and EntityRegistry.has_begun_play(), "leaving while held: it plays on its own")
+	session.match_state_received.disconnect(listen)
 
 
 func _test_introductions() -> void:

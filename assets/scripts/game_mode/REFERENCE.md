@@ -69,12 +69,15 @@ A module of GameMode that a game adds when it wants a loading phase (`GameMode.a
 - once the ground is in, fills every [`PawnSpawner`](../spawning/REFERENCE.md#pawnspawner) (`SpawnManager.max_spawns_per_loading_frame` pawns a frame);
 - waits until every joined entity is ready.
 
-Then it counts down `countdown_seconds` of real time, the world still held, and begins play: every entity's `_begin_play()`, and ticks from the next frame. A loading screen listens to `state_changed` and `countdown_changed` (fade in at COUNTDOWN). Nav still lands on ticks, as it always has. Offline and on a host; a client doesn't wait for it yet (the network loading barrier is the next step).
+Then it counts down `countdown_seconds` of real time, the world still held, and begins play: every entity's `_begin_play()`, and ticks from the next frame. A loading screen listens to `state_changed` and `countdown_changed` (fade in at COUNTDOWN). Nav still lands on ticks, as it always has.
+
+**Online** (the loading barrier): on a server, every change is sent to the clients (`NetworkSessionSingleton.send_match_state()`), who are told of the entities a frame at a time meanwhile, and loading also waits until every client has built them all (`NetworkSessionSingleton.peers_loaded()`), or `client_wait_seconds`. A client calls `follow_server()` instead of start_match: its starter mirrors the server's states and countdown for its loading screen, and play begins there as its clock settles after the server's begins. A client joining after play began just plays, as a late joiner always has.
 
 ```gdscript
 var starter := MatchStarter.new()
 GameMode.add_module(starter)
-starter.start_match()            # after placing the players and switching the spawners on
+starter.start_match()            # offline or hosting, before placing the players and switching the spawners on
+starter.follow_server()          # joining: mirrors the server's
 starter.state_changed.connect(_on_match_state)
 ```
 
@@ -84,6 +87,7 @@ starter.state_changed.connect(_on_match_state)
 - `loading_ms_per_frame: float` = `8.0`: How long loading may spend landing ground each frame, in milliseconds (spawning has its own budget, in pawns a frame). Loading runs behind a loading screen, so long frames are fine, but a fade or a spinner stays smoother with shorter ones.
 - `min_loading_frames: int` = `2`: Loading frames at least, so work deferred to the next frame (a spawner switched on, a node added late) is in.
 - `stall_frames: int` = `60`: Frames with spawners not filled and no new pawn before loading stops waiting for them (no room left at a spawner, nothing it can spawn): it warns, and they go on filling on ticks.
+- `client_wait_seconds: float` = `30.0`: On a server: how long, once the world is built here, it waits for clients still loading before counting down anyway (they finish as late joiners do). Real seconds.
 
 ### Signals
 
@@ -102,6 +106,7 @@ starter.state_changed.connect(_on_match_state)
 - `get_state() -> int`: Where the match is.
 - `get_countdown_left() -> float`: Real seconds left in the countdown; 0 outside it.
 - `start_match() -> void`: Holds the ticks and starts loading. Call it before placing the players and switching the spawners on (or in the same frame), so they're part of the loading. Does nothing while a start is under way; after one, it starts the next match (a level loaded again).
+- `follow_server() -> void`: A client: mirrors its server's match start (`NetworkSessionSingleton.match_state_received`) in this starter's states and signals, for its loading screen. The [`NetworkSession`](https://docs.godotengine.org/en/stable/classes/class_networksession.html) holds and begins this machine's ticks itself.
 
 ## PawnInitializer
 
