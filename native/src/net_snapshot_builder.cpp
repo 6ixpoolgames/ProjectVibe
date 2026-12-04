@@ -386,7 +386,7 @@ void NetSnapshotBuilder::keep_built(PeerState &records, const Built &built) {
 
 Dictionary NetSnapshotBuilder::result_of(const Built &built) {
 	Dictionary result;
-	result["packets"] = built.packets;
+	result["packets"] = packets_of(built);
 	result["left_out"] = int64_t(built.left_out.size());
 	result["skipped_unchanged"] = built.skipped;
 	result["not_due"] = built.not_due;
@@ -590,11 +590,11 @@ Array NetSnapshotBuilder::send_kept_builds() {
 		t[2] += int64_t(built.left_out.size());
 		t[3] += 1;
 		t[4] += built.entity_bytes;
-		for (int64_t i = 0; i < built.packets.size(); ++i) {
-			const PackedByteArray part = built.packets[i];
-			const bool packed = size_t(i) < built.packed.size() && !built.packed[size_t(i)].empty();
-			const uint8_t *bytes = packed ? built.packed[size_t(i)].data() : part.ptr();
-			const int64_t size = packed ? int64_t(built.packed[size_t(i)].size()) : part.size();
+		for (size_t i = 0; i < built.packets.size(); ++i) {
+			const std::vector<uint8_t> &part = built.packets[i];
+			const bool packed = i < built.packed.size() && !built.packed[i].empty();
+			const uint8_t *bytes = packed ? built.packed[i].data() : part.data();
+			const int64_t size = packed ? int64_t(built.packed[i].size()) : int64_t(part.size());
 			framed.resize(size + 1);
 			uint8_t *w = framed.ptrw();
 			w[0] = RAW_COMMAND;
@@ -616,11 +616,23 @@ void NetSnapshotBuilder::set_pack_parts(bool on) {
 }
 
 void NetSnapshotBuilder::pack_built(Built &built) {
-	built.packed.resize(size_t(built.packets.size()));
-	for (int64_t i = 0; i < built.packets.size(); ++i) {
-		const PackedByteArray part = built.packets[i];
-		netpack::pack(part.ptr(), size_t(part.size()), built.packed[size_t(i)]);
+	built.packed.resize(built.packets.size());
+	for (size_t i = 0; i < built.packets.size(); ++i) {
+		netpack::pack(built.packets[i].data(), built.packets[i].size(), built.packed[i]);
 	}
+}
+
+Array NetSnapshotBuilder::packets_of(const Built &built) {
+	Array packets;
+	for (const std::vector<uint8_t> &part : built.packets) {
+		PackedByteArray bytes;
+		bytes.resize(int64_t(part.size()));
+		if (!part.empty()) {
+			std::memcpy(bytes.ptrw(), part.data(), part.size());
+		}
+		packets.push_back(bytes);
+	}
+	return packets;
 }
 
 PackedInt64Array NetSnapshotBuilder::get_last_send_timing() const {
@@ -920,7 +932,7 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 		ids_by_part.push_back(packed);
 	}
 	Dictionary result;
-	result["packets"] = built.packets;
+	result["packets"] = packets_of(built);
 	result["part_ids"] = ids_by_part;
 	result["left_out"] = left_out;
 	result["skipped_unchanged"] = built.skipped;
@@ -939,7 +951,7 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 	// Encodings from like entities, this client's only. A deque, so pointers to them stay good as more are added.
 	std::deque<Encoded> from_like;
 	// The entities this client gets, in snapshot order, then ordered: its own, those the last snapshot had no room for, the rest.
-	std::vector<const PackedByteArray *> own, waited, rest;
+	std::vector<const std::vector<uint8_t> *> own, waited, rest;
 	std::vector<int32_t> own_ids, waited_ids, rest_ids;
 	for (size_t index = 0; index < m_entities.size(); ++index) {
 		const EntityInfo &entity = m_entities[index];
@@ -999,15 +1011,12 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 		const Encoded *made_ptr = nullptr;
 		if (donor >= 0) {
 			const EntityInfo &from = m_entities[size_t(donor)];
-			const Array encoded = codec->encode_entity(m_store, entity.handle, m_tick, donor_tick, entity.id, m_delta_id_bit, m_mask_bits,
-					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, from.id, from.handle);
-			Encoded made;
-			if (encoded.size() == 2) {
-				made.bytes = encoded[0];
-				made.unchanged = encoded[1];
-			}
-			from_like.push_back(made);
-			made_ptr = &from_like.back();
+			from_like.emplace_back();
+			Encoded &made = from_like.back();
+			codec->encode_entity_into(m_store, entity.handle, m_tick, donor_tick, entity.id, m_delta_id_bit, m_mask_bits,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, from.id, from.handle,
+					made.bytes, made.unchanged);
+			made_ptr = &made;
 		} else {
 			// Shared by the clients' builds, which may run at once: looked up and added under its shard's lock, encoded outside it. Two
 			// that both miss make the same bytes, and the first kept wins. Its entries stay put (an unordered_map's nodes don't move).
@@ -1022,14 +1031,11 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 			}
 			if (made_ptr == nullptr) {
 				Encoded made;
-				const Array encoded = codec->encode_entity(m_store, entity.handle, m_tick, baseline, entity.id, m_delta_id_bit, m_mask_bits,
-						simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side);
-				if (encoded.size() == 2) {
-					made.bytes = encoded[0];
-					made.unchanged = encoded[1];
-				}
+				codec->encode_entity_into(m_store, entity.handle, m_tick, baseline, entity.id, m_delta_id_bit, m_mask_bits,
+						simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, -1, -1, made.bytes,
+						made.unchanged);
 				std::lock_guard<std::mutex> guard(shard.lock);
-				made_ptr = &shard.map.emplace(key, made).first->second;
+				made_ptr = &shard.map.emplace(key, std::move(made)).first->second;
 			}
 		}
 		const Encoded &made = *made_ptr;
@@ -1086,7 +1092,7 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 			part_bytes.emplace_back();
 			out.part_ids.emplace_back();
 		}
-		const uint8_t *data = own[i]->ptr();
+		const uint8_t *data = own[i]->data();
 		part_bytes.back().insert(part_bytes.back().end(), data, data + size);
 		out.part_ids.back().push_back(own_ids[i]);
 	}
@@ -1097,9 +1103,8 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 		const std::vector<uint8_t> &bytes = part_bytes[size_t(i)];
 		const std::vector<int32_t> &sent = out.part_ids[size_t(i)];
 		const int64_t entities = int64_t(sent.size());
-		PackedByteArray packet;
-		packet.resize(header.size() + 4 + int64_t(bytes.size()));
-		uint8_t *write = packet.ptrw();
+		std::vector<uint8_t> packet(size_t(header.size()) + 4 + bytes.size());
+		uint8_t *write = packet.data();
 		if (header.size() > 0) {
 			std::memcpy(write, header.ptr(), size_t(header.size()));
 		}
@@ -1112,7 +1117,7 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 			std::memcpy(write + at, bytes.data(), bytes.size());
 		}
 		out.entity_bytes += int64_t(bytes.size());
-		out.packets.push_back(packet);
+		out.packets.push_back(std::move(packet));
 		for (const int32_t id : sent) {
 			records.last_sent[id] = m_tick;
 			if (in_full.count(id) > 0) {

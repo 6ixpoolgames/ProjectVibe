@@ -22,6 +22,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Builds without Godot allocations for bytes (N1).** `NetCodec.encode_entity_into` writes into a `std::vector` and reuses the codec's scratch rows; `encode_entity` wraps it. `NetSnapshotBuilder`'s `Encoded.bytes` and `Built.packets` are `std::vector`s, made into `PackedByteArray`s only on the main thread (`packets_of`).
+
 - **`NetSnapshotBuilder.relevancy_changes_batch` (N1 step 5):** several clients' relevancy passes as one job run (kind "relevancy passes"), with positions read on the calling thread first. `relevancy_pass` is the shared core, into plain lists.
 
 - **`net_pack` and packing in the builds (N1 step 4).** `netpack::pack` / `unpack` (`net_pack.h`): the game's own compression of a snapshot part, an adaptive binary range coder over each byte's bit tree in 4 contexts. `NetCodec.pack_part` / `unpack_part` are static bindings. `NetSnapshotBuilder.set_pack_parts`: each build job packs its client's parts (`Built.packed`), and `send_kept_builds` sends them packed where smaller. `PROTOCOL_VERSION` is 12.

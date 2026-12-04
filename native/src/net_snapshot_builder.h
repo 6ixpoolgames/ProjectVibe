@@ -191,7 +191,7 @@ private:
 		int64_t last_change = StateStore::NEVER_UNCHANGED; // its store row's last_change_tick when the snapshot began
 	};
 	struct Encoded {
-		PackedByteArray bytes;
+		std::vector<uint8_t> bytes; // plain bytes, not a PackedByteArray: made on the workers, where Godot's allocations don't scale
 		bool unchanged = false;
 	};
 	struct Registered {
@@ -213,7 +213,7 @@ private:
 	};
 	// What one client's snapshot came to.
 	struct Built {
-		Array packets;
+		std::vector<std::vector<uint8_t>> packets; // each part's bytes; Godot arrays are made from them on the main thread (packets_of)
 		std::vector<std::vector<int32_t>> part_ids;
 		std::unordered_set<int64_t> left_out;
 		std::vector<int32_t> left_out_order; // left_out in the order they were left out, for the Dictionary form
@@ -290,6 +290,7 @@ private:
 	std::unordered_map<int64_t, Ref<ENetPacketPeer>> m_links; // client -> its ENet connection (send_kept_builds); main thread only
 	bool m_pack_parts = false;
 	static void pack_built(Built &built); // Built.packed from its packets: in the build job, so on a worker
+	static Array packets_of(const Built &built); // the parts as PackedByteArrays, for GDScript
 	int64_t m_last_wait_usec = 0;
 	int64_t m_last_handoff_usec = 0;
 	void collect_builds(); // finish_kept_builds's waiting, without the results

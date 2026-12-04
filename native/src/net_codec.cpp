@@ -1457,28 +1457,47 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
 		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras, int64_t baseline_entity_id,
 		int64_t baseline_handle) {
-	const bool from_other = baseline_handle >= 0;
 	Array result;
-	StateStore *states = Object::cast_to<StateStore>(store);
-	if (states == nullptr || extras.size() < 5) {
+	std::vector<uint8_t> bytes;
+	bool unchanged = false;
+	if (!encode_entity_into(store, handle, tick, baseline, entity_id, delta_id_bit, mask_bits, hidden, state_encodings, extras,
+				baseline_entity_id, baseline_handle, bytes, unchanged)) {
 		return result; // the GDScript store (--gdscript-store): GDScript encodes
 	}
-	// Plain Arrays over the held rows: each Variant is shared, not copied (a held value is never changed in place), so this costs a
-	// pointer per entry, where get_row deep-copied every container.
+	PackedByteArray packed;
+	packed.resize(int64_t(bytes.size()));
+	if (!bytes.empty()) {
+		std::memcpy(packed.ptrw(), bytes.data(), bytes.size());
+	}
+	result.push_back(packed);
+	result.push_back(unchanged);
+	return result;
+}
+
+bool NetCodec::encode_entity_into(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
+		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras, int64_t baseline_entity_id,
+		int64_t baseline_handle, std::vector<uint8_t> &out, bool &unchanged) {
+	const bool from_other = baseline_handle >= 0;
+	out.clear();
+	unchanged = false;
+	StateStore *states = Object::cast_to<StateStore>(store);
+	if (states == nullptr || extras.size() < 5) {
+		return false;
+	}
+	// The rows as plain Arrays over the held cells: each Variant is shared, not copied (a held value is never changed in place), so this
+	// costs a pointer per entry. The Arrays are this codec's own, kept between calls, so resizing them doesn't allocate.
 	int64_t width = 0;
 	const Variant *now_cells = states->peek_row(handle, tick, width);
-	Array now;
-	if (now_cells != nullptr) {
-		now.resize(width);
-		for (int64_t c = 0; c < width; c++) {
-			now[c] = now_cells[c];
-		}
+	Array &now = m_scratch_now;
+	now.resize(now_cells != nullptr ? width : 0);
+	for (int64_t c = 0; c < now.size(); c++) {
+		now[c] = now_cells[c];
 	}
 	if (baseline >= 0 && !now.is_empty()) {
 		int64_t then_width = 0;
 		const Variant *then_cells = states->peek_row(from_other ? baseline_handle : handle, baseline, then_width);
 		if (then_cells != nullptr && then_width == width) {
-			Array then;
+			Array &then = m_scratch_then;
 			then.resize(width);
 			for (int64_t c = 0; c < width; c++) {
 				then[c] = then_cells[c];
@@ -1491,26 +1510,28 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 				}
 				begin_write();
 				write_entity(entity_id | delta_id_bit, values, lists[1], extras[0], extras[1], extras[2], extras[3], extras[4]);
-				result.push_back(get_written());
-				result.push_back(!from_other && values.size() == 1 + (width + mask_bits - 1) / mask_bits);
-				return result;
+				out = m_written;
+				unchanged = !from_other && values.size() == 1 + (width + mask_bits - 1) / mask_bits;
+				return true;
 			}
 		}
 	}
 	// In full: the entries this client isn't sent go as missing (null), as NetDeltas.without_hidden does.
 	if (!hidden.is_empty() && !now.is_empty()) {
-		now = now.duplicate(); // a shallow copy: only the hidden places change
+		Array shown = now.duplicate(); // a shallow copy: only the hidden places change
 		for (int64_t k = 0; k < hidden.size(); ++k) {
-			if (hidden[k] >= 0 && hidden[k] < now.size()) {
-				now[hidden[k]] = Variant();
+			if (hidden[k] >= 0 && hidden[k] < shown.size()) {
+				shown[hidden[k]] = Variant();
 			}
 		}
+		begin_write();
+		write_entity(entity_id, shown, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
+	} else {
+		begin_write();
+		write_entity(entity_id, now, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
 	}
-	begin_write();
-	write_entity(entity_id, now, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
-	result.push_back(get_written());
-	result.push_back(false);
-	return result;
+	out = m_written;
+	return true;
 }
 
 PackedByteArray NetCodec::pack_part(const PackedByteArray &raw) {

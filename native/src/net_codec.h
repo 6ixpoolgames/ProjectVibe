@@ -68,6 +68,11 @@ public:
 	// Returns [bytes, unchanged] (unchanged: a delta with no changed entry), or an empty Array when store isn't the C++ StateStore.
 	// With baseline_handle 0 or more, the baseline is that entity's row at baseline (one of the same kind), its ticks back sent as a
 	// Vector2i with baseline_entity_id; never unchanged.
+	// encode_entity for C++: the bytes into out (cleared first), unchanged set; false when store isn't the C++ StateStore. Reuses this
+	// codec's scratch rows, so the snapshot builder's workers allocate little (one codec per thread).
+	bool encode_entity_into(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
+			int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras, int64_t baseline_entity_id,
+			int64_t baseline_handle, std::vector<uint8_t> &out, bool &unchanged);
 	Array encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
 			int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras,
 			int64_t baseline_entity_id = -1, int64_t baseline_handle = -1);
@@ -115,6 +120,10 @@ private:
 	int encoding_id(const Variant &name) const;
 
 	std::vector<uint8_t> m_written;
+	// encode_entity_into's rows, kept between calls: one codec per thread, so they're reused without allocating (Godot's allocations
+	// don't scale across worker threads).
+	Array m_scratch_now;
+	Array m_scratch_then;
 
 	PackedByteArray m_read_bytes; // keeps the bytes alive while m_read points into them
 	const uint8_t *m_read = nullptr;

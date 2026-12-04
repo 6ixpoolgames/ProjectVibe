@@ -20,6 +20,16 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Fewer Godot allocations in the builds (N1, the allocation cut, part 1).**
+  - **The check:** on the job workers, Godot's allocations barely scale: 1.1x faster with 8 workers, against 6.5x for plain C++ allocations and 7.6x for arithmetic.
+  - **The change:**
+    - The shared encodings and each client's parts are now plain C++ bytes; Godot arrays are made only on the main thread (`packets_of`, at send or for GDScript).
+    - Each codec reuses its scratch rows (`NetCodec.encode_entity_into`).
+    - The packets are unchanged (the comparison tests pass).
+  - **Measured** at 100 clients: the wait for builds is about the same (~3.5 ms at ~150 pawns, 6-14 ms at ~540).
+  - **What a build costs:** ~1 ms a client at ~540 pawns, ~2 µs per known entity, almost all of it per-entity work: each client's records are hash maps keyed by id, plus the encoding cache's lookups.
+  - **Next lever:** flat per-client records indexed by entity, a data-layout change. The delta lists `delta_state` makes are still Godot Arrays.
+
 - **N1 review fixes (steps 1-4).**
   - **Decompression amplification:**
     - The decoder (both twins) now fails once it reads more than 4 bytes past a packet's end. A short packet claiming a long part used to decode zeros: 65,536 bit decodes on the main thread for 4 bytes.
