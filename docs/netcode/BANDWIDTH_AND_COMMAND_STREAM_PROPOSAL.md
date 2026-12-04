@@ -66,12 +66,24 @@ Encoding per client is the dedicated server's cost. Measured 2026-12-03 at 30 a 
 
 | Step | What | Standard |
 |---|---|---|
-| C1 | **A swarm of fake clients** (`net_swarm`): one headless process with N real ENet connections (a `SceneMultiplayer` each), each doing the real handshake, acknowledging what it receives, sending inputs every tick and its view every 6 with a viewer moving through the battle; no pawns built. Reports the server's sending cost per tick and per client, and each fake client's KB/s; 1-2 real clients alongside for quality. Scale curve at 4, 10, 25, 50 clients, then a 1000-entity world | Bot / headless load-test clients |
+| C1 | *Built 2026-12-04 (net-coder, 6f4e866): `mass_battle_net_measure -- --dedicated --fake-clients=N`; matches real clients within ~5-10% once their shared CPU is allowed for.* **A swarm of fake clients** (`net_swarm`): one headless process with N real ENet connections (a `SceneMultiplayer` each), each doing the real handshake, acknowledging what it receives, sending inputs every tick and its view every 6 with a viewer moving through the battle; no pawns built. Reports the server's sending cost per tick and per client, and each fake client's KB/s; 1-2 real clients alongside for quality. Scale curve at 4, 10, 25, 50 clients, then a 1000-entity world | Bot / headless load-test clients |
+| C5 | **The fixed part in C++**: gathering every entity's lists and adding them to the C++ builder, ~1.3 ms a snapshot whatever the client count; read from the state store in C++ instead of marshalling Godot dictionaries per entity | Scaling spec 9 |
 | C2 | **Each client's snapshot built on workers** (`NetSnapshotBuilder` per client is already one C++ call) on the job scheduler | Scaling spec 9 |
 | C3 | **Relevancy by range query** on the pawn grid (a refactor row in the netcode changelog) | Unreal's replication graph spatial grid |
 | C4 | **Shared baselines**, only if C2 isn't enough: clients take baselines from a coarser set of ticks so one encoding serves most of them, priced against R3/R4's savings | Unreal's shared serialization |
 
 Order: C1 right after R1, so every later step is measured on both bytes and CPU.
+
+**Measured with C1** (dedicated server, 60 a second, 100-165 pawns, fake clients):
+
+| Clients | Server ticks/s | Tick ms | Sending ms a snapshot | Per client | Client KB/s |
+|---|---|---|---|---|---|
+| 4 | 60 | 11.1-11.8 | 2.2-2.4 | 0.56-0.59 | 22.5-23.7 |
+| 10 | 59 | 12.5 | 3.3 | 0.33 | 20.1 |
+| 25 | 44-46 | 16.2-16.9 | 6.4-6.7 | 0.25-0.27 | 14-15 (fewer snapshots arrive) |
+| 50 | 25 | 26.4 | 13.3 | 0.27 | 8.9 (26 snapshots/s) |
+
+Sending is ~1.3 ms a snapshot fixed plus ~0.24 ms a client (~1.8 µs a pawn a client): **~7x over the target at 50**. The fixed part is most of the 2 ms on its own, hence C5; C2 and C4 work on the per-client part. Toward 1000 pawns (`--size=250`, 10 clients) the whole server falls over, the AI first (input and AI 21-113 ms a tick), sending ~25% of the tick: 1000 entities is a simulation target as much as a netcode one. `NetworkSession.host()` takes 32 clients unless told otherwise.
 
 ### 2.1 The audit: what's built against spec 19
 

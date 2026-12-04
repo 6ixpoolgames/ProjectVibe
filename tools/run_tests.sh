@@ -52,7 +52,8 @@ COMMIT_SUITES='tick_driver_selftest foundations_selftest state_store_selftest ti
 # Suites that count real seconds, so they always run in real time.
 REAL_TIME='world_cursor_selftest'
 # Where a passing full run notes its commit, and after how many commits "commit" asks for a full run again.
-FULL_STAMP=".git/last_full_test_run"
+# In a worktree .git is a file, not a folder, so the stamp goes in the worktree's own git dir (one per worktree: each tests its own tree).
+FULL_STAMP="$(git rev-parse --git-dir 2>/dev/null || echo .git)/last_full_test_run"
 FULL_EVERY=5
 NET_SUITES="assets/scripts/pawn/tests/net_pawn_selftest.tscn assets/scripts/streaming/tests/net_streaming_selftest.tscn assets/scripts/abilities/tests/net_projectile_selftest.tscn"
 
