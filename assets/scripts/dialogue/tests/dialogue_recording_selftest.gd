@@ -172,6 +172,8 @@ func _test_held_tones(recording: VoiceRecording) -> void:
 	plain.consonant_strength = 0.0
 	plain.formant_strength = 0.0
 	plain.vibrato_depth = 0.0
+	plain.syllable_fall = 0.0
+	plain.jitter = 0.0
 	var event := VoiceEvent.new()
 	event.syllable = SyllableSplitter.split(DialogueMarkup.parse("ah"))[0]
 	event.duration = 0.5

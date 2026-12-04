@@ -8,6 +8,10 @@ Dialogue is this folder: lines, their markup, the reveal schedule, and later the
 
 None.
 
+## 2026-12-04
+
+- **The voice flows** (the owner: smoother and more natural, less mechanical beeps). New Flow dials on `VoiceProfile`, on by default: `pitch_glide` (each syllable slides in from the last one's pitch, portamento), `legato` (a word's syllables stretch into one another; at 1 they join with no fade between, `VoiceEvent.joins_next`), `syllable_fall` (pitch falls over each syllable), `stress_lift` and `stress_length` (a word's first syllable is higher; stressed and phrase-final syllables may last longer), `jitter` and `shimmer` (a slow, irregular wander in pitch and loudness from three sines, so deterministic). A join snaps the next note onto the last one's end frame, as rounding could leave a one-frame gap that clicks. The Voice lab's port (studio-tools) has the same changes and matches the game's events and frames exactly on the check line. Tests: the old fixed-timing and pitch checks turn the flow off; new checks for joins, stretches, stress and the wander.
+
 ## 2026-12-02
 
 - **Fixes from the code review:** the dialogue settings file is read through `SettingsFileReader` (a wrong type was a script error), and `text_speed` is kept from 0.25 to 8 (0 was instant text, which `instant_text` is for).

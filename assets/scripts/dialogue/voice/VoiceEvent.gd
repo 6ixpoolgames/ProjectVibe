@@ -16,5 +16,7 @@ var pitch_hz := 180.0
 var loudness := 1.0
 ## How sharp it sounds, 0 (dull) to 1 (bright); 0.5 is the voice's usual.
 var brightness := 0.5
+## It runs straight into the next event (legato within a word): no fade at its end, none at the next one's start.
+var joins_next := false
 ## Which recorded beep it plays, for a voice made of beeps: picked from the word, so the same word gets the same beep.
 var variant := 0

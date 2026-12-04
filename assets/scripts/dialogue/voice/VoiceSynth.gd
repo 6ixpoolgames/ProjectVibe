@@ -9,6 +9,10 @@
 ## and crossfaded to match its vowel, with the same consonant gestures (the hiss swings the read position back and forth, the
 ## sampled form of frequency modulation); or one of their beeps, played whole at the event's pitch.
 ## [br][br]
+## The flow ([VoiceProfile] Flow dials): each note slides into its pitch from the last one's (portamento) and falls a little over its
+## length; notes joined by legato run into each other with no fade between; a slow, irregular wander in pitch and loudness (jitter,
+## shimmer) keeps it from sounding mechanical. All of it is worked out from frame numbers, so it stays deterministic.
+## [br][br]
 ## It plays one note at a time: a note never starts before the last has ended, so sounds can't pile up. [method fade_out] ends what's
 ## sounding within [constant FADE_SECONDS] and drops what's waiting. Frames come from [method render], which moves [member frame] on;
 ## live, [DialogueVoice] feeds them to the audio server, and offline [method render_events] writes a whole line into one buffer (for
@@ -43,6 +47,12 @@ const ONSET_SHARE := 0.45
 const CODA_SHARE := 0.3
 # How much shorter a consonant is after the vowel than before it.
 const CODA_LENGTH := 0.6
+# A note glides from the last one's pitch only if it starts within this long of that note's end; after a longer pause it starts fresh.
+const GLIDE_REACH := 0.25
+# The jitter and shimmer wanders: three sines each, at rates that never line up, so the wander never repeats audibly.
+const JITTER_RATES := [3.1, 5.3, 8.7]
+const SHIMMER_RATES := [4.3, 6.9, 11.1]
+const WANDER_WEIGHTS := [0.5, 0.3, 0.2]
 
 ## One syllable to sound: its event, its frames, and its consonants laid out in time.
 class Note:
@@ -75,6 +85,10 @@ class Note:
 	## For beeps: the beep it plays, and its pitch in Hz (0: played as recorded).
 	var beep := PackedFloat32Array()
 	var beep_pitch := 0.0
+	## The pitch it glides in from (the last note's, where it ended), or 0 for none.
+	var glide_from_hz := 0.0
+	## The last note joined into it (legato): it starts at full loudness, with no fade in.
+	var joined_in := false
 
 ## The frames a second it renders at. Lo-fi suits a mumble voice and halves the work.
 var mix_rate := 22050.0
@@ -96,6 +110,8 @@ var _bp1 := PackedFloat64Array([0.0, 0.0])
 var _bp2 := PackedFloat64Array([0.0, 0.0])
 var _lowpassed := 0.0
 var _noise := 22222
+# The last note queued, for the next one's glide and join (it may have finished sounding already).
+var _last_note: Note = null
 
 
 func _init(voice_profile: VoiceProfile = null, rate := 22050.0) -> void:
@@ -139,11 +155,20 @@ static func to_wav(frames: PackedVector2Array, rate := 22050.0) -> AudioStreamWA
 func add_note(event: VoiceEvent, start_frame: int, seconds: float) -> Vector2i:
 	var note := Note.new()
 	note.event = event
+	var last := _last_note
+	# A join starts exactly where the last note ends: rounding can leave a frame between them, which would click.
+	if last and last.event.joins_next and absi(start_frame - last.end_frame) <= 2:
+		start_frame = last.end_frame
 	note.start_frame = maxi(start_frame, maxi(frame, busy_until()))
 	note.end_frame = note.start_frame + maxi(roundi(seconds * mix_rate), 1)
 	note.release_frames = maxi(roundi(profile.release * mix_rate), 1)
+	if last:
+		note.joined_in = last.event.joins_next and note.start_frame == last.end_frame
+		if profile.pitch_glide > 0.0 and note.start_frame - last.end_frame <= roundi(GLIDE_REACH * mix_rate):
+			note.glide_from_hz = last.event.pitch_hz * pow(2.0, -profile.syllable_fall / 12.0)
 	_lay_out(note, seconds)
 	_notes.append(note)
+	_last_note = note
 	return Vector2i(note.start_frame, note.end_frame)
 
 
@@ -160,6 +185,7 @@ func fade_out(at_frame := -1) -> void:
 			note.release_frames = mini(note.release_frames, fade_frames)
 		kept.append(note)
 	_notes = kept
+	_last_note = _notes.back() if not _notes.is_empty() else null
 
 
 ## The frame after the last queued note ends, or [member frame] if nothing is queued.
@@ -305,11 +331,22 @@ func _controls(note: Note, t: float, at_frame: int) -> PackedFloat32Array:
 				formants = formants.lerp(gesture.slide_from * profile.formant_shift, weight)
 			if hiss > 0.0 and hiss_hz > 0.0:
 				formants = formants.lerp(Vector2(hiss_hz, hiss_hz * 1.3), weight)
-	# The envelope: a fade in, and a fade out at the note's end.
+	# The envelope: a fade in, and a fade out at the note's end; none where legato joins two notes.
 	var frames_in := at_frame - note.start_frame
-	loudness *= minf(1.0, frames_in / maxf(profile.attack * mix_rate, 1.0))
-	loudness *= clampf(float(note.end_frame - at_frame) / float(note.release_frames), 0.0, 1.0)
-	semitones += profile.vibrato_depth * sin(TAU * profile.vibrato_rate * at_frame / mix_rate)
+	if not note.joined_in:
+		loudness *= minf(1.0, frames_in / maxf(profile.attack * mix_rate, 1.0))
+	if not event.joins_next:
+		loudness *= clampf(float(note.end_frame - at_frame) / float(note.release_frames), 0.0, 1.0)
+	var seconds_now := at_frame / mix_rate
+	semitones += profile.vibrato_depth * sin(TAU * profile.vibrato_rate * seconds_now)
+	# The flow: the fall over the note, the glide in from the last note's pitch (easing out), the jitter and shimmer.
+	var note_seconds := maxf((note.end_frame - note.start_frame) / mix_rate, 0.001)
+	semitones -= profile.syllable_fall * clampf(t / note_seconds, 0.0, 1.0)
+	if note.glide_from_hz > 0.0 and t < profile.pitch_glide:
+		var remaining := 1.0 - t / profile.pitch_glide
+		semitones += 12.0 * log(note.glide_from_hz / event.pitch_hz) / log(2.0) * remaining * remaining
+	semitones += profile.jitter * wander(seconds_now, profile.voice_seed, JITTER_RATES)
+	loudness *= 1.0 + profile.shimmer * wander(seconds_now, profile.voice_seed + 1, SHIMMER_RATES)
 	loudness *= event.loudness * LEVEL * db_to_linear(profile.volume_db)
 	return PackedFloat32Array([loudness, event.pitch_hz * pow(2.0, semitones / 12.0), formants.x, formants.y, hiss, hiss_hz,
 		voicing, lowpass, vowel_progress])
@@ -431,6 +468,15 @@ func _band_pass(centre_hz: float, bandwidth_hz: float) -> PackedFloat64Array:
 	var alpha := sin(w0) * bandwidth_hz / (2.0 * centre)
 	var a0 := 1.0 + alpha
 	return PackedFloat64Array([alpha / a0, -2.0 * cos(w0) / a0, (1.0 - alpha) / a0])
+
+
+## A slow, irregular wander between about -1 and 1 at [param seconds]: three sines at [param rates], their phases set by
+## [param seed]. The jitter and shimmer.
+static func wander(seconds: float, seed: int, rates: Array) -> float:
+	var total := 0.0
+	for i in rates.size():
+		total += WANDER_WEIGHTS[i] * sin(TAU * float(rates[i]) * seconds + float(seed) * (1.618 + i * 0.7))
+	return total
 
 
 static func _wave(phase: float, waveform: int, width: float) -> float:

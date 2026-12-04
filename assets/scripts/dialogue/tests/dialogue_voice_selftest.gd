@@ -13,6 +13,7 @@ func _ready() -> void:
 	_test_digits_scripts_and_skips()
 	_test_sentences()
 	_test_timing()
+	_test_flow()
 	_test_prosody()
 	_finish()
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -99,6 +100,9 @@ func _events(text: String, profile: VoiceProfile, settings := _settings()) -> Ar
 func _test_timing() -> void:
 	var profile := VoiceProfile.new()
 	profile.syllable_length_max = 0.18
+	# The plain timing, without the flow's stretches (_test_flow has those).
+	profile.legato = 0.0
+	profile.stress_length = 1.0
 	var events := _events("banana go", profile)
 	_check_equal(events.size(), 4, "one event a syllable")
 	_check_near(events[0].start, 0.0, 0.0001, "ba starts when b appears")
@@ -121,6 +125,28 @@ func _test_timing() -> void:
 	instant.characters_per_second = 0.0
 	events = _events("banana go now", profile, instant)
 	_check_equal(events.size(), 1, "instant text: only the last syllable has time to sound")
+
+
+# The flow dials: legato joins a word's syllables, stressed and phrase-final syllables last longer, the stressed one is higher.
+func _test_flow() -> void:
+	var profile := VoiceProfile.new()
+	profile.syllable_length_max = 0.18
+	var events := _events("banana go", profile)
+	_check(events[0].joins_next and events[1].joins_next, "legato 1 joins a word's syllables (ba-na-na)")
+	_check_near(events[0].duration, 0.2, 0.0001, "a joined syllable lasts until the next starts")
+	_check(not events[2].joins_next, "but not across words (na, go)")
+	_check_near(events[3].duration, 0.18 * profile.stress_length, 0.0001, "the phrase-final syllable lasts longer")
+	var half := VoiceProfile.new()
+	half.syllable_length_max = 0.1
+	half.legato = 0.5
+	var halfway := _events("banana", half)
+	_check(not halfway[0].joins_next, "legato under 1 stretches without joining")
+	_check_near(halfway[1].duration, 0.15, 0.0001, "halfway across the gap at 0.5 (0.1 s to 0.2 s)")
+	var flat := VoiceProfile.new()
+	flat.stress_lift = 0.0
+	_check_near(_events("banana", profile)[0].pitch_hz / _events("banana", flat)[0].pitch_hz, pow(2.0, profile.stress_lift / 12.0), 0.0001,
+		"a word's first syllable is lifted by stress_lift")
+	_check_near(_events("banana", profile)[1].pitch_hz, _events("banana", flat)[1].pitch_hz, 0.0001, "its other syllables aren't")
 
 
 func _test_prosody() -> void:

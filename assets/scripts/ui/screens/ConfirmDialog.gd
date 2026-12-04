@@ -39,6 +39,9 @@ func _ready() -> void:
 		button.text = _choices[i]
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.pressed.connect(answer.bind(i))
+		# The first choice is the action asked about ("Quit"), unless it's the cancel one.
+		if i == 0 and i != _cancel:
+			button.theme_type_variation = UISkin.PRIMARY_BUTTON
 		%Choices.add_child(button)
 		if i == 0:
 			first_focus = button

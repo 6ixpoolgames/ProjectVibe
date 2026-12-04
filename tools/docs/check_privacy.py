@@ -28,6 +28,8 @@ TEXT_ENDINGS = (".gd", ".md", ".txt", ".tscn", ".tres", ".cfg", ".godot", ".cpp"
 # Addresses that are fine in docs: this machine, any address, broadcast, and the ranges set aside for examples (RFC 5737).
 ALLOWED_ADDRESSES = re.compile(r"^(127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$")
 ALLOWED_EMAILS = {"noreply@anthropic.com"} # the commit trailer
+# Third-party licences (fonts' OFL.txt): their copyright lines carry the authors' public contact, which the licence requires kept.
+LICENCE_FILES = ("OFL.txt",)
 
 PATTERNS = [
     ("a local directory", re.compile(r"\b[A-Za-z]:[\\/](?:Users|Git|Program Files|Documents|Projects?)\b", re.IGNORECASE)),
@@ -72,7 +74,8 @@ def files_to_check(folder):
         listed = subprocess.run(["git", "ls-files", "-co", "--exclude-standard"], cwd=PROJECT, capture_output=True, text=True)
         found = listed.stdout.split("\n")
     me = os.path.relpath(os.path.abspath(__file__), PROJECT).replace(os.sep, "/")
-    return [path for path in found if path and path != me and path.endswith(TEXT_ENDINGS) and not path.startswith(SKIP_FOLDERS)]
+    return [path for path in found if path and path != me and path.endswith(TEXT_ENDINGS) and not path.startswith(SKIP_FOLDERS)
+            and os.path.basename(path) not in LICENCE_FILES]
 
 
 # This machine's user name, its home folder's name and git's email, plus any from PRIVATE_WORDS. Read now, never stored.

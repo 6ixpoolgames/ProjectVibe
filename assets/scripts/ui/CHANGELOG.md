@@ -9,6 +9,13 @@ UI is this folder: the UI framework (`UIManager`, screens, skins, player setting
 
 None.
 
+## 2026-12-03
+
+- **Glow** (the owner: Meridian was underwhelming, a bit of glow to spice it up). New skin dials under Glow: `glow_size` (0 is off), `glow_rest`, `glow_lit`, `glow_threshold`, `glow_tint`. `UIGlow` bakes a soft bloom around a frame from its own bright parts, in their colours (steel trim glows faintly, the cyan rail cyan, the primary tip orange); the box draws past its edges by the glow's reach, so the art stays put. Panels, buttons, tabs, slots and the menu's chosen-entry plate glow at rest and more when lit; disabled buttons don't. Thin lines are widened a pixel before blurring and the glow brought up to the line's brightness, so hairline trim glows as clearly as a broad band. Baked once per setting (about 0.3 s for Meridian's first build, cached after). The pause menu's scroll area reaches out by the glow's reach (`UIGlow.reach`) so the chosen entry's glow isn't clipped. Meridian uses size 10, rest 0.6, lit 1.8.
+- **Meridian skin (`art_meridian`)**: Codex's restrained sci-fi set (`art/ready/ui/meridian`, the owner's Minimal pick), 44 pieces in `assets/ui/art/meridian/`, built by `tools/ui/make_art_skins.gd` with its measured margins: graphite panels, hairline steel trim, pale cyan accent, Inter text, Space Grotesk headings, bevelled corners.
+- **Primary buttons**: `UISkin.PRIMARY_BUTTON`, a Button variation for a screen's main action, with its own frames (`primary_button_frame` and hover, pressed, disabled) and optional margins; a plain button in skins without them. The confirm dialog's first choice is primary unless it's the cancel one. `_add_button_frames` now builds both kinds.
+- **33 more fonts** (the owner: source a lot more fonts). Sci-fi, cyberpunk and neon, fantasy, cozy, readable, horror, military, handwritten, pixel and monospaced looks, all SIL Open Font License from `google/fonts`, each with its licence, in `assets/fonts/` (about 9.5 MB). `UIFonts.CATALOG` lists them grouped by look, so they appear in the skin editor and the player's font choice.
+
 ## 2026-12-02
 
 - **Fixed: "Lambda capture at index 0 was freed" when quitting with a menu open** (the HUD test quit from its pause menu, or by Quit's question). `UIManager` focused a screen's first control a frame later through a lambda holding the control; a level closing its screens as the game quit queued one whose control was freed before it ran. It goes by id to a bound method now. The HUD test's objective tracker no longer hangs its wash's visibility on a lambda either.

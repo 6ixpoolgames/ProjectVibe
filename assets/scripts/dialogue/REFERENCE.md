@@ -92,7 +92,8 @@ Lines are usually made in code (`make()`) or by a conversation system, so a save
 
 `res://assets/scripts/dialogue/DialogueMarkup.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-Reads a line's text: takes out the dialogue tags and gives back the BBCode for the label, the text as the label shows it, and what the tags say about each visible character.
+Reads a line's text: takes out the dialogue tags and gives back the BBCode for the label, the text as the label shows it, and what
+the tags say about each visible character.
 
 The dialogue tags, in BBCode's style:
 
@@ -106,7 +107,9 @@ The dialogue tags, in BBCode's style:
 
 `[event=name]` reached when the text gets there, for the game to hook.
 
-Godot's own BBCode (`[b]`, `[color]`, `[wave]`...) is kept for the label. A tag neither knows is left in, and the label shows it as written, so a typo is seen, not lost. Positions are counted in visible characters, as a [`RichTextLabel`](https://docs.godotengine.org/en/stable/classes/class_richtextlabel.html)'s `RichTextLabel.visible_characters` counts them.
+Godot's own BBCode (`[b]`, `[color]`, `[wave]`...) is kept for the label. A tag neither knows is
+left in, and the label shows it as written, so a typo is seen, not lost. Positions are counted in visible characters, as a
+[`RichTextLabel`](https://docs.godotengine.org/en/stable/classes/class_richtextlabel.html)'s `RichTextLabel.visible_characters` counts them.
 
 ### Constants
 
@@ -398,6 +401,7 @@ One sound the voice will make: a syllable with its time, pitch and loudness work
 - `pitch_hz: float` = `180.0`: Its pitch.
 - `loudness: float` = `1.0`: How loud, 1 being the voice's usual level.
 - `brightness: float` = `0.5`: How sharp it sounds, 0 (dull) to 1 (bright); 0.5 is the voice's usual.
+- `joins_next: bool` = `false`: It runs straight into the next event (legato within a word): no fade at its end, none at the next one's start.
 - `variant: int` = `0`: Which recorded beep it plays, for a voice made of beeps: picked from the word, so the same word gets the same beep.
 
 ## VoiceGesture
@@ -477,6 +481,13 @@ Two kinds of dial: the tone (its waveform, how strongly it's shaped into vowels,
 - `caps_loudness: float` = `1.3`: How much louder a word in CAPITALS is.
 - `caps_pitch: float` = `2.0`: How much higher a word in CAPITALS is, in semitones.
 - `moods: Dictionary[StringName, VoiceMood]` = `{}`: Moods by name (`[mood=angry]`, or a line's mood) and how each changes the voice. A mood not listed changes nothing.
+- `pitch_glide: float` = `0.05`: How long each syllable takes to slide from the last one's pitch into its own (portamento). 0: the pitch steps. Only between syllables close together; after a pause the pitch starts fresh.
+- `legato: float` = `1.0`: Within a word, how far each syllable stretches across the gap to the next (legato): 1 joins them into one sound, with no fade between; 0 leaves each its own short note. Words stay apart. Not for beeps, which are each played whole.
+- `syllable_fall: float` = `0.8`: How far the pitch falls over each syllable, in semitones, so no note sounds held flat.
+- `stress_lift: float` = `1.0`: How much higher a word's stressed syllable is (taken as the first of a word with two or more), in semitones.
+- `stress_length: float` = `1.3`: How much longer stressed and phrase-final syllables (before a pause or the end) may last than `syllable_length_max`.
+- `jitter: float` = `0.25`: A small, ever-changing wander in pitch, in semitones (jitter): a real voice is never perfectly steady.
+- `shimmer: float` = `0.1`: The same in loudness, as a share of it (shimmer).
 - `syllable_length_max: float` = `0.18`: The longest a syllable sounds, however long the gap to the next.
 - `syllable_length_min: float` = `0.03`: Syllables with less time than this before the next aren't voiced (fast reveals, skips).
 - `max_syllables_per_second: float` = `12.0`: At most this many syllables a second: at high text speeds, syllables are skipped evenly rather than crammed in.
@@ -565,11 +576,14 @@ The rules, each a dial on the profile:
 - Moods change pitch, range, loudness and brightness ([`VoiceMood`](#voicemood)).
 - At most `VoiceProfile.max_syllables_per_second`, skipping evenly; syllables with too little time aren't voiced.
 - For a voice made of beeps, each syllable's beep is picked from its word, and it lasts the beep's own length at its pitch (cut short only by the next syllable), not `VoiceProfile.syllable_length_max`.
+- A word's stressed syllable (its first, in a word of two or more) is higher (`VoiceProfile.stress_lift`); stressed and phrase-final syllables (before a pause, or the line's end) may last longer (`VoiceProfile.stress_length`).
+- Within a word, syllables stretch toward the next (`VoiceProfile.legato`); at 1 they join into one sound.
 
 ### Constants
 
 - `SALT_PITCH = 1`
 - `SALT_BEEP = 2`
+- `PAUSE_SHARE = 2.0`
 
 ### Functions
 
@@ -605,6 +619,7 @@ Makes the mumble voice's sound: renders [`VoiceEvent`](#voiceevent)s into audio 
 
 The source-filter model: a tone (the source: `VoiceProfile.waveform` at the event's pitch, with vibrato) shaped into a vowel by two band-pass filters at its first two resonances, or formants (the filter). Consonants are gestures on that same tone ([`VoiceGesture`](#voicegesture)): a gap in its loudness, frequency modulation deep enough to hiss, a low-pass, a tremolo, a slide of the formants.
 With a recording (`VoiceProfile.source`), the tone is the character's own: their held vowels, looped at the event's pitch and crossfaded to match its vowel, with the same consonant gestures (the hiss swings the read position back and forth, the sampled form of frequency modulation); or one of their beeps, played whole at the event's pitch.
+The flow ([`VoiceProfile`](#voiceprofile) Flow dials): each note slides into its pitch from the last one's (portamento) and falls a little over its length; notes joined by legato run into each other with no fade between; a slow, irregular wander in pitch and loudness (jitter, shimmer) keeps it from sounding mechanical. All of it is worked out from frame numbers, so it stays deterministic.
 It plays one note at a time: a note never starts before the last has ended, so sounds can't pile up. `fade_out()` ends what's sounding within `FADE_SECONDS` and drops what's waiting. Frames come from `render()`, which moves `frame` on; live, [`DialogueVoice`](#dialoguevoice) feeds them to the audio server, and offline `render_events()` writes a whole line into one buffer (for tests and WAV files). The same notes always give the same frames.
 
 ### Settings and properties
@@ -629,6 +644,10 @@ It plays one note at a time: a note never starts before the last has ended, so s
 - `ONSET_SHARE = 0.45`
 - `CODA_SHARE = 0.3`
 - `CODA_LENGTH = 0.6`
+- `GLIDE_REACH = 0.25`
+- `JITTER_RATES = [3.1, 5.3, 8.7]`
+- `SHIMMER_RATES = [4.3, 6.9, 11.1]`
+- `WANDER_WEIGHTS = [0.5, 0.3, 0.2]`
 
 ### Functions
 
@@ -640,3 +659,4 @@ It plays one note at a time: a note never starts before the last has ended, so s
 - `busy_until() -> int`: The frame after the last queued note ends, or `frame` if nothing is queued.
 - `is_busy() -> bool`: True while a note is sounding or waiting.
 - `render(count: int) -> PackedVector2Array`: The next `count` frames, moving `frame` on.
+- `wander(seconds: float, seed: int, rates: Array) -> float` *(static)*: A slow, irregular wander between about -1 and 1 at `seconds`: three sines at `rates`, their phases set by `seed`. The jitter and shimmer.
