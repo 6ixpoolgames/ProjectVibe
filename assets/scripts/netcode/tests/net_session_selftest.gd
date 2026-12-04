@@ -44,7 +44,9 @@ func _ready() -> void:
 	await _test_velocity_worked_out_for_followers()
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
+	_test_queued_despawn_forgets_baselines() # Claude 2026-12-05 (N1 review)
 	_test_native_follow_owner_changes() # Claude 2026-12-05 (RemoteFollower)
+	_test_native_follow_lost_node() # Claude 2026-12-05 (N1 review)
 	_test_relevancy() # Claude 2026-11-30 (relevancy)
 	_test_match_start_barrier() # Claude 2026-12-03 (the loading barrier)
 	_test_client_held_by_server() # Claude 2026-12-03
@@ -370,13 +372,15 @@ func _test_delta_round_trip() -> void:
 	if session._codec != null:
 		var slow_like: Array = session.snapshot_sender._entity_bytes_gd(entity, third, first, none, session.snapshot_sender._side_lists(entity, third), like)
 		_check(slow_like == from_like_made, "like entity: C++ and GDScript give the same bytes")
-	session.snapshot_receiver.baselines.erase(9004)
+	# Kept, then forgotten (Claude 2026-12-05, review: forgetting through the receiver reaches whichever twin holds it).
+	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
+	session.snapshot_receiver.forget_baselines(9004)
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == null, "like entity: without its baseline, refused")
 	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == state.get_state_values(third),
 		"like entity: with its baseline, the client rebuilds exactly what the server had")
-	session.snapshot_receiver.baselines.erase(9003)
-	session.snapshot_receiver.baselines.erase(9004)
+	session.snapshot_receiver.forget_baselines(9003)
+	session.snapshot_receiver.forget_baselines(9004)
 	root.free()
 	like_root.free()
 
@@ -606,7 +610,7 @@ func _test_kept_builder() -> void:
 	var c_baselined: bool = (builder.get_peer_records(5)["baselines"] as Dictionary).has(c_id)
 	session.despawn(c_id)
 	for info: NetworkSessionSingleton.PeerRecord in clients.values(): # what NetworkSession._forget_entity does for its clients
-		for records: Dictionary in [info.baselines, info.simulates, info.view_since, info.known, info.full_sent]:
+		for records: Dictionary in [info.baselines, info.simulates, info.view_since, info.known, info.full_sent, info.last_sent]:
 			records.erase(c_id)
 	await get_tree().physics_frame
 	var d: Node3D = session.spawn("kept_plain", 0, Vector3(5, 0, 5))
@@ -1486,6 +1490,101 @@ func _test_client_builds_capped() -> void:
 		if session.get_entity(id):
 			session._remove_entity(id)
 	session.max_builds_per_frame = cap_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-05 (N1 review): a node the C++ follower writes is freed while it places the entity. Its write finds the node gone,
+# follow() returns the entity, the receiver tells its state (note_native_dropped) and places it with GDScript from then on.
+func _test_native_follow_lost_node() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	if receiver._follower == null:
+		return
+	var probe := Node3D.new()
+	var extra := Node3D.new()
+	extra.name = "Extra"
+	probe.add_child(extra)
+	extra.owner = probe
+	var state := TickStateComponent.new()
+	state.name = "TickState"
+	state.state_properties = ["position", "Extra:position"]
+	probe.add_child(state)
+	state.owner = probe
+	var net := NetworkEntity.new()
+	net.name = "NetworkEntity"
+	probe.add_child(net)
+	net.owner = probe
+	var scene := PackedScene.new()
+	scene.pack(probe)
+	probe.free()
+	session.register_type("drop_probe", scene)
+	var mode_before := session._mode
+	var newest_before := receiver.newest_snapshot_tick
+	var render_before := session.render_tick
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	var spawn := NetPackets.new_buffer()
+	spawn.put_u8(NetPackets.Type.SPAWN)
+	spawn.put_u32(9301)
+	spawn.put_u32(0)
+	NetPackets.write_value(spawn, "drop_probe", StateEncoding.RAW)
+	NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	session._on_spawn(1, spawn.data_array)
+	session.spawn_queue.build()
+	var entity := session.get_entity(9301)
+	var root := entity.get_parent() as Node3D
+	var tick: Array[int] = [TickDriver.tick + 200]
+	var step := func() -> void:
+		tick[0] += 1
+		entity.state.receive_authoritative_values(tick[0], [Vector3(tick[0], 0, 0), Vector3(0, tick[0], 0)])
+		receiver.newest_snapshot_tick = tick[0]
+		receiver.move_remote_entities()
+	for i in 12: # past the interpolation delay, so it moves between snapshots and writes every tick
+		step.call()
+	_check(entity.state.is_native_following() and not receiver._gd_followers.has(entity), "lost node: (the follower places it)")
+	root.get_node("Extra").free() # a node it writes, gone
+	step.call()
+	_check(not entity.state.is_native_following() and receiver._gd_followers.has(entity) and receiver.get_native_follower_count() == 0
+			and receiver._follower.get_count() == 0, "lost node: the follower lets go of it, and the receiver places it with GDScript")
+	var before := root.position
+	step.call()
+	_check(root.position != before, "lost node: and GDScript goes on placing it")
+	session._remove_entity(9301)
+	receiver.newest_snapshot_tick = newest_before
+	session.render_tick = render_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-05 (N1 review): a spawn still waiting to be built keeps the baselines snapshots bring for it; despawned while it waits,
+# they're forgotten, in whichever twin keeps them (the C++ ClientSnapshotDecoder or the GDScript rings).
+func _test_queued_despawn_forgets_baselines() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	var mode_before := session._mode
+	var native_before := session.native_snapshot_decoding
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	for native: bool in [true, false]:
+		session.native_snapshot_decoding = native
+		var which := " (C++)" if native else " (GDScript)"
+		var spawn := NetPackets.new_buffer()
+		spawn.put_u8(NetPackets.Type.SPAWN)
+		spawn.put_u32(9201)
+		spawn.put_u32(0)
+		NetPackets.write_value(spawn, "intro_probe", StateEncoding.RAW)
+		NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+		NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+		NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+		session._on_spawn(1, spawn.data_array)
+		receiver.keep_baseline(9201, 500, [Vector3.ONE])
+		var kept: bool = session.get_queued_spawn_count() > 0 and receiver.baseline_at(9201, 500) != null
+		var despawn := NetPackets.new_buffer()
+		despawn.put_u8(NetPackets.Type.DESPAWN)
+		despawn.put_u32(9201)
+		session._on_despawn(1, despawn.data_array)
+		var gone: bool = receiver.baseline_at(9201, 500) == null and not receiver.baselines.has(9201) 				and (receiver._decoder == null or receiver._decoder.baseline_at(9201, 500) == null)
+		_check(kept and gone, "a queued spawn despawned: the baselines kept for it are forgotten%s" % which)
+	session.native_snapshot_decoding = native_before
 	session._mode = mode_before
 
 

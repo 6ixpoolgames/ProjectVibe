@@ -215,29 +215,15 @@ void NetSnapshotBuilder::unregister_entity(int64_t entity_id) {
 	}
 	const auto found = m_registry_index.find(entity_id);
 	const size_t slot = found != m_registry_index.end() ? m_registry[found->second].info.slot : SIZE_MAX;
-	// Every client forgets it, as NetworkSession._forget_entity does with their PeerRecords: known, baselines, simulates, view_since and
-	// full_sent go; last_sent stays (the GDScript records keep it too), unslotted now that the slot is freed. Its left_out goes at the
-	// next build anyway (a build replaces them all).
+	// Every client forgets it, as NetworkSession._forget_entity does with their PeerRecords: known, baselines, simulates, view_since,
+	// full_sent and last_sent (ids aren't reused, so nothing would read it again). Its left_out goes at the next build anyway (a build
+	// replaces them all).
 	for (auto &peer : m_peers) {
 		PeerState &records = peer.second;
-		Slot kept;
-		bool had = false;
 		if (Slot *record = slot != SIZE_MAX ? records.find(slot, entity_id) : nullptr) {
-			kept = *record;
-			had = true;
 			*record = Slot();
 		}
-		const auto loose = records.unslotted.find(entity_id);
-		if (loose != records.unslotted.end()) {
-			kept = loose->second;
-			had = true;
-			records.unslotted.erase(loose);
-		}
-		if (had && kept.last_sent != NONE) {
-			Slot &left = records.unslotted[entity_id];
-			left.id = entity_id;
-			left.last_sent = kept.last_sent;
-		}
+		records.unslotted.erase(entity_id);
 	}
 	if (found == m_registry_index.end()) {
 		return;

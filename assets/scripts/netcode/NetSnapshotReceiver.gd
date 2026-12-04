@@ -398,7 +398,7 @@ func move_remote_entities() -> void:
 	var extrapolating: bool = session.extrapolation_enabled
 	if _follower and session.native_remote_follow:
 		_hand_waiting_to_native()
-		var dropped: PackedInt64Array = _follower.follow(session.render_tick, extrapolating, session._driver.get_tick_dt())
+		var dropped: PackedInt64Array = _follower.follow(session.render_tick, extrapolating, session._driver.get_tick_dt(), newest_snapshot_tick)
 		for id in dropped: # a node it wrote was freed: placed here from now on
 			var entity: NetworkEntity = _native_followers.get(id)
 			_native_followers.erase(id)
@@ -408,8 +408,10 @@ func move_remote_entities() -> void:
 	elif not _native_followers.is_empty():
 		for entity: NetworkEntity in _native_followers.values():
 			entity.state.end_native_follow() # the switch went off: back to follow_server
-	for entity: NetworkEntity in _gd_followers:
-		entity.follow_server(session.render_tick, extrapolating)
+	# Over a copy: a hook (_on_network_interpolated) can change who follows, through note_follow_role.
+	for entity: Variant in _gd_followers.keys():
+		if is_instance_valid(entity) and _gd_followers.has(entity):
+			(entity as NetworkEntity).follow_server(session.render_tick, extrapolating, newest_snapshot_tick)
 
 
 ## An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a
@@ -448,7 +450,11 @@ func get_native_follower_count() -> int:
 # stays here), in the tree and ready, and every state entry bound.
 func _hand_waiting_to_native() -> void:
 	var handed: Array[NetworkEntity] = []
-	for entity: NetworkEntity in _gd_followers:
+	for key: Variant in _gd_followers.keys():
+		if not is_instance_valid(key):
+			_gd_followers.erase(key)
+			continue
+		var entity := key as NetworkEntity
 		if entity.role != NetworkEntity.Role.REMOTE_FOLLOWING or entity.state == null or not entity.is_inside_tree():
 			continue
 		var root := entity.get_parent()

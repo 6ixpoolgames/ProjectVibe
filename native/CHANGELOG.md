@@ -22,6 +22,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **N1 review fixes.**
+  - `RemoteFollower`: removals during `follow()` wait for its loop to end (an entity marked `removed` is skipped and never written again), `add` is refused during it, ring lists are held by copies while an entity is placed, and the root is found again before it's written. A root `rotation:y` is set as GDScript sets it (the composed transform and `ENTRY_ROOT_ROTATION_Y` are gone). `follow` takes the newest snapshot tick: an entity left out of newer snapshots holds, with no derived velocity.
+  - `NetSnapshotBuilder::unregister_entity` drops each client's `last_sent` for the entity instead of keeping it in `unslotted`.
+  - `JobScheduler::start` checks the kind under the lock: a worker starts the snapshot builder's client pass while the main thread may add a kind.
+
 - **`ClientSnapshotDecoder` (stage one).** New class (`client_snapshot_decoder.h/.cpp`): a client's baselines, a ring per entity in an `unordered_map`, and `rebuild` / `apply_changes`, the twins of `NetSnapshotReceiver.rebuild_with_layout` and `NetDeltas.apply_changes` with `apply_int_patch` and `apply_record_patch` (a record section re-sorted with Godot's own `Array.sort`, as GDScript sorts it). A record patch removing something that isn't a record is refused (and `NetDeltas` now refuses it too).
 
 - **`RemoteFollower`: the derived velocity of a one-snapshot pair** comes from that snapshot and the one received before it, as `TickStateComponent._derive_velocity` now does, so an entity extrapolating without a sent velocity keeps moving.

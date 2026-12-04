@@ -155,6 +155,7 @@ var _newest_authoritative_tick := -1
 # correction, extrapolating) clears it with _forget_follow(), so the next placement writes everything.
 var _follow_before := -1
 var _follow_after := -1
+var _follow_silent := false # the pair is the newest it has, and newer snapshots came without it (left out as unchanged)
 var _follow_moving := PackedInt32Array()
 var _follow_written: Array = []
 var _follow_refreshed := -1 # the tick of the last write of everything (follow_refresh_seconds); -1 before the first
@@ -551,9 +552,11 @@ func clear_authoritative_state() -> void:
 
 ## Places the entity for drawing, part way between the two snapshots around this tick.
 ## [br]With nothing newer it moves on its velocity up to [member extrapolation_cap_seconds], then holds; with no data it stays put.
+## newest_snapshot_tick is the newest snapshot this client has (-1: unknown): when newer ones came without this entity, the server left
+## it out as unchanged, so it hasn't moved, and it holds instead of moving on.
 ## [br]On a client the C++ RemoteFollower does the same for the entities it places ([method begin_native_follow]); this is its
 ## backup and the reference its test compares with.
-func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> void:
+func follow_server_at(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void:
 	if _authoritative_ticks.is_empty() or _newest_authoritative_tick < 0:
 		return
 	var whole := floori(render_tick)
@@ -574,8 +577,9 @@ func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> v
 		return
 	var older: Array = _authoritative_values[before % history_size]
 	if after < 0:
-		_place_between(before, before, older, older, 0.0)
-		if allow_extrapolation:
+		var silent := newest_snapshot_tick > before
+		_place_between(before, before, older, older, 0.0, silent)
+		if allow_extrapolation and not silent:
 			_replay_base_tick = before
 			_extrapolate(render_tick - before)
 		return
@@ -585,18 +589,19 @@ func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> v
 
 
 ## Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing [method StateEncoding.blend] of every value.
-func _place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void:
+func _place_between(before: int, after: int, older: Array, newer: Array, weight: float, silent := false) -> void:
 	if _follow_written.size() != _states.size():
 		_follow_written.resize(_states.size())
 		_follow_written.fill(UNWRITTEN)
 		_follow_before = -1
-	if before != _follow_before or after != _follow_after:
+	if before != _follow_before or after != _follow_after or silent != _follow_silent:
 		_refresh_follow_if_due(before)
 		# A new pair: write what differs from what was last written, and note what moves.
 		_follow_before = before
 		_follow_after = after
+		_follow_silent = silent
 		_follow_moving.clear()
-		_derive_velocity(before, after, older, newer)
+		_derive_velocity(before, after, older, newer, silent)
 		for i in _states.size():
 			var value: Variant = older[i]
 			if is_same(value, MISSING):
@@ -621,11 +626,12 @@ func _place_between(before: int, after: int, older: Array, newer: Array, weight:
 
 ## A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it
 ## (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and
-## the snapshot received before it, so it keeps moving at its last velocity; zero with none before it.
-func _derive_velocity(before: int, after: int, older: Array, newer: Array) -> void:
+## the snapshot received before it, so it keeps moving at its last velocity; zero with none before it, or when it's silent (newer
+## snapshots came without it, so it's still).
+func _derive_velocity(before: int, after: int, older: Array, newer: Array, silent := false) -> void:
 	if _velocity_index < 0 or _position_index < 0 or not is_same(older[_velocity_index], MISSING):
 		return
-	if before == after:
+	if before == after and not silent:
 		var previous := _find_authoritative(before - 1, -1)
 		if previous >= 0:
 			before = previous
@@ -691,8 +697,6 @@ func begin_native_follow(follower: Object, hook: int, placement: Object, slot: i
 			entry_flags |= 1 # ENTRY_ANGLE
 		if p.node_path == "" and String(p.property) == "position":
 			entry_flags |= 2 # ENTRY_ROOT_POSITION
-		elif p.node_path == "" and String(p.property) == "rotation:y":
-			entry_flags |= 4 # ENTRY_ROOT_ROTATION_Y
 		flags.append(entry_flags)
 	var interval := 0
 	var phase := 0

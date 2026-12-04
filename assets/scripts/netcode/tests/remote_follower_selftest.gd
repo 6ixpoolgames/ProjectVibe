@@ -55,6 +55,8 @@ func _ready() -> void:
 	await get_tree().process_frame # the tick driver and the components ready
 	_test_twins()
 	_test_extrapolating_without_velocity()
+	_test_silent_holds()
+	_test_setter_ends_following()
 	_test_turning()
 	_finish()
 
@@ -93,13 +95,13 @@ func _send(states: Array, tick: int) -> void:
 
 
 # One tick: the reference by GDScript; the other by the C++ follower, or by GDScript while the follower doesn't have it.
-func _place(reference: Body, native: Body, render_tick: float) -> void:
-	_state(reference).follow_server_at(render_tick, true)
+func _place(reference: Body, native: Body, render_tick: float, newest_snapshot_tick := -1) -> void:
+	_state(reference).follow_server_at(render_tick, true, newest_snapshot_tick)
 	reference._on_network_interpolated()
-	for id in _follower.follow(render_tick, true, TickDriver.get_tick_dt()):
+	for id in _follower.follow(render_tick, true, TickDriver.get_tick_dt(), newest_snapshot_tick):
 		_state(native).note_native_dropped()
 	if not _state(native).is_native_following():
-		_state(native).follow_server_at(render_tick, true)
+		_state(native).follow_server_at(render_tick, true, newest_snapshot_tick)
 		native._on_network_interpolated()
 	for body: Body in [reference, native]:
 		body.placement.place(int(render_tick), 0.5, 0.016, false)
@@ -237,6 +239,93 @@ func _test_extrapolating_without_velocity() -> void:
 	native.free()
 
 
+# Claude 2026-12-05 (N1 review): an entity not sent its velocity stops; the server then leaves it out of its snapshots as unchanged.
+# Newer snapshots keep coming without it, so it holds where it stopped, with no velocity, in both paths, exactly. Snapshots lost
+# altogether while it moves (the newest the client has is its own) still carry it on.
+func _test_silent_holds() -> void:
+	var reference := _body()
+	var native := _body()
+	var states := [_state(reference), _state(native)]
+	var speed := Vector3(0.5, 0.0, 0.0)
+	for tick in range(4000, 4010): # moving, then still from 4010: 4010 is its last snapshot
+		for state: TickStateComponent in states:
+			state.receive_authoritative_values(tick, [speed * float(tick - 4000), MISSING, 0.0, 1, []])
+	for state: TickStateComponent in states:
+		state.receive_authoritative_values(4010, [speed * 9.0, MISSING, 0.0, 1, []]) # stopped where it was at 4009
+	_check(_begin(native), "silent: (the follower takes it)")
+	var stopped_at := speed * 9.0
+	var held := true
+	var same := true
+	for step in 8:
+		var render := 4010.5 + step
+		_place(reference, native, render, 4016 + step) # newer snapshots, without it
+		held = held and reference.position == stopped_at and reference.velocity == Vector3.ZERO
+		same = same and _same(reference, native) == ""
+	_check(held, "silent: left out as unchanged after it stopped, it holds where it stopped, still (%s, %s)" % [reference.position, reference.velocity])
+	_check(same, "silent: the C++ follower holds it the same, exactly")
+	# Snapshots lost while it moves: the newest the client has is its own, so it carries on.
+	for state: TickStateComponent in states:
+		state.clear_authoritative_state()
+		for tick in range(5000, 5006):
+			state.receive_authoritative_values(tick, [speed * float(tick - 5000), MISSING, 0.0, 1, []])
+	var moved := true
+	var last := Vector3.INF
+	same = true
+	for step in 4:
+		_place(reference, native, 5005.5 + step, 5005)
+		moved = moved and reference.position != last and reference.position.x > speed.x * 5.0
+		last = reference.position
+		same = same and _same(reference, native) == ""
+	_check(moved and same, "silent: but with snapshots lost while it moves, it carries on, in both paths alike")
+	_state(native).end_native_follow()
+	reference.free()
+	native.free()
+
+
+# Claude 2026-12-05 (N1 review): a setter the follower runs can end the entity's following (a role change) or free a node. The
+# follower finishes its loop without touching what was removed, and GDScript has it from then on.
+class Ending extends Node3D:
+	var velocity := Vector3.ZERO
+	var state: TickStateComponent = null
+	var ends_at := 1 << 30
+	var number := 0:
+		set(value):
+			number = value
+			if value >= ends_at and state and state.is_native_following():
+				state.end_native_follow() # as a role change mid-placement does
+
+
+func _test_setter_ends_following() -> void:
+	var bodies: Array[Ending] = []
+	for i in 3:
+		var body := Ending.new()
+		var state := TickStateComponent.new()
+		state.name = "TickState"
+		state.rollback_mode = TickStateComponent.RollbackMode.FOLLOW_SERVER
+		state.state_properties = ["position", "velocity", "number"]
+		body.add_child(state)
+		body.state = state
+		add_child(body)
+		bodies.append(body)
+	for tick in range(6000, 6004):
+		for body in bodies:
+			body.state.receive_authoritative_values(tick, [Vector3(tick - 6000, 0, 0), Vector3.ZERO, tick - 6000])
+	for body in bodies:
+		body.state.begin_native_follow(_follower, 0, null, -1, &"")
+	bodies[1].ends_at = 2 # the middle one's setter ends its following while it's being placed
+	var count_before: int = _follower.get_count()
+	_follower.follow(6002.5, true, TickDriver.get_tick_dt())
+	_check(not bodies[1].state.is_native_following() and bodies[0].state.is_native_following() and bodies[2].state.is_native_following()
+			and _follower.get_count() == count_before - 1,
+			"a setter ending its following mid-placement: removed after the loop, the others placed (%d followed)" % _follower.get_count())
+	_check(bodies[0].position == Vector3(2.5, 0, 0) and bodies[2].position == Vector3(2.5, 0, 0), "and the others are placed as usual")
+	_follower.follow(6002.5, true, TickDriver.get_tick_dt()) # its slot is free again; nothing reads it
+	_check(_follower.get_count() == count_before - 1, "and the next placement goes on without it")
+	for body in bodies:
+		body.state.end_native_follow()
+		body.free()
+
+
 func _test_turning() -> void:
 	var bodies: Array[TurningBody] = []
 	for i in 2:
@@ -248,14 +337,14 @@ func _test_turning() -> void:
 		body.add_child(state)
 		add_child(body)
 		body.scale = Vector3(2, 2, 2)
+		body.rotation = Vector3(0.3, 0.0, -0.2) # pitched and rolled: only y is written
 		bodies.append(body)
 	var states := [_state(bodies[0]), _state(bodies[1])]
 	for tick in range(2000, 2003):
 		for state: TickStateComponent in states:
 			state.receive_authoritative_values(tick, [Vector3(tick - 2000, 0, 0), Vector3(60, 0, 0), wrapf(tick * 0.1, -PI, PI)])
 	_check(states[1].begin_native_follow(_follower, 2, null, -1, &""), "a turning body is followed too") # HOOK_CALL
-	var worst := 0.0
-	var positions_same := true
+	var all_same := true
 	for step in 30:
 		var tick := 2003 + step
 		for state: TickStateComponent in states:
@@ -264,11 +353,10 @@ func _test_turning() -> void:
 		states[0].follow_server_at(render, true)
 		bodies[0]._on_network_interpolated()
 		_follower.follow(render, true, TickDriver.get_tick_dt())
-		positions_same = positions_same and bodies[0].position == bodies[1].position
-		worst = maxf(worst, absf(angle_difference(bodies[0].rotation.y, bodies[1].rotation.y)))
-		worst = maxf(worst, (bodies[0].scale - bodies[1].scale).length())
-	_check(positions_same and worst < 1e-5 and bodies[0].hooked == bodies[1].hooked,
-			"a root's position and yaw go in one transform write, its scale kept (yaw within %.1e)" % worst)
+		all_same = all_same and bodies[0].position == bodies[1].position and bodies[0].rotation == bodies[1].rotation \
+				and bodies[0].scale == bodies[1].scale and bodies[0].transform == bodies[1].transform
+	_check(all_same and bodies[0].hooked == bodies[1].hooked and is_equal_approx(bodies[1].rotation.x, 0.3) and is_equal_approx(bodies[1].rotation.z, -0.2),
+			"a turning root, pitched and rolled: the same position, rotation, scale and transform as GDScript, exactly")
 	states[1].end_native_follow()
 	for body in bodies:
 		body.free()

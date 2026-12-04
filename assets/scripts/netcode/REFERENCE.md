@@ -436,7 +436,7 @@ Design: netcode spec 7, 10, 13.
 - `is_paused() -> bool`: True while `set_paused()` has stopped it.
 - `_tick_input(dt: float, tick: int) -> void`: Server: hands the entity the input its owner sent for this tick. Runs after the parent's own _tick_input.
 - `_tick_record(tick: int) -> void`: Server: remembers where this entity was, so lag compensation can look back.
-- `follow_server(render_tick: float, allow_extrapolation: bool = true) -> void`: Client: places a snapshot-driven entity between snapshots for this render tick.
+- `follow_server(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void`: Client: places a snapshot-driven entity between snapshots for this render tick. newest_snapshot_tick: the newest snapshot this client has (see `TickStateComponent.follow_server_at()`).
 - `clean_input(values: Dictionary) -> Dictionary`: The server's cleaned-up version of a client's input.
 - `tell_corrected(jump: Variant) -> void`: Client: tells the parent a correction moved it by this much, so it can hide the jump on its visible model.
 - `get_position_or_null() -> Variant`: The parent's global position, or null if it has none.
@@ -572,13 +572,13 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
   
   Kept without copying (the caller hands over its own, already rounded list); a list of the wrong size is ignored.
 - `clear_authoritative_state() -> void`: Forgets all server data, so nothing is estimated from before a teleport or respawn.
-- `follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> void`: Places the entity for drawing, part way between the two snapshots around this tick.
+- `follow_server_at(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void`: Places the entity for drawing, part way between the two snapshots around this tick.
   
-  With nothing newer it moves on its velocity up to `extrapolation_cap_seconds`, then holds; with no data it stays put.
+  With nothing newer it moves on its velocity up to `extrapolation_cap_seconds`, then holds; with no data it stays put. newest_snapshot_tick is the newest snapshot this client has (-1: unknown): when newer ones came without this entity, the server left it out as unchanged, so it hasn't moved, and it holds instead of moving on.
   
   On a client the C++ RemoteFollower does the same for the entities it places (`begin_native_follow()`); this is its backup and the reference its test compares with.
-- `_place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
-- `_derive_velocity(before: int, after: int, older: Array, newer: Array) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and the snapshot received before it, so it keeps moving at its last velocity; zero with none before it.
+- `_place_between(before: int, after: int, older: Array, newer: Array, weight: float, silent: bool = false) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
+- `_derive_velocity(before: int, after: int, older: Array, newer: Array, silent: bool = false) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and the snapshot received before it, so it keeps moving at its last velocity; zero with none before it, or when it's silent (newer snapshots came without it, so it's still).
 - `_refresh_follow_if_due(tick: int) -> void`: On a new pair of snapshots, forgets what was last written once `follow_refresh_seconds` has passed. Entity numbers spread entities' turns, so they don't all refresh on one tick.
 - `_blends(a: Variant, b: Variant) -> bool` *(static)*: True if a value differs between the two snapshots in a way blend() moves smoothly (same-type vectors and floats).
 - `_forget_follow() -> void`: Something else wrote the properties, so the next placement writes everything.

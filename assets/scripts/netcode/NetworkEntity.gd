@@ -263,11 +263,12 @@ func _tick_record(tick: int) -> void:
 
 # --- Called by NetworkSession ------------------------------------------------------------------
 
-## Client: places a snapshot-driven entity between snapshots for this render tick.
-func follow_server(render_tick: float, allow_extrapolation: bool = true) -> void:
+## Client: places a snapshot-driven entity between snapshots for this render tick. newest_snapshot_tick: the newest snapshot this
+## client has (see [method TickStateComponent.follow_server_at]).
+func follow_server(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void:
 	if state == null:
 		return
-	state.follow_server_at(render_tick, allow_extrapolation)
+	state.follow_server_at(render_tick, allow_extrapolation, newest_snapshot_tick)
 	if _root.has_method(&"_on_network_interpolated"):
 		_root._on_network_interpolated()
 

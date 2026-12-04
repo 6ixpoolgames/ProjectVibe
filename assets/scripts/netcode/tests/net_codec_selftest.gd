@@ -158,7 +158,6 @@ func _random_list() -> Array:
 	return [values, encodings]
 
 
-## Exactly equal: same type, same bits. A plain == would say NaN differs from itself, and 0.0 equals -0.0.
 ## NetDeltas.apply_changes, and the same in C++ (ClientSnapshotDecoder) compared with it: the same result, or both refusing.
 func _apply_both(base: Array, delta: Array, encodings: Array, allow_patches := true) -> Variant:
 	var expected: Variant = NetDeltas.apply_changes(base, delta, encodings, allow_patches)
@@ -218,6 +217,7 @@ func _check_broken_deltas(count: int) -> void:
 			"broken deltas: a record patch removing a non-record is refused by both twins; removing a record still works")
 
 
+## Exactly equal: same type, same bits. A plain == would say NaN differs from itself, and 0.0 equals -0.0.
 func _same(a: Variant, b: Variant) -> bool:
 	return typeof(a) == typeof(b) and var_to_bytes(a) == var_to_bytes(b)
 

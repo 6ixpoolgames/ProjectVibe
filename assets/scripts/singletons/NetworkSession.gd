@@ -1073,6 +1073,7 @@ func _forget_entity(entity_id: int) -> void:
 		info.known.erase(entity_id)
 		info.waiting.erase(entity_id)
 		info.full_sent.erase(entity_id)
+		info.last_sent.erase(entity_id) # ids aren't reused, so it would never be read again
 	_entity_list_dirty = true
 
 
@@ -1530,7 +1531,7 @@ func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
 	buffer.get_u8()
 	var entity_id := buffer.get_u32()
 	if spawn_queue.remove(entity_id):
-		snapshot_receiver.baselines.erase(entity_id) # kept from snapshots while it waited
+		snapshot_receiver.forget_baselines(entity_id) # kept from snapshots while it waited
 		return # never built: nothing to remove
 	_remove_entity(entity_id)
 
