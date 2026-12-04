@@ -9,6 +9,7 @@ extends RefCounted
 
 ## The session it works for.
 var session: NetworkSessionSingleton = null
+var _introduce_turn := 0 # the client whose turn to be told comes first in the next introduce (round robin)
 
 
 func _init(owner: NetworkSessionSingleton) -> void:
@@ -20,29 +21,61 @@ func _init(owner: NetworkSessionSingleton) -> void:
 # every client told of that entity this tick.
 func introduce() -> void:
 	var packets: Dictionary = {} # entity id -> its spawn packet, made once
-	for peer: int in session._peers:
+	# The clients take turns (_introduce_turn), each up to max_introductions_per_tick, until this tick's total
+	# (max_introductions_total_per_tick) is used: a hundred clients joining a crowded game share it, so no tick spends long on joins.
+	var budget := session.max_introductions_total_per_tick
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder:
+		session.snapshot_sender.register_dirty() # new entities ranked with their positions (introduction_order reads the registry)
+	var peers: Array = session._peers.keys()
+	var count := peers.size()
+	var sent_any := false
+	var introduced := 0
+	var next_turn := _introduce_turn
+	for step in count:
+		if budget > 0 and introduced >= budget:
+			break
+		var at := (_introduce_turn + step) % count
+		var peer: int = peers[at]
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed or info.dropping or info.waiting.is_empty():
 			continue
-		for entity_id: int in _introduction_order(peer, info):
+		var limit := session.max_introductions_per_tick
+		if budget > 0:
+			limit = mini(limit, budget - introduced) if limit > 0 else budget - introduced
+		var order: Array = _introduction_order_fast(builder, peer, info, limit) if builder else _introduction_order(peer, info, limit)
+		next_turn = at + 1
+		for entity_id: int in order:
 			var entity: NetworkEntity = session._entities.get(entity_id)
 			info.waiting.erase(entity_id)
 			if entity == null or not entity.is_replicated:
 				continue
 			if not packets.has(entity_id):
 				packets[entity_id] = session._spawn_packet(entity)
-			session._send(peer, packets[entity_id], true)
+			sent_any = session.send_reliable_queued(peer, packets[entity_id]) or sent_any
 			info.known[entity_id] = true
 			session.snapshot_sender.peer_knows(peer, entity_id)
+			introduced += 1
 			session.stats["introductions"] = int(session.stats.get("introductions", 0)) + 1
+	_introduce_turn = next_turn % maxi(count, 1)
+	if sent_any:
+		session.flush_sends()
+
+
+# The C++ ranking (NetSnapshotBuilder.introduction_order), the twin of _introduction_order.
+func _introduction_order_fast(builder: Object, peer: int, info: NetworkSessionSingleton.PeerRecord, limit: int) -> Array:
+	return Array(builder.introduction_order(peer, PackedInt64Array(info.waiting.keys()), _viewer_of(peer, info), info.has_view,
+		info.view_yaw, limit, session._driver.tick if session._driver else -1))
 
 
 # The entities this client is told of this tick, in order: all it waits for when they fit the limit (in id order); else its own, then
 # the nearest to its own entities, up to the limit.
-func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord) -> Array:
+func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord, limit: int = -1) -> Array:
+	if limit < 0:
+		limit = session.max_introductions_per_tick
 	var ids: Array = info.waiting.keys()
 	ids.sort()
-	if session.max_introductions_per_tick <= 0 or ids.size() <= session.max_introductions_per_tick:
+	if limit <= 0 or ids.size() <= limit:
 		return ids
 	var focus: Variant = _viewer_of(peer, info)
 	var facing := Vector2(-sin(info.view_yaw), -cos(info.view_yaw)) # the camera looks along its -z
@@ -67,7 +100,7 @@ func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord) ->
 	# Only the first few are wanted: picked one at a time (k passes over n), rather than sorting all n every tick of a join.
 	var order: Array = []
 	var taken := {}
-	for pick in session.max_introductions_per_tick:
+	for pick in limit:
 		var best := -1
 		for i in ranked.size():
 			if taken.has(i):

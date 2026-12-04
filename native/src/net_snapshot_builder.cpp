@@ -9,6 +9,7 @@
 #include <godot_cpp/core/object.hpp>
 
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <algorithm>
 #include <deque>
@@ -646,13 +647,7 @@ Dictionary NetSnapshotBuilder::get_peer_records(int64_t peer) const {
 	return out;
 }
 
-Array NetSnapshotBuilder::relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer,
-		double distance, double leave_margin, bool waiting_for_view, int64_t tick) const {
-	PackedInt64Array enter;
-	PackedInt64Array unwait;
-	PackedInt64Array cull;
-	const bool has_viewer = viewer.get_type() == Variant::VECTOR3;
-	const Vector3 from = has_viewer ? Vector3(viewer) : Vector3();
+void NetSnapshotBuilder::refresh_positions(int64_t tick) const {
 	if (tick < 0 || tick != m_relevancy_tick || m_registry_version != m_relevancy_version || m_relevancy_positions.size() != m_registry.size()) {
 		m_relevancy_positions.resize(m_registry.size());
 		for (size_t i = 0; i < m_registry.size(); ++i) {
@@ -661,6 +656,71 @@ Array NetSnapshotBuilder::relevancy_changes(int64_t peer, const Dictionary &know
 		m_relevancy_tick = tick;
 		m_relevancy_version = m_registry_version;
 	}
+}
+
+PackedInt64Array NetSnapshotBuilder::introduction_order(int64_t peer, const PackedInt64Array &waiting, const Variant &focus, bool has_view,
+		double view_yaw, int64_t limit, int64_t tick) const {
+	std::vector<int64_t> ids(waiting.ptr(), waiting.ptr() + waiting.size());
+	std::sort(ids.begin(), ids.end());
+	PackedInt64Array out;
+	if (limit <= 0 || int64_t(ids.size()) <= limit) {
+		out.resize(int64_t(ids.size()));
+		std::copy(ids.begin(), ids.end(), out.ptrw());
+		return out;
+	}
+	refresh_positions(tick);
+	struct Rank {
+		int own; // 0: the client's own
+		double weight;
+		int64_t id;
+	};
+	const bool has_focus = focus.get_type() == Variant::VECTOR3;
+	const Vector3 from = has_focus ? Vector3(focus) : Vector3();
+	// The camera looks along its -z, as NetRelevancy builds it (a Vector2 of floats).
+	const Vector2 facing(real_t(-std::sin(view_yaw)), real_t(-std::cos(view_yaw)));
+	std::vector<Rank> ranked;
+	ranked.reserve(ids.size());
+	for (const int64_t id : ids) {
+		const auto found = m_registry_index.find(id);
+		if (found == m_registry_index.end()) {
+			ranked.push_back({ 1, 0.0, id }); // gone
+			continue;
+		}
+		const Registered &entry = m_registry[found->second];
+		const Variant &at = m_relevancy_positions[found->second];
+		double weight = std::numeric_limits<double>::infinity();
+		if (has_focus && at.get_type() == Variant::VECTOR3) {
+			const Vector3 offset = Vector3(at) - from;
+			weight = double(offset.length());
+			if (has_view) {
+				const Vector2 flat(offset.x, offset.z);
+				const double dot = flat.length_squared() > real_t(0.0001) ? double(flat.normalized().dot(facing)) : 1.0;
+				weight *= 2.0 - dot;
+			}
+		}
+		ranked.push_back({ entry.info.owner == peer ? 0 : 1, weight, id });
+	}
+	const auto before = [](const Rank &a, const Rank &b) {
+		return a.own < b.own || (a.own == b.own && (a.weight < b.weight || (a.weight == b.weight && a.id < b.id)));
+	};
+	const size_t take = size_t(limit);
+	std::partial_sort(ranked.begin(), ranked.begin() + take, ranked.end(), before);
+	out.resize(int64_t(take));
+	int64_t *w = out.ptrw();
+	for (size_t i = 0; i < take; ++i) {
+		w[i] = ranked[i].id;
+	}
+	return out;
+}
+
+Array NetSnapshotBuilder::relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer,
+		double distance, double leave_margin, bool waiting_for_view, int64_t tick) const {
+	PackedInt64Array enter;
+	PackedInt64Array unwait;
+	PackedInt64Array cull;
+	const bool has_viewer = viewer.get_type() == Variant::VECTOR3;
+	const Vector3 from = has_viewer ? Vector3(viewer) : Vector3();
+	refresh_positions(tick);
 	for (size_t index = 0; index < m_registry.size(); ++index) {
 		const Registered &entry = m_registry[index];
 		if (!entry.replicated) {
@@ -998,6 +1058,8 @@ void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("unlink_peer", "peer"), &NetSnapshotBuilder::unlink_peer);
 	ClassDB::bind_method(D_METHOD("is_linked", "peer"), &NetSnapshotBuilder::is_linked);
 	ClassDB::bind_method(D_METHOD("send_kept_builds"), &NetSnapshotBuilder::send_kept_builds);
+	ClassDB::bind_method(D_METHOD("introduction_order", "peer", "waiting", "focus", "has_view", "view_yaw", "limit", "tick"),
+			&NetSnapshotBuilder::introduction_order);
 	ClassDB::bind_method(D_METHOD("get_last_send_timing"), &NetSnapshotBuilder::get_last_send_timing);
 	ClassDB::bind_method(D_METHOD("relevancy_changes", "peer", "known", "waiting", "viewer", "distance", "leave_margin", "waiting_for_view", "tick"),
 			&NetSnapshotBuilder::relevancy_changes, DEFVAL(-1));

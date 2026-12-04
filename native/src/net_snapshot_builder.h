@@ -133,6 +133,12 @@ public:
 	// distance of viewer (with leave_margin more for one already known or waiting). known and waiting are the client's (entity id -> true).
 	// Returns [newly relevant (to wait), no longer relevant but waiting (to stop waiting), no longer relevant and known (to cull)], ids in
 	// registration order. tick: entities' positions are read once for every pass with the same tick (-1: read afresh).
+	// The entities a client is told of this tick, in order (NetRelevancy._introduction_order's twin): every waiting id in id order when
+	// they fit limit (or limit is 0 or less); else its own first, then the nearest to focus (weighted by facing when has_view: in front as
+	// it is, to the side twice as far, behind three times), ties by id, the first limit of them. An unregistered id ranks as gone
+	// (not its own, distance 0), so it comes up and is dropped. Positions are the relevancy pass's, read once a tick.
+	PackedInt64Array introduction_order(int64_t peer, const PackedInt64Array &waiting, const Variant &focus, bool has_view, double view_yaw,
+			int64_t limit, int64_t tick) const;
 	Array relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer, double distance,
 			double leave_margin, bool waiting_for_view, int64_t tick = -1) const;
 
@@ -288,6 +294,7 @@ private:
 	std::vector<NetCodec *> m_free_codecs;
 	// Every registered entity's position, read once a tick for all the clients' relevancy passes in it (many a tick with many
 	// clients); read again when the tick or the registry changes.
+	void refresh_positions(int64_t tick) const; // m_relevancy_positions for this tick, read once
 	mutable std::vector<Variant> m_relevancy_positions;
 	mutable int64_t m_relevancy_tick = -1;
 	mutable uint64_t m_relevancy_version = ~uint64_t(0);

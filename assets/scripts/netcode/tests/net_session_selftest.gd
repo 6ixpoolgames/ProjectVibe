@@ -609,6 +609,7 @@ func _test_kept_builder() -> void:
 		"kept builder: kept records give the same packets, records and acknowledged baselines as GDScript's in all %d client snapshots, %d with entities; %d entities the store called unchanged encode as unchanged (differing: %s)" % [compared[0], compared[1], compared[2], str(differing)])
 	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = true
 	_compare_relevancy(a, d)
+	_compare_introduction_order()
 	session.leave()
 	_check(sender._builder == null, "kept builder: leaving the session drops it")
 	session.world_root = world_before
@@ -838,6 +839,37 @@ func _compare_relevancy(near: Node3D, far: Node3D) -> void:
 		if passes != 1:
 			uneven.append(slot)
 	_check(uneven.is_empty(), "relevancy spread over ticks: each client's pass comes once in every %d ticks, so a change waits at most one interval (uneven: %s)" % [interval, str(uneven)])
+
+
+# Claude 2026-12-05 (N1 step 3): the introduction order ranked in C++ (NetSnapshotBuilder.introduction_order, through
+# NetRelevancy._introduction_order_fast) against its GDScript twin (_introduction_order): the same entities in the same order, for
+# several viewers, facings and limits, with an id that isn't there (gone) among those waiting, and as the owner of every entity.
+func _compare_introduction_order() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var relevancy := session.relevancy
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder == null:
+		return
+	session.snapshot_sender.register_dirty()
+	var waiting := {999999: true} # gone
+	for entity: NetworkEntity in session.get_entities():
+		waiting[entity.entity_id] = true
+	var differing := []
+	var cases := 0
+	for peer: int in [9, 0]: # 0 owns every entity here
+		for setup: Array in [[Vector3(2, 0, 0), true, 0.0], [Vector3(40, 0, 10), true, 2.5], [Vector3(-5, 0, 30), false, 0.0]]:
+			for limit: int in [1, 2, 3, 0]:
+				var info := NetworkSessionSingleton.PeerRecord.new()
+				info.waiting = waiting.duplicate()
+				info.view_position = setup[0]
+				info.has_view = setup[1]
+				info.view_yaw = setup[2]
+				var slow: Array = relevancy._introduction_order(peer, info, limit)
+				var fast: Array = relevancy._introduction_order_fast(builder, peer, info, limit)
+				cases += 1
+				if slow != fast:
+					differing.append("peer %d, %s, limit %d: %s against %s" % [peer, str(setup), limit, str(fast), str(slow)])
+	_check(differing.is_empty(), "introductions: ranked in C++ the same as in GDScript in all %d cases (differing: %s)" % [cases, str(differing)])
 
 
 # A plain networked entity as a scene: a Node3D with its position and yaw rolled back, no sync properties or custom state (most
@@ -1220,6 +1252,32 @@ func _test_introductions() -> void:
 	_check(spawned.call().size() == 4 and spawned.call()[0] == ids[1], "the next tick: four more, the one it now owns first (%s)" % [spawned.call()])
 	session.relevancy.introduce()
 	_check(session.peer_waiting_count(peer) == 0 and session.peer_knows(peer, late_id), "until it knows them all")
+	# Claude 2026-12-05 (N1 step 3): many clients joining share a total a tick (max_introductions_total_per_tick), taking turns.
+	var budget_before := session.max_introductions_total_per_tick
+	session.max_introductions_total_per_tick = 5
+	var joiners := [601, 602, 603]
+	for joiner: int in joiners:
+		var joining := session._new_peer(true)
+		session._peers[joiner] = joining
+		for entity: NetworkEntity in session.get_entities():
+			joining.waiting[entity.entity_id] = true
+	var waiting_total := func() -> int: return joiners.reduce(func(sum: int, j: int) -> int: return sum + session.peer_waiting_count(j), 0)
+	var per_tick := []
+	var first_served := []
+	while waiting_total.call() > 0 and per_tick.size() < 50:
+		var before: Array = joiners.map(func(j: int) -> int: return session.peer_waiting_count(j))
+		var total_before: int = waiting_total.call()
+		session.relevancy.introduce()
+		per_tick.append(total_before - waiting_total.call())
+		for k in joiners.size():
+			if session.peer_waiting_count(joiners[k]) < before[k]:
+				first_served.append(joiners[k])
+				break
+	_check(per_tick.all(func(n: int) -> bool: return n <= 5) and waiting_total.call() == 0 and first_served.slice(0, 3) != [601, 601, 601],
+		"many joining share 5 introductions a tick, in turns, until all know everything (a tick each: %s)" % str(per_tick))
+	for joiner: int in joiners:
+		session._peers.erase(joiner)
+	session.max_introductions_total_per_tick = budget_before
 	session._peers.erase(peer)
 	session.packet_filter = filter_before
 	session.max_introductions_per_tick = cap_before

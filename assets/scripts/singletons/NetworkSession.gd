@@ -108,6 +108,11 @@ const MARGIN_LONG_WINDOW := 300
 ## another on the main thread. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited for at its end:
 ## the same timing, the main thread freed by the parallel speed-up. WORKERS_OVERLAPPED: started after tick T and sent during T+1, so
 ## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
+## SceneMultiplayer's framing of send_bytes, kept when a packet goes to ENet directly ([method send_reliable_queued],
+## NetSnapshotBuilder.send_kept_builds): its raw-bytes command (NETWORK_COMMAND_RAW) before the bytes, and ENetMultiplayerPeer's
+## channels for the transfer modes (0 reliable, 1 unreliable).
+const RAW_BYTES_COMMAND := 3
+const ENET_RELIABLE_CHANNEL := 0
 enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 @export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
 @export_group("Relevancy")
@@ -184,6 +189,10 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## nearest to them. An entity a client doesn't know of yet is in none of its snapshots, despawns or owner changes. 0: no limit.
 ## Every new entity goes this way, mid-game too. Each client's list of what it knows is what relevancy decides later.
 @export_range(0, 64, 1, "or_greater") var max_introductions_per_tick: int = 4
+## Server: the most introductions a tick across all clients, who take turns: many clients joining a crowded game share it, so joining
+## stays a small part of every tick (about 40 µs an introduction on the main thread, so ~2 ms at the default) and they wait a little
+## longer instead. 0: no limit.
+@export_range(0, 1024, 1, "or_greater") var max_introductions_total_per_tick: int = 48
 ## Client: the most spawns it builds a frame. The server's pace ([member max_introductions_per_tick]) is a tick's; packets arrive in
 ## bursts (a slow server, a late frame), so a frame could still get dozens. The rest wait for the next frames, its own entities first;
 ## until one is built, the parts of snapshots that hold it aren't acknowledged, so the server sends its state again. 0: no limit.
@@ -1103,6 +1112,23 @@ func enet_peer_of(peer: int) -> Object:
 	if enet == null or _mode != Mode.SERVER or not _peers.has(peer):
 		return null
 	return enet.get_peer(peer)
+
+
+## Server: a reliable packet queued straight to the client's ENet connection, framed as send_bytes frames it (its raw-bytes command
+## byte, ENet's reliable channel), without send_bytes's flush after each: call [method flush_sends] after a batch. Returns false when
+## it went the usual way instead ([method _send]: a [member packet_filter], no ENet) or nowhere (the client is gone or dropping).
+func send_reliable_queued(peer: int, bytes: PackedByteArray) -> bool:
+	var enet_peer: ENetPacketPeer = enet_peer_of(peer) if packet_filter == null else null
+	if enet_peer == null or (_peers[peer] as PeerRecord).dropping:
+		_send(peer, bytes, true)
+		return false
+	stats["bytes_sent"] += bytes.size()
+	stats["packets_sent"] += 1
+	stats["largest_packet_sent"] = maxi(stats["largest_packet_sent"], bytes.size())
+	var framed := PackedByteArray([RAW_BYTES_COMMAND])
+	framed.append_array(bytes)
+	enet_peer.send(ENET_RELIABLE_CHANNEL, framed, ENetPacketPeer.FLAG_RELIABLE)
+	return true
 
 
 ## Hands everything queued in ENet to the network now. The kept snapshot builder queues a tick's snapshots without the flush that

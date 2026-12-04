@@ -20,6 +20,13 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Joins spread out (N1 step 3).**
+  - **Why:** at 100 clients joining a ~540-pawn game, introducing them cost 85-100 ms a tick, and only 88 of the 100 were welcomed within 40 s. Nearly all of that was `NetRelevancy._introduction_order` ranking every waiting entity for every client, every tick, in GDScript.
+  - **Ranking in C++:** `NetSnapshotBuilder.introduction_order`, the twin of `_introduction_order` (kept as the backup; a comparison test). It reads the positions the relevancy pass reads once a tick and takes only the first few (`partial_sort`).
+  - **A total budget a tick:** `max_introductions_total_per_tick` (48) across all clients, who take turns, each still up to `max_introductions_per_tick`.
+  - **Sending:** spawn packets go to ENet directly (`NetworkSession.send_reliable_queued`, framed as `send_bytes` frames them, on ENet's reliable channel), with one flush after.
+  - **Measured** at 100 clients and ~540 pawns: join work 85-100 -> 2.2-6.3 ms a tick at a budget of 128 (~40 µs an introduction, hence 48). All 100 welcomed, and 6.3 -> 8.3 ticks a second over the run. A lone client joining is unchanged (4 a tick); 100 joining 540 pawns at once take ~19 s.
+
 - **Snapshots handed to ENet from C++ (N1 step 1).**
   - **What changed:** `NetSnapshotBuilder.send_kept_builds` hands every linked client's parts straight to its `ENetPacketPeer`, framed exactly as `SceneMultiplayer.send_bytes` frames them (its raw-bytes command byte 3, then the part; ENet channel 1, unsequenced and unreliable-fragment, as `ENetMultiplayerPeer` sends `TRANSFER_MODE_UNRELIABLE`), so the wire is unchanged. `NetworkSession.flush_sends` then flushes once per snapshot.
   - **Linking:** the server links a client at its welcome (`NetSnapshotSender.link_peer`, `NetworkSession.enet_peer_of`) and unlinks it when it starts being dropped. A `packet_filter` keeps the old path, as it must see each packet.
