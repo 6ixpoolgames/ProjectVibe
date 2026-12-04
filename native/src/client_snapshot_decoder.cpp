@@ -332,7 +332,7 @@ Variant ClientSnapshotDecoder::apply_record_patch(const Variant &base, const Arr
 		}
 		const Variant &gone = listed[int64_t(at_value)];
 		if (gone.get_type() != Variant::ARRAY || Array(gone).is_empty()) {
-			return Variant(); // GDScript stops on a script error here; refused instead, as a broken patch
+			return Variant(); // a removal of something that isn't a record: a broken patch
 		}
 		by_name.erase(Array(gone)[0]);
 	}

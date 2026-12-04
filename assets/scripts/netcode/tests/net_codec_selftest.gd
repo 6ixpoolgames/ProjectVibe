@@ -211,6 +211,11 @@ func _check_broken_deltas(count: int) -> void:
 		if _apply_both(base, delta, encodings, n % 5 != 0) == null:
 			refused += 1
 	_check(refused > 0 and refused < count, "broken deltas: some refused, some rebuilt (%d refused of %d)" % [refused, count])
+	# A record patch removing an index that holds something other than a record: refused by both, not a script error.
+	var section: Array = [["a", 1], 5, []]
+	_check(_apply_both([section], [1, 1, [&"~p", [], [], [1]]], [&"raw"]) == null and _apply_both([section], [1, 1, [&"~p", [], [], [2]]], [&"raw"]) == null
+			and _apply_both([section], [1, 1, [&"~p", [], [], [0]]], [&"raw"]) != null,
+			"broken deltas: a record patch removing a non-record is refused by both twins; removing a record still works")
 
 
 func _same(a: Variant, b: Variant) -> bool:

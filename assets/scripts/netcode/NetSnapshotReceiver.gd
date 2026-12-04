@@ -75,6 +75,9 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	if tick < newest_snapshot_tick or part >= part_count:
 		return # arrived out of order; a newer one already replaced it
 	# The header above stays in GDScript, and the entities are read in one call.
+	# REFACTOR: each entity then goes through this GDScript loop (rebuild call, size check, apply), about half of reading a snapshot
+	# now that rebuilds are in C++ (efficient). One C++ call per part could read, rebuild and fill the rings itself. Parked while a
+	# client's frame has room; see CHANGELOG.md.
 	var parsed: Variant = session._codec.read_world(bytes, buffer.get_position(), count) if session._codec != null else NetPackets.read_world(buffer, count)
 	if parsed == null:
 		session.stats["bad_packets"] += 1

@@ -285,6 +285,8 @@ static func apply_record_patch(base: Variant, patch: Array) -> Variant:
 	for at: Variant in patch[3]:
 		if typeof(at) != TYPE_INT or at < 0 or at >= listed.size():
 			return null
+		if typeof(listed[at]) != TYPE_ARRAY or (listed[at] as Array).is_empty():
+			return null # a removal of something that isn't a record: a broken patch
 		by_name.erase(listed[at][0])
 	var names: Array = by_name.keys()
 	names.sort()

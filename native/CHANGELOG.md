@@ -22,7 +22,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
-- **`ClientSnapshotDecoder` (stage one).** New class (`client_snapshot_decoder.h/.cpp`): a client's baselines, a ring per entity in an `unordered_map`, and `rebuild` / `apply_changes`, the twins of `NetSnapshotReceiver.rebuild_with_layout` and `NetDeltas.apply_changes` with `apply_int_patch` and `apply_record_patch` (a record section re-sorted with Godot's own `Array.sort`, as GDScript sorts it). A broken removal in a record patch is refused where GDScript stops on a script error.
+- **`ClientSnapshotDecoder` (stage one).** New class (`client_snapshot_decoder.h/.cpp`): a client's baselines, a ring per entity in an `unordered_map`, and `rebuild` / `apply_changes`, the twins of `NetSnapshotReceiver.rebuild_with_layout` and `NetDeltas.apply_changes` with `apply_int_patch` and `apply_record_patch` (a record section re-sorted with Godot's own `Array.sort`, as GDScript sorts it). A record patch removing something that isn't a record is refused (and `NetDeltas` now refuses it too).
 
 - **`RemoteFollower`: the derived velocity of a one-snapshot pair** comes from that snapshot and the one received before it, as `TickStateComponent._derive_velocity` now does, so an entity extrapolating without a sent velocity keeps moving.
 
