@@ -20,6 +20,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-05
+
+- **`NetSnapshotBuilder` sends to ENet (N1 step 1).** `link_peer` / `unlink_peer` / `is_linked` keep each client's `ENetPacketPeer`. `send_kept_builds` finishes the builds and hands the parts to ENet framed as `SceneMultiplayer.send_bytes` frames them, returning totals plus the unlinked clients' results; `get_last_send_timing` gives the wait and the hand-off, in microseconds. `remove_peer` unlinks at once. The totals are filled before going in the result: a packed array goes in by copy on write, so later writes didn't reach it.
+
 ## 2026-12-04
 
 - **`NetSnapshotBuilder` builds on the job system's workers (C5 step D).** `set_scheduler`, `start_kept_builds` (one job item a client), `is_building`, `finish_kept_builds`. While building, every mutator is deferred (`defer`) and run in order at the finish; `remove_peer` drops that client's result. A pool of codecs, one a thread. The shared encodings are cut into 64 shards with a lock each (one lock for every entity of every client stalled 8 workers). The unchanged shortcut reads the last-change tick taken at `begin_registered`, not the store, from a worker.

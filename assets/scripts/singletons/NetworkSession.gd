@@ -1097,6 +1097,22 @@ func send_snapshot_parts(peer: int, packets: Array) -> void:
 		scene_multiplayer.send_bytes(packet, peer, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
 
 
+## Server: a client's ENet connection (an ENetPacketPeer), or null when the session doesn't run on ENet or the client isn't there.
+func enet_peer_of(peer: int) -> Object:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet == null or _mode != Mode.SERVER or not _peers.has(peer):
+		return null
+	return enet.get_peer(peer)
+
+
+## Hands everything queued in ENet to the network now. The kept snapshot builder queues a tick's snapshots without the flush that
+## send_bytes does after every packet ([method NetSnapshotSender.link_peer]), and this sends them once they're all queued.
+func flush_sends() -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet and enet.host:
+		enet.host.flush()
+
+
 ## Sends bytes straight away, past [member packet_filter]. NetDebugModule hands it to its fake network to send what it held back.
 func send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 	if not is_connected_to_session():
@@ -1263,6 +1279,7 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 		_send(peer, refusal.data_array, true)
 		return # they leave when they read it; if they don't, _drop_silent_peers removes them
 	_peers[peer].welcomed = true
+	snapshot_sender.link_peer(peer) # its snapshots go to ENet from the kept builder
 	var welcome := NetPackets.new_buffer()
 	welcome.put_u8(NetPackets.Type.WELCOME)
 	welcome.put_u16(_driver.get_tick_rate())

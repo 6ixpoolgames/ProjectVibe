@@ -18,6 +18,15 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-05
+
+- **Snapshots handed to ENet from C++ (N1 step 1).**
+  - **What changed:** `NetSnapshotBuilder.send_kept_builds` hands every linked client's parts straight to its `ENetPacketPeer`, framed exactly as `SceneMultiplayer.send_bytes` frames them (its raw-bytes command byte 3, then the part; ENet channel 1, unsequenced and unreliable-fragment, as `ENetMultiplayerPeer` sends `TRANSFER_MODE_UNRELIABLE`), so the wire is unchanged. `NetworkSession.flush_sends` then flushes once per snapshot.
+  - **Linking:** the server links a client at its welcome (`NetSnapshotSender.link_peer`, `NetworkSession.enet_peer_of`) and unlinks it when it starts being dropped. A `packet_filter` keeps the old path, as it must see each packet.
+  - **Why:** `send_bytes` cost ~6-7 µs a packet against ~0.2 µs for `ENetPacketPeer.send`, because `ENetMultiplayerPeer.put_packet` flushes the host after every packet.
+  - **Measured** (dedicated, 8 cores, 100 clients, ~150 pawns): sending ~7.5-8 -> ~6.5 ms a tick. What's left of the hand-off is ENet's own flush, 3.4-4.2 ms, and that's the range coder: ~0.7 ms with `--compression=none`, but twice the bytes. Next: compressing on the workers (approved).
+  - **Profile:** `send.packets` is now the hand-off and the flush, with `send.flush` apart.
+
 ## 2026-12-04
 
 - **Snapshots built on worker threads (C5 step D).** `NetworkSession.snapshot_build_mode`: `MAIN_THREAD` (one client after another, as before), `WORKERS` (the default: every client's build is a job on the job system's workers, started after the tick and waited for at its end) or `WORKERS_OVERLAPPED` (started after tick T, collected and sent at the start of T+1's sending, so snapshots go out one tick later). The packets are the same in all three. Measured with the fake-client swarm, dedicated server, ~100-165 pawns, 60 a second, 8 workers (main thread -> workers -> overlapped; the sending's average ms a tick, then the worst tick in a 5 s row, averaged):

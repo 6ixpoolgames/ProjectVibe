@@ -43,6 +43,8 @@
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
 ##   --build-mode=main|workers|overlapped  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD,
 ##                   WORKERS, WORKERS_OVERLAPPED); the server's split row names it and adds collecting the overlapped builds
+##   --no-packet-log  Claude 2026-12-04 (N1): no packet filter (the big-packet log), so the server sends as a game does: a filter puts
+##                   every packet through NetworkSession._send on its own, which the sending cost would include
 ##   --server-cores=N  Claude 2026-12-04 (P1, the hardware profiles): the server (or host) runs on N logical cores only (Windows process
 ##                   affinity, the first N), the swarm and the real clients on the others, so they don't take its CPU. The coordinator
 ##                   reads the affinity back and samples the server's CPU time every row: the cores it really used, against N
@@ -332,7 +334,9 @@ func _play() -> void:
 	arena._port = _port # the sample's own setting, normally from its --port=; set here because its command line is read a frame later
 	# Claude 2026-11-30: every packet over 10 KB this machine sends or receives is named in its rows (type, size, reliable), to trace
 	# the large packet a joining client sees.
-	if NetworkSession.packet_filter == null:
+	# Claude 2026-12-04 (N1): --no-packet-log leaves it out: a filter sends every packet on its own (NetworkSession._send), which a
+	# server's sending cost then includes.
+	if NetworkSession.packet_filter == null and not _pass_on.has("--no-packet-log"):
 		NetworkSession.packet_filter = _BigPacketLog.new(_row)
 	if NetworkSession.packet_filter is _BigPacketLog and _role == "client" and _pass_on.has("--snapshot-breakdown"): # Claude 2026-12-04
 		(NetworkSession.packet_filter as _BigPacketLog).breakdown_on = true
@@ -416,9 +420,9 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 			# entity's lists, filling the C++ builder) and per client (building, handing packets to ENet, the rest of the loop).
 			# Claude 2026-12-04 (C5 step D): with the build mode, and collect (the overlapped builds handed to ENet a tick later). On workers,
 			# "build per client" is the main thread's share: starting the builds, the batches it runs itself, and waiting.
-			_row("         split, ms a tick (%s): collect %.3f, relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f, rest of the loop %.3f" % [
+			_row("         split, ms a tick (%s): collect %.3f, relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f (ENet's flush %.3f), rest of the loop %.3f" % [
 				NetworkSessionSingleton.SnapshotBuildMode.keys()[NetworkSession.snapshot_build_mode], part.call("send.collect"), part.call("send.relevancy"), part.call("send.introduce"), part.call("send.gather"), part.call("send.builder"),
-				part.call("send.build_peers"), part.call("send.build_peers") / welcomed, part.call("send.packets"), part.call("send.peer_other")])
+				part.call("send.build_peers"), part.call("send.build_peers") / welcomed, part.call("send.packets"), part.call("send.flush"), part.call("send.peer_other")])
 			var scheduler: Object = TickJobs.get_scheduler() # Claude 2026-12-04 (C5 step D): what a client's build costs on the workers
 			if scheduler and NetworkSession.snapshot_build_mode != NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD:
 				var builds: Dictionary = (scheduler.get_stats()["kinds"] as Dictionary).get("snapshot builds", {})
@@ -610,10 +614,12 @@ class _BigPacketLog:
 	func _init(say: Callable) -> void:
 		_say = say
 	func hold_outgoing(peer: int, bytes: PackedByteArray, reliable: bool) -> bool:
-		_note("sent to %d" % peer, bytes, reliable)
+		if bytes.size() > 10240: # Claude 2026-12-04 (N1): checked before building the text, which every packet paid for
+			_note("sent to %d" % peer, bytes, reliable)
 		return false
 	func hold_incoming(peer: int, bytes: PackedByteArray) -> bool:
-		_note("received from %d" % peer, bytes, not NetPackets.is_unreliable(bytes[0]))
+		if bytes.size() > 10240:
+			_note("received from %d" % peer, bytes, not NetPackets.is_unreliable(bytes[0]))
 		if breakdown_on and bytes.size() > 20 and bytes[0] == NetPackets.Type.SNAPSHOT:
 			tally_snapshot(bytes)
 		return false

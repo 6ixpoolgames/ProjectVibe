@@ -316,6 +316,8 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 - `forget(entity_id: int) -> void`: An entity is gone: forgotten here and by the kept builder.
 - `clear() -> void`: Forgets every entity and the kept builder (the session ended).
 - `collect_overlapped() -> void`: Server, WORKERS_OVERLAPPED: the last snapshot, built on workers while this tick ran, sent now (NetworkSession calls it at the start of a tick's sending, before relevancy and this tick's own snapshot). A client gone meanwhile gets nothing. Nothing when none is pending.
+- `link_peer(peer: int) -> void`: Server: a welcomed client's ENet connection, so the kept builder can hand its snapshots to ENet itself (NetworkSession calls it at the welcome). Nothing without the kept builder or ENet.
+- `unlink_peer(peer: int) -> void`: Server: nothing more goes to this client from the kept builder (it's being dropped).
 - `get_kept_builder() -> Object`: The kept builder, or null: one is kept once a snapshot could use it (the library and the C++ state store are there).
 - `peer_knows(peer: int, entity_id: int) -> void`: A client was told of an entity (NetRelevancy.introduce): its snapshot records in the kept builder hear of it.
 - `peer_culled(peer: int, entity_id: int, tick: int) -> void`: An entity was removed from a client's machine (NetRelevancy._cull_for): its snapshot records in the kept builder forget it.

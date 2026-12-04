@@ -23,6 +23,7 @@ var _owned := {} # entity id -> NetworkEntity: owned by a player, whose missed i
 # WORKERS_OVERLAPPED: the snapshot whose builds are still running on workers, collected and sent at the start of the next tick's
 # sending (collect_overlapped): [tick, the peers in build order]; empty with none.
 var _overlapped: Array = []
+var _last_handoff_usec := 0 # the last _finish_and_send's handing to ENet and flushing, for the profile's send.packets
 
 
 func _init(owner: NetworkSessionSingleton) -> void:
@@ -85,6 +86,8 @@ func _kept_builder() -> Object:
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if info.welcomed:
 			_builder.load_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, info.last_sent, info.full_sent)
+			if not info.dropping:
+				link_peer(peer)
 	return _builder
 
 
@@ -96,12 +99,57 @@ func collect_overlapped() -> void:
 		return
 	var peers: PackedInt64Array = _overlapped[1]
 	_overlapped = []
-	var totals := _send_results(peers, _builder.finish_kept_builds())
+	var totals := _finish_and_send(peers)
 	session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + totals[0]
 	session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + totals[1]
 	session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + totals[2]
 	session.stats["snapshots_sent"] += totals[3]
 	session.stats["snapshot_bytes"] += totals[4]
+
+
+# The builds finished and sent: straight to ENet from C++ for every linked client (link_peer), unless a packet_filter must see each
+# packet; the rest through NetworkSession.send_snapshot_parts. ENet is flushed once after. [skipped unchanged, not due, left out for
+# room, snapshots sent, entity bytes].
+func _finish_and_send(peers: PackedInt64Array) -> PackedInt64Array:
+	_last_handoff_usec = 0
+	if session.packet_filter != null:
+		return _send_results(peers, _builder.finish_kept_builds())
+	var out: Array = _builder.send_kept_builds()
+	_last_handoff_usec = (_builder.get_last_send_timing() as PackedInt64Array)[1]
+	var sent_direct: PackedInt64Array = out[0]
+	var totals := sent_direct.slice(0, 5)
+	if sent_direct[5] > 0:
+		session.stats["bytes_sent"] += sent_direct[6]
+		session.stats["packets_sent"] += sent_direct[5]
+		session.stats["largest_packet_sent"] = maxi(session.stats["largest_packet_sent"], sent_direct[7])
+		session.stats["snapshot_parts_direct"] = int(session.stats.get("snapshot_parts_direct", 0)) + sent_direct[5]
+		var flush_started := Time.get_ticks_usec()
+		session.flush_sends()
+		var flush_usec := Time.get_ticks_usec() - flush_started
+		_last_handoff_usec += flush_usec
+		if session._driver.profile_enabled: # the part of send.packets that's ENet compressing and sending (send.flush)
+			session._driver.profile[&"send.flush"] = int(session._driver.profile.get(&"send.flush", 0)) + flush_usec
+	for entry: Array in out[1]: # clients not linked (no ENet connection): sent as before
+		var one := _send_results(PackedInt64Array([entry[0]]), [entry[1]])
+		for k in 5:
+			totals[k] += one[k]
+	return totals
+
+
+## Server: a welcomed client's ENet connection, so the kept builder can hand its snapshots to ENet itself (NetworkSession calls it at
+## the welcome). Nothing without the kept builder or ENet.
+func link_peer(peer: int) -> void:
+	if _builder == null:
+		return
+	var enet_peer: Object = session.enet_peer_of(peer)
+	if enet_peer:
+		_builder.link_peer(peer, enet_peer)
+
+
+## Server: nothing more goes to this client from the kept builder (it's being dropped).
+func unlink_peer(peer: int) -> void:
+	if _builder:
+		_builder.unlink_peer(peer)
 
 
 # The builds' results, in the order of peers, handed to ENet (a client gone has an empty result, or no record): [skipped unchanged,
@@ -280,13 +328,11 @@ func send(tick: int) -> void:
 		if session.snapshot_build_mode == NetworkSessionSingleton.SnapshotBuildMode.WORKERS_OVERLAPPED:
 			_overlapped = [tick, request_peers] # sent at the start of the next tick's sending
 		else:
-			var results: Array = builder.finish_kept_builds() # the main thread runs what's left, then waits
+			# The main thread runs what's left, waits, then hands the parts to ENet (one profile part: in C++ they're one call).
+			var totals := _finish_and_send(request_peers)
 			if profiling:
-				build_usec += Time.get_ticks_usec() - build_started
-			var send_started := Time.get_ticks_usec() if profiling else 0
-			var totals := _send_results(request_peers, results)
-			if profiling:
-				packets_usec += Time.get_ticks_usec() - send_started
+				build_usec += Time.get_ticks_usec() - build_started - _last_handoff_usec
+				packets_usec += _last_handoff_usec
 			skipped += totals[0]
 			not_due += totals[1]
 			without_room += totals[2]

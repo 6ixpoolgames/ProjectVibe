@@ -16,6 +16,7 @@
 #include "net_codec.h"
 #include "state_store.h"
 
+#include <godot_cpp/classes/e_net_packet_peer.hpp>
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -109,6 +110,21 @@ public:
 	// Waits for the builds (running what's left here), then does what was queued. Returns each request's result, in order, as
 	// build_for_kept_peer returns it; a client removed meanwhile gets an empty Dictionary.
 	Array finish_kept_builds();
+	// --- Kept: sending straight to ENet ------------------------------------------------------------------------------------------
+	// A client's ENet connection, for send_kept_builds (NetworkSession links a client when it's welcomed, if the session runs on ENet,
+	// and unlinks it when it goes or starts being dropped).
+	void link_peer(int64_t peer, const Ref<ENetPacketPeer> &enet_peer);
+	void unlink_peer(int64_t peer);
+	bool is_linked(int64_t peer) const;
+	// finish_kept_builds, then each linked client's parts handed to ENet here, as SceneMultiplayer.send_bytes would put them on the wire
+	// (its raw-bytes command byte, then the part; ENet channel 1, unsequenced and unreliable-fragment, as ENetMultiplayerPeer sends
+	// TRANSFER_MODE_UNRELIABLE), without send_bytes's flush after every packet: the caller flushes the host once. Returns [totals, unsent]:
+	// totals [skipped unchanged, not due, left out for room, snapshots sent, entity bytes, parts, part bytes, largest part] over the
+	// clients sent to; unsent, [peer, result] for each client built but not linked, for the caller to send. A client removed meanwhile
+	// is in neither.
+	Array send_kept_builds();
+	// The last send_kept_builds's time, in microseconds: [waiting for the builds (running what's left here), handing the parts to ENet].
+	PackedInt64Array get_last_send_timing() const;
 
 	// A client's records as Dictionaries (and sent_parts: tick -> an Array of each part's PackedInt32Array of ids), for tests and diagnostics.
 	Dictionary get_peer_records(int64_t peer) const;
@@ -257,6 +273,11 @@ private:
 	std::unordered_map<int64_t, size_t> m_registry_index; // entity id -> its place in m_registry
 	std::unordered_map<int64_t, PeerState> m_peers;
 	Ref<JobScheduler> m_scheduler;
+	std::unordered_map<int64_t, Ref<ENetPacketPeer>> m_links; // client -> its ENet connection (send_kept_builds); main thread only
+	int64_t m_last_wait_usec = 0;
+	int64_t m_last_handoff_usec = 0;
+	void collect_builds(); // finish_kept_builds's waiting, without the results
+	void run_deferred();
 	int m_job_kind = -1;
 	int64_t m_job = 0; // the builds' run on the scheduler; 0 for none
 	bool m_building = false;

@@ -71,6 +71,7 @@ func within_limits(peer: int, bytes: PackedByteArray) -> bool:
 func _disconnect_flooding(peer: int) -> void:
 	session.stats["flood_disconnects"] = int(session.stats.get("flood_disconnects", 0)) + 1
 	(session._peers[peer] as NetworkSessionSingleton.PeerRecord).dropping = true
+	session.snapshot_sender.unlink_peer(peer)
 	if links.has(peer):
 		links[peer].reason = "dropped: over the packet limits for %d s" % session.flood_disconnect_seconds
 	if session.multiplayer.multiplayer_peer is ENetMultiplayerPeer:

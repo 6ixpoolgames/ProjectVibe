@@ -4,6 +4,7 @@
 #include "state_store.h"
 
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/object.hpp>
 
@@ -262,6 +263,7 @@ NetSnapshotBuilder::PeerState &NetSnapshotBuilder::peer_state(int64_t peer) {
 }
 
 void NetSnapshotBuilder::remove_peer(int64_t peer) {
+	m_links.erase(peer); // nothing more goes to it, even a build already running
 	if (m_building) { // its build's result is dropped, and its records go once the builds are done
 		for (Request &request : m_requests) {
 			if (request.peer == peer) {
@@ -474,11 +476,7 @@ void NetSnapshotBuilder::start_kept_builds(const Array &requests) {
 	}
 }
 
-Array NetSnapshotBuilder::finish_kept_builds() {
-	Array results;
-	if (!m_building) {
-		return results;
-	}
+void NetSnapshotBuilder::collect_builds() {
 	if (m_job != 0) {
 		m_scheduler->finish(m_job);
 		m_job = 0;
@@ -490,17 +488,113 @@ Array NetSnapshotBuilder::finish_kept_builds() {
 		}
 	}
 	m_building = false;
-	for (const Request &request : m_requests) {
-		results.push_back(request.removed ? Dictionary() : result_of(request.built));
-	}
-	m_requests.clear();
+}
+
+void NetSnapshotBuilder::run_deferred() {
 	// What came in meanwhile, in the order it came.
 	std::vector<std::function<void()>> deferred;
 	deferred.swap(m_deferred);
 	for (const std::function<void()> &change : deferred) {
 		change();
 	}
+}
+
+Array NetSnapshotBuilder::finish_kept_builds() {
+	Array results;
+	if (!m_building) {
+		return results;
+	}
+	collect_builds();
+	for (const Request &request : m_requests) {
+		results.push_back(request.removed ? Dictionary() : result_of(request.built));
+	}
+	m_requests.clear();
+	run_deferred();
 	return results;
+}
+
+void NetSnapshotBuilder::link_peer(int64_t peer, const Ref<ENetPacketPeer> &enet_peer) {
+	if (enet_peer.is_valid()) {
+		m_links[peer] = enet_peer;
+	} else {
+		m_links.erase(peer);
+	}
+}
+
+void NetSnapshotBuilder::unlink_peer(int64_t peer) {
+	m_links.erase(peer);
+}
+
+bool NetSnapshotBuilder::is_linked(int64_t peer) const {
+	return m_links.count(peer) > 0;
+}
+
+Array NetSnapshotBuilder::send_kept_builds() {
+	PackedInt64Array totals;
+	totals.resize(8);
+	totals.fill(0);
+	Array unsent;
+	// Filled before going in the result: a packed array goes in by value (copy on write), so later writes wouldn't reach it.
+	const auto result = [&]() {
+		Array out;
+		out.push_back(totals);
+		out.push_back(unsent);
+		return out;
+	};
+	if (!m_building) {
+		return result();
+	}
+	const uint64_t waiting_from = Time::get_singleton()->get_ticks_usec();
+	collect_builds();
+	const uint64_t handing_from = Time::get_singleton()->get_ticks_usec();
+	m_last_wait_usec = int64_t(handing_from - waiting_from);
+	// SceneMultiplayer's NETWORK_COMMAND_RAW: send_bytes puts it before the bytes, and the receiver's SceneMultiplayer strips it.
+	constexpr uint8_t RAW_COMMAND = 3;
+	constexpr int32_t UNRELIABLE_CHANNEL = 1; // ENetMultiplayerPeer's SYSCH_UNRELIABLE
+	const int32_t flags = ENetPacketPeer::FLAG_UNSEQUENCED | ENetPacketPeer::FLAG_UNRELIABLE_FRAGMENT;
+	int64_t *t = totals.ptrw();
+	PackedByteArray framed;
+	for (const Request &request : m_requests) {
+		if (request.removed) {
+			continue;
+		}
+		const auto link = m_links.find(request.peer);
+		if (link == m_links.end()) {
+			Array entry;
+			entry.push_back(request.peer);
+			entry.push_back(result_of(request.built));
+			unsent.push_back(entry);
+			continue;
+		}
+		const Built &built = request.built;
+		t[0] += built.skipped;
+		t[1] += built.not_due;
+		t[2] += int64_t(built.left_out.size());
+		t[3] += 1;
+		t[4] += built.entity_bytes;
+		for (int64_t i = 0; i < built.packets.size(); ++i) {
+			const PackedByteArray part = built.packets[i];
+			framed.resize(part.size() + 1);
+			uint8_t *w = framed.ptrw();
+			w[0] = RAW_COMMAND;
+			std::memcpy(w + 1, part.ptr(), size_t(part.size()));
+			link->second->send(UNRELIABLE_CHANNEL, framed, flags);
+			t[5] += 1;
+			t[6] += part.size();
+			t[7] = std::max<int64_t>(t[7], part.size());
+		}
+	}
+	m_last_handoff_usec = int64_t(Time::get_singleton()->get_ticks_usec() - handing_from);
+	m_requests.clear();
+	run_deferred();
+	return result();
+}
+
+PackedInt64Array NetSnapshotBuilder::get_last_send_timing() const {
+	PackedInt64Array timing;
+	timing.push_back(m_last_wait_usec);
+	timing.push_back(m_last_handoff_usec);
+	return timing;
 }
 
 Dictionary NetSnapshotBuilder::get_peer_records(int64_t peer) const {
@@ -900,6 +994,11 @@ void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("start_kept_builds", "requests"), &NetSnapshotBuilder::start_kept_builds);
 	ClassDB::bind_method(D_METHOD("is_building"), &NetSnapshotBuilder::is_building);
 	ClassDB::bind_method(D_METHOD("finish_kept_builds"), &NetSnapshotBuilder::finish_kept_builds);
+	ClassDB::bind_method(D_METHOD("link_peer", "peer", "enet_peer"), &NetSnapshotBuilder::link_peer);
+	ClassDB::bind_method(D_METHOD("unlink_peer", "peer"), &NetSnapshotBuilder::unlink_peer);
+	ClassDB::bind_method(D_METHOD("is_linked", "peer"), &NetSnapshotBuilder::is_linked);
+	ClassDB::bind_method(D_METHOD("send_kept_builds"), &NetSnapshotBuilder::send_kept_builds);
+	ClassDB::bind_method(D_METHOD("get_last_send_timing"), &NetSnapshotBuilder::get_last_send_timing);
 	ClassDB::bind_method(D_METHOD("relevancy_changes", "peer", "known", "waiting", "viewer", "distance", "leave_margin", "waiting_for_view", "tick"),
 			&NetSnapshotBuilder::relevancy_changes, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("set_like_entity_deltas", "enabled"), &NetSnapshotBuilder::set_like_entity_deltas);

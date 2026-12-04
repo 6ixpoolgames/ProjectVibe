@@ -330,6 +330,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `get_entities() -> NetworkEntity[]`: Every live entity, in id order. The same list each time, rebuilt only when entities come and go, because several per-tick paths use it. Read it, don't change it.
 - `refresh_entities() -> void`: A switch changed: every entity works out its role again. NetDebugModule calls it after a feature switch, and a client after the server's features arrive.
 - `send_snapshot_parts(peer: int, packets: Array) -> void`: Server: one client's snapshot parts, sent unreliably, the counts added up once (`_send()` for each, as it adds them, with a `packet_filter`).
+- `enet_peer_of(peer: int) -> Object`: Server: a client's ENet connection (an ENetPacketPeer), or null when the session doesn't run on ENet or the client isn't there.
+- `flush_sends() -> void`: Hands everything queued in ENet to the network now. The kept snapshot builder queues a tick's snapshots without the flush that send_bytes does after every packet (`NetSnapshotSender.link_peer()`), and this sends them once they're all queued.
 - `send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void`: Sends bytes straight away, past `packet_filter`. NetDebugModule hands it to its fake network to send what it held back.
 - `_on_packet(peer: int, bytes: PackedByteArray) -> void`: Everything arriving comes through here. Connection packets act at once. Inputs and snapshots wait for the next tick, so they're applied at a fixed point in the tick's order.
 - `handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void`: Acts on one arrived packet, after `packet_filter`. NetDebugModule hands it to its fake network to deliver what it held back.
