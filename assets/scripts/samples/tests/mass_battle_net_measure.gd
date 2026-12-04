@@ -43,6 +43,13 @@
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
 ##   --build-mode=main|workers|overlapped  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD,
 ##                   WORKERS, WORKERS_OVERLAPPED); the server's split row names it and adds collecting the overlapped builds
+##   --server-cores=N  Claude 2026-12-04 (P1, the hardware profiles): the server (or host) runs on N logical cores only (Windows process
+##                   affinity, the first N), the swarm and the real clients on the others, so they don't take its CPU. The coordinator
+##                   reads the affinity back and samples the server's CPU time every row: the cores it really used, against N
+##   --workers=N     Claude 2026-12-04 (P1): the server's job system workers (TickJobs.set_worker_count); it sizes itself from the machine's
+##                   cores and doesn't see the affinity. With --server-cores and no --workers: N - 1
+## Every machine's rows add its ticks' p50/p95/p99/worst (each tick's own work, before_tick to after_tick) and its frames' (Claude
+## 2026-12-04, P1), so a budget can be checked against the 99th percentile, not only the average and the worst.
 ## Anything else is passed on to every machine, so the sample's own settings work too: --near-middle, --tick-rate=30, --no-record.
 ##
 ## Each row, per machine, is diagnostics v0's summary over those seconds (DiagnosticsManager.get_summary):
@@ -86,6 +93,13 @@ var _tick_started_usec := 0 # Claude 2026-12-04 (C5 step C): when this tick bega
 var _worst_tick_usec := 0
 var _wire_sent := 0 # bytes ENet sent and received, after compressing, counted at each row
 var _wire_received := 0
+var _server_cores := 0 # Claude 2026-12-04 (P1): logical cores the server is pinned to (--server-cores=); 0: not pinned
+var _workers := -1 # Claude 2026-12-04 (P1): the server's job workers (--workers=); -1: the job system's own count
+var _tick_usecs := PackedInt32Array() # Claude 2026-12-04 (P1): every tick's own time in this row, for its percentiles
+var _frame_usecs := PackedInt32Array() # Claude 2026-12-04 (P1): every frame's time in this row
+# Claude 2026-12-04 (P1): with a snapshot every few ticks, the ticks that sent one and those that didn't, apart.
+var _sending_tick_usecs := PackedInt32Array()
+var _quiet_tick_usecs := PackedInt32Array()
 
 
 func _ready() -> void:
@@ -112,6 +126,10 @@ func _ready() -> void:
 			_host_window = true
 		elif argument == "--dedicated": # Claude 2026-11-17
 			_dedicated = true
+		elif argument.begins_with("--server-cores="): # Claude 2026-12-04 (P1)
+			_server_cores = maxi(int(argument.trim_prefix("--server-cores=")), 0)
+		elif argument.begins_with("--workers="): # Claude 2026-12-04 (P1)
+			_workers = int(argument.trim_prefix("--workers="))
 		elif argument.begins_with("--build-id="): # Claude 2026-11-30: every machine of one run names one build (see _coordinate)
 			ProjectSettings.set_setting(NetworkSessionSingleton.BUILD_ID_SETTING, argument.trim_prefix("--build-id="))
 		elif argument.begins_with("--snapshot-rate="): # Claude 2026-12-04
@@ -160,7 +178,12 @@ func _coordinate() -> void:
 		arguments.append("--build-id=measure-%d" % OS.get_process_id()) # Claude 2026-11-30: one build for the run (see NetRun)
 		if role != "client" and _host_window: # Claude 2026-11-16
 			arguments.remove_at(0) # "--headless"
+		if role != "client": # Claude 2026-12-04 (P1)
+			var workers := _workers if _workers >= 0 else (_server_cores - 1 if _server_cores > 0 else -1)
+			if workers >= 0:
+				arguments.append("--workers=%d" % workers)
 		pids[machine] = OS.create_process(OS.get_executable_path(), arguments, false)
+		_pin(machine, pids[machine], role != "client") # Claude 2026-12-04 (P1)
 		if role != "client":
 			await get_tree().create_timer(HOST_HEAD_START).timeout
 			if _fake_clients > 0: # Claude 2026-12-04 (C1): the swarm joins right after the server is up, before the real clients
@@ -173,10 +196,20 @@ func _coordinate() -> void:
 					swarm_arguments.append("--compression=" + _compression)
 				swarm_arguments.append_array(_swarm_args)
 				pids["swarm"] = OS.create_process(OS.get_executable_path(), swarm_arguments, false)
+				_pin("swarm", pids["swarm"], false) # Claude 2026-12-04 (P1)
 	# Wait for every machine, with room for loading; any still running after that is stopped and said to be.
 	var deadline := Time.get_ticks_msec() + int((_seconds + HOST_EXTRA + 60.0) * 1000.0)
+	# Claude 2026-12-04 (P1): the server's CPU time, sampled every row's length: the cores it really used.
+	var server_pid: int = pids[server_name]
+	var cpu_samples: Array = [] # [msec, CPU seconds]
+	var next_sample := Time.get_ticks_msec()
 	while Time.get_ticks_msec() < deadline and pids.values().any(func(pid: int) -> bool: return OS.is_process_running(pid)):
 		await get_tree().create_timer(0.5).timeout
+		if OS.get_name() == "Windows" and Time.get_ticks_msec() >= next_sample and OS.is_process_running(server_pid):
+			next_sample += _every * 1000
+			var cpu := _cpu_seconds(server_pid)
+			if cpu >= 0.0:
+				cpu_samples.append([Time.get_ticks_msec(), cpu])
 	if pids.has("swarm"): # Claude 2026-12-04 (C1)
 		names.insert(1, "swarm")
 	for machine in names:
@@ -186,6 +219,7 @@ func _coordinate() -> void:
 	var trips := 0
 	for machine in names:
 		trips += _print_machine(machine, folder.path_join(machine + ".log"))
+	_print_cpu(server_name, cpu_samples) # Claude 2026-12-04 (P1)
 	# Claude 2026-11-30: the bandwidth trip wire (NetRun), checked on every row of every machine.
 	var targets := NetRun.bandwidth_targets()
 	print("")
@@ -195,6 +229,55 @@ func _coordinate() -> void:
 		print("=== bandwidth within targets on every row (%d KB/s down, %d up a player, %d a host, on the wire) ===" % [targets[0] / 1024, targets[1] / 1024, targets[2] / 1024])
 	print("--- logs: %s ---" % folder)
 	get_tree().quit(0)
+
+
+# Claude 2026-12-04 (P1): pins a machine on Windows: the server (or host) to the first _server_cores logical cores, every other machine to
+# the rest, read back so the rows say what really took. Nothing without --server-cores.
+var _pinning_notes := PackedStringArray()
+func _pin(machine: String, pid: int, is_server: bool) -> void:
+	if _server_cores <= 0 or pid <= 0:
+		return
+	var total := OS.get_processor_count()
+	if OS.get_name() != "Windows" or _server_cores >= total:
+		_pinning_notes.append("%s: not pinned (%s)" % [machine, "only on Windows" if OS.get_name() != "Windows" else "--server-cores is the whole machine"])
+		return
+	var all := (1 << total) - 1
+	var server_mask := (1 << _server_cores) - 1
+	var mask := server_mask if is_server else all & ~server_mask
+	var output := []
+	OS.execute("powershell", ["-NoProfile", "-Command", "$p = Get-Process -Id %d; $p.ProcessorAffinity = %d; (Get-Process -Id %d).ProcessorAffinity" % [pid, mask, pid]], output, true)
+	var read_back := int(String(output[0]).strip_edges()) if not output.is_empty() and String(output[0]).strip_edges().is_valid_int() else -1
+	_pinning_notes.append("%s: asked 0x%x, read back %s" % [machine, mask, ("0x%x" % read_back) if read_back >= 0 else "nothing (%s)" % str(output).strip_edges().left(120)])
+
+
+# Claude 2026-12-04 (P1): a process's CPU time so far (user and kernel, every thread), in seconds; -1 if it can't be read.
+func _cpu_seconds(pid: int) -> float:
+	var output := []
+	OS.execute("powershell", ["-NoProfile", "-Command", "(Get-Process -Id %d).TotalProcessorTime.TotalSeconds" % pid], output, true)
+	var text := String(output[0]).strip_edges() if not output.is_empty() else ""
+	return float(text) if text.is_valid_float() else -1.0
+
+
+# Claude 2026-12-04 (P1): the pinning, and the cores the server really used in each row's length, against what it was given.
+func _print_cpu(server_name: String, samples: Array) -> void:
+	print("")
+	print("=== %s's CPU ===" % server_name)
+	if _server_cores > 0:
+		print("pinned: %d of %d logical cores to %s, the rest to the others; %s" % [_server_cores, OS.get_processor_count(), server_name, "; ".join(_pinning_notes)])
+	var used := PackedStringArray()
+	for i in range(1, samples.size()):
+		var seconds: float = (samples[i][0] - samples[i - 1][0]) / 1000.0
+		used.append("%.2f" % ((samples[i][1] - samples[i - 1][1]) / maxf(seconds, 0.001)))
+	if used.is_empty():
+		print("(no CPU samples)")
+		return
+	# The rows in play: after the first two (loading, joining) and before the last (leaving).
+	var in_play := used.slice(2, maxi(used.size() - 1, 2))
+	var total := 0.0
+	for value in in_play:
+		total += float(value)
+	print("cores used, every %d s: %s; in play %.2f%s" % [_every, ", ".join(used), total / maxf(in_play.size(), 1),
+		(" of the %d it has" % _server_cores) if _server_cores > 0 else " (not pinned)"])
 
 
 ## A machine's rows from its log, and any script errors in it. Returns how many rows tripped the bandwidth wire.
@@ -233,9 +316,15 @@ func _play() -> void:
 	NetworkSession.connection_ended.connect(_on_connection_ended)
 	# Claude 2026-12-04 (C5 step C): each tick timed from its start to its end (both signals), for the worst one in a row.
 	TickDriver.before_tick.connect(func(_dt: float, _tick: int) -> void: _tick_started_usec = Time.get_ticks_usec())
-	TickDriver.after_tick.connect(func(_dt: float, _tick: int) -> void:
+	TickDriver.after_tick.connect(func(_dt: float, tick: int) -> void:
 		if _tick_started_usec > 0:
-			_worst_tick_usec = maxi(_worst_tick_usec, Time.get_ticks_usec() - _tick_started_usec))
+			var took := Time.get_ticks_usec() - _tick_started_usec
+			_worst_tick_usec = maxi(_worst_tick_usec, took)
+			_tick_usecs.append(took) # Claude 2026-12-04 (P1)
+			if NetworkSession.is_server() and NetworkSession.get_snapshot_interval() > 1: # NetworkSession's own after_tick, connected first, sent
+				(_sending_tick_usecs if tick % NetworkSession.get_snapshot_interval() == 0 else _quiet_tick_usecs).append(took))
+	if _workers >= 0: # Claude 2026-12-04 (P1): the coordinator's --workers, for the server
+		TickJobs.set_worker_count(_workers)
 	var arena: Node = load(ARENA_SCENE).instantiate()
 	arena.team_size = _size
 	add_child(arena)
@@ -274,8 +363,11 @@ func _play() -> void:
 	var started := Time.get_ticks_msec()
 	var next_row := started + _every * 1000
 	var spectate_at := started + 3000 if _role == "client" and _pass_on.has("--spectate") else -1 # Claude 2026-11-16
+	var frame_started := Time.get_ticks_usec()
 	while Time.get_ticks_msec() - started < _seconds * 1000 and not _ended:
 		await get_tree().process_frame
+		_frame_usecs.append(Time.get_ticks_usec() - frame_started) # Claude 2026-12-04 (P1)
+		frame_started = Time.get_ticks_usec()
 		if spectate_at > 0 and Time.get_ticks_msec() >= spectate_at:
 			spectate_at = -1
 			arena._go_to_overview()
@@ -292,6 +384,16 @@ func _play() -> void:
 	NetworkSession.leave()
 	await get_tree().physics_frame
 	get_tree().quit(0)
+
+
+# Claude 2026-12-04 (P1): "n 300, p50 a, p95 b, p99 c, worst d ms" of some times in microseconds.
+static func _percentiles_text(usecs: PackedInt32Array) -> String:
+	if usecs.is_empty():
+		return "none"
+	var sorted := usecs.duplicate()
+	sorted.sort()
+	var at := func(q: float) -> float: return sorted[mini(int(q * sorted.size()), sorted.size() - 1)] / 1000.0
+	return "n %d, p50 %.2f, p95 %.2f, p99 %.2f, worst %.2f ms" % [sorted.size(), at.call(0.5), at.call(0.95), at.call(0.99), sorted[sorted.size() - 1] / 1000.0]
 
 
 func _print_row(at_second: int, s: Dictionary) -> void:
@@ -327,6 +429,14 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 			_row("         worst tick %.2f ms, its sending at worst %.2f ms" % [_worst_tick_usec / 1000.0, NetworkSession.worst_send_usec / 1000.0])
 	_worst_tick_usec = 0
 	NetworkSession.worst_send_usec = 0
+	# Claude 2026-12-04 (P1): percentiles of this row's ticks (each tick's own work) and frames, for budgets at the 99th percentile.
+	_row("       ticks %s | frames %s" % [_percentiles_text(_tick_usecs), _percentiles_text(_frame_usecs)])
+	if not _sending_tick_usecs.is_empty():
+		_row("       ticks that sent a snapshot %s | ticks that didn't %s" % [_percentiles_text(_sending_tick_usecs), _percentiles_text(_quiet_tick_usecs)])
+	_tick_usecs = PackedInt32Array()
+	_frame_usecs = PackedInt32Array()
+	_sending_tick_usecs = PackedInt32Array()
+	_quiet_tick_usecs = PackedInt32Array()
 	_row("       " + DiagnosticsManager.server_text(s.get("server", {}))) # Claude 2026-11-16: the server's tick rate and load, as this machine sees it
 	# Claude 2026-11-30 (step 11): spawns in this row (a joining client builds every pawn already there), and what each cost.
 	var built: Array = s.scopes.get(&"netcode.spawn.unit.build", [0.0, 0.0])
