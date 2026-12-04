@@ -22,6 +22,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **`NetSnapshotBuilder`: flat records, two passes (N1).**
+  - **Records:** `PeerState` is a `std::vector<Slot>` by entity slot, plus `unslotted`, for ids with no slot. Slots are taken at `register_entity`, freed at `unregister_entity` and reused, and records grow with the registry (`grow_slots`).
+  - **Passes:** `decide_entity`, the entity pass (job kind "snapshot entity pass"), writes each client's `Decision` and fills `m_encodings` per entity. `assemble`, the client pass ("snapshot builds"), makes each client's packets. `build_here` runs both on one thread. The sharded encoding cache is gone. The entity pass's last batch starts the client pass (`m_client_job`).
+  - **Diagnostics:** `get_entity_slot` reports an entity's slot.
+
 - **Builds without Godot allocations for bytes (N1).** `NetCodec.encode_entity_into` writes into a `std::vector` and reuses the codec's scratch rows; `encode_entity` wraps it. `NetSnapshotBuilder`'s `Encoded.bytes` and `Built.packets` are `std::vector`s, made into `PackedByteArray`s only on the main thread (`packets_of`).
 
 - **`NetSnapshotBuilder.relevancy_changes_batch` (N1 step 5):** several clients' relevancy passes as one job run (kind "relevancy passes"), with positions read on the calling thread first. `relevancy_pass` is the shared core, into plain lists.

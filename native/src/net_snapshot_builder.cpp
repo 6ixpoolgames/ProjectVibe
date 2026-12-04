@@ -46,9 +46,7 @@ void NetSnapshotBuilder::begin(const Ref<NetCodec> &codec, Object *store, int64_
 	m_delta_id_bit = delta_id_bit;
 	m_mask_bits = mask_bits;
 	m_entities.clear();
-	for (EncodedShard &shard : m_encoded) {
-		shard.map.clear();
-	}
+	m_encodings.clear();
 	m_slowest = 1; // send rates off until set_send_rates
 	m_unacked_full_ticks = 0; // and deltas against unacknowledged fulls until set_unacked_full_ticks
 	m_like_entity_deltas = false; // and deltas from like entities until set_like_entity_deltas
@@ -68,14 +66,18 @@ int64_t NetSnapshotBuilder::like_entity_baseline(size_t index, int64_t peer, con
 	int64_t best_tick = -1;
 	for (size_t j = 0; j < m_entities.size(); ++j) {
 		const EntityInfo &other = m_entities[j];
-		if (other.kind != entity.kind || other.id == entity.id || records.known.count(other.id) == 0) {
+		if (other.kind != entity.kind || other.id == entity.id) {
+			continue;
+		}
+		const Slot *record = records.find(other.slot, other.id);
+		if (record == nullptr || !record->known) {
 			continue;
 		}
 		if ((other.predicted || other.owner == peer) != simulates_it) {
 			continue;
 		}
-		const int64_t at = value_or(records.baselines, other.id, -1);
-		if (at < 0 || at >= m_tick || m_tick - at > m_max_baseline_age || at < value_or(records.view_since, other.id, -1)) {
+		const int64_t at = record->baseline;
+		if (at < 0 || at >= m_tick || m_tick - at > m_max_baseline_age || at < record->view_since) {
 			continue;
 		}
 		if (at > best_tick) {
@@ -139,6 +141,7 @@ void NetSnapshotBuilder::add_entity(int64_t entity_id, int64_t handle, int64_t o
 	info.position = position;
 	info.kind = kind;
 	info.last_change = m_rows ? m_rows->last_change_tick(handle) : StateStore::NEVER_UNCHANGED;
+	info.slot = m_entities.size(); // build_for_peer's records are by place in the snapshot
 	m_entities.push_back(info);
 }
 
@@ -157,6 +160,23 @@ void NetSnapshotBuilder::register_entity(int64_t entity_id, int64_t handle, int6
 		found = m_registry_index.emplace(entity_id, m_registry.size()).first;
 		m_registry.emplace_back();
 		m_registry.back().info.side_changed_at = -1; // set by the first snapshot it's in
+		const size_t slot = take_slot();
+		m_registry.back().info.slot = slot;
+		// What clients had of it before it had a slot (load_peer, a client told of it first) moves into the slot.
+		for (auto &peer : m_peers) {
+			PeerState &records = peer.second;
+			Slot &record = records.slots[slot];
+			record = Slot();
+			const auto kept = records.unslotted.find(entity_id);
+			if (kept != records.unslotted.end()) {
+				record = kept->second;
+				records.unslotted.erase(kept);
+				if (record.left_out) {
+					records.left_out_slots.push_back(slot);
+				}
+			}
+			record.id = entity_id;
+		}
 	}
 	m_registry_version++;
 	Registered &entry = m_registry[found->second];
@@ -193,19 +213,36 @@ void NetSnapshotBuilder::unregister_entity(int64_t entity_id) {
 	if (defer([=]() { unregister_entity(entity_id); })) {
 		return;
 	}
-	// Every client forgets it, as NetworkSession._forget_entity does with their PeerRecords.
+	const auto found = m_registry_index.find(entity_id);
+	const size_t slot = found != m_registry_index.end() ? m_registry[found->second].info.slot : SIZE_MAX;
+	// Every client forgets it, as NetworkSession._forget_entity does with their PeerRecords: known, baselines, simulates, view_since and
+	// full_sent go; last_sent stays (the GDScript records keep it too), unslotted now that the slot is freed. Its left_out goes at the
+	// next build anyway (a build replaces them all).
 	for (auto &peer : m_peers) {
 		PeerState &records = peer.second;
-		records.known.erase(entity_id);
-		records.baselines.erase(entity_id);
-		records.simulates.erase(entity_id);
-		records.view_since.erase(entity_id);
-		records.full_sent.erase(entity_id);
+		Slot kept;
+		bool had = false;
+		if (Slot *record = slot != SIZE_MAX ? records.find(slot, entity_id) : nullptr) {
+			kept = *record;
+			had = true;
+			*record = Slot();
+		}
+		const auto loose = records.unslotted.find(entity_id);
+		if (loose != records.unslotted.end()) {
+			kept = loose->second;
+			had = true;
+			records.unslotted.erase(loose);
+		}
+		if (had && kept.last_sent != NONE) {
+			Slot &left = records.unslotted[entity_id];
+			left.id = entity_id;
+			left.last_sent = kept.last_sent;
+		}
 	}
-	const auto found = m_registry_index.find(entity_id);
 	if (found == m_registry_index.end()) {
 		return;
 	}
+	m_free_slots.push_back(slot);
 	// Erased in place, so the others keep their order (rare: a despawn); the index is rebuilt for the ones after it.
 	m_registry_version++;
 	const size_t at = found->second;
@@ -216,8 +253,53 @@ void NetSnapshotBuilder::unregister_entity(int64_t entity_id) {
 	}
 }
 
+size_t NetSnapshotBuilder::take_slot() {
+	size_t slot;
+	if (!m_free_slots.empty()) {
+		slot = m_free_slots.back();
+		m_free_slots.pop_back();
+	} else {
+		slot = m_slot_count++;
+	}
+	grow_slots(slot + 1);
+	return slot;
+}
+
+void NetSnapshotBuilder::grow_slots(size_t needed) {
+	if (needed <= m_slot_capacity) {
+		return;
+	}
+	m_slot_capacity = std::max<size_t>(std::max<size_t>(needed, 64), m_slot_capacity * 2); // with the registry, not per client per tick
+	for (auto &peer : m_peers) {
+		peer.second.slots.resize(m_slot_capacity);
+	}
+}
+
+NetSnapshotBuilder::Slot *NetSnapshotBuilder::record_of(PeerState &records, int64_t id, bool make) {
+	const auto found = m_registry_index.find(id);
+	if (found != m_registry_index.end()) {
+		const size_t slot = m_registry[found->second].info.slot;
+		return make ? &records.at(slot, id) : records.find(slot, id);
+	}
+	const auto loose = records.unslotted.find(id);
+	if (loose != records.unslotted.end()) {
+		return &loose->second;
+	}
+	if (!make) {
+		return nullptr;
+	}
+	Slot &record = records.unslotted[id];
+	record.id = id;
+	return &record;
+}
+
 bool NetSnapshotBuilder::is_registered(int64_t entity_id) const {
 	return m_registry_index.count(entity_id) > 0;
+}
+
+int64_t NetSnapshotBuilder::get_entity_slot(int64_t entity_id) const {
+	const auto found = m_registry_index.find(entity_id);
+	return found != m_registry_index.end() ? int64_t(m_registry[found->second].info.slot) : -1;
 }
 
 int64_t NetSnapshotBuilder::get_registered_count() const {
@@ -261,7 +343,17 @@ void NetSnapshotBuilder::begin_registered(const Ref<NetCodec> &codec, Object *st
 // --- Kept: clients' records -----------------------------------------------------------------------------------------------
 
 NetSnapshotBuilder::PeerState &NetSnapshotBuilder::peer_state(int64_t peer) {
-	return m_peers[peer];
+	const auto found = m_peers.find(peer);
+	if (found != m_peers.end()) {
+		return found->second;
+	}
+	PeerState &records = m_peers[peer];
+	records.slots.resize(m_slot_capacity);
+	// Every slot in use is marked with its entity, so a record found by slot is this entity's (and empty).
+	for (const Registered &entry : m_registry) {
+		records.slots[entry.info.slot].id = entry.info.id;
+	}
+	return records;
 }
 
 void NetSnapshotBuilder::remove_peer(int64_t peer) {
@@ -288,37 +380,35 @@ void NetSnapshotBuilder::load_peer(int64_t peer, const Dictionary &known, const 
 	if (defer([=]() { load_peer(peer, known, baselines, simulates, view_since, left_out, last_sent, full_sent); })) {
 		return;
 	}
+	m_peers.erase(peer);
 	PeerState &records = peer_state(peer);
-	records = PeerState();
-	const Array known_ids = known.keys();
-	for (int64_t i = 0; i < known_ids.size(); ++i) {
-		records.known.insert(int64_t(known_ids[i]));
-	}
-	const auto load_ticks = [](const Dictionary &from, std::unordered_map<int64_t, int64_t> &to) {
+	const auto each = [](const Dictionary &from, const std::function<void(int64_t, const Variant &)> &apply) {
 		const Array keys = from.keys();
 		for (int64_t i = 0; i < keys.size(); ++i) {
-			to[int64_t(keys[i])] = int64_t(from[keys[i]]);
+			apply(int64_t(keys[i]), from[keys[i]]);
 		}
 	};
-	load_ticks(baselines, records.baselines);
-	load_ticks(view_since, records.view_since);
-	load_ticks(last_sent, records.last_sent);
-	load_ticks(full_sent, records.full_sent);
-	const Array simulated = simulates.keys();
-	for (int64_t i = 0; i < simulated.size(); ++i) {
-		records.simulates[int64_t(simulated[i])] = bool(simulates[simulated[i]]);
-	}
-	const Array waited = left_out.keys();
-	for (int64_t i = 0; i < waited.size(); ++i) {
-		records.left_out.insert(int64_t(waited[i]));
-	}
+	each(known, [&](int64_t id, const Variant &) { record_of(records, id, true)->known = true; });
+	each(baselines, [&](int64_t id, const Variant &tick) { record_of(records, id, true)->baseline = int64_t(tick); });
+	each(view_since, [&](int64_t id, const Variant &tick) { record_of(records, id, true)->view_since = int64_t(tick); });
+	each(last_sent, [&](int64_t id, const Variant &tick) { record_of(records, id, true)->last_sent = int64_t(tick); });
+	each(full_sent, [&](int64_t id, const Variant &tick) { record_of(records, id, true)->full_sent = int64_t(tick); });
+	each(simulates, [&](int64_t id, const Variant &on) { record_of(records, id, true)->simulates = bool(on) ? 1 : 0; });
+	each(left_out, [&](int64_t id, const Variant &) {
+		Slot *record = record_of(records, id, true);
+		record->left_out = true;
+		const auto found = m_registry_index.find(id);
+		if (found != m_registry_index.end()) {
+			records.left_out_slots.push_back(m_registry[found->second].info.slot);
+		}
+	});
 }
 
 void NetSnapshotBuilder::peer_know(int64_t peer, int64_t entity_id) {
 	if (defer([=]() { peer_know(peer, entity_id); })) {
 		return;
 	}
-	peer_state(peer).known.insert(entity_id);
+	record_of(peer_state(peer), entity_id, true)->known = true;
 }
 
 void NetSnapshotBuilder::peer_cull(int64_t peer, int64_t entity_id, int64_t tick) {
@@ -326,13 +416,13 @@ void NetSnapshotBuilder::peer_cull(int64_t peer, int64_t entity_id, int64_t tick
 		return;
 	}
 	// As NetRelevancy._cull_for does with the PeerRecord: forgotten, its older baselines the client's dropped ones.
-	PeerState &records = peer_state(peer);
-	records.known.erase(entity_id);
-	records.baselines.erase(entity_id);
-	records.full_sent.erase(entity_id);
-	records.simulates.erase(entity_id);
-	records.view_since[entity_id] = tick;
-	records.left_out.erase(entity_id);
+	Slot *record = record_of(peer_state(peer), entity_id, true);
+	record->known = false;
+	record->baseline = -1;
+	record->full_sent = NONE;
+	record->simulates = -1;
+	record->view_since = tick;
+	record->left_out = false;
 }
 
 void NetSnapshotBuilder::peer_ack(int64_t peer, int64_t tick, int64_t part_count, const PackedByteArray &read_bits) {
@@ -355,8 +445,9 @@ void NetSnapshotBuilder::peer_ack(int64_t peer, int64_t tick, int64_t part_count
 		}
 		for (const int32_t entity_id : found->second[size_t(part)]) {
 			// An entity culled since that snapshot went is gone from the client, baselines and all: a late ACK mustn't bring it back.
-			if (records.known.count(entity_id) > 0 && value_or(records.baselines, entity_id, -1) < tick) {
-				records.baselines[entity_id] = tick;
+			Slot *record = record_of(records, entity_id, false);
+			if (record != nullptr && record->known && record->baseline < tick) {
+				record->baseline = tick;
 			}
 		}
 	}
@@ -368,15 +459,30 @@ Dictionary NetSnapshotBuilder::build_for_kept_peer(int64_t peer, int64_t budget,
 		ERR_PRINT("NetSnapshotBuilder.build_for_kept_peer: builds are running; collect them first (finish_kept_builds)");
 		return Dictionary();
 	}
-	PeerState &records = peer_state(peer);
-	Built built;
-	build(m_codec.ptr(), peer, records, budget, header, viewer, has_view, view_yaw, use_full_sent, built);
-	keep_built(records, built);
-	return result_of(built);
+	Request request;
+	request.peer = peer;
+	request.budget = budget;
+	request.header = header;
+	request.viewer = viewer;
+	request.has_view = has_view;
+	request.view_yaw = view_yaw;
+	request.use_full_sent = use_full_sent;
+	request.records = &peer_state(peer);
+	build_here(&request, 1);
+	return result_of(request.built);
 }
 
 void NetSnapshotBuilder::keep_built(PeerState &records, const Built &built) {
-	records.left_out = built.left_out;
+	for (const size_t slot : records.left_out_slots) {
+		if (slot < records.slots.size()) {
+			records.slots[slot].left_out = false;
+		}
+	}
+	records.left_out_slots.clear();
+	for (const auto &left : built.left_out_slots) {
+		records.at(left.first, left.second).left_out = true;
+		records.left_out_slots.push_back(left.first);
+	}
 	// Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
 	records.sent_parts[m_tick] = built.part_ids;
 	while (!records.sent_parts.empty() && records.sent_parts.begin()->first < m_tick - m_max_baseline_age) {
@@ -409,6 +515,7 @@ Dictionary NetSnapshotBuilder::result_of(const Built &built) {
 void NetSnapshotBuilder::set_scheduler(const Ref<JobScheduler> &scheduler) {
 	m_scheduler = scheduler;
 	m_job_kind = scheduler.is_valid() ? scheduler->kind("snapshot builds", 100.0) : -1;
+	m_entity_job_kind = scheduler.is_valid() ? scheduler->kind("snapshot entity pass", 20.0) : -1;
 }
 
 bool NetSnapshotBuilder::is_building() const {
@@ -467,45 +574,93 @@ void NetSnapshotBuilder::start_kept_builds(const Array &requests) {
 		m_codecs.push_back(codec);
 		m_free_codecs.push_back(codec.ptr());
 	}
+	for (Request &request : m_requests) {
+		request.decisions.assign(m_entities.size(), Decision());
+	}
+	m_encodings.assign(m_entities.size(), std::deque<std::pair<int64_t, Encoded>>());
 	m_building = true;
 	m_job = 0;
-	if (workers > 0 && !m_requests.empty()) {
-		m_job = m_scheduler->start(m_job_kind, int32_t(m_requests.size()), [this](int32_t begin, int32_t end) {
-			// Rows of this tick and older, read while the main thread may commit the next (StateStore::readers_lock).
+	m_client_job.store(0);
+	m_entities_done.store(0);
+	if (workers <= 0 || m_requests.empty()) {
+		return; // built in collect_builds, here
+	}
+	// The client pass: each client's snapshot from the shared encodings, its records kept.
+	const auto clients = [this](int32_t begin, int32_t end) {
+		// Rows of this tick and older, read while the main thread may commit the next (StateStore::readers_lock).
+		std::shared_lock<std::shared_mutex> reading;
+		if (m_rows) {
+			reading = std::shared_lock<std::shared_mutex>(m_rows->readers_lock());
+		}
+		NetCodec *codec = take_codec();
+		for (int32_t i = begin; i < end; ++i) {
+			Request &request = m_requests[size_t(i)];
+			assemble(codec, request);
+			keep_built(*request.records, request.built);
+			if (m_pack_parts) {
+				pack_built(request.built);
+			}
+		}
+		give_codec(codec);
+	};
+	const int32_t entity_count = int32_t(m_entities.size());
+	if (entity_count == 0) {
+		m_job = m_scheduler->start(m_job_kind, int32_t(m_requests.size()), clients);
+		return;
+	}
+	// The entity pass; its last batch starts the client pass (from whichever thread runs it), so with WORKERS_OVERLAPPED both run
+	// while the main thread ticks on. collect_builds waits for one and then the other.
+	m_job = m_scheduler->start(m_entity_job_kind, entity_count, [this, clients, entity_count](int32_t begin, int32_t end) {
+		{
 			std::shared_lock<std::shared_mutex> reading;
 			if (m_rows) {
 				reading = std::shared_lock<std::shared_mutex>(m_rows->readers_lock());
 			}
 			NetCodec *codec = take_codec();
 			for (int32_t i = begin; i < end; ++i) {
-				Request &request = m_requests[size_t(i)];
-				build(codec, request.peer, *request.records, request.budget, request.header, request.viewer, request.has_view, request.view_yaw,
-						request.use_full_sent, request.built);
-				keep_built(*request.records, request.built);
-				if (m_pack_parts) {
-					pack_built(request.built);
-				}
+				decide_entity(codec, size_t(i), m_requests.data(), m_requests.size());
 			}
 			give_codec(codec);
-		});
-	}
+		}
+		if (m_entities_done.fetch_add(end - begin) + (end - begin) == entity_count) {
+			m_client_job.store(m_scheduler->start(m_job_kind, int32_t(m_requests.size()), clients));
+		}
+	});
 }
 
 void NetSnapshotBuilder::collect_builds() {
 	if (m_job != 0) {
-		m_scheduler->finish(m_job);
+		m_scheduler->finish(m_job); // the entity pass (or, with no entities, the client pass)
 		m_job = 0;
+		const int64_t clients = m_client_job.exchange(0); // started by the entity pass's last batch, before it finished
+		if (clients != 0) {
+			m_scheduler->finish(clients);
+		}
 	} else {
-		for (Request &request : m_requests) { // no workers: here, one after another
-			build(m_codec.ptr(), request.peer, *request.records, request.budget, request.header, request.viewer, request.has_view,
-					request.view_yaw, request.use_full_sent, request.built);
-			keep_built(*request.records, request.built);
+		build_here(m_requests.data(), m_requests.size()); // no workers: here
+		for (Request &request : m_requests) {
 			if (m_pack_parts) {
 				pack_built(request.built);
 			}
 		}
 	}
 	m_building = false;
+}
+
+void NetSnapshotBuilder::build_here(Request *requests, size_t count) {
+	for (size_t r = 0; r < count; ++r) {
+		requests[r].decisions.assign(m_entities.size(), Decision());
+	}
+	if (m_encodings.size() != m_entities.size()) { // kept between one-client builds of a snapshot (build_for_kept_peer)
+		m_encodings.resize(m_entities.size());
+	}
+	for (size_t index = 0; index < m_entities.size(); ++index) {
+		decide_entity(m_codec.ptr(), index, requests, count);
+	}
+	for (size_t r = 0; r < count; ++r) {
+		assemble(m_codec.ptr(), requests[r]);
+		keep_built(*requests[r].records, requests[r].built);
+	}
 }
 
 void NetSnapshotBuilder::run_deferred() {
@@ -649,24 +804,38 @@ Dictionary NetSnapshotBuilder::get_peer_records(int64_t peer) const {
 		return out;
 	}
 	const PeerState &records = found_peer->second;
-	const auto ticks_of = [](const std::unordered_map<int64_t, int64_t> &from) {
-		Dictionary to;
-		for (const auto &entry : from) {
-			to[entry.first] = entry.second;
+	Dictionary known, baselines, simulates, view_since, left_out, last_sent, full_sent;
+	const auto add = [&](const Slot &record) {
+		const int64_t id = record.id;
+		if (record.known) {
+			known[id] = true;
 		}
-		return to;
+		if (record.baseline >= 0) {
+			baselines[id] = record.baseline;
+		}
+		if (record.simulates >= 0) {
+			simulates[id] = record.simulates == 1;
+		}
+		if (record.view_since >= 0) {
+			view_since[id] = record.view_since;
+		}
+		if (record.left_out) {
+			left_out[id] = true;
+		}
+		if (record.last_sent != NONE) {
+			last_sent[id] = record.last_sent;
+		}
+		if (record.full_sent != NONE) {
+			full_sent[id] = record.full_sent;
+		}
 	};
-	Dictionary known;
-	for (const int64_t id : records.known) {
-		known[id] = true;
+	for (const Registered &entry : m_registry) {
+		if (const Slot *record = records.find(entry.info.slot, entry.info.id)) {
+			add(*record);
+		}
 	}
-	Dictionary simulates;
-	for (const auto &entry : records.simulates) {
-		simulates[entry.first] = entry.second;
-	}
-	Dictionary left_out;
-	for (const int64_t id : records.left_out) {
-		left_out[id] = true;
+	for (const auto &entry : records.unslotted) {
+		add(entry.second);
 	}
 	Dictionary sent_parts;
 	for (const auto &entry : records.sent_parts) {
@@ -681,12 +850,12 @@ Dictionary NetSnapshotBuilder::get_peer_records(int64_t peer) const {
 		sent_parts[entry.first] = parts;
 	}
 	out["known"] = known;
-	out["baselines"] = ticks_of(records.baselines);
+	out["baselines"] = baselines;
 	out["simulates"] = simulates;
-	out["view_since"] = ticks_of(records.view_since);
+	out["view_since"] = view_since;
 	out["left_out"] = left_out;
-	out["last_sent"] = ticks_of(records.last_sent);
-	out["full_sent"] = ticks_of(records.full_sent);
+	out["last_sent"] = last_sent;
+	out["full_sent"] = full_sent;
 	out["sent_parts"] = sent_parts;
 	return out;
 }
@@ -872,8 +1041,8 @@ void NetSnapshotBuilder::relevancy_pass(int64_t peer, const Dictionary &known, c
 
 int64_t NetSnapshotBuilder::get_encoding_count() const {
 	int64_t count = 0;
-	for (const EncodedShard &shard : m_encoded) {
-		count += int64_t(shard.map.size());
+	for (const auto &entity : m_encodings) {
+		count += int64_t(entity.size());
 	}
 	return count;
 }
@@ -881,43 +1050,49 @@ int64_t NetSnapshotBuilder::get_encoding_count() const {
 Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &known, const Dictionary &baselines, Dictionary simulates,
 		Dictionary view_since, const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header, const Variant &viewer,
 		bool has_view, double view_yaw, Dictionary last_sent, Dictionary full_sent) {
-	// The client's records copied in, built on as kept records are, and the ones the build changes written back to the Dictionaries.
+	// The client's records copied in (by each entity's place in this snapshot), built on as kept records are, and the ones the build
+	// changes written back to the Dictionaries.
 	PeerState records;
-	const Array known_ids = known.keys();
-	for (int64_t i = 0; i < known_ids.size(); ++i) {
-		records.known.insert(int64_t(known_ids[i]));
-	}
-	const auto load_ticks = [](const Dictionary &from, std::unordered_map<int64_t, int64_t> &to) {
-		const Array keys = from.keys();
-		for (int64_t i = 0; i < keys.size(); ++i) {
-			to[int64_t(keys[i])] = int64_t(from[keys[i]]);
+	records.slots.resize(m_entities.size());
+	for (size_t i = 0; i < m_entities.size(); ++i) {
+		const int64_t id = m_entities[i].id;
+		Slot &record = records.slots[i];
+		record.id = id;
+		record.known = known.has(id);
+		record.baseline = baselines.has(id) ? int64_t(baselines[id]) : -1;
+		record.simulates = simulates.has(id) ? (bool(simulates[id]) ? 1 : 0) : -1;
+		record.view_since = view_since.has(id) ? int64_t(view_since[id]) : -1;
+		record.last_sent = last_sent.has(id) ? int64_t(last_sent[id]) : NONE;
+		record.full_sent = full_sent.has(id) ? int64_t(full_sent[id]) : NONE;
+		record.left_out = left_out_before.has(id);
+		if (record.left_out) {
+			records.left_out_slots.push_back(i);
 		}
-	};
-	load_ticks(baselines, records.baselines);
-	load_ticks(view_since, records.view_since);
-	load_ticks(last_sent, records.last_sent);
-	load_ticks(full_sent, records.full_sent);
-	const Array simulated = simulates.keys();
-	for (int64_t i = 0; i < simulated.size(); ++i) {
-		records.simulates[int64_t(simulated[i])] = bool(simulates[simulated[i]]);
 	}
-	const Array waited = left_out_before.keys();
-	for (int64_t i = 0; i < waited.size(); ++i) {
-		records.left_out.insert(int64_t(waited[i]));
-	}
-	Built built;
-	build(m_codec.ptr(), peer, records, budget, header, viewer, has_view, view_yaw, true, built);
-	for (const auto &entry : records.simulates) {
-		simulates[entry.first] = entry.second;
-	}
-	for (const auto &entry : records.view_since) {
-		view_since[entry.first] = entry.second;
-	}
-	for (const auto &entry : records.last_sent) {
-		last_sent[entry.first] = entry.second;
-	}
-	for (const auto &entry : records.full_sent) {
-		full_sent[entry.first] = entry.second;
+	Request request;
+	request.peer = peer;
+	request.budget = budget;
+	request.header = header;
+	request.viewer = viewer;
+	request.has_view = has_view;
+	request.view_yaw = view_yaw;
+	request.use_full_sent = true;
+	request.records = &records;
+	build_here(&request, 1);
+	const Built &built = request.built;
+	for (const Slot &record : records.slots) {
+		if (record.simulates >= 0) {
+			simulates[record.id] = record.simulates == 1;
+		}
+		if (record.view_since >= 0) {
+			view_since[record.id] = record.view_since;
+		}
+		if (record.last_sent != NONE) {
+			last_sent[record.id] = record.last_sent;
+		}
+		if (record.full_sent != NONE) {
+			full_sent[record.id] = record.full_sent;
+		}
 	}
 	Dictionary left_out;
 	for (const int32_t id : built.left_out_order) {
@@ -941,74 +1116,113 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 	return result;
 }
 
-void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records, int64_t budget, const PackedByteArray &header,
-		const Variant &viewer, bool has_view, double view_yaw, bool use_full_sent, Built &out) {
-	// A client that hasn't acknowledged a snapshot yet gets no deltas against unacknowledged fulls, and its fulls aren't noted (as
-	// NetSnapshotSender.send passes it an empty full_sent).
-	std::unordered_map<int64_t, int64_t> no_fulls;
-	std::unordered_map<int64_t, int64_t> &full_sent = use_full_sent ? records.full_sent : no_fulls;
+void NetSnapshotBuilder::decide_entity(NetCodec *codec, size_t index, Request *requests, size_t count) {
+	const EntityInfo &entity = m_entities[index];
+	const int64_t id = entity.id;
+	std::deque<std::pair<int64_t, Encoded>> &encodings = m_encodings[index];
+	for (size_t r = 0; r < count; ++r) {
+		Request &request = requests[r];
+		Decision &decision = request.decisions[index];
+		Slot *record = request.records->find(entity.slot, id);
+		if (record == nullptr || !record->known) {
+			continue; // not told of it yet (NetRelevancy.introduce)
+		}
+		const int64_t peer = request.peer;
+		const bool simulates_it = entity.predicted || entity.owner == peer;
+		int64_t baseline = m_delta_enabled ? record->baseline : -1;
+		if (baseline >= m_tick || m_tick - baseline > m_max_baseline_age) {
+			baseline = -1;
+		}
+		// After a change of who simulates it, its baselines lack entries it now gets: in full, and none from before the change after.
+		if (record->simulates >= 0 && (record->simulates == 1) != simulates_it) {
+			record->view_since = m_tick;
+		}
+		record->simulates = simulates_it ? 1 : 0;
+		if (baseline >= 0 && baseline < record->view_since) {
+			baseline = -1;
+		}
+		// No acknowledged baseline, but it went in full lately: its changes since that full, which the client has unless it was lost.
+		// A client that hasn't acknowledged a snapshot yet has no such fulls (use_full_sent off).
+		bool unacked = false;
+		if (baseline < 0 && m_delta_enabled && request.use_full_sent && record->full_sent != NONE) {
+			const int64_t full_at = record->full_sent;
+			if (full_at < m_tick && m_tick - full_at <= m_unacked_full_ticks && full_at >= record->view_since) {
+				baseline = full_at;
+				unacked = true;
+			}
+		}
+		decision.simulates = simulates_it;
+		decision.unacked = unacked;
+		decision.baseline = baseline;
+		// Far from the client and sent recently: not due yet (before encoding, so it costs nothing).
+		if (!simulates_it && record->last_sent != NONE) {
+			const int64_t interval = send_interval(entity.position, request.viewer, request.has_view, request.view_yaw);
+			if (interval > 1 && m_tick - record->last_sent < interval * m_snapshot_ticks) {
+				decision.action = SKIP_NOT_DUE;
+				continue;
+			}
+		}
+		// Unchanged since its baseline by the store's own record (StateStore::last_change_tick), the baseline row still held: left out
+		// without encoding it, as it would be below once encoded (the encoding would say unchanged too).
+		if (baseline >= 0 && !unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks &&
+				entity.side_changed_at <= baseline && entity.last_change <= baseline && m_rows != nullptr && m_rows->has_row(entity.handle, baseline)) {
+			decision.action = SKIP_STORE_UNCHANGED;
+			continue;
+		}
+		decision.action = ENCODE;
+		// Shared between clients: one encoding per baseline and whether the client simulates it, made the first time one needs it. (One
+		// with no baseline may go as a like entity's changes instead: the client pass decides, as which like entity differs by client.)
+		const int64_t key = ((baseline + 1) << 1) | (simulates_it ? 1 : 0);
+		const Encoded *made = nullptr;
+		for (const auto &kept : encodings) {
+			if (kept.first == key) {
+				made = &kept.second;
+				break;
+			}
+		}
+		if (made == nullptr) {
+			encodings.emplace_back(key, Encoded());
+			Encoded &fresh = encodings.back().second;
+			codec->encode_entity_into(m_store, entity.handle, m_tick, baseline, id, m_delta_id_bit, m_mask_bits,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, -1, -1, fresh.bytes,
+					fresh.unchanged);
+			made = &fresh;
+		}
+		decision.encoded = made;
+	}
+}
+
+void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
+	Built &out = request.built;
+	out = Built();
+	PeerState &records = *request.records;
+	const int64_t peer = request.peer;
 	std::unordered_set<int64_t> in_full; // going in full, so its full_sent is set once it's in a part
 	// Encodings from like entities, this client's only. A deque, so pointers to them stay good as more are added.
 	std::deque<Encoded> from_like;
 	// The entities this client gets, in snapshot order, then ordered: its own, those the last snapshot had no room for, the rest.
 	std::vector<const std::vector<uint8_t> *> own, waited, rest;
-	std::vector<int32_t> own_ids, waited_ids, rest_ids;
+	std::vector<size_t> own_at, waited_at, rest_at; // their places in the snapshot
 	for (size_t index = 0; index < m_entities.size(); ++index) {
-		const EntityInfo &entity = m_entities[index];
-		const int64_t id = entity.id;
-		if (records.known.count(id) == 0) {
-			continue; // not told of it yet (NetRelevancy.introduce)
+		const Decision &decision = request.decisions[index];
+		if (decision.action == SKIP_UNKNOWN) {
+			continue;
 		}
-		const bool simulates_it = entity.predicted || entity.owner == peer;
-		int64_t baseline = m_delta_enabled ? value_or(records.baselines, id, -1) : -1;
-		if (baseline >= m_tick || m_tick - baseline > m_max_baseline_age) {
-			baseline = -1;
+		if (decision.action == SKIP_NOT_DUE) {
+			out.not_due++;
+			continue;
 		}
-		// After a change of who simulates it, its baselines lack entries it now gets: in full, and none from before the change after.
-		const auto was = records.simulates.find(id);
-		if (was != records.simulates.end() && was->second != simulates_it) {
-			records.view_since[id] = m_tick;
-		}
-		records.simulates[id] = simulates_it;
-		if (baseline >= 0 && baseline < value_or(records.view_since, id, -1)) {
-			baseline = -1;
-		}
-		// No acknowledged baseline, but it went in full lately: its changes since that full, which the client has unless it was lost.
-		bool unacked = false;
-		if (baseline < 0 && m_delta_enabled) {
-			const auto full = full_sent.find(id);
-			if (full != full_sent.end()) {
-				const int64_t full_at = full->second;
-				if (full_at < m_tick && m_tick - full_at <= m_unacked_full_ticks && full_at >= value_or(records.view_since, id, -1)) {
-					baseline = full_at;
-					unacked = true;
-				}
-			}
-		}
-		// Still no baseline: its changes from a like entity's acknowledged state, if there's one.
-		int64_t donor_tick = -1;
-		const int64_t donor = baseline < 0 ? like_entity_baseline(index, peer, records, simulates_it, donor_tick) : -1;
-		// Far from the client and sent recently: not due yet (before encoding, so it costs nothing).
-		if (!simulates_it) {
-			const auto sent = records.last_sent.find(id);
-			if (sent != records.last_sent.end()) {
-				const int64_t interval = send_interval(entity.position, viewer, has_view, view_yaw);
-				if (interval > 1 && m_tick - sent->second < interval * m_snapshot_ticks) {
-					out.not_due++;
-					continue;
-				}
-			}
-		}
-		// Unchanged since its baseline by the store's own record (StateStore::last_change_tick), the baseline row still held: left out
-		// without encoding it, as it would be below once encoded (the encoding would say unchanged too).
-		if (baseline >= 0 && !unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks && entity.side_changed_at <= baseline &&
-				entity.last_change <= baseline && m_rows != nullptr && m_rows->has_row(entity.handle, baseline)) {
+		if (decision.action == SKIP_STORE_UNCHANGED) {
 			out.skipped++;
 			continue;
 		}
-		// Shared between clients: one encoding per entity, baseline and whether the client simulates it. One from a like entity isn't
-		// (which like entity a client has differs), so it's kept per client, for this call only.
-		const Encoded *made_ptr = nullptr;
+		const EntityInfo &entity = m_entities[index];
+		const bool simulates_it = decision.simulates;
+		const int64_t baseline = decision.baseline;
+		// No baseline: its changes from a like entity's acknowledged state, if there's one (this client's alone).
+		int64_t donor_tick = -1;
+		const int64_t donor = baseline < 0 ? like_entity_baseline(index, peer, records, simulates_it, donor_tick) : -1;
+		const Encoded *made_ptr = decision.encoded;
 		if (donor >= 0) {
 			const EntityInfo &from = m_entities[size_t(donor)];
 			from_like.emplace_back();
@@ -1017,69 +1231,53 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, from.id, from.handle,
 					made.bytes, made.unchanged);
 			made_ptr = &made;
-		} else {
-			// Shared by the clients' builds, which may run at once: looked up and added under its shard's lock, encoded outside it. Two
-			// that both miss make the same bytes, and the first kept wins. Its entries stay put (an unordered_map's nodes don't move).
-			const uint64_t key = (uint64_t(index) << 34) | (uint64_t(baseline + 1) << 1) | (simulates_it ? 1u : 0u);
-			EncodedShard &shard = m_encoded[encoded_shard(key)];
-			{
-				std::lock_guard<std::mutex> guard(shard.lock);
-				const auto found = shard.map.find(key);
-				if (found != shard.map.end()) {
-					made_ptr = &found->second;
-				}
-			}
-			if (made_ptr == nullptr) {
-				Encoded made;
-				codec->encode_entity_into(m_store, entity.handle, m_tick, baseline, entity.id, m_delta_id_bit, m_mask_bits,
-						simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, -1, -1, made.bytes,
-						made.unchanged);
-				std::lock_guard<std::mutex> guard(shard.lock);
-				made_ptr = &shard.map.emplace(key, std::move(made)).first->second;
-			}
 		}
 		const Encoded &made = *made_ptr;
 		// Nothing changed since its baseline, which is recent and acknowledged: left out. Its baseline isn't refreshed, so it goes again
 		// later. Not against an unacknowledged full: if that was lost, the client has nothing of it.
-		if (made.unchanged && !unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks &&
+		if (made.unchanged && !decision.unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks &&
 				entity.side_changed_at <= baseline) {
 			out.skipped++;
 			continue;
 		}
 		if (baseline < 0 && donor < 0) { // only a real full: see NetSnapshotSender._build_for_peer_gd for why
-			in_full.insert(id);
+			in_full.insert(entity.id);
 		}
+		const Slot *record = records.find(entity.slot, entity.id);
 		if (entity.owner == peer) {
 			own.push_back(&made.bytes);
-			own_ids.push_back(int32_t(id));
-		} else if (records.left_out.count(id) > 0) {
+			own_at.push_back(index);
+		} else if (record != nullptr && record->left_out) {
 			waited.push_back(&made.bytes);
-			waited_ids.push_back(int32_t(id));
+			waited_at.push_back(index);
 		} else {
 			rest.push_back(&made.bytes);
-			rest_ids.push_back(int32_t(id));
+			rest_at.push_back(index);
 		}
 	}
 	own.insert(own.end(), waited.begin(), waited.end());
 	own.insert(own.end(), rest.begin(), rest.end());
-	own_ids.insert(own_ids.end(), waited_ids.begin(), waited_ids.end());
-	own_ids.insert(own_ids.end(), rest_ids.begin(), rest_ids.end());
+	own_at.insert(own_at.end(), waited_at.begin(), waited_at.end());
+	own_at.insert(own_at.end(), rest_at.begin(), rest_at.end());
 
 	// Cut into parts, as NetSnapshotSender.cut_into_parts: within the budget (the first always goes), at most part_bytes a part (a
 	// bigger entity alone), at most max_parts; whatever doesn't fit is left out for the next snapshot to send first.
 	std::vector<std::vector<uint8_t>> part_bytes(1);
+	std::vector<std::vector<size_t>> part_at(1);
 	out.part_ids.assign(1, std::vector<int32_t>());
 	int64_t total = 0;
 	const auto leave_out_from = [&](size_t from) {
 		for (size_t k = from; k < own.size(); ++k) {
-			if (out.left_out.insert(own_ids[k]).second) {
-				out.left_out_order.push_back(own_ids[k]);
+			const EntityInfo &left = m_entities[own_at[k]];
+			if (out.left_out.insert(left.id).second) {
+				out.left_out_order.push_back(int32_t(left.id));
+				out.left_out_slots.emplace_back(left.slot, left.id);
 			}
 		}
 	};
 	for (size_t i = 0; i < own.size(); ++i) {
-		const int64_t size = own[i]->size();
-		if (budget > 0 && total > 0 && total + size > budget) {
+		const int64_t size = int64_t(own[i]->size());
+		if (request.budget > 0 && total > 0 && total + size > request.budget) {
 			leave_out_from(i);
 			break;
 		}
@@ -1090,19 +1288,21 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 				break;
 			}
 			part_bytes.emplace_back();
+			part_at.emplace_back();
 			out.part_ids.emplace_back();
 		}
 		const uint8_t *data = own[i]->data();
 		part_bytes.back().insert(part_bytes.back().end(), data, data + size);
-		out.part_ids.back().push_back(own_ids[i]);
+		out.part_ids.back().push_back(int32_t(m_entities[own_at[i]].id));
+		part_at.back().push_back(own_at[i]);
 	}
 
 	// The packets: the client's header, the part's number and count, how many entities, then the entities.
+	const PackedByteArray &header = request.header;
 	const int64_t count = int64_t(part_bytes.size());
 	for (int64_t i = 0; i < count; ++i) {
 		const std::vector<uint8_t> &bytes = part_bytes[size_t(i)];
-		const std::vector<int32_t> &sent = out.part_ids[size_t(i)];
-		const int64_t entities = int64_t(sent.size());
+		const int64_t entities = int64_t(out.part_ids[size_t(i)].size());
 		std::vector<uint8_t> packet(size_t(header.size()) + 4 + bytes.size());
 		uint8_t *write = packet.data();
 		if (header.size() > 0) {
@@ -1118,10 +1318,12 @@ void NetSnapshotBuilder::build(NetCodec *codec, int64_t peer, PeerState &records
 		}
 		out.entity_bytes += int64_t(bytes.size());
 		out.packets.push_back(std::move(packet));
-		for (const int32_t id : sent) {
-			records.last_sent[id] = m_tick;
-			if (in_full.count(id) > 0) {
-				full_sent[id] = m_tick;
+		for (const size_t index : part_at[size_t(i)]) {
+			const EntityInfo &sent = m_entities[index];
+			Slot &record = records.at(sent.slot, sent.id);
+			record.last_sent = m_tick;
+			if (request.use_full_sent && in_full.count(sent.id) > 0) {
+				record.full_sent = m_tick;
 			}
 		}
 	}
@@ -1141,6 +1343,7 @@ void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("unregister_entity", "entity_id"), &NetSnapshotBuilder::unregister_entity);
 	ClassDB::bind_method(D_METHOD("is_registered", "entity_id"), &NetSnapshotBuilder::is_registered);
 	ClassDB::bind_method(D_METHOD("get_registered_count"), &NetSnapshotBuilder::get_registered_count);
+	ClassDB::bind_method(D_METHOD("get_entity_slot", "entity_id"), &NetSnapshotBuilder::get_entity_slot);
 	ClassDB::bind_method(D_METHOD("begin_registered", "codec", "store", "tick", "delta_enabled", "max_baseline_age", "skip_unchanged",
 								 "unchanged_refresh_ticks", "part_bytes", "max_parts", "delta_id_bit", "mask_bits"),
 			&NetSnapshotBuilder::begin_registered);

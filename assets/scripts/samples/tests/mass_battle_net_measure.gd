@@ -426,9 +426,11 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 			var scheduler: Object = TickJobs.get_scheduler() # Claude 2026-12-04 (C5 step D): what a client's build costs on the workers
 			if scheduler and NetworkSession.snapshot_build_mode != NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD:
 				var builds: Dictionary = (scheduler.get_stats()["kinds"] as Dictionary).get("snapshot builds", {})
+				var entities: Dictionary = (scheduler.get_stats()["kinds"] as Dictionary).get("snapshot entity pass", {}) # Claude 2026-12-05 (N1)
 				if not builds.is_empty():
-					_row("         on %d workers: a client's build %.3f ms (measured by the job system), %d of %d batches run by the main thread" % [
-						scheduler.get_worker_count(), float(builds["usec_per_item"]) / 1000.0, int(builds["batches_on_main"]), int(builds["batches"])])
+					_row("         on %d workers: a client's build %.3f ms, an entity's pass %.3f ms (measured by the job system), %d of %d batches run by the main thread" % [
+						scheduler.get_worker_count(), float(builds["usec_per_item"]) / 1000.0, float(entities.get("usec_per_item", 0.0)) / 1000.0,
+						int(builds["batches_on_main"]), int(builds["batches"])])
 			# Claude 2026-12-04 (C5 step C): the worst single tick in this row, whole and its sending, as well as the averages above.
 			_row("         worst tick %.2f ms, its sending at worst %.2f ms" % [_worst_tick_usec / 1000.0, NetworkSession.worst_send_usec / 1000.0])
 	_worst_tick_usec = 0

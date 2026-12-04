@@ -20,6 +20,21 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Flat per-client records and an encoding pass (N1).**
+  - **Records:** each client's snapshot records (known, baseline, simulates, view_since, left_out, last_sent, full_sent) are one flat array, indexed by each entity's slot. They were hash maps keyed by entity id.
+    - A slot is given at registration (freed ones reused) and the arrays grow with the registry.
+    - Each record keeps its entity's id, so a reused slot reads as empty and is reset on first use.
+    - Records of ids with no slot (loaded before registration, or a gone entity's last send) are kept apart.
+  - **Encodings without locks:** a snapshot is built in two passes on the workers.
+    - The entity pass decides each client's use of an entity and encodes each distinct baseline once.
+    - The client pass makes each client's packets from those encodings. Like-entity deltas stay per client.
+    - The entity pass's last batch starts the client pass, so `WORKERS_OVERLAPPED` still overlaps.
+  - **Packets are byte-identical**: the C++ against GDScript test, the three-mode comparison and the swarm all pass. A test checks a new entity takes a gone one's slot, with no stale record.
+  - **Measured** (dedicated, 8 cores, 100 clients):
+    - ~150 pawns: the wait for builds 3.5-3.7 -> 1.8-2.7 ms; ticks a second 33.1 -> 40.2; sending 7.1 -> 4.8 ms a tick; worst tick 51 -> 37 ms.
+    - ~540 pawns: wait 6-15 -> 5-10 ms; a client's build 1.4 -> 0.59 ms; sending 11.2 -> 9.7 ms. The simulation still dominates there.
+  - **One difference from before:** a like-entity choice now sees every entity's view_since as this snapshot leaves it. Before, it saw only the entities ahead of it in the snapshot. That only matters when who simulates an entity changes in the same snapshot as a like-entity delta.
+
 - **Fewer Godot allocations in the builds (N1, the allocation cut, part 1).**
   - **The check:** on the job workers, Godot's allocations barely scale: 1.1x faster with 8 workers, against 6.5x for plain C++ allocations and 7.6x for arithmetic.
   - **The change:**

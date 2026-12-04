@@ -26,6 +26,9 @@
 #include <godot_cpp/variant/packed_int64_array.hpp>
 
 #include <array>
+#include <atomic>
+#include <climits>
+#include <deque>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -67,6 +70,9 @@ public:
 	// Gone: unregistered, and forgotten in every client's records (as NetworkSession._forget_entity).
 	void unregister_entity(int64_t entity_id);
 	bool is_registered(int64_t entity_id) const;
+	// The slot of a registered entity's records in every client's flat records, or -1: for tests and diagnostics (a freed slot is
+	// given to the next entity registered).
+	int64_t get_entity_slot(int64_t entity_id) const;
 	int64_t get_registered_count() const;
 	// Starts a snapshot as begin does, with this snapshot's entities taken from the registry: each one replicated whose store holds a
 	// row for this tick (as NetworkSession._is_in_snapshot asks), in registration order.
@@ -189,6 +195,7 @@ private:
 		Variant position;
 		int64_t kind = 0;
 		int64_t last_change = StateStore::NEVER_UNCHANGED; // its store row's last_change_tick when the snapshot began
+		size_t slot = 0; // its place in each client's flat records (Registered.slot; with add_entity, its place in the snapshot)
 	};
 	struct Encoded {
 		std::vector<uint8_t> bytes; // plain bytes, not a PackedByteArray: made on the workers, where Godot's allocations don't scale
@@ -200,16 +207,42 @@ private:
 		bool always_relevant = false;
 		uint64_t root_id = 0; // the root node's ObjectID; 0 for none
 	};
+	static constexpr int64_t NONE = INT64_MIN; // a tick not recorded (last_sent, full_sent)
+	// One client's record of one entity. Records are flat arrays indexed by the entity's slot, so a build reads them without hashing
+	// (a build costs ~2 µs an entity with hash maps keyed by id). A slot is reused by a later entity: id says whose record it is, and
+	// one whose id isn't the entity's counts as empty and is reset on first use.
+	struct Slot {
+		int64_t id = -1;
+		bool known = false;
+		bool left_out = false; // the last snapshot had no room for it
+		int8_t simulates = -1; // whether it simulates it, as last built; -1 never built
+		int64_t baseline = -1; // the newest snapshot holding it the client acknowledged; -1 none
+		int64_t view_since = -1; // its baselines from before this don't count (culled, or who simulates it changed); -1 none
+		int64_t last_sent = NONE;
+		int64_t full_sent = NONE;
+	};
 	// One client's snapshot records (see the kept clients' records above).
 	struct PeerState {
-		std::unordered_set<int64_t> known;
-		std::unordered_map<int64_t, int64_t> baselines;
-		std::unordered_map<int64_t, bool> simulates;
-		std::unordered_map<int64_t, int64_t> view_since;
-		std::unordered_set<int64_t> left_out;
-		std::unordered_map<int64_t, int64_t> last_sent;
-		std::unordered_map<int64_t, int64_t> full_sent;
+		std::vector<Slot> slots; // by entity slot, as long as the builder's slot capacity
+		std::unordered_map<int64_t, Slot> unslotted; // records of ids with no slot: not registered yet (load_peer), or gone (last_sent)
+		std::vector<size_t> left_out_slots; // the slots flagged left_out, cleared at the next keep_built
 		std::map<int64_t, std::vector<std::vector<int32_t>>> sent_parts; // tick -> each part's entity ids
+		// This entity's record, or null when the slot holds another's (or none).
+		Slot *find(size_t slot, int64_t id) {
+			return slot < slots.size() && slots[slot].id == id ? &slots[slot] : nullptr;
+		}
+		const Slot *find(size_t slot, int64_t id) const {
+			return slot < slots.size() && slots[slot].id == id ? &slots[slot] : nullptr;
+		}
+		// This entity's record, made empty first when the slot held another's.
+		Slot &at(size_t slot, int64_t id) {
+			Slot &record = slots[slot];
+			if (record.id != id) {
+				record = Slot();
+				record.id = id;
+			}
+			return record;
+		}
 	};
 	// What one client's snapshot came to.
 	struct Built {
@@ -217,16 +250,33 @@ private:
 		std::vector<std::vector<int32_t>> part_ids;
 		std::unordered_set<int64_t> left_out;
 		std::vector<int32_t> left_out_order; // left_out in the order they were left out, for the Dictionary form
+		std::vector<std::pair<size_t, int64_t>> left_out_slots; // left_out as (slot, id), for keep_built
 		std::vector<std::vector<uint8_t>> packed; // each packet packed (net_pack.h), when packing is on; empty where it didn't shrink
 		int64_t skipped = 0;
 		int64_t not_due = 0;
 		int64_t entity_bytes = 0;
 	};
 
-	// The one build, on a client's records (full_sent is read and noted only with use_full_sent), encoding with codec (its scratch
-	// buffer is its own: one codec per thread building). Safe to run for different clients at once.
-	void build(NetCodec *codec, int64_t peer, PeerState &records, int64_t budget, const PackedByteArray &header, const Variant &viewer,
-			bool has_view, double view_yaw, bool use_full_sent, Built &out);
+	// What a client's snapshot does with one entity, decided in the entity pass.
+	enum Action : uint8_t { SKIP_UNKNOWN = 0, SKIP_NOT_DUE = 1, SKIP_STORE_UNCHANGED = 2, ENCODE = 3 };
+	struct Decision {
+		Action action = SKIP_UNKNOWN;
+		bool simulates = false;
+		bool unacked = false; // its baseline is a full the client hasn't acknowledged
+		int64_t baseline = -1;
+		const Encoded *encoded = nullptr; // the shared encoding against baseline (in full when -1)
+	};
+	struct Request;
+	// A snapshot is built in two passes (the one build, as it was, split so the encodings are shared without locks):
+	//   - the entity pass, one entity for every client: its records read and noted (simulates, view_since), what each client does
+	//     with it decided, and each distinct (baseline, simulates) encoded once. An entity's job writes only its own slot of each
+	//     client's records and its own decisions, so entities run at once on the workers.
+	//   - the client pass, one client's snapshot: like-entity deltas (encoded for it alone), the shared encodings it was given, the parts
+	//     and the packets. A client's job touches only its own records, so clients run at once.
+	void decide_entity(NetCodec *codec, size_t index, Request *requests, size_t count);
+	void assemble(NetCodec *codec, Request &request);
+	// Both passes here, for these requests (no workers; one client: build_for_kept_peer, build_for_peer).
+	void build_here(Request *requests, size_t count);
 	// After a build: its records' left_out and sent parts (the build's own client's only).
 	void keep_built(PeerState &records, const Built &built);
 	static Dictionary result_of(const Built &built);
@@ -245,6 +295,7 @@ private:
 		bool use_full_sent = false;
 		PeerState *records = nullptr;
 		Built built;
+		std::vector<Decision> decisions; // by entity, from the entity pass
 		bool removed = false; // the client went while it was being built: its result is dropped
 	};
 	// For an entity a client has no baseline of: the index of a like entity whose state it acknowledged, and that tick, or -1.
@@ -252,6 +303,11 @@ private:
 	int64_t like_entity_baseline(size_t index, int64_t peer, const PeerState &records, bool simulates_it, int64_t &baseline_out) const;
 	static Variant root_position(uint64_t root_id);
 	PeerState &peer_state(int64_t peer);
+	// The record an id has with this client: in its slot when it's registered, else unslotted. Null when there's none (find).
+	Slot *record_of(PeerState &records, int64_t id, bool make);
+	// Slots: given at registration (freed ones first), and every client's flat records kept as long as the capacity.
+	size_t take_slot();
+	void grow_slots(size_t needed);
 
 	Ref<NetCodec> m_codec;
 	Object *m_store = nullptr;
@@ -272,18 +328,13 @@ private:
 	int64_t m_unacked_full_ticks = 0;
 	bool m_like_entity_deltas = false;
 	std::vector<EntityInfo> m_entities;
-	// (entity index, baseline, simulates) packed in one key -> its encoding. Shared by the clients' builds, which may run at once on
-	// workers: cut into shards, each with its own lock, as one lock taken for every entity of every client stalled 8 workers.
-	struct EncodedShard {
-		std::mutex lock;
-		std::unordered_map<uint64_t, Encoded> map;
-	};
-	static constexpr int ENCODED_SHARDS = 64;
-	std::array<EncodedShard, ENCODED_SHARDS> m_encoded;
-	static size_t encoded_shard(uint64_t key) {
-		return size_t(((key ^ (key >> 34)) * 0x9E3779B97F4A7C15ull) >> 58); // the top 6 bits of a mixed key: 0..63
-	}
+	// Each snapshot entity's shared encodings, (baseline + 1) << 1 | simulates -> its bytes: filled by its own entity job, read by the
+	// clients' jobs after, so no locks. A deque, so a client's pointer to one stays good as more are added (one client at a time).
+	std::vector<std::deque<std::pair<int64_t, Encoded>>> m_encodings;
 	std::vector<Registered> m_registry;
+	std::vector<size_t> m_free_slots;
+	size_t m_slot_count = 0; // slots given out so far (freed ones included)
+	size_t m_slot_capacity = 0; // every client's records are this long
 	std::unordered_map<int64_t, size_t> m_registry_index; // entity id -> its place in m_registry
 	std::unordered_map<int64_t, PeerState> m_peers;
 	Ref<JobScheduler> m_scheduler;
@@ -295,8 +346,11 @@ private:
 	int64_t m_last_handoff_usec = 0;
 	void collect_builds(); // finish_kept_builds's waiting, without the results
 	void run_deferred();
-	int m_job_kind = -1;
-	int64_t m_job = 0; // the builds' run on the scheduler; 0 for none
+	int m_job_kind = -1; // the client pass
+	int m_entity_job_kind = -1; // the entity pass
+	int64_t m_job = 0; // the builds' first run on the scheduler; 0 for none
+	std::atomic<int64_t> m_client_job{ 0 }; // the client pass's run, started by the entity pass's last batch; 0 until then
+	std::atomic<int64_t> m_entities_done{ 0 }; // entity pass items done, so its last batch starts the client pass
 	bool m_building = false;
 	std::vector<Request> m_requests;
 	std::vector<std::function<void()>> m_deferred; // what came in while building, done in order after

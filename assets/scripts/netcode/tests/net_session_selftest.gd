@@ -592,12 +592,24 @@ func _test_kept_builder() -> void:
 	_check(a_state.get_store_handle() != handle_before, "(kept builder: a layout change gives the entity a new store handle)")
 	await step.call("after a layout change", 4)
 	var c_id: int = (c.get_node("NetworkEntity") as NetworkEntity).entity_id
+	var c_slot: int = builder.get_entity_slot(c_id)
+	var c_baselined: bool = (builder.get_peer_records(5)["baselines"] as Dictionary).has(c_id)
 	session.despawn(c_id)
 	for info: NetworkSessionSingleton.PeerRecord in clients.values(): # what NetworkSession._forget_entity does for its clients
 		for records: Dictionary in [info.baselines, info.simulates, info.view_since, info.known, info.full_sent]:
 			records.erase(c_id)
 	await get_tree().physics_frame
 	var d: Node3D = session.spawn("kept_plain", 0, Vector3(5, 0, 5))
+	# Claude 2026-12-05 (N1, flat records): the new entity takes the gone one's slot, and a client that knew the old one has no record
+	# of the new one (no baseline, not known) until it's told of it; the packets after still match GDScript's.
+	var d_id: int = (d.get_node("NetworkEntity") as NetworkEntity).entity_id
+	sender.register_dirty()
+	var records_after: Dictionary = builder.get_peer_records(5)
+	var fresh := true
+	for key: String in ["known", "baselines", "simulates", "view_since", "full_sent", "last_sent"]:
+		fresh = fresh and not (records_after[key] as Dictionary).has(d_id) and (key == "last_sent" or not (records_after[key] as Dictionary).has(c_id))
+	_check(c_slot >= 0 and builder.get_entity_slot(d_id) == c_slot and c_baselined and fresh,
+		"kept builder: a new entity takes a gone one's slot (%d), and a client that had the old one's baseline has no record of the new one" % c_slot)
 	await step.call("after a despawn and a spawn", 4)
 	_check(not sender._builder.is_registered(c_id) and sender._builder.is_registered((d.get_node("NetworkEntity") as NetworkEntity).entity_id),
 		"kept builder: a despawned entity is unregistered, a new one registered")
