@@ -1,7 +1,11 @@
 // Written by Claude (claude-opus-5-5), 2026-12-03. History: native/CHANGELOG.md.
 #include "net_snapshot_builder.h"
 
+#include "state_store.h"
+
+#include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/core/object.hpp>
 
 #include <cmath>
 #include <cstring>
@@ -14,6 +18,7 @@ void NetSnapshotBuilder::begin(const Ref<NetCodec> &codec, Object *store, int64_
 		bool skip_unchanged, int64_t unchanged_refresh_ticks, int64_t part_bytes, int64_t max_parts, int64_t delta_id_bit, int64_t mask_bits) {
 	m_codec = codec;
 	m_store = store;
+	m_rows = Object::cast_to<StateStore>(store);
 	m_tick = tick;
 	m_delta_enabled = delta_enabled;
 	m_max_baseline_age = max_baseline_age;
@@ -118,6 +123,93 @@ void NetSnapshotBuilder::add_entity(int64_t entity_id, int64_t handle, int64_t o
 	m_entities.push_back(info);
 }
 
+void NetSnapshotBuilder::register_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, bool replicated,
+		const Array &state_encodings, const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side,
+		int64_t kind, Object *root) {
+	auto found = m_registry_index.find(entity_id);
+	if (found == m_registry_index.end()) {
+		found = m_registry_index.emplace(entity_id, m_registry.size()).first;
+		m_registry.emplace_back();
+		m_registry.back().info.side_changed_at = -1; // set by the first snapshot it's in
+	}
+	Registered &entry = m_registry[found->second];
+	entry.info.id = entity_id;
+	entry.info.handle = handle;
+	entry.info.owner = owner_peer;
+	entry.info.predicted = predicted;
+	entry.info.encodings = state_encodings;
+	entry.info.hidden_simulating = hidden_simulating;
+	entry.info.hidden_drawing = hidden_drawing;
+	entry.info.side = side;
+	entry.info.kind = kind;
+	entry.replicated = replicated;
+	entry.root_id = root ? root->get_instance_id() : 0;
+}
+
+void NetSnapshotBuilder::set_side(int64_t entity_id, const Array &side, int64_t side_changed_at) {
+	const auto found = m_registry_index.find(entity_id);
+	if (found == m_registry_index.end()) {
+		return;
+	}
+	Registered &entry = m_registry[found->second];
+	entry.info.side = side;
+	if (side_changed_at >= 0) {
+		entry.info.side_changed_at = side_changed_at;
+	}
+}
+
+void NetSnapshotBuilder::unregister_entity(int64_t entity_id) {
+	const auto found = m_registry_index.find(entity_id);
+	if (found == m_registry_index.end()) {
+		return;
+	}
+	// Erased in place, so the others keep their order (rare: a despawn); the index is rebuilt for the ones after it.
+	const size_t at = found->second;
+	m_registry.erase(m_registry.begin() + int64_t(at));
+	m_registry_index.erase(found);
+	for (size_t i = at; i < m_registry.size(); ++i) {
+		m_registry_index[m_registry[i].info.id] = i;
+	}
+}
+
+bool NetSnapshotBuilder::is_registered(int64_t entity_id) const {
+	return m_registry_index.count(entity_id) > 0;
+}
+
+int64_t NetSnapshotBuilder::get_registered_count() const {
+	return int64_t(m_registry.size());
+}
+
+void NetSnapshotBuilder::begin_registered(const Ref<NetCodec> &codec, Object *store, int64_t tick, bool delta_enabled,
+		int64_t max_baseline_age, bool skip_unchanged, int64_t unchanged_refresh_ticks, int64_t part_bytes, int64_t max_parts,
+		int64_t delta_id_bit, int64_t mask_bits) {
+	begin(codec, store, tick, delta_enabled, max_baseline_age, skip_unchanged, unchanged_refresh_ticks, part_bytes, max_parts, delta_id_bit,
+			mask_bits);
+	const StateStore *rows = Object::cast_to<StateStore>(store);
+	if (rows == nullptr) {
+		return;
+	}
+	m_entities.reserve(m_registry.size());
+	for (Registered &entry : m_registry) {
+		if (!entry.replicated || entry.info.handle < 0 || !rows->has_row(entry.info.handle, tick)) {
+			continue; // not in this snapshot: a paused entity records nothing (NetworkSession._is_in_snapshot)
+		}
+		if (entry.info.side_changed_at < 0) {
+			entry.info.side_changed_at = tick;
+		}
+		// Where it is now, as NetworkEntity.get_position_or_null reads it: a 3D root's global position (a 2D one's isn't a Vector3, and
+		// send rates treat both as "every snapshot").
+		entry.info.position = Variant();
+		if (entry.root_id != 0) {
+			const Node3D *root = Object::cast_to<Node3D>(ObjectDB::get_instance(entry.root_id));
+			if (root) {
+				entry.info.position = root->get_global_position();
+			}
+		}
+		m_entities.push_back(entry.info);
+	}
+}
+
 int64_t NetSnapshotBuilder::get_encoding_count() const {
 	return int64_t(m_encoded.size());
 }
@@ -172,6 +264,13 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 				not_due++;
 				continue;
 			}
+		}
+		// Unchanged since its baseline by the store's own record (StateStore::last_change_tick), the baseline row still held: left out
+		// without encoding it, as it would be below once encoded (the encoding would say unchanged too).
+		if (baseline >= 0 && !unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks && entity.side_changed_at <= baseline &&
+				m_rows != nullptr && m_rows->last_change_tick(entity.handle) <= baseline && m_rows->has_row(entity.handle, baseline)) {
+			skipped++;
+			continue;
 		}
 		// Shared between clients: one encoding per entity, baseline and whether the client simulates it. One from a like entity isn't
 		// (which like entity a client has differs), so it's kept per client, for this call only.
@@ -308,6 +407,16 @@ void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_entity", "entity_id", "handle", "owner_peer", "predicted", "state_encodings", "hidden_simulating",
 								 "hidden_drawing", "side", "side_changed_at", "position", "kind"),
 			&NetSnapshotBuilder::add_entity, DEFVAL(Variant()), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("register_entity", "entity_id", "handle", "owner_peer", "predicted", "replicated", "state_encodings",
+								 "hidden_simulating", "hidden_drawing", "side", "kind", "root"),
+			&NetSnapshotBuilder::register_entity);
+	ClassDB::bind_method(D_METHOD("set_side", "entity_id", "side", "side_changed_at"), &NetSnapshotBuilder::set_side);
+	ClassDB::bind_method(D_METHOD("unregister_entity", "entity_id"), &NetSnapshotBuilder::unregister_entity);
+	ClassDB::bind_method(D_METHOD("is_registered", "entity_id"), &NetSnapshotBuilder::is_registered);
+	ClassDB::bind_method(D_METHOD("get_registered_count"), &NetSnapshotBuilder::get_registered_count);
+	ClassDB::bind_method(D_METHOD("begin_registered", "codec", "store", "tick", "delta_enabled", "max_baseline_age", "skip_unchanged",
+								 "unchanged_refresh_ticks", "part_bytes", "max_parts", "delta_id_bit", "mask_bits"),
+			&NetSnapshotBuilder::begin_registered);
 	ClassDB::bind_method(D_METHOD("set_like_entity_deltas", "enabled"), &NetSnapshotBuilder::set_like_entity_deltas);
 	ClassDB::bind_method(D_METHOD("set_send_rates", "near", "far", "slowest", "snapshot_ticks"), &NetSnapshotBuilder::set_send_rates);
 	ClassDB::bind_method(D_METHOD("set_unacked_full_ticks", "ticks"), &NetSnapshotBuilder::set_unacked_full_ticks);

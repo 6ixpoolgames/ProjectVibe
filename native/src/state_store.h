@@ -110,6 +110,12 @@ public:
 	bool load_row(int64_t handle, int64_t tick);
 	// The newest tick this entity has a row for; -1 for none.
 	int64_t newest_tick(int64_t handle) const;
+	// The last tick this entity's row differed from the row before it (-1: none yet). A row copied forward, or gathered equal to the
+	// tick before with nothing pushed since, isn't a change; a row written whole (write_row, set_value) always is. So a row at any tick
+	// after this one is the same as at this one: a snapshot can leave the entity out against a baseline from then on without encoding
+	// it. Never later than it should be, only earlier is possible. A dead handle gives NEVER_UNCHANGED (later than any tick).
+	int64_t last_change_tick(int64_t handle) const;
+	static constexpr int64_t NEVER_UNCHANGED = int64_t(1) << 62;
 
 	// One column of a layout at a tick: {"handles": PackedInt64Array, "values": Array}, for every row held for that tick.
 	Dictionary get_column(int64_t layout, int64_t column, int64_t tick) const;
@@ -151,6 +157,8 @@ private:
 		bool round_values = true;
 		bool carry_forward = false;
 		bool changed = true; // a carry-forward entity is read at the next commit
+		bool pushed_since_commit = true; // a pushed value arrived since the last commit (last_change_tick)
+		int64_t changed_tick = -1; // last_change_tick
 		int64_t freed_tick = -1;
 		uint64_t owner_id = 0;
 		int64_t depth = 0;

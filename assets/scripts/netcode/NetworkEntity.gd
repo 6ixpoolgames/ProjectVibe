@@ -25,9 +25,15 @@ signal lingering_started(entity: NetworkEntity)
 enum Role { AUTHORITY, LOCAL_PREDICTED, REMOTE_FOLLOWING, REMOTE_PREDICTED, LOCAL_UNPREDICTED }
 
 ## Off: stays on this machine only, like particles or debris; not spawned anywhere else (not tested yet).
-@export var is_replicated: bool = true
+@export var is_replicated: bool = true:
+	set(value):
+		is_replicated = value
+		_tell_snapshots()
 ## On: other clients simulate this ahead instead of following the server. NetworkSession.default_predicted turns it on everywhere.
-@export var is_predicted: bool = false
+@export var is_predicted: bool = false:
+	set(value):
+		is_predicted = value
+		_tell_snapshots()
 ## On: offline, also keep input history, for a single-player rewind. State is recorded and rounded every tick either way (pawn spec 12.1).
 @export var keep_history_offline: bool = false:
 	set(value):
@@ -90,6 +96,8 @@ func configure(new_id: int, new_type: String, new_owner: int, new_role: Role, lo
 	state = _find_state()
 	if state == null:
 		push_warning("[NetworkEntity] %s has no TickStateComponent, so it has nothing to send" % _root.name)
+	elif not state.layout_changed.is_connected(_tell_snapshots):
+		state.layout_changed.connect(_tell_snapshots)
 	_apply_role_to_state()
 	_root.set_meta(&"network_entity", self)
 	if _root.has_method(&"_on_network_role"):
@@ -116,6 +124,12 @@ func _ready() -> void:
 	_hit_ticks.fill(-1)
 	_hit_positions.resize(size)
 	_apply_role_to_driver()
+
+
+# What the server's snapshots need of this entity changed (replicated, predicted, its state's layout): the sender registers it again.
+func _tell_snapshots() -> void:
+	if session and entity_id > 0 and session.get(&"snapshot_sender"):
+		session.snapshot_sender.mark_dirty(self)
 
 
 ## True if this entity is placed from snapshots rather than simulated here.

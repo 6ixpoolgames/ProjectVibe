@@ -32,6 +32,7 @@ func _ready() -> void:
 	await _test_no_snapshots_without_clients()
 	_test_acknowledgements() # Claude 2026-11-16
 	await _test_delta_round_trip() # Claude 2026-11-16 (audit double-check)
+	await _test_kept_builder() # Claude 2026-12-04 (C5)
 	_test_cut_into_parts() # Claude 2026-11-16 (audit double-check)
 	_test_unusable_inputs_dont_count()
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
@@ -486,6 +487,122 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 	_check(like_used == 1, "like entity: used only when known, acknowledged recently, after the client's view of it began, and switched on (%d of 1)" % like_used)
 	sender.extras_changed_at.erase(entity.entity_id)
 	sender.extras_changed_at.erase(like.entity_id)
+
+
+# Claude 2026-12-04 (C5): the kept C++ builder (NetSnapshotSender's registry: each entity registered once, again when it changes) against
+# the GDScript path, on real entities of a hosted session over several ticks: the same packets, parts and record updates for a client
+# that knows them, as plain entities and one with a sync property play; after an entity's layout changes in play (its state list built
+# again, a new store handle); after one is despawned and another spawned; and with one no longer replicated.
+func _test_kept_builder() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var sender := session.snapshot_sender
+	if session._codec == null and not ClassDB.class_exists(&"NetCodec"):
+		print("  (kept builder: no C++ library, skipped)")
+		return
+	var world := Node3D.new()
+	world.name = "KeptBuilderWorld"
+	add_child(world)
+	var world_before: Node = session.world_root
+	session.world_root = world
+	session.register_type("kept_plain", _plain_entity_scene())
+	session.register_type("kept_synced", preload("res://assets/scripts/netcode/tests/net_test_pawn.tscn"))
+	_check(session.host(_next_port()) == OK, "(kept builder: hosting)")
+	if sender._kept_builder() == null:
+		print("  (kept builder: the state store isn't the C++ one, skipped)")
+		session.leave()
+		session.world_root = world_before
+		world.queue_free()
+		return
+	var a: Node3D = session.spawn("kept_plain", 0, Vector3(1, 0, 0))
+	var b: Node3D = session.spawn("kept_synced", 0, Vector3(0, 1, 30))
+	var c: Node3D = session.spawn("kept_plain", 0, Vector3(80, 0, 2))
+	var ids := func() -> Array: return session.get_entities().map(func(e: NetworkEntity) -> int: return e.entity_id)
+	var differing := []
+	var compared := [0, 0, 0] # snapshots compared, how many held any entity, entities the store called unchanged (an Array: a lambda captures an int by value)
+	var step := func(what: String, ticks: int) -> void:
+		for i in ticks:
+			a.position.x += 0.25 # one moves every tick; the others mostly don't, so some are left out as unchanged
+			await get_tree().physics_frame
+		var tick: int = TickDriver.tick
+		var known := {}
+		for id: int in ids.call():
+			known[id] = true
+		var records := []
+		for side in 2:
+			var info := NetworkSessionSingleton.PeerRecord.new()
+			info.known = known.duplicate()
+			for id: int in known:
+				info.baselines[id] = tick - 3 # an acknowledged baseline a few ticks back, as in play
+			info.has_view = true
+			info.view_position = Vector3.ZERO
+			info.view_yaw = 0.3
+			records.append(info)
+		var header := PackedByteArray([NetPackets.Type.SNAPSHOT, 9])
+		var builder: Object = sender._kept_builder()
+		sender._prepare_snapshot(tick, builder)
+		sender._begin_kept(builder, tick)
+		var fast: Dictionary = builder.build_for_peer(5, records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
+			records[0].left_out, 0, header, records[0].view_position, true, 0.3, records[0].last_sent, records[0].full_sent)
+		var gd: Array = sender._prepare_snapshot(tick, null)
+		var slow: Dictionary = sender._build_for_peer_gd(5, records[1], tick, gd[0], gd[1], {}, 0, header, records[1].view_position, records[1].full_sent)
+		compared[0] += 1
+		compared[1] += 1 if int(fast["entity_bytes"]) > 0 else 0
+		# The store's "unchanged since" (last_change_tick), which lets both builders leave an entity out without encoding it, must
+		# agree with the encoding: every entity it calls unchanged since the baseline encodes as unchanged.
+		for e: NetworkEntity in session.get_entities():
+			var store: Object = e.state.get_store()
+			if e.is_replicated and store.last_change_tick(e.state.get_store_handle()) <= tick - 3 and store.has_row(e.state.get_store_handle(), tick - 3):
+				compared[2] += 1
+				if not sender.entity_bytes(e, tick, tick - 3, e.state.get_hidden_entries(false))[1]:
+					differing.append(what + ": store says unchanged, the encoding doesn't")
+		if Array(fast["packets"]) != Array(slow["packets"]) or Array(fast["part_ids"]) != Array(slow["part_ids"]) or fast["not_due"] != slow["not_due"] \
+				or fast["skipped_unchanged"] != slow["skipped_unchanged"] or records[0].last_sent != records[1].last_sent or fast["entity_bytes"] != slow["entity_bytes"]:
+			differing.append(what)
+	await step.call("three entities, one with a sync property", 4)
+	await step.call("a tick later", 1)
+	b.set("health", 42) # its sync property changes
+	await step.call("a sync property changed", 2)
+	var a_state: TickStateComponent = (a.get_node("NetworkEntity") as NetworkEntity).state
+	var handle_before := a_state.get_store_handle()
+	a_state._settle() # its state list built again in play: it rejoins the store with a new handle
+	_check(a_state.get_store_handle() != handle_before, "(kept builder: a layout change gives the entity a new store handle)")
+	await step.call("after a layout change", 4)
+	var c_id: int = (c.get_node("NetworkEntity") as NetworkEntity).entity_id
+	session.despawn(c_id)
+	await get_tree().physics_frame
+	var d: Node3D = session.spawn("kept_plain", 0, Vector3(5, 0, 5))
+	await step.call("after a despawn and a spawn", 4)
+	_check(not sender._builder.is_registered(c_id) and sender._builder.is_registered((d.get_node("NetworkEntity") as NetworkEntity).entity_id),
+		"kept builder: a despawned entity is unregistered, a new one registered")
+	_check_equal(sender._builder.get_registered_count(), session.get_entities().size(), "kept builder: one registration per entity")
+	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = false
+	await step.call("one no longer replicated", 2)
+	_check(differing.is_empty() and compared[0] == 6 and compared[1] == 6 and compared[2] > 0, "kept builder: the same packets, parts and records as GDScript in all %d snapshots, %d with entities; %d entities the store called unchanged encode as unchanged (differing: %s)" % [compared[0], compared[1], compared[2], str(differing)])
+	session.leave()
+	_check(sender._builder == null, "kept builder: leaving the session drops it")
+	session.world_root = world_before
+	world.queue_free()
+	await get_tree().physics_frame
+
+
+# A plain networked entity as a scene: a Node3D with its position and yaw rolled back, no sync properties or custom state (most
+# entities, the pawns of a mass battle among them).
+func _plain_entity_scene() -> PackedScene:
+	var root := Node3D.new()
+	root.name = "KeptPlain"
+	var state := TickStateComponent.new()
+	state.name = "TickState"
+	state.state_properties = ["position", ":rotation:y @angle_u16"]
+	root.add_child(state)
+	state.owner = root
+	var entity := NetworkEntity.new()
+	entity.name = "NetworkEntity"
+	root.add_child(entity)
+	entity.owner = root
+	var scene := PackedScene.new()
+	scene.pack(root)
+	root.free()
+	return scene
 
 
 # Claude 2026-11-16 (audit double-check): a snapshot's entities cut into parts: full parts in order, an entity bigger than a part alone.

@@ -297,6 +297,11 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 		if welcomed > 0:
 			_row("       sending to %d clients (relevancy, introductions and snapshots): %.2f ms a tick, %.3f ms a client a tick; reading inputs %.2f ms a tick" % [
 				welcomed, part.call("send_snapshots"), part.call("send_snapshots") / welcomed, part.call("flush")])
+			# Claude 2026-12-04 (C5 step 0): that sending, split: once a tick (relevancy, introductions), once a snapshot (gathering every
+			# entity's lists, filling the C++ builder) and per client (building, handing packets to ENet, the rest of the loop).
+			_row("         split, ms a tick: relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f, rest of the loop %.3f" % [
+				part.call("send.relevancy"), part.call("send.introduce"), part.call("send.gather"), part.call("send.builder"),
+				part.call("send.build_peers"), part.call("send.build_peers") / welcomed, part.call("send.packets"), part.call("send.peer_other")])
 	_row("       " + DiagnosticsManager.server_text(s.get("server", {}))) # Claude 2026-11-16: the server's tick rate and load, as this machine sees it
 	# Claude 2026-11-30 (step 11): spawns in this row (a joining client builds every pawn already there), and what each cost.
 	var built: Array = s.scopes.get(&"netcode.spawn.unit.build", [0.0, 0.0])

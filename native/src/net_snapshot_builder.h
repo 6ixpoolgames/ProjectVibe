@@ -35,6 +35,24 @@ public:
 	void add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
 			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at,
 			const Variant &position = Variant(), int64_t kind = 0);
+	// The persistent way in, for a builder kept from snapshot to snapshot (NetSnapshotSender keeps one): each entity is registered once,
+	// and again only when something here changes (its owner, whether it's predicted or replicated, its layout: store handle, encodings,
+	// hidden entries), and unregistered when it's gone. Registration order is snapshot order (the session's entity order); registering
+	// again keeps an entity's place. root is the entity's root node: its global position is read here for send rates, as
+	// NetworkEntity.get_position_or_null reads it. side and side_changed_at as add_entity's; a negative side_changed_at keeps the one it
+	// has (unset: the first snapshot it's in, as NetSnapshotSender's extras_changed_at).
+	void register_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, bool replicated, const Array &state_encodings,
+			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t kind, Object *root);
+	// A registered entity's lists beside the state and the tick they last changed, for one whose lists are read every snapshot
+	// (sync properties, custom state, inputs of a predicted entity).
+	void set_side(int64_t entity_id, const Array &side, int64_t side_changed_at);
+	void unregister_entity(int64_t entity_id);
+	bool is_registered(int64_t entity_id) const;
+	int64_t get_registered_count() const;
+	// Starts a snapshot as begin does, with this snapshot's entities taken from the registry: each one replicated whose store holds a
+	// row for this tick (as NetworkSession._is_in_snapshot asks), in registration order.
+	void begin_registered(const Ref<NetCodec> &codec, Object *store, int64_t tick, bool delta_enabled, int64_t max_baseline_age,
+			bool skip_unchanged, int64_t unchanged_refresh_ticks, int64_t part_bytes, int64_t max_parts, int64_t delta_id_bit, int64_t mask_bits);
 	// Send rates by distance (NetworkSession's Send rates group): within near every snapshot, growing to slowest snapshots apart at far.
 	// snapshot_ticks: ticks between snapshots. Off (every entity every snapshot) until set, or with slowest 1.
 	void set_send_rates(double near, double far, int64_t slowest, int64_t snapshot_ticks);
@@ -83,9 +101,18 @@ private:
 		PackedByteArray bytes;
 		bool unchanged = false;
 	};
+	struct Registered {
+		EntityInfo info;
+		bool replicated = true;
+		uint64_t root_id = 0; // the root node's ObjectID; 0 for none
+	};
+
+	std::vector<Registered> m_registry;
+	std::unordered_map<int64_t, size_t> m_registry_index; // entity id -> its place in m_registry
 
 	Ref<NetCodec> m_codec;
 	Object *m_store = nullptr;
+	const class StateStore *m_rows = nullptr; // m_store as the C++ StateStore, or null
 	int64_t m_tick = 0;
 	bool m_delta_enabled = true;
 	int64_t m_max_baseline_age = 48;

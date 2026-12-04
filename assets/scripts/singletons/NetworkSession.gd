@@ -508,8 +508,9 @@ func get_type_scene(type_name: String) -> PackedScene:
 	return _types.get(type_name)
 
 
-## Starts a server. Returns OK or an error.
-func host(port: int, max_clients: int = 32) -> Error:
+## Starts a server for up to max_clients players (64 by default: room for the 40-50 a match is planned for). Returns OK or an
+## error. ENet turns away a client past the limit before the session hears of it.
+func host(port: int, max_clients: int = 64) -> Error:
 	if _driver == null:
 		return ERR_UNAVAILABLE # no tick driver, so nothing could run
 	leave()
@@ -577,6 +578,7 @@ func leave() -> void:
 	channels.world_inbox.clear() # world messages from the last session mustn't reach the next one
 	snapshot_receiver.reconcile_values.clear()
 	spawn_queue.clear()
+	snapshot_sender.clear()
 	_schema_warned.clear() # a new session warns afresh
 	snapshot_receiver.reconcile_tick = -1
 	_clock.reset()
@@ -895,6 +897,7 @@ func set_entity_owner(entity_id: int, new_owner: int) -> void:
 func _apply_owner(entity: NetworkEntity, new_owner: int) -> void:
 	var local := new_owner == get_local_peer() and new_owner != 0
 	entity.change_owner(new_owner, local, _role_for(entity, local))
+	snapshot_sender.mark_dirty(entity)
 	entity_owner_changed.emit(entity)
 
 
@@ -974,6 +977,7 @@ func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 	var parent: Node = world_root if is_instance_valid(world_root) else get_tree().current_scene
 	_entities[entity_id] = entity
 	_entity_list_dirty = true
+	snapshot_sender.mark_dirty(entity) # registered with the kept snapshot builder at the next snapshot
 	# However it goes, even if the game frees it directly, it stops being listed.
 	root.tree_exited.connect(_forget_entity.bind(entity_id), CONNECT_ONE_SHOT)
 	# Units apart from other types (projectiles are many and cheap), so a unit's cost reads on its own.
@@ -1003,14 +1007,14 @@ func refresh_entities() -> void:
 		entity.refresh_input_saving() # a server's role doesn't change with default_predicted, but this does
 		if entity.state:
 			entity.state.follows_during_rollback = follow_during_rollback
+	snapshot_sender.mark_all_dirty() # default_predicted is part of each entity's registration
 
 
 func _forget_entity(entity_id: int) -> void:
 	_entities.erase(entity_id)
 	snapshot_receiver.baselines.erase(entity_id)
 	snapshot_receiver.kinds.erase(entity_id)
-	snapshot_sender.extras_sent.erase(entity_id)
-	snapshot_sender.extras_changed_at.erase(entity_id)
+	snapshot_sender.forget(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
 		info.baselines.erase(entity_id)
 		info.simulates.erase(entity_id)
@@ -1452,13 +1456,19 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		if profiling:
 			_profile_part(&"send_inputs", mark)
 	elif _mode == Mode.SERVER:
+		# send_snapshots is the whole of it; the send.* parts split it (NetSnapshotSender.send adds its own).
+		var part_mark := mark
 		if tick % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 0:
 			relevancy.update()
+			if profiling:
+				part_mark = _profile_part(&"send.relevancy", part_mark)
 		relevancy.introduce()
+		if profiling:
+			_profile_part(&"send.introduce", part_mark)
 		if tick % _snapshot_interval() == 0:
 			snapshot_sender.send(tick)
-			if profiling:
-				_profile_part(&"send_snapshots", mark)
+		if profiling:
+			_profile_part(&"send_snapshots", mark)
 
 
 ## Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.

@@ -293,7 +293,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `add_content_hash_part(part_name: String, part: Callable) -> void`: Adds a table a server and its clients must agree on to `content_hash()`, so the handshake refuses a client whose copy differs: a game's own item or recipe list, say. `part` returns the table as a String (a hash of it is fine). Add it on every machine, before hosting or joining; adding a name again replaces its part. The base adds "tags" and "input_actions".
 - `register_type(type_name: String, scene: PackedScene) -> void`: Adds a type of entity that can be spawned. Every machine must add the same ones.
 - `get_type_scene(type_name: String) -> PackedScene`: The scene registered for this type name, or null. SpawnManager reads a type's team from it.
-- `host(port: int, max_clients: int = 32) -> int`: Starts a server. Returns OK or an error.
+- `host(port: int, max_clients: int = 64) -> int`: Starts a server for up to max_clients players (64 by default: room for the 40-50 a match is planned for). Returns OK or an error. ENet turns away a client past the limit before the session hears of it.
 - `join(address: String, port: int) -> int`: Connects to a server. joined or refused follows later. Returns OK or an error.
 - `leave() -> void`: Ends the session and removes everything it spawned. Safe to call at any time.
 - `get_mode() -> int`: Whether this machine is offline, a server or a client.

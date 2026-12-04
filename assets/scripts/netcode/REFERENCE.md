@@ -308,6 +308,10 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 
 ### Functions
 
+- `mark_dirty(entity: NetworkEntity) -> void`: This entity's registration with the kept builder needs doing (again): it's new, or its owner, prediction, replication or layout (store handle, encodings, hidden entries) changed. NetworkSession, NetworkEntity and TickStateComponent call it; nothing else need.
+- `mark_all_dirty() -> void`: Every entity needs registering again (a server feature changed, such as default_predicted).
+- `forget(entity_id: int) -> void`: An entity is gone: forgotten here and by the kept builder.
+- `clear() -> void`: Forgets every entity and the kept builder (the session ended).
 - `send(tick: int) -> void`: Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
 - `_build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: NetworkEntity[], lists_of: Dictionary, encoded: Dictionary, budget: int, header_bytes: PackedByteArray, viewer: Variant = null, full_sent: Variant = null) -> Dictionary`: One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each entity's baseline for this client, encodes it (sharing encoded between clients), leaves out the unchanged, puts the client's own first, then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. An entity far from viewer (the client's, or null) that went recently is left until it's due (`send_interval()`). An entity with no acknowledged baseline that went in full lately goes as its changes since that full (`NetworkSessionSingleton.unacked_full_baseline_ticks`). Updates info.simulates, info.view_since, info.last_sent and full_sent (info.full_sent when null). Returns {packets, part_ids, left_out, skipped_unchanged, not_due, entity_bytes}.
 - `like_entity_baseline(entity: NetworkEntity, peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: NetworkEntity[], simulates: bool) -> Array`: For an entity this client has no baseline of: another in this snapshot of the same kind (`NetworkEntity.kind`) whose state the client has acknowledged, as [entity, tick], or empty. That one must be known to the client, simulated by it or not as this one is (so the same entries are hidden from it), and its baseline valid (recent, from after the client's view of it began); the newest baseline wins, the first in the snapshot on a tie. Twin of NetSnapshotBuilder's like_entity_baseline.
@@ -494,6 +498,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 ### Signals
 
 - `recorded_value_pushed()`: A pushed entry marked `recorded` was pushed, so a replay channel reads it again.
+- `layout_changed()`: What a snapshot needs of the state list changed: its store handle (joining or leaving the store), its encodings (an auto one settled) or its hidden entries. NetworkEntity passes it on to the server's snapshot builder, which registers the entity again.
 
 ### Constants
 
@@ -551,7 +556,8 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `_blends(a: Variant, b: Variant) -> bool` *(static)*: True if a value differs between the two snapshots in a way blend() moves smoothly (same-type vectors and floats).
 - `_forget_follow() -> void`: Something else wrote the properties, so the next placement writes everything.
 - `_find_authoritative(from_tick: int, step: int) -> int`: The nearest tick with server data, starting at from_tick and looking one way (step is 1 or -1). -1 if there's none near.
-- `get_hidden_entries(simulates: bool) -> PackedInt32Array`: The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
+- `has_side_values() -> bool`: The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the server_only ones; for one that only draws it, the owner_only ones too. Don't change it. True if it has values read beside the state every snapshot: sync properties or custom state (save_state).
+- `get_hidden_entries(simulates: bool) -> PackedInt32Array`
 - `get_state_values(tick: int) -> Array`: The saved state for a tick as a plain list (a copy), or empty if it's gone.
 - `get_input_values(tick: int) -> Array`: The saved input for a tick as a plain list, or empty if it's gone.
 - `save_values(tick: int) -> Dictionary`: What a save keeps of this entity ([`SaveGame`](../save_load/REFERENCE.md#savegame)), by entry name: each state entry not marked `unsaved` as recorded at `tick` (rounded), and each sync entry as it is now, named `"sync:<entry>"`. Values not there that tick are left out.

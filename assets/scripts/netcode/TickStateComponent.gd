@@ -26,6 +26,9 @@ class_name TickStateComponent
 
 ## A pushed entry marked [code]recorded[/code] was pushed, so a replay channel reads it again.
 signal recorded_value_pushed
+## What a snapshot needs of the state list changed: its store handle (joining or leaving the store), its encodings (an auto one
+## settled) or its hidden entries. NetworkEntity passes it on to the server's snapshot builder, which registers the entity again.
+signal layout_changed
 # REFACTOR: two jobs in one class: recording and replaying this machine's own state, and placing an entity it follows from server
 # data (follow_server_at, the follow cache, extrapolation, about 300 lines). A separate follower part would make each easier to read
 # and extend (reusable, extensible). See CHANGELOG.md.
@@ -665,6 +668,11 @@ func _find_authoritative(from_tick: int, step: int) -> int:
 
 ## The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the
 ## server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
+## True if it has values read beside the state every snapshot: sync properties or custom state (save_state).
+func has_side_values() -> bool:
+	return not _syncs.is_empty() or not _custom_paths.is_empty()
+
+
 func get_hidden_entries(simulates: bool) -> PackedInt32Array:
 	return _hidden_from_all if simulates else _hidden_from_followers
 
@@ -950,6 +958,7 @@ func _settle_encoding(p: Prop, value: Variant) -> void:
 		return
 	p.encoding = StateEncoding.resolve(StateEncoding.AUTO, value)
 	_encodings_cache.clear() # an encoding changed
+	layout_changed.emit()
 	if value is Object:
 		_warn_once(p.entry, "[TickStateComponent] %s: '%s' holds an Object, which can't be copied into the history, so it won't roll back. Use save_state/load_state, or list an id." % [_root.name, p.entry])
 
@@ -1085,11 +1094,14 @@ func _join_store() -> void:
 	_store.set_carry_forward(_handle, record_only_when_changed)
 	_refresh_store_active()
 	_bind_in_store()
+	layout_changed.emit()
 
 
 func _leave_store() -> void:
 	if _handle >= 0 and _store:
 		_store.remove_entity(_handle)
+		_handle = -1
+		layout_changed.emit()
 	_handle = -1
 
 

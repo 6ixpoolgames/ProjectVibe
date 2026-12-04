@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 | Typed columns instead of Variants | `Layout::cells` in `state_store.h`, `_Layout.cells` in the twin, `StateStoreGD` | Each cell is a Variant, so any value fits (today's state lists hold arrays and dictionaries). Worker jobs (sensing, snapshot encoding, replay packing) want plain typed lanes they can read without the engine. Comes with the first job that reads the store | M |
 
+## 2026-12-04
+
+- **`last_change_tick` (C5, both twins).** The last tick an entity's row differed from the one before it: a row copied forward, or gathered equal to the tick before with nothing pushed since, isn't a change; a row written whole (`write_row`, `set_value`) is; a dead handle gives `NEVER_UNCHANGED`. Snapshots use it to leave an unchanged entity out without encoding it (netcode changelog). The commit compares each gathered value with the tick before (cheap types; pushed columns aren't compared, a push counts as a change). `state_store_selftest` checks both stores give the same answers.
+
 ## 2026-12-03
 
 - **A commit no longer deep-copies what it already holds, both twins.** Carried rows and pushed values took a full copy of every container (a pawn's 15 ability records, its effects, its tag counts) on every commit. A held value is never changed in place (every way in and out copies it), so frames and pushed values now share one copy. The mass battle's commit went from about 0.97 to 0.2 ms a tick (`mass_battle_measure -- --size=25 --spawn-distance=40 --scopes`, ~100 pawns). The determinism check agrees (2 runs of 1200 ticks); state store, tick state, rollback, crowd mover, save and arena suites pass.

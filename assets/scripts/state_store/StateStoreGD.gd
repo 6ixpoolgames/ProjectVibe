@@ -12,6 +12,8 @@ extends RefCounted
 
 ## Stored for a value whose node or property was missing that tick. [method load_row] skips it.
 const MISSING := &"__tick_state_missing__"
+## What [method last_change_tick] gives for a dead handle: later than any tick, so never taken as unchanged.
+const NEVER_UNCHANGED := 1 << 62
 
 const _SLOT_BITS := 20
 const _SLOT_MASK := (1 << 20) - 1
@@ -26,6 +28,8 @@ class _Entity:
 	var round_values := true
 	var carry_forward := false
 	var changed := true             # a carry-forward entity is read at the next commit
+	var pushed_since_commit := true # a pushed value arrived since the last commit (last_change_tick)
+	var changed_tick := -1          # last_change_tick
 	var freed_tick := -1
 	var owner_id := 0
 	var depth := 0
@@ -166,6 +170,8 @@ func add_entity(layout_index: int, owner: Object) -> int:
 	# A reused slot starts clean: nothing of its last occupant's carries over.
 	entity.carry_forward = false
 	entity.changed = true
+	entity.pushed_since_commit = true
+	entity.changed_tick = -1
 	entity.written_tick = -1
 	entity.written = []
 	entity.written_mask = PackedByteArray()
@@ -287,6 +293,7 @@ func push(handle: int, column: int, value: Variant) -> void:
 	if layout == null or column < 0 or column >= layout.width:
 		return
 	layout.slots[handle & _SLOT_MASK].pushed[column] = StateEncoding.copy_value(value)
+	layout.slots[handle & _SLOT_MASK].pushed_since_commit = true
 
 
 ## On: a commit copies this entity's previous row forward, reading no node, unless it was marked changed since the last commit (an
@@ -394,6 +401,7 @@ func write_row(handle: int, tick: int, values: Array) -> bool:
 	layout.row_tick[row] = tick
 	layout.row_generation[row] = entity.generation
 	entity.newest = maxi(entity.newest, tick)
+	entity.changed_tick = maxi(entity.changed_tick, tick) # written whole: taken as a change
 	return true
 
 
@@ -439,6 +447,8 @@ func set_value(handle: int, column: int, tick: int, value: Variant) -> bool:
 	if column < 0 or column >= layout.width:
 		return false
 	layout.cells[((handle & _SLOT_MASK) * _depth + _frame_of(tick)) * layout.width + column] = StateEncoding.copy_value(value)
+	var entity := layout.slots[handle & _SLOT_MASK]
+	entity.changed_tick = maxi(entity.changed_tick, tick) # a value overwritten: taken as a change
 	return true
 
 
@@ -467,6 +477,15 @@ func load_row(handle: int, tick: int) -> bool:
 func newest_tick(handle: int) -> int:
 	var entity := _entity_of(handle)
 	return entity.newest if entity else -1
+
+
+## The last tick this entity's row differed from the row before it (-1: none yet). A row copied forward, or gathered equal to the tick
+## before with nothing pushed since, isn't a change; a row written whole ([method write_row], [method set_value]) always is. So a row at
+## any tick after this one is the same as at this one: a snapshot can leave the entity out against a baseline from then on without
+## encoding it. Never later than it should be, only earlier is possible. A dead handle gives [constant NEVER_UNCHANGED].
+func last_change_tick(handle: int) -> int:
+	var entity := _entity_of(handle)
+	return entity.changed_tick if entity else NEVER_UNCHANGED
 
 
 ## One column of a layout at a tick: {"handles": PackedInt64Array, "values": Array}, for every row held for that tick.
@@ -639,6 +658,10 @@ func _commit_one(layout: _Layout, slot: int, tick: int, may_carry: bool) -> bool
 		layout.row_tick[row_now] = tick
 		layout.row_generation[row_now] = entity.generation
 		entity.newest = maxi(entity.newest, tick)
+		# Copied forward: the same row, unless a pushed value arrived meanwhile.
+		if entity.pushed_since_commit and tick > entity.changed_tick:
+			entity.changed_tick = tick
+		entity.pushed_since_commit = false
 		_rows_carried += 1
 		return true
 	var nodes: Array = []
@@ -674,6 +697,19 @@ func _commit_one(layout: _Layout, slot: int, tick: int, may_carry: bool) -> bool
 	layout.row_tick[row] = tick
 	layout.row_generation[row] = entity.generation
 	entity.newest = maxi(entity.newest, tick)
+	# A change since the tick before: anything pushed meanwhile, no row then, or a gathered value of another type or value. Pushed
+	# columns aren't compared (they'd be deep compares; a push is taken as a change). As the C++ store.
+	if tick > entity.changed_tick:
+		var differs := entity.pushed_since_commit or not _row_held(layout, slot, entity.generation, entity.depth, tick - 1)
+		if not differs:
+			var before := (slot * _depth + _frame_of(tick - 1)) * layout.width
+			for c in layout.width:
+				if not layout.pushed[c] and (typeof(layout.cells[base + c]) != typeof(layout.cells[before + c]) or layout.cells[base + c] != layout.cells[before + c]):
+					differs = true
+					break
+		if differs:
+			entity.changed_tick = tick
+	entity.pushed_since_commit = false
 	entity.changed = false
 	# Used: a re-run of this tick (a rollback) writes its own, and must not find this run's left over.
 	entity.written_tick = -1

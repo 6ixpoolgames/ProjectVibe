@@ -13,9 +13,92 @@ var extras_sent := {}
 ## Entity id -> the snapshot tick those last changed: an entity is left out of a snapshot only if they didn't change since its baseline.
 var extras_changed_at := {}
 
+# The C++ builder kept from snapshot to snapshot (NetSnapshotBuilder's registry), or null before the first snapshot that can use it. Each
+# entity is registered with it once, and again only when its registration changes (mark_dirty): no per-entity work per snapshot in
+# GDScript, except for the few whose lists are read every snapshot (_polled) and the players' own (_owned, for missed inputs).
+var _builder: Object = null
+var _dirty := {} # entity id -> NetworkEntity: to register (again) at the next snapshot, in the order they were marked
+var _polled := {} # entity id -> NetworkEntity: sync properties, custom state, or predicted (its input goes to other clients)
+var _owned := {} # entity id -> NetworkEntity: owned by a player, whose missed inputs each snapshot reports
+
 
 func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
+
+
+## This entity's registration with the kept builder needs doing (again): it's new, or its owner, prediction, replication or layout
+## (store handle, encodings, hidden entries) changed. NetworkSession, NetworkEntity and TickStateComponent call it; nothing else need.
+func mark_dirty(entity: NetworkEntity) -> void:
+	if entity and entity.entity_id > 0:
+		_dirty[entity.entity_id] = entity
+
+
+## Every entity needs registering again (a server feature changed, such as default_predicted).
+func mark_all_dirty() -> void:
+	for entity: NetworkEntity in session.get_entities():
+		mark_dirty(entity)
+
+
+## An entity is gone: forgotten here and by the kept builder.
+func forget(entity_id: int) -> void:
+	_dirty.erase(entity_id)
+	_polled.erase(entity_id)
+	_owned.erase(entity_id)
+	extras_sent.erase(entity_id)
+	extras_changed_at.erase(entity_id)
+	if _builder:
+		_builder.unregister_entity(entity_id)
+
+
+## Forgets every entity and the kept builder (the session ended).
+func clear() -> void:
+	_builder = null
+	_dirty.clear()
+	_polled.clear()
+	_owned.clear()
+	extras_sent.clear()
+	extras_changed_at.clear()
+
+
+# The kept builder, made the first time it can be used (the library and the C++ state store are there) with every entity registered,
+# or null to build in GDScript (_build_for_peer_gd).
+func _kept_builder() -> Object:
+	if _builder:
+		return _builder
+	var store: Object = session._driver.store if session._driver else null
+	if session._codec == null or not ClassDB.class_exists(&"NetSnapshotBuilder") or store == null or not ClassDB.is_parent_class(store.get_class(), &"StateStore"):
+		return null
+	_builder = ClassDB.instantiate(&"NetSnapshotBuilder")
+	_dirty.clear()
+	mark_all_dirty()
+	return _builder
+
+
+# Registers the entities marked since the last snapshot, in the session's entity order (registration order is snapshot order).
+func _register_dirty() -> void:
+	if _dirty.is_empty():
+		return
+	for entity_id: int in _dirty:
+		var entity: NetworkEntity = _dirty[entity_id]
+		if not is_instance_valid(entity) or session.get_entity(entity_id) != entity:
+			continue
+		var state := entity.state
+		var predicted := entity.is_predicted or session.default_predicted
+		if state == null:
+			_builder.register_entity(entity_id, -1, entity.owner_peer, predicted, false, [], PackedInt32Array(), PackedInt32Array(), [], entity.kind, null)
+			continue
+		_builder.register_entity(entity_id, state.get_store_handle(), entity.owner_peer, predicted, entity.is_replicated,
+			state.get_state_encodings(), state.get_hidden_entries(true), state.get_hidden_entries(false), _side_lists(entity, session._driver.tick),
+			entity.kind, entity.get_parent())
+		if state.has_side_values() or predicted:
+			_polled[entity_id] = entity
+		else:
+			_polled.erase(entity_id)
+		if entity.owner_peer != 0:
+			_owned[entity_id] = entity
+		else:
+			_owned.erase(entity_id)
+	_dirty.clear()
 
 
 ## Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
@@ -24,39 +107,37 @@ func send(tick: int) -> void:
 	# a client that joins later gets a full snapshot at the next snapshot tick.
 	if not session._has_welcomed_peer():
 		return
+	var profiling: bool = session._driver.profile_enabled
+	var mark := Time.get_ticks_usec() if profiling else 0
 	# Each client gets each entity's changes since its baseline: the newest snapshot whose part holding that entity it acknowledged (_on_ack).
 	# An encoding is made once per entity and baseline and shared. Entities are encoded one by one and cut into parts (SNAPSHOT_PART_BYTES), each
 	# its own packet with the same tick; which entities went in which part is kept per client, so an ACK can say which arrived.
-	var in_snapshot: Array[NetworkEntity] = []
-	for entity: NetworkEntity in session.get_entities():
-		if session._is_in_snapshot(entity, tick):
-			in_snapshot.append(entity)
+	# With the kept C++ builder (NetSnapshotBuilder), the entities are registered with it and it picks this snapshot's itself; GDScript
+	# only reads the lists of those whose lists change (sync properties, custom state, a predicted entity's input).
+	var builder: Object = _kept_builder()
+	var prepared := _prepare_snapshot(tick, builder)
+	var in_snapshot: Array[NetworkEntity] = prepared[0]
+	var lists_of: Dictionary = prepared[1]
+	var missed_by_peer: Dictionary = prepared[2]
 	var server_features := 0
 	for i in session.SERVER_FEATURES.size():
 		if session.get(session.SERVER_FEATURES[i]):
 			server_features |= 1 << i
-	var missed_by_peer: Dictionary = {}
-	for entity: NetworkEntity in session.get_entities():
-		missed_by_peer[entity.owner_peer] = int(missed_by_peer.get(entity.owner_peer, 0)) + entity.missed_inputs
-	# Each entity's server-only values (sync and custom) as sent now, and the tick they last changed: an entity is left out of a
-	# client's snapshot only if these didn't change since its baseline either. Its lists beside the state, gathered once a snapshot
-	# for every client's encodings of it (entity_bytes).
-	var lists_of: Dictionary = {} # entity id -> [sync values, sync encodings, input values, input encodings, custom values]
-	for entity: NetworkEntity in in_snapshot:
-		var extras := [entity.state.get_sync_values(), entity.state.get_custom_values(tick)]
-		var sent: Variant = extras_sent.get(entity.entity_id)
-		if sent == null or sent != extras:
-			extras_sent[entity.entity_id] = extras
-			extras_changed_at[entity.entity_id] = tick
-		lists_of[entity.entity_id] = _side_lists(entity, tick, extras[0], extras[1])
 	session.stats["snapshots_encoded"] += 1
 	# The server's load, the same for every client and part, worked out once.
 	var load_byte := clampi(roundi(session._driver.load_average * 100.0), 0, 255)
 	# Per snapshot as they really go: every snapshot interval of ticks (30 ticks at a rate of 20 gives every 2 ticks, 15 a second).
 	var budget: int = roundi(float(session.snapshot_bytes_per_second) * session.get_snapshot_interval() / session._driver.get_tick_rate()) if session.snapshot_bytes_per_second > 0 else 0
+	if profiling:
+		mark = session._profile_part(&"send.gather", mark)
 	# Each client's snapshot in one C++ call (NetSnapshotBuilder) when the library and the C++ state store are there; else in GDScript,
 	# its twin (_build_for_peer_gd), which gives the same packets.
-	var builder: Object = _native_builder(tick, in_snapshot, lists_of)
+	if builder:
+		_begin_kept(builder, tick)
+	if profiling:
+		mark = session._profile_part(&"send.builder", mark)
+	var build_usec := 0
+	var packets_usec := 0
 	# GDScript's encodings, shared between clients. Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is
 	# "in full". Holds [bytes, unchanged].
 	var encoded: Dictionary = {}
@@ -79,9 +160,12 @@ func send(tick: int) -> void:
 		# Deltas against an unacknowledged full only once this client has acknowledged a snapshot: one still joining drops snapshots
 		# unread (its clock isn't set), so its fulls would be baselines it never had (measured: ~200 deltas a client it couldn't rebuild).
 		var full_sent: Dictionary = info.full_sent if info.acknowledged_snapshot >= 0 else {}
+		var build_started := Time.get_ticks_usec() if profiling else 0
 		var built: Dictionary = builder.build_for_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, budget,
 			header.data_array, viewer, info.has_view, info.view_yaw, info.last_sent, full_sent) if builder \
 			else _build_for_peer_gd(peer, info, tick, in_snapshot, lists_of, encoded, budget, header.data_array, viewer, full_sent)
+		if profiling:
+			build_usec += Time.get_ticks_usec() - build_started
 		info.left_out = built["left_out"]
 		session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + int(built["skipped_unchanged"])
 		session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + int(built["not_due"])
@@ -94,11 +178,73 @@ func send(tick: int) -> void:
 				sent_parts.erase(old_tick)
 		session.stats["snapshots_sent"] += 1 # one per client, with the bytes it carries below
 		session.stats["snapshot_bytes"] += int(built["entity_bytes"])
+		var send_started := Time.get_ticks_usec() if profiling else 0
 		for packet: PackedByteArray in built["packets"]:
 			session._send(peer, packet, false)
+		if profiling:
+			packets_usec += Time.get_ticks_usec() - send_started
+	# The per-client loop's parts: building (C++ or its twin), handing packets to ENet, and the rest (header, viewer, records).
+	if profiling:
+		var profile: Dictionary = session._driver.profile
+		profile[&"send.build_peers"] = int(profile.get(&"send.build_peers", 0)) + build_usec
+		profile[&"send.packets"] = int(profile.get(&"send.packets", 0)) + packets_usec
+		profile[&"send.peer_other"] = int(profile.get(&"send.peer_other", 0)) + Time.get_ticks_usec() - mark - build_usec - packets_usec
 
 
-# The C++ builder for this snapshot, with every entity in it added, or null when the library or the C++ state store isn't there.
+# What a snapshot needs before any client's: [in_snapshot, lists_of, missed_by_peer]. With the kept builder, the entities marked since
+# the last snapshot are registered and the lists that change are read and handed to it (in_snapshot and lists_of stay empty: the builder
+# picks the entities itself); without it, every entity in this snapshot and its lists (lists_of: entity id -> [sync values, sync
+# encodings, input values, input encodings, custom values]). missed_by_peer: each player's missed inputs, for its header.
+func _prepare_snapshot(tick: int, builder: Object) -> Array:
+	var in_snapshot: Array[NetworkEntity] = []
+	var lists_of: Dictionary = {}
+	var missed_by_peer: Dictionary = {}
+	if builder:
+		_register_dirty()
+		for entity_id: int in _polled:
+			var entity: NetworkEntity = _polled[entity_id]
+			if session._is_in_snapshot(entity, tick):
+				var side := _side_lists_noting_changes(entity, tick)
+				builder.set_side(entity_id, side, int(extras_changed_at.get(entity_id, tick)))
+		for entity_id: int in _owned:
+			var entity: NetworkEntity = _owned[entity_id]
+			missed_by_peer[entity.owner_peer] = int(missed_by_peer.get(entity.owner_peer, 0)) + entity.missed_inputs
+		return [in_snapshot, lists_of, missed_by_peer]
+	for entity: NetworkEntity in session.get_entities():
+		if session._is_in_snapshot(entity, tick):
+			in_snapshot.append(entity)
+		missed_by_peer[entity.owner_peer] = int(missed_by_peer.get(entity.owner_peer, 0)) + entity.missed_inputs
+	# Each entity's server-only values (sync and custom) as sent now, and the tick they last changed, and its lists beside the state,
+	# gathered once a snapshot for every client's encodings of it (entity_bytes).
+	for entity: NetworkEntity in in_snapshot:
+		lists_of[entity.entity_id] = _side_lists_noting_changes(entity, tick)
+	return [in_snapshot, lists_of, missed_by_peer]
+
+
+# This snapshot on the kept builder: its settings, and its entities from the registry (those replicated with a row this tick).
+func _begin_kept(builder: Object, tick: int) -> void:
+	builder.begin_registered(session._codec, session._driver.store, tick, session.delta_snapshots_enabled, session.DELTA_MAX_BASELINE_AGE,
+		session.skip_unchanged_entities, session.unchanged_refresh_ticks, session.SNAPSHOT_PART_BYTES, session.MAX_SNAPSHOT_PARTS,
+		session.DELTA_ID_BIT, session.DELTA_MASK_BITS)
+	builder.set_send_rates(session.send_rate_near_distance, session.send_rate_far_distance, session.slowest_send_interval,
+		session.get_snapshot_interval())
+	builder.set_unacked_full_ticks(session.unacked_full_baseline_ticks)
+	builder.set_like_entity_deltas(session.deltas_from_like_entities)
+
+
+# An entity's lists beside its state for this snapshot ([method _side_lists]), noting in extras_changed_at the tick its sync and custom
+# values last changed: an entity is left out of a client's snapshot only if these didn't change since its baseline either.
+func _side_lists_noting_changes(entity: NetworkEntity, tick: int) -> Array:
+	var extras := [entity.state.get_sync_values(), entity.state.get_custom_values(tick)]
+	var sent: Variant = extras_sent.get(entity.entity_id)
+	if sent == null or sent != extras:
+		extras_sent[entity.entity_id] = extras
+		extras_changed_at[entity.entity_id] = tick
+	return _side_lists(entity, tick, extras[0], extras[1])
+
+
+# A C++ builder for one snapshot of these entities, added one by one, or null when the library or the C++ state store isn't there. The
+# tests compare it with _build_for_peer_gd on cases made by hand (an entity may be added more than once).
 func _native_builder(tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dictionary) -> Object:
 	if session._codec == null or not ClassDB.class_exists(&"NetSnapshotBuilder") or in_snapshot.is_empty() \
 			or not ClassDB.is_parent_class(in_snapshot[0].state.get_store().get_class(), &"StateStore"):
@@ -168,6 +314,15 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 			var interval := send_interval(entity.get_position_or_null(), viewer, info.has_view, info.view_yaw)
 			if interval > 1 and tick - int(info.last_sent[entity.entity_id]) < interval * snapshot_ticks:
 				not_due += 1
+				continue
+		# Unchanged since its baseline by the store's own record (last_change_tick), the baseline row still held: left out without
+		# encoding it, as it would be below once encoded. Twin of NetSnapshotBuilder's.
+		if baseline >= 0 and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
+				and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
+			var store: Object = entity.state.get_store()
+			var handle := entity.state.get_store_handle()
+			if store and store.last_change_tick(handle) <= baseline and store.has_row(handle, baseline):
+				skipped += 1
 				continue
 		var made: Array
 		if not donor.is_empty(): # not shared: which like entity a client has differs
