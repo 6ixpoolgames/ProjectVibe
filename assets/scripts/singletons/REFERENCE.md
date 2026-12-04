@@ -289,6 +289,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 ### Functions
 
 - `_new_peer(welcomed: bool) -> NetworkSessionSingleton.PeerRecord`: A new client's record. Tests make theirs with this too.
+- `loaded_packet(built: int) -> PackedByteArray` *(static)*: A client's LOADED: how many entities it has built, while its server is held (the loading barrier, `peers_loaded()`).
 - `add_content_hash_part(part_name: String, part: Callable) -> void`: Adds a table a server and its clients must agree on to `content_hash()`, so the handshake refuses a client whose copy differs: a game's own item or recipe list, say. `part` returns the table as a String (a hash of it is fine). Add it on every machine, before hosting or joining; adding a name again replaces its part. The base adds "tags" and "input_actions".
 - `register_type(type_name: String, scene: PackedScene) -> void`: Adds a type of entity that can be spawned. Every machine must add the same ones.
 - `get_type_scene(type_name: String) -> PackedScene`: The scene registered for this type name, or null. SpawnManager reads a type's team from it.
@@ -326,11 +327,14 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void`: Sends bytes straight away, past `packet_filter`. NetDebugModule hands it to its fake network to send what it held back.
 - `_on_packet(peer: int, bytes: PackedByteArray) -> void`: Everything arriving comes through here. Connection packets act at once. Inputs and snapshots wait for the next tick, so they're applied at a fixed point in the tick's order.
 - `handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void`: Acts on one arrived packet, after `packet_filter`. NetDebugModule hands it to its fake network to deliver what it held back.
+- `hello_packet(build_hash: int) -> PackedByteArray` *(static)*: A client's HELLO: this build's protocol and its `content_hash()`, which the server checks before it welcomes it.
+- `ping_packet(sent_usec: int) -> PackedByteArray` *(static)*: A client's PING, stamped with when it went (microseconds); the server's PONG sends the stamp back with its tick.
 - `_jump_back_if_drifted() -> void`: Client: jumps the tick back to its target if it has drifted too far. Checked every frame, so a client that froze is back on time at once. The clock goes by the fastest recent ping, so a lag spike doesn't look like falling behind.
 - `kind_of(type_name: String, definition_uid: int, faction_uid: int) -> int` *(static)*: An entity's kind (`NetworkEntity.kind`) from its type and a unit's definition and faction UIDs (0: none). The same on every machine of one build, so a client knows an entity's kind from its spawn, before it's built.
 - `_profile_part(part: StringName, mark: int) -> int`: Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.
 - `get_snapshot_interval() -> int`: Ticks between snapshots: a server sends one when the tick is a multiple of this. 1 without a tick driver.
 - `_send_inputs(tick: int) -> void`: Client: sends this tick's input for each entity it controls, plus a few past ones in case some were lost.
+- `input_packet(entity_id: int, tick: int, newest_read: int, inputs: Array, encodings: Array) -> PackedByteArray` *(static)*: A client's INPUT for one entity: inputs holds its input lists newest first (tick, tick - 1, ...), at most `MAX_INPUTS_PER_PACKET`, with their encodings; newest_read is the newest snapshot tick it has read (-1: none), for lag compensation. The newest goes whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat costs a few bytes.
 - `get_input_redundancy() -> int`: Client: how many inputs each packet carries now: `input_redundancy_on_loss` while the server reported a missed input in the last `loss_redundancy_seconds`, else `input_redundancy`.
 - `_on_input(peer: int, bytes: PackedByteArray, tick: int) -> void`: Server: stores a client's inputs for the ticks they belong to. Only the owner may send them, and they're cleaned first.
 - `_note_input_timing(peer: int, newest: int, acknowledged: int, tick: int) -> void`: Server: how early this input packet arrived, for time dilation. Only packets with something new count (a duplicate isn't late input). What a client acknowledges only moves forward, and a client can't have seen the future.

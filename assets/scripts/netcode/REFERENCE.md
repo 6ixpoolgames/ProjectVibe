@@ -248,6 +248,7 @@ Which entities each client is told of, and when (netcode spec 19): its list of k
 - `update() -> void`
 - `update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: float) -> void`: Server: one client's pass of `update()` (also right after its handshake). The viewer and distance are worked out once for it.
 - `send_view() -> void`
+- `view_packet(at: Vector3, yaw: float) -> PackedByteArray` *(static)*: A client's VIEW: where its camera is and its yaw (the camera looks along its -z), as floats.
 - `on_view(peer: int, bytes: PackedByteArray) -> void`
 - `peers_knowing(entity_id: int) -> int[]`
 
@@ -276,6 +277,7 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 ### Functions
 
 - `on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
+- `read_header(buffer: StreamPeerBuffer) -> Dictionary` *(static)*: A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin, margin_long, missed, features, load_percent, load_step, part, part_count, count}. Empty if it's too short to hold one.
 - `apply_kept_entry(entity: NetworkEntity, tick: int, item: Array) -> void`: Client: what a snapshot said of an entity before it was built (`NetSpawnQueue.keep_entry()`), applied once it is: its sync values and its state on that tick, so it starts where the server has it even if nothing about it changes again.
 - `rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
 - `rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant`: `rebuild_from_delta()` for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
@@ -284,7 +286,9 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `lists_fit(entity: NetworkEntity, item: Array) -> bool`
 - `reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
 - `send_acks() -> void`: Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first), then per tick its tick u32, part count u8 and a bit per part (1: read, every entity in it). Unreliable: a lost ACK only keeps older baselines in use.
+- `ack_packet(reads: Dictionary) -> PackedByteArray` *(static)*: An ACK for the parts read (tick -> [NetworkSessionSingleton.PartsRead]): the newest `NetworkSessionSingleton.MAX_ACK_ENTRIES` ticks, newest first.
 - `note_part_read(tick: int, part: int, part_count: int) -> void`: Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
+- `mark_part_read(reads: Dictionary, tick: int, part: int, part_count: int) -> void` *(static)*: Notes in reads (tick -> [NetworkSessionSingleton.PartsRead]) that this part of that tick's snapshot was read, for `ack_packet()`.
 - `apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
 - `move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
 - `interpolation_ticks() -> float`: How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two to blend between.

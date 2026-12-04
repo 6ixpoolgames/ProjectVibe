@@ -454,10 +454,15 @@ func _report_loaded() -> void:
 	if built == _built_sent:
 		return
 	_built_sent = built
+	_send(1, loaded_packet(built), true)
+
+
+## A client's LOADED: how many entities it has built, while its server is held (the loading barrier, [method peers_loaded]).
+static func loaded_packet(built: int) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.LOADED)
 	buffer.put_u32(built)
-	_send(1, buffer.data_array, true)
+	return buffer.data_array
 
 
 func _physics_process(_delta: float) -> void:
@@ -1173,11 +1178,16 @@ func _on_peer_disconnected(peer: int) -> void:
 
 
 func _on_connected_to_server() -> void:
+	_send(1, hello_packet(content_hash()), true)
+
+
+## A client's HELLO: this build's protocol and its [method content_hash], which the server checks before it welcomes it.
+static func hello_packet(build_hash: int) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.HELLO)
 	buffer.put_u32(NetPackets.PROTOCOL_VERSION)
-	buffer.put_64(content_hash())
-	_send(1, buffer.data_array, true)
+	buffer.put_64(build_hash)
+	return buffer.data_array
 
 
 func _on_connection_failed() -> void:
@@ -1260,10 +1270,15 @@ func _ping_if_due() -> void:
 	if now < _next_ping_usec:
 		return
 	_next_ping_usec = now + int((PING_INTERVAL if _clock_ready else PING_INTERVAL_STARTING) * 1000000.0)
+	_send(1, ping_packet(now), false)
+
+
+## A client's PING, stamped with when it went (microseconds); the server's PONG sends the stamp back with its tick.
+static func ping_packet(sent_usec: int) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.PING)
-	buffer.put_u64(now)
-	_send(1, buffer.data_array, false)
+	buffer.put_u64(sent_usec)
+	return buffer.data_array
 
 
 func _on_ping(peer: int, bytes: PackedByteArray) -> void:
@@ -1469,31 +1484,40 @@ func _send_inputs(tick: int) -> void:
 	for entity: NetworkEntity in get_entities():
 		if not entity.is_local or entity.state == null:
 			continue
-		var buffer := NetPackets.new_buffer()
-		buffer.put_u8(NetPackets.Type.INPUT)
-		buffer.put_u32(entity.entity_id)
-		buffer.put_u32(tick)
+		var inputs: Array = []
+		for t in range(tick, tick - mini(get_input_redundancy(), MAX_INPUTS_PER_PACKET), -1):
+			var values := entity.state.get_input_values(t)
+			if values.is_empty():
+				break
+			inputs.append(values)
 		# The newest snapshot this client has read any of, for lag compensation (how far back it can be seeing). Delta baselines come
 		# from ACK packets. -1 if none yet.
-		buffer.put_32(snapshot_receiver.newest_read_tick)
-		var count := 0
-		for t in range(tick, tick - mini(get_input_redundancy(), MAX_INPUTS_PER_PACKET), -1):
-			if entity.state.get_input_values(t).is_empty():
-				break
-			count += 1
-		buffer.put_u8(count)
-		var encodings := entity.state.get_input_encodings()
-		# The newest whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat costs a few bytes.
-		var newer: Array = entity.state.get_input_values(tick)
-		NetPackets.write_list(buffer, newer, encodings)
-		for i in range(1, count):
-			var older: Array = entity.state.get_input_values(tick - i)
-			var changes: Array = NetDeltas.delta_state_lists(older, newer, encodings, 0)
-			if changes.is_empty():
-				changes = [[], []] # can't be put as changes: an empty list, which the server refuses, ends the packet's inputs there
-			NetPackets.write_list(buffer, changes[0], changes[1])
-			newer = older
-		_send(1, buffer.data_array, false)
+		_send(1, input_packet(entity.entity_id, tick, snapshot_receiver.newest_read_tick, inputs, entity.state.get_input_encodings()), false)
+
+
+## A client's INPUT for one entity: inputs holds its input lists newest first (tick, tick - 1, ...), at most
+## [constant MAX_INPUTS_PER_PACKET], with their encodings; newest_read is the newest snapshot tick it has read (-1: none), for lag
+## compensation. The newest goes whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat
+## costs a few bytes.
+static func input_packet(entity_id: int, tick: int, newest_read: int, inputs: Array, encodings: Array) -> PackedByteArray:
+	var buffer := NetPackets.new_buffer()
+	buffer.put_u8(NetPackets.Type.INPUT)
+	buffer.put_u32(entity_id)
+	buffer.put_u32(tick)
+	buffer.put_32(newest_read)
+	buffer.put_u8(inputs.size())
+	if inputs.is_empty():
+		return buffer.data_array
+	var newer: Array = inputs[0]
+	NetPackets.write_list(buffer, newer, encodings)
+	for i in range(1, inputs.size()):
+		var older: Array = inputs[i]
+		var changes: Array = NetDeltas.delta_state_lists(older, newer, encodings, 0)
+		if changes.is_empty():
+			changes = [[], []] # can't be put as changes: an empty list, which the server refuses, ends the packet's inputs there
+		NetPackets.write_list(buffer, changes[0], changes[1])
+		newer = older
+	return buffer.data_array
 
 
 ## Client: how many inputs each packet carries now: [member input_redundancy_on_loss] while the server reported a missed input in the

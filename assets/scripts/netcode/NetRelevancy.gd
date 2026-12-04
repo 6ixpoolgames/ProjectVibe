@@ -197,13 +197,18 @@ func send_view() -> void:
 				break
 	if at == null:
 		return
+	session._send(1, view_packet(at, yaw), false)
+
+
+## A client's VIEW: where its camera is and its yaw (the camera looks along its -z), as floats.
+static func view_packet(at: Vector3, yaw: float) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.VIEW)
-	buffer.put_float((at as Vector3).x)
-	buffer.put_float((at as Vector3).y)
-	buffer.put_float((at as Vector3).z)
+	buffer.put_float(at.x)
+	buffer.put_float(at.y)
+	buffer.put_float(at.z)
 	buffer.put_float(yaw)
-	session._send(1, buffer.data_array, false)
+	return buffer.data_array
 
 
 # Server: a client's view. Checked before it's trusted, as everything from a client is.
