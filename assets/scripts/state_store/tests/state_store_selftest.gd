@@ -27,6 +27,7 @@ func _ready() -> void:
 		_test_gone_nodes(kind[1].call())
 		_test_tripwire(kind[1].call())
 		_test_carry_forward(kind[1].call())
+		_test_last_change(kind[1].call()) # Claude 2026-12-04 (C5)
 		_test_pushed_with_node(kind[1].call())
 		_test_long_moves(kind[1].call())
 	if kinds.size() == 2:
@@ -235,6 +236,34 @@ func _test_tripwire(store: Object) -> void:
 	_check(store.verify_nodes(1).is_empty(), "the tripwire is quiet while nodes hold what was committed")
 	thing.count += 1
 	_check(store.verify_nodes(1) == PackedInt64Array([handle]), "and names an entity something changed outside a tick")
+	thing.free()
+
+
+# Claude 2026-12-04 (C5): last_change_tick, which a snapshot uses to leave an unchanged entity out without encoding it: a gathered row
+# equal to the one before isn't a change, a different one is, a copied-forward row isn't, a row written whole is; a dead handle is never
+# unchanged. Both stores, the same answers.
+func _test_last_change(store: Object) -> void:
+	var thing := _thing()
+	var handle: int = store.add_entity(_layout(store), thing)
+	_bind(store, handle, thing)
+	store.commit(1)
+	_check_equal(store.last_change_tick(handle), 1, "last change: the first row is a change")
+	store.commit(2)
+	_check_equal(store.last_change_tick(handle), 1, "last change: a row gathered the same as the one before isn't")
+	thing.count = 5
+	store.commit(3)
+	store.commit(4)
+	_check_equal(store.last_change_tick(handle), 3, "last change: a value changed is, and stays the last until another")
+	store.set_carry_forward(handle, true)
+	store.commit(5)
+	store.commit(6)
+	_check_equal(store.last_change_tick(handle), 3, "last change: copied forward, or read again unchanged, isn't")
+	store.write_row(handle, 7, store.get_row(handle, 6))
+	_check_equal(store.last_change_tick(handle), 7, "last change: a row written whole is taken as one")
+	store.commit(9) # tick 8 never committed: no row before to compare with
+	_check_equal(store.last_change_tick(handle), 9, "last change: with no row for the tick before, a gathered row is one")
+	store.remove_entity(handle)
+	_check(store.last_change_tick(handle) >= 1 << 62, "last change: a dead handle is never unchanged")
 	thing.free()
 
 

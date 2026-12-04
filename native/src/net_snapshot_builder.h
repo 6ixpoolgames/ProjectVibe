@@ -1,13 +1,20 @@
 // Written by Claude (claude-opus-5-5), 2026-12-03. History: native/CHANGELOG.md.
 // NetSnapshotBuilder: builds each client's snapshot packets on the server in one call per client, reading entity state in place from
 // the C++ StateStore. The twin of NetSnapshotSender._build_for_peer_gd in GDScript, which gives the same packets
-// (tests/net_session_selftest compares them). NetSnapshotSender makes one per snapshot when the library and the C++ store are there.
+// (tests/net_session_selftest compares them).
+//
+// Two ways to use it. Kept (what the server does): NetSnapshotSender keeps one for the session, with every entity registered once and
+// every client's snapshot records held here (baselines, what went when, which parts of which snapshot held what), told of changes as they
+// happen (introductions, culls, acknowledgements) rather than handed them each snapshot. Made for one snapshot (what tests do with cases
+// made by hand): begin, add_entity for each entity, and build_for_peer with the client's records as Dictionaries.
 //
 // Why this exists: the per-client loop in GDScript (baselines, encodings, ordering, cutting into parts, packets) was most of a snapshot
 // send once encoding itself had moved to C++ (netcode changelog, 2026-12-03); it grows with every client.
 #pragma once
 
+#include "job_scheduler.h"
 #include "net_codec.h"
+#include "state_store.h"
 
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -15,12 +22,20 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_int64_array.hpp>
 
+#include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace godot {
+
+class StateStore;
 
 class NetSnapshotBuilder : public RefCounted {
 	GDCLASS(NetSnapshotBuilder, RefCounted)
@@ -35,6 +50,77 @@ public:
 	void add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
 			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at,
 			const Variant &position = Variant(), int64_t kind = 0);
+
+	// --- Kept: entities -------------------------------------------------------------------------------------------------------
+	// Each entity is registered once, and again only when something here changes (its owner, whether it's predicted, replicated or
+	// always relevant, its layout: store handle, encodings, hidden entries), and unregistered when it's gone. Registration order is
+	// snapshot order (the session's entity order); registering again keeps an entity's place. root is the entity's root node: its global
+	// position is read here for send rates and relevancy, as NetworkEntity.get_position_or_null reads it. side as add_entity's; its
+	// changed tick is set by the first snapshot it's in (as NetSnapshotSender's extras_changed_at) and by set_side.
+	void register_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, bool replicated, const Array &state_encodings,
+			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t kind, Object *root,
+			bool always_relevant = false);
+	// A registered entity's lists beside the state and the tick they last changed (negative: keep the one it has), for one whose lists
+	// are read every snapshot (sync properties, custom state, inputs of a predicted entity).
+	void set_side(int64_t entity_id, const Array &side, int64_t side_changed_at);
+	// Gone: unregistered, and forgotten in every client's records (as NetworkSession._forget_entity).
+	void unregister_entity(int64_t entity_id);
+	bool is_registered(int64_t entity_id) const;
+	int64_t get_registered_count() const;
+	// Starts a snapshot as begin does, with this snapshot's entities taken from the registry: each one replicated whose store holds a
+	// row for this tick (as NetworkSession._is_in_snapshot asks), in registration order.
+	void begin_registered(const Ref<NetCodec> &codec, Object *store, int64_t tick, bool delta_enabled, int64_t max_baseline_age,
+			bool skip_unchanged, int64_t unchanged_refresh_ticks, int64_t part_bytes, int64_t max_parts, int64_t delta_id_bit, int64_t mask_bits);
+
+	// --- Kept: clients' records -----------------------------------------------------------------------------------------------
+	// A client's snapshot records live here: which entities it was told of (a copy of NetworkSession's PeerRecord.known, told of each
+	// change), its acknowledged baselines, which of them it simulates, when its view of each began, what the last snapshot left out, when
+	// each last went to it and last went in full, and which entities went in each part of its recent snapshots. A client's records are
+	// made when first needed and dropped by remove_peer.
+	void remove_peer(int64_t peer);
+	bool has_peer(int64_t peer) const;
+	// Replaces a client's records with these (entity id -> ...), as PeerRecord holds them: when the kept builder is made mid-session.
+	void load_peer(int64_t peer, const Dictionary &known, const Dictionary &baselines, const Dictionary &simulates, const Dictionary &view_since,
+			const Dictionary &left_out, const Dictionary &last_sent, const Dictionary &full_sent);
+	// The client was told of this entity (NetRelevancy.introduce).
+	void peer_know(int64_t peer, int64_t entity_id);
+	// The entity was removed from the client's machine (NetRelevancy._cull_for): forgotten, with its view beginning again at tick.
+	void peer_cull(int64_t peer, int64_t entity_id, int64_t tick);
+	// The client read these parts of that tick's snapshot (one ACK entry, read and checked by NetSnapshotSender.on_ack): each entity in
+	// a read part, still known, takes that tick as its baseline if newer. Unknown ticks, or a part count that doesn't match, do nothing.
+	void peer_ack(int64_t peer, int64_t tick, int64_t part_count, const PackedByteArray &read_bits);
+	// One client's snapshot from its records here, which it updates: as build_for_peer, with the client's own records. use_full_sent off
+	// (a client that hasn't acknowledged a snapshot yet): no deltas against unacknowledged fulls, and fulls aren't noted. Returns
+	// {packets, skipped_unchanged, not_due, left_out (a count), entity_bytes}.
+	Dictionary build_for_kept_peer(int64_t peer, int64_t budget, const PackedByteArray &header, const Variant &viewer, bool has_view,
+			double view_yaw, bool use_full_sent);
+	// --- Kept: building on worker threads ------------------------------------------------------------------------------------
+	// The JobScheduler the clients' builds run on (TickJobs.get_scheduler()); without one, or with no workers, they run on the calling
+	// thread in finish_kept_builds.
+	void set_scheduler(const Ref<JobScheduler> &scheduler);
+	// Starts every requested client's build of this snapshot (after begin_registered), one job per client: each request is
+	// [peer, budget, header, viewer, has_view, view_yaw, use_full_sent], as build_for_kept_peer takes them. Until finish_kept_builds
+	// returns, the builds read this snapshot's entities, the clients' records and the store's rows of this tick and older, so:
+	// whatever would change the builder meanwhile (an ACK, a client gone, an entity registered or gone, an introduction, a cull) is
+	// queued and done after, in order; and the store holds back anything that moves or frees its memory (StateStore::readers_lock).
+	// The main thread may meanwhile simulate the next tick (NetworkSession's WORKERS_OVERLAPPED).
+	void start_kept_builds(const Array &requests);
+	bool is_building() const;
+	// Waits for the builds (running what's left here), then does what was queued. Returns each request's result, in order, as
+	// build_for_kept_peer returns it; a client removed meanwhile gets an empty Dictionary.
+	Array finish_kept_builds();
+
+	// A client's records as Dictionaries (and sent_parts: tick -> an Array of each part's PackedInt32Array of ids), for tests and diagnostics.
+	Dictionary get_peer_records(int64_t peer) const;
+	// One client's relevancy pass, NetRelevancy.update_peer's decisions for every registered entity: relevant if it's the client's own
+	// or always relevant, or distance is 0 or less, or there's no viewer (unless waiting_for_view), or it has no position, or it's within
+	// distance of viewer (with leave_margin more for one already known or waiting). known and waiting are the client's (entity id -> true).
+	// Returns [newly relevant (to wait), no longer relevant but waiting (to stop waiting), no longer relevant and known (to cull)], ids in
+	// registration order. tick: entities' positions are read once for every pass with the same tick (-1: read afresh).
+	Array relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer, double distance,
+			double leave_margin, bool waiting_for_view, int64_t tick = -1) const;
+
+	// --- Settings ------------------------------------------------------------------------------------------------------------
 	// Send rates by distance (NetworkSession's Send rates group): within near every snapshot, growing to slowest snapshots apart at far.
 	// snapshot_ticks: ticks between snapshots. Off (every entity every snapshot) until set, or with slowest 1.
 	void set_send_rates(double near, double far, int64_t slowest, int64_t snapshot_ticks);
@@ -44,11 +130,10 @@ public:
 	// An entity new to a client as its changes from a like entity's acknowledged state (NetworkSession.deltas_from_like_entities).
 	// Off until set.
 	void set_like_entity_deltas(bool enabled);
-	// One client's snapshot: as NetSnapshotSender._build_for_peer_gd. known, baselines, simulates, view_since and left_out_before are
-	// the client's records (entity id -> ...); simulates and view_since are updated in place. Encodings are shared between the clients of
-	// this snapshot. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
-	// viewer (a Vector3, or nil), has_view and view_yaw: where the client sees from, for send rates; last_sent (entity id -> the tick it
-	// last went to this client) is read and updated in place, and so is full_sent (entity id -> the tick it last went in full).
+
+	// One client's snapshot, with its records given as Dictionaries (entity id -> ...): as NetSnapshotSender._build_for_peer_gd. simulates,
+	// view_since, last_sent and full_sent are updated in place. viewer (a Vector3, or nil), has_view and view_yaw: where the client sees
+	// from, for send rates. Encodings are shared between the clients of this snapshot.
 	// Returns {packets, part_ids, left_out, skipped_unchanged, not_due, entity_bytes}.
 	Dictionary build_for_peer(int64_t peer, const Dictionary &known, const Dictionary &baselines, Dictionary simulates, Dictionary view_since,
 			const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header, const Variant &viewer = Variant(),
@@ -74,18 +159,73 @@ private:
 		int64_t side_changed_at = 0;
 		Variant position;
 		int64_t kind = 0;
+		int64_t last_change = StateStore::NEVER_UNCHANGED; // its store row's last_change_tick when the snapshot began
 	};
-	// For an entity a client has no baseline of: the index of a like entity whose state it acknowledged, and that tick, or -1.
-	// NetSnapshotSender.like_entity_baseline's twin.
-	int64_t like_entity_baseline(size_t index, int64_t peer, const Dictionary &known, const Dictionary &baselines,
-			const Dictionary &view_since, bool simulates_it, int64_t &baseline_out) const;
 	struct Encoded {
 		PackedByteArray bytes;
 		bool unchanged = false;
 	};
+	struct Registered {
+		EntityInfo info;
+		bool replicated = true;
+		bool always_relevant = false;
+		uint64_t root_id = 0; // the root node's ObjectID; 0 for none
+	};
+	// One client's snapshot records (see the kept clients' records above).
+	struct PeerState {
+		std::unordered_set<int64_t> known;
+		std::unordered_map<int64_t, int64_t> baselines;
+		std::unordered_map<int64_t, bool> simulates;
+		std::unordered_map<int64_t, int64_t> view_since;
+		std::unordered_set<int64_t> left_out;
+		std::unordered_map<int64_t, int64_t> last_sent;
+		std::unordered_map<int64_t, int64_t> full_sent;
+		std::map<int64_t, std::vector<std::vector<int32_t>>> sent_parts; // tick -> each part's entity ids
+	};
+	// What one client's snapshot came to.
+	struct Built {
+		Array packets;
+		std::vector<std::vector<int32_t>> part_ids;
+		std::unordered_set<int64_t> left_out;
+		std::vector<int32_t> left_out_order; // left_out in the order they were left out, for the Dictionary form
+		int64_t skipped = 0;
+		int64_t not_due = 0;
+		int64_t entity_bytes = 0;
+	};
+
+	// The one build, on a client's records (full_sent is read and noted only with use_full_sent), encoding with codec (its scratch
+	// buffer is its own: one codec per thread building). Safe to run for different clients at once.
+	void build(NetCodec *codec, int64_t peer, PeerState &records, int64_t budget, const PackedByteArray &header, const Variant &viewer,
+			bool has_view, double view_yaw, bool use_full_sent, Built &out);
+	// After a build: its records' left_out and sent parts (the build's own client's only).
+	void keep_built(PeerState &records, const Built &built);
+	static Dictionary result_of(const Built &built);
+	// A codec for one thread's builds, from the pool (made on the main thread as needed), and back.
+	NetCodec *take_codec();
+	void give_codec(NetCodec *codec);
+	// While builds run: queues what would change the builder, for finish_kept_builds. True if it was queued.
+	bool defer(std::function<void()> change);
+	struct Request {
+		int64_t peer = 0;
+		int64_t budget = 0;
+		PackedByteArray header;
+		Variant viewer;
+		bool has_view = false;
+		double view_yaw = 0.0;
+		bool use_full_sent = false;
+		PeerState *records = nullptr;
+		Built built;
+		bool removed = false; // the client went while it was being built: its result is dropped
+	};
+	// For an entity a client has no baseline of: the index of a like entity whose state it acknowledged, and that tick, or -1.
+	// NetSnapshotSender.like_entity_baseline's twin.
+	int64_t like_entity_baseline(size_t index, int64_t peer, const PeerState &records, bool simulates_it, int64_t &baseline_out) const;
+	static Variant root_position(uint64_t root_id);
+	PeerState &peer_state(int64_t peer);
 
 	Ref<NetCodec> m_codec;
 	Object *m_store = nullptr;
+	const StateStore *m_rows = nullptr; // m_store as the C++ StateStore, or null
 	int64_t m_tick = 0;
 	bool m_delta_enabled = true;
 	int64_t m_max_baseline_age = 48;
@@ -94,7 +234,7 @@ private:
 	int64_t m_part_bytes = 1100;
 	int64_t m_max_parts = 255;
 	int64_t m_delta_id_bit = 0;
-	int64_t m_mask_bits = 32;
+	int64_t m_mask_bits = 30;
 	double m_near = 0.0;
 	double m_far = 0.0;
 	int64_t m_slowest = 1;
@@ -102,8 +242,35 @@ private:
 	int64_t m_unacked_full_ticks = 0;
 	bool m_like_entity_deltas = false;
 	std::vector<EntityInfo> m_entities;
-	// (entity index, baseline, simulates) packed in one key -> its encoding.
-	std::unordered_map<uint64_t, Encoded> m_encoded;
+	// (entity index, baseline, simulates) packed in one key -> its encoding. Shared by the clients' builds, which may run at once on
+	// workers: cut into shards, each with its own lock, as one lock taken for every entity of every client stalled 8 workers.
+	struct EncodedShard {
+		std::mutex lock;
+		std::unordered_map<uint64_t, Encoded> map;
+	};
+	static constexpr int ENCODED_SHARDS = 64;
+	std::array<EncodedShard, ENCODED_SHARDS> m_encoded;
+	static size_t encoded_shard(uint64_t key) {
+		return size_t(((key ^ (key >> 34)) * 0x9E3779B97F4A7C15ull) >> 58); // the top 6 bits of a mixed key: 0..63
+	}
+	std::vector<Registered> m_registry;
+	std::unordered_map<int64_t, size_t> m_registry_index; // entity id -> its place in m_registry
+	std::unordered_map<int64_t, PeerState> m_peers;
+	Ref<JobScheduler> m_scheduler;
+	int m_job_kind = -1;
+	int64_t m_job = 0; // the builds' run on the scheduler; 0 for none
+	bool m_building = false;
+	std::vector<Request> m_requests;
+	std::vector<std::function<void()>> m_deferred; // what came in while building, done in order after
+	std::mutex m_codec_lock;
+	std::vector<Ref<NetCodec>> m_codecs; // the pool's codecs, kept alive here
+	std::vector<NetCodec *> m_free_codecs;
+	// Every registered entity's position, read once a tick for all the clients' relevancy passes in it (many a tick with many
+	// clients); read again when the tick or the registry changes.
+	mutable std::vector<Variant> m_relevancy_positions;
+	mutable int64_t m_relevancy_tick = -1;
+	mutable uint64_t m_relevancy_version = ~uint64_t(0);
+	uint64_t m_registry_version = 0; // goes up on every register and unregister
 };
 
 } // namespace godot

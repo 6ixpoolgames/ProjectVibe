@@ -32,9 +32,17 @@
 ##   --snapshot-breakdown  Claude 2026-12-04: each client's totals add what its snapshots held, before compression: entities in full
 ##                   (by kind, and their values by entry) and as deltas (framing apart from values, values by entry), position
 ##                   changes by size, and how many ticks back the baselines were
+##   --fake-clients=N  Claude 2026-12-04 (C1): N fake clients in one swarm process (net_swarm.tscn) join right after the server is up:
+##                   real players to the server (handshake, a pawn, inputs, views, acks) that read only snapshot headers, so a laptop
+##                   can stand in for 50 players. Its section is "swarm". With it, --clients=0 (or --real-clients=0) is allowed, and the
+##                   server's rows add the sending cost per client. --viewer=fight|wander|edge|mixed, --latency-ms=N and --loss=F go
+##                   to the swarm (see net_swarm.gd). Use --dedicated, so the server is only a server
+##   --real-clients=N  Claude 2026-12-04: the same as --clients=N
 ##   --send-rates=NEAR,FAR,SLOWEST  Claude 2026-12-04: NetworkSession's send rates by distance (send_rate_near_distance,
 ##                   send_rate_far_distance, slowest_send_interval) on every machine; the server's rows then add the fight's spread
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
+##   --build-mode=main|workers|overlapped  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD,
+##                   WORKERS, WORKERS_OVERLAPPED); the server's split row names it and adds collecting the overlapped builds
 ## Anything else is passed on to every machine, so the sample's own settings work too: --near-middle, --tick-rate=30, --no-record.
 ##
 ## Each row, per machine, is diagnostics v0's summary over those seconds (DiagnosticsManager.get_summary):
@@ -51,6 +59,7 @@ extends Node
 
 const SCENE := "res://assets/scripts/samples/tests/mass_battle_net_measure.tscn"
 const ARENA_SCENE := "res://assets/scenes/samples/mass_battle_sample.tscn"
+const SWARM_SCENE := "res://assets/scripts/samples/tests/net_swarm.tscn" # Claude 2026-12-04 (C1)
 ## Lines a machine prints for the coordinator start with this, so they can be picked out of its log among Godot's own lines.
 const ROW_MARK := "[measure] "
 ## Seconds the host gets to load the level and start hosting before the clients start.
@@ -70,7 +79,11 @@ var _host_window := false # Claude 2026-11-16
 var _dedicated := false # Claude 2026-11-17: a dedicated server instead of a host (--dedicated)
 var _snapshot_rate := 0 # Claude 2026-12-04: NetworkSession.snapshot_rate on every machine (--snapshot-rate=; 0: the game's own)
 var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
+var _fake_clients := 0 # Claude 2026-12-04 (C1): fake clients in one swarm process (net_swarm.tscn), beside the real ones
+var _swarm_args := PackedStringArray() # Claude 2026-12-04 (C1): --viewer=, --latency-ms=, --loss=, for the swarm only
 var _send_rates: Array = [] # Claude 2026-12-04: [near m, far m, slowest interval] for NetworkSession's send rates (--send-rates=); empty: the game's own
+var _tick_started_usec := 0 # Claude 2026-12-04 (C5 step C): when this tick began, for the worst tick in a row
+var _worst_tick_usec := 0
 var _wire_sent := 0 # bytes ENet sent and received, after compressing, counted at each row
 var _wire_received := 0
 
@@ -84,7 +97,13 @@ func _ready() -> void:
 		elif argument.begins_with("--seconds="):
 			_seconds = int(argument.trim_prefix("--seconds="))
 		elif argument.begins_with("--clients="):
-			_clients = maxi(int(argument.trim_prefix("--clients=")), 1)
+			_clients = maxi(int(argument.trim_prefix("--clients=")), 0)
+		elif argument.begins_with("--real-clients="): # Claude 2026-12-04 (C1): the same, beside --fake-clients
+			_clients = maxi(int(argument.trim_prefix("--real-clients=")), 0)
+		elif argument.begins_with("--fake-clients="): # Claude 2026-12-04 (C1)
+			_fake_clients = maxi(int(argument.trim_prefix("--fake-clients=")), 0)
+		elif argument.begins_with("--viewer=") or argument.begins_with("--latency-ms=") or argument.begins_with("--loss="): # Claude 2026-12-04 (C1): the swarm's
+			_swarm_args.append(argument)
 		elif argument.begins_with("--every="):
 			_every = maxi(int(argument.trim_prefix("--every=")), 1)
 		elif argument.begins_with("--port="):
@@ -136,16 +155,30 @@ func _coordinate() -> void:
 		var arguments := PackedStringArray(["--headless", "--log-file", log_path, "--path", ProjectSettings.globalize_path("res://"), SCENE, "--",
 			"--role=" + role, "--port=%d" % _port, "--size=%d" % _size, "--seconds=%d" % ceili(seconds), "--every=%d" % _every])
 		arguments.append_array(_pass_on)
+		if role != "client" and _clients + _fake_clients > 31: # Claude 2026-12-04 (C1): room for every client, the swarm's too
+			arguments.append("--max-clients=%d" % (_clients + _fake_clients + 1))
 		arguments.append("--build-id=measure-%d" % OS.get_process_id()) # Claude 2026-11-30: one build for the run (see NetRun)
 		if role != "client" and _host_window: # Claude 2026-11-16
 			arguments.remove_at(0) # "--headless"
 		pids[machine] = OS.create_process(OS.get_executable_path(), arguments, false)
 		if role != "client":
 			await get_tree().create_timer(HOST_HEAD_START).timeout
+			if _fake_clients > 0: # Claude 2026-12-04 (C1): the swarm joins right after the server is up, before the real clients
+				var swarm_log := folder.path_join("swarm.log")
+				DirAccess.remove_absolute(swarm_log)
+				var swarm_arguments := PackedStringArray(["--headless", "--log-file", swarm_log, "--path", ProjectSettings.globalize_path("res://"),
+					SWARM_SCENE, "--", "--port=%d" % _port, "--fake-clients=%d" % _fake_clients, "--seconds=%d" % _seconds, "--every=%d" % _every,
+					"--build-id=measure-%d" % OS.get_process_id()])
+				if _compression != "":
+					swarm_arguments.append("--compression=" + _compression)
+				swarm_arguments.append_array(_swarm_args)
+				pids["swarm"] = OS.create_process(OS.get_executable_path(), swarm_arguments, false)
 	# Wait for every machine, with room for loading; any still running after that is stopped and said to be.
 	var deadline := Time.get_ticks_msec() + int((_seconds + HOST_EXTRA + 60.0) * 1000.0)
 	while Time.get_ticks_msec() < deadline and pids.values().any(func(pid: int) -> bool: return OS.is_process_running(pid)):
 		await get_tree().create_timer(0.5).timeout
+	if pids.has("swarm"): # Claude 2026-12-04 (C1)
+		names.insert(1, "swarm")
 	for machine in names:
 		if OS.is_process_running(pids[machine]):
 			OS.kill(pids[machine])
@@ -198,6 +231,11 @@ func _play() -> void:
 		get_tree().quit(1)
 		return
 	NetworkSession.connection_ended.connect(_on_connection_ended)
+	# Claude 2026-12-04 (C5 step C): each tick timed from its start to its end (both signals), for the worst one in a row.
+	TickDriver.before_tick.connect(func(_dt: float, _tick: int) -> void: _tick_started_usec = Time.get_ticks_usec())
+	TickDriver.after_tick.connect(func(_dt: float, _tick: int) -> void:
+		if _tick_started_usec > 0:
+			_worst_tick_usec = maxi(_worst_tick_usec, Time.get_ticks_usec() - _tick_started_usec))
 	var arena: Node = load(ARENA_SCENE).instantiate()
 	arena.team_size = _size
 	add_child(arena)
@@ -218,6 +256,13 @@ func _play() -> void:
 		NetworkSession.send_rate_near_distance = _send_rates[0]
 		NetworkSession.send_rate_far_distance = _send_rates[1]
 		NetworkSession.slowest_send_interval = _send_rates[2]
+	for argument in _pass_on: # Claude 2026-12-04 (C1): the sample reads it only from its own command line, which this skips
+		if argument.begins_with("--max-clients="):
+			arena._max_clients = maxi(int(argument.trim_prefix("--max-clients=")), 1)
+		elif argument.begins_with("--build-mode="): # Claude 2026-12-04 (C5 step D)
+			var build_modes := {"main": NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD, "workers": NetworkSessionSingleton.SnapshotBuildMode.WORKERS,
+				"overlapped": NetworkSessionSingleton.SnapshotBuildMode.WORKERS_OVERLAPPED}
+			NetworkSession.snapshot_build_mode = build_modes.get(argument.trim_prefix("--build-mode="), NetworkSession.snapshot_build_mode)
 	if _role == "host":
 		arena._host()
 	elif _role == "server": # Claude 2026-11-17: a dedicated server
@@ -258,6 +303,30 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 	_row("       ms a tick: input+AI %.2f, simulate %.2f, record %.2f | snapshots in %.2f, reconcile %.2f, remote pawns %.2f | send snapshots %.2f, send inputs %.2f" % [
 		part.call("input") + part.call("capture"), part.call("simulate"), part.call("record"), part.call("flush"), part.call("reconcile"), part.call("remote"),
 		part.call("send_snapshots"), part.call("send_inputs")])
+	if NetworkSession.is_server(): # Claude 2026-12-04 (C1): the sending cost per client, for the scale curve
+		var welcomed := 0
+		for peer: int in NetworkSession._peers:
+			welcomed += 1 if NetworkSession._peers[peer].welcomed else 0
+		if welcomed > 0:
+			_row("       sending to %d clients (relevancy, introductions and snapshots): %.2f ms a tick, %.3f ms a client a tick; reading inputs %.2f ms a tick" % [
+				welcomed, part.call("send_snapshots"), part.call("send_snapshots") / welcomed, part.call("flush")])
+			# Claude 2026-12-04 (C5 step 0): that sending, split: once a tick (relevancy, introductions), once a snapshot (gathering every
+			# entity's lists, filling the C++ builder) and per client (building, handing packets to ENet, the rest of the loop).
+			# Claude 2026-12-04 (C5 step D): with the build mode, and collect (the overlapped builds handed to ENet a tick later). On workers,
+			# "build per client" is the main thread's share: starting the builds, the batches it runs itself, and waiting.
+			_row("         split, ms a tick (%s): collect %.3f, relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f, rest of the loop %.3f" % [
+				NetworkSessionSingleton.SnapshotBuildMode.keys()[NetworkSession.snapshot_build_mode], part.call("send.collect"), part.call("send.relevancy"), part.call("send.introduce"), part.call("send.gather"), part.call("send.builder"),
+				part.call("send.build_peers"), part.call("send.build_peers") / welcomed, part.call("send.packets"), part.call("send.peer_other")])
+			var scheduler: Object = TickJobs.get_scheduler() # Claude 2026-12-04 (C5 step D): what a client's build costs on the workers
+			if scheduler and NetworkSession.snapshot_build_mode != NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD:
+				var builds: Dictionary = (scheduler.get_stats()["kinds"] as Dictionary).get("snapshot builds", {})
+				if not builds.is_empty():
+					_row("         on %d workers: a client's build %.3f ms (measured by the job system), %d of %d batches run by the main thread" % [
+						scheduler.get_worker_count(), float(builds["usec_per_item"]) / 1000.0, int(builds["batches_on_main"]), int(builds["batches"])])
+			# Claude 2026-12-04 (C5 step C): the worst single tick in this row, whole and its sending, as well as the averages above.
+			_row("         worst tick %.2f ms, its sending at worst %.2f ms" % [_worst_tick_usec / 1000.0, NetworkSession.worst_send_usec / 1000.0])
+	_worst_tick_usec = 0
+	NetworkSession.worst_send_usec = 0
 	_row("       " + DiagnosticsManager.server_text(s.get("server", {}))) # Claude 2026-11-16: the server's tick rate and load, as this machine sees it
 	# Claude 2026-11-30 (step 11): spawns in this row (a joining client builds every pawn already there), and what each cost.
 	var built: Array = s.scopes.get(&"netcode.spawn.unit.build", [0.0, 0.0])

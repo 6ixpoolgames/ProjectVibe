@@ -104,6 +104,12 @@ const MARGIN_LONG_WINDOW := 300
 ## Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client
 ## acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
 @export var delta_snapshots_enabled: bool = true
+## Where the server builds each client's snapshot (with the C++ library and store; else always here, in GDScript). MAIN_THREAD: one after
+## another on the main thread. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited for at its end:
+## the same timing, the main thread freed by the parallel speed-up. WORKERS_OVERLAPPED: started after tick T and sent during T+1, so
+## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
+enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
+@export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
 @export_group("Relevancy")
 ## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
 ## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
@@ -237,6 +243,9 @@ var stats := {"bytes_sent": 0, "bytes_received": 0, "wire_bytes_sent": 0, "wire_
 const COUNTING_STATS: Array[String] = ["bytes_sent", "bytes_received", "wire_bytes_sent", "wire_bytes_received", "snapshots_encoded", "snapshots_sent", "snapshot_bytes", "snapshots_received",
 	"snapshot_bytes_received", "corrections", "resyncs", "interpolation_underruns"]
 ## Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
+## Server, while the tick driver profiles: the longest any one tick's sending took (relevancy, introductions and snapshots), in
+## microseconds. Diagnostics read it and set it back to 0.
+var worst_send_usec := 0
 var render_tick: float = -1.0
 ## Client: how loaded the server's ticks are, as a percentage of their budget (TickDriver.load_average), from the newest snapshot.
 ## -1 before the first. The samples' status line shows it, for profiling different hardware.
@@ -308,6 +317,9 @@ class PeerRecord:
 	var built_count := -1             # while the server is held: how many entities it says it has built (LOADED); -1 none yet
 	var last_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in (send rates by distance)
 	var full_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in full (unacked_full_baseline_ticks)
+	var relevancy_slot := 0           # which tick of relevancy_interval_ticks its relevancy pass falls on (NetRelevancy.update_due)
+	# With the kept snapshot builder (NetSnapshotSender.get_kept_builder), baselines, sent_parts, simulates, view_since, left_out,
+	# last_sent and full_sent live there instead; known and waiting stay here, and it's told of each change.
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -315,6 +327,8 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 	var record := PeerRecord.new()
 	record.welcomed = welcomed
 	record.connected_at = Time.get_ticks_usec()
+	record.relevancy_slot = _next_relevancy_slot # clients in turn, so their relevancy passes spread over the interval's ticks
+	_next_relevancy_slot += 1
 	return record
 
 ## One part of a snapshot on its way to a client: its encoded entities and their ids, so the client's ACK can say which arrived.
@@ -342,6 +356,7 @@ var _entity_list: Array[NetworkEntity] = []
 var _entity_list_dirty := true
 var _next_entity_id := 1
 var _peers: Dictionary = {}          # server: peer -> PeerRecord
+var _next_relevancy_slot := 0        # server: the next client's PeerRecord.relevancy_slot
 var _inbox: Array = []               # [peer, bytes] waiting for the next tick
 var _schema_warned := {} # entity types already warned about a schema mismatch, so it's said once each
 var _inbox_counts: Dictionary = {}   # peer -> how many of those are theirs
@@ -454,10 +469,15 @@ func _report_loaded() -> void:
 	if built == _built_sent:
 		return
 	_built_sent = built
+	_send(1, loaded_packet(built), true)
+
+
+## A client's LOADED: how many entities it has built, while its server is held (the loading barrier, [method peers_loaded]).
+static func loaded_packet(built: int) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.LOADED)
 	buffer.put_u32(built)
-	_send(1, buffer.data_array, true)
+	return buffer.data_array
 
 
 func _physics_process(_delta: float) -> void:
@@ -503,8 +523,9 @@ func get_type_scene(type_name: String) -> PackedScene:
 	return _types.get(type_name)
 
 
-## Starts a server. Returns OK or an error.
-func host(port: int, max_clients: int = 32) -> Error:
+## Starts a server for up to max_clients players (64 by default: room for the 40-50 a match is planned for). Returns OK or an
+## error. ENet turns away a client past the limit before the session hears of it.
+func host(port: int, max_clients: int = 64) -> Error:
 	if _driver == null:
 		return ERR_UNAVAILABLE # no tick driver, so nothing could run
 	leave()
@@ -572,6 +593,7 @@ func leave() -> void:
 	channels.world_inbox.clear() # world messages from the last session mustn't reach the next one
 	snapshot_receiver.reconcile_values.clear()
 	spawn_queue.clear()
+	snapshot_sender.clear()
 	_schema_warned.clear() # a new session warns afresh
 	snapshot_receiver.reconcile_tick = -1
 	_clock.reset()
@@ -890,6 +912,7 @@ func set_entity_owner(entity_id: int, new_owner: int) -> void:
 func _apply_owner(entity: NetworkEntity, new_owner: int) -> void:
 	var local := new_owner == get_local_peer() and new_owner != 0
 	entity.change_owner(new_owner, local, _role_for(entity, local))
+	snapshot_sender.mark_dirty(entity)
 	entity_owner_changed.emit(entity)
 
 
@@ -969,6 +992,7 @@ func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 	var parent: Node = world_root if is_instance_valid(world_root) else get_tree().current_scene
 	_entities[entity_id] = entity
 	_entity_list_dirty = true
+	snapshot_sender.mark_dirty(entity) # registered with the kept snapshot builder at the next snapshot
 	# However it goes, even if the game frees it directly, it stops being listed.
 	root.tree_exited.connect(_forget_entity.bind(entity_id), CONNECT_ONE_SHOT)
 	# Units apart from other types (projectiles are many and cheap), so a unit's cost reads on its own.
@@ -998,14 +1022,14 @@ func refresh_entities() -> void:
 		entity.refresh_input_saving() # a server's role doesn't change with default_predicted, but this does
 		if entity.state:
 			entity.state.follows_during_rollback = follow_during_rollback
+	snapshot_sender.mark_all_dirty() # default_predicted is part of each entity's registration
 
 
 func _forget_entity(entity_id: int) -> void:
 	_entities.erase(entity_id)
 	snapshot_receiver.baselines.erase(entity_id)
 	snapshot_receiver.kinds.erase(entity_id)
-	snapshot_sender.extras_sent.erase(entity_id)
-	snapshot_sender.extras_changed_at.erase(entity_id)
+	snapshot_sender.forget(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
 		info.baselines.erase(entity_id)
 		info.simulates.erase(entity_id)
@@ -1049,6 +1073,28 @@ func _send(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 	stats["largest_packet_sent"] = maxi(stats["largest_packet_sent"], bytes.size())
 	if packet_filter == null or not packet_filter.hold_outgoing(peer, bytes, reliable):
 		send_now(peer, bytes, reliable)
+
+
+## Server: one client's snapshot parts, sent unreliably, the counts added up once ([method _send] for each, as it adds them, with a
+## [member packet_filter]).
+func send_snapshot_parts(peer: int, packets: Array) -> void:
+	if packet_filter:
+		for packet: PackedByteArray in packets:
+			_send(peer, packet, false)
+		return
+	var bytes := 0
+	var largest := 0
+	for packet: PackedByteArray in packets:
+		bytes += packet.size()
+		largest = maxi(largest, packet.size())
+	stats["bytes_sent"] += bytes
+	stats["packets_sent"] += packets.size()
+	stats["largest_packet_sent"] = maxi(stats["largest_packet_sent"], largest)
+	if not is_connected_to_session() or not _peers.has(peer) or (_peers[peer] as PeerRecord).dropping:
+		return
+	var scene_multiplayer := multiplayer as SceneMultiplayer
+	for packet: PackedByteArray in packets:
+		scene_multiplayer.send_bytes(packet, peer, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
 
 
 ## Sends bytes straight away, past [member packet_filter]. NetDebugModule hands it to its fake network to send what it held back.
@@ -1160,6 +1206,7 @@ func _on_peer_disconnected(peer: int) -> void:
 		return
 	var welcomed: bool = _peers[peer].welcomed
 	_peers.erase(peer)
+	snapshot_sender.forget_peer(peer)
 	# After the erase, so nothing is sent to the peer that's gone, and before the loop, so anything given a new
 	# owner here isn't removed. A listener can also despawn things, because the loop below only looks at what's left afterwards.
 	if welcomed:
@@ -1173,11 +1220,16 @@ func _on_peer_disconnected(peer: int) -> void:
 
 
 func _on_connected_to_server() -> void:
+	_send(1, hello_packet(content_hash()), true)
+
+
+## A client's HELLO: this build's protocol and its [method content_hash], which the server checks before it welcomes it.
+static func hello_packet(build_hash: int) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.HELLO)
 	buffer.put_u32(NetPackets.PROTOCOL_VERSION)
-	buffer.put_64(content_hash())
-	_send(1, buffer.data_array, true)
+	buffer.put_64(build_hash)
+	return buffer.data_array
 
 
 func _on_connection_failed() -> void:
@@ -1260,10 +1312,15 @@ func _ping_if_due() -> void:
 	if now < _next_ping_usec:
 		return
 	_next_ping_usec = now + int((PING_INTERVAL if _clock_ready else PING_INTERVAL_STARTING) * 1000000.0)
+	_send(1, ping_packet(now), false)
+
+
+## A client's PING, stamped with when it went (microseconds); the server's PONG sends the stamp back with its tick.
+static func ping_packet(sent_usec: int) -> PackedByteArray:
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.PING)
-	buffer.put_u64(now)
-	_send(1, buffer.data_array, false)
+	buffer.put_u64(sent_usec)
+	return buffer.data_array
 
 
 func _on_ping(peer: int, bytes: PackedByteArray) -> void:
@@ -1437,13 +1494,23 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		if profiling:
 			_profile_part(&"send_inputs", mark)
 	elif _mode == Mode.SERVER:
-		if tick % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 0:
-			relevancy.update()
+		# send_snapshots is the whole of it; the send.* parts split it (NetSnapshotSender.send adds its own).
+		var part_mark := mark
+		snapshot_sender.collect_overlapped() # the last tick's snapshot, if it was built on workers meanwhile (WORKERS_OVERLAPPED)
+		if profiling:
+			part_mark = _profile_part(&"send.collect", part_mark)
+		relevancy.update_due(tick) # each client every relevancy_interval_ticks, a slice of them each tick
+		if profiling:
+			part_mark = _profile_part(&"send.relevancy", part_mark)
 		relevancy.introduce()
+		if profiling:
+			_profile_part(&"send.introduce", part_mark)
 		if tick % _snapshot_interval() == 0:
 			snapshot_sender.send(tick)
-			if profiling:
-				_profile_part(&"send_snapshots", mark)
+		if profiling:
+			var sending := _profile_part(&"send_snapshots", mark) - mark
+			# The worst tick's sending, as well as the sum: spikes (a relevancy pass, a burst of introductions) matter as much.
+			worst_send_usec = maxi(worst_send_usec, sending)
 
 
 ## Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.
@@ -1469,31 +1536,40 @@ func _send_inputs(tick: int) -> void:
 	for entity: NetworkEntity in get_entities():
 		if not entity.is_local or entity.state == null:
 			continue
-		var buffer := NetPackets.new_buffer()
-		buffer.put_u8(NetPackets.Type.INPUT)
-		buffer.put_u32(entity.entity_id)
-		buffer.put_u32(tick)
+		var inputs: Array = []
+		for t in range(tick, tick - mini(get_input_redundancy(), MAX_INPUTS_PER_PACKET), -1):
+			var values := entity.state.get_input_values(t)
+			if values.is_empty():
+				break
+			inputs.append(values)
 		# The newest snapshot this client has read any of, for lag compensation (how far back it can be seeing). Delta baselines come
 		# from ACK packets. -1 if none yet.
-		buffer.put_32(snapshot_receiver.newest_read_tick)
-		var count := 0
-		for t in range(tick, tick - mini(get_input_redundancy(), MAX_INPUTS_PER_PACKET), -1):
-			if entity.state.get_input_values(t).is_empty():
-				break
-			count += 1
-		buffer.put_u8(count)
-		var encodings := entity.state.get_input_encodings()
-		# The newest whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat costs a few bytes.
-		var newer: Array = entity.state.get_input_values(tick)
-		NetPackets.write_list(buffer, newer, encodings)
-		for i in range(1, count):
-			var older: Array = entity.state.get_input_values(tick - i)
-			var changes: Array = NetDeltas.delta_state_lists(older, newer, encodings, 0)
-			if changes.is_empty():
-				changes = [[], []] # can't be put as changes: an empty list, which the server refuses, ends the packet's inputs there
-			NetPackets.write_list(buffer, changes[0], changes[1])
-			newer = older
-		_send(1, buffer.data_array, false)
+		_send(1, input_packet(entity.entity_id, tick, snapshot_receiver.newest_read_tick, inputs, entity.state.get_input_encodings()), false)
+
+
+## A client's INPUT for one entity: inputs holds its input lists newest first (tick, tick - 1, ...), at most
+## [constant MAX_INPUTS_PER_PACKET], with their encodings; newest_read is the newest snapshot tick it has read (-1: none), for lag
+## compensation. The newest goes whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat
+## costs a few bytes.
+static func input_packet(entity_id: int, tick: int, newest_read: int, inputs: Array, encodings: Array) -> PackedByteArray:
+	var buffer := NetPackets.new_buffer()
+	buffer.put_u8(NetPackets.Type.INPUT)
+	buffer.put_u32(entity_id)
+	buffer.put_u32(tick)
+	buffer.put_32(newest_read)
+	buffer.put_u8(inputs.size())
+	if inputs.is_empty():
+		return buffer.data_array
+	var newer: Array = inputs[0]
+	NetPackets.write_list(buffer, newer, encodings)
+	for i in range(1, inputs.size()):
+		var older: Array = inputs[i]
+		var changes: Array = NetDeltas.delta_state_lists(older, newer, encodings, 0)
+		if changes.is_empty():
+			changes = [[], []] # can't be put as changes: an empty list, which the server refuses, ends the packet's inputs there
+		NetPackets.write_list(buffer, changes[0], changes[1])
+		newer = older
+	return buffer.data_array
 
 
 ## Client: how many inputs each packet carries now: [member input_redundancy_on_loss] while the server reported a missed input in the

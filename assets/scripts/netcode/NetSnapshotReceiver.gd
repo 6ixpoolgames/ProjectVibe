@@ -44,20 +44,20 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		session.stats["bad_packets"] += 1
 		return
 	var buffer := NetPackets.reader(bytes)
-	buffer.get_u8()
-	if not NetPackets.has_bytes(buffer, 19): # the header below: tick, margins, missed, features, load, step, part, part count, count
+	var header := read_header(buffer)
+	if header.is_empty():
 		session.stats["bad_packets"] += 1
 		return
-	var tick := buffer.get_u32()
-	var margin := buffer.get_16()
-	var margin_long := buffer.get_16()
-	var missed := buffer.get_u32()
-	var server_features := buffer.get_u8()
-	var load_percent := buffer.get_u8()
-	var load_step := buffer.get_u8()
-	var part := buffer.get_u8()
-	var part_count := buffer.get_u8()
-	var count := buffer.get_u16()
+	var tick: int = header.tick
+	var margin: int = header.margin
+	var margin_long: int = header.margin_long
+	var missed: int = header.missed
+	var server_features: int = header.features
+	var load_percent: int = header.load_percent
+	var load_step: int = header.load_step
+	var part: int = header.part
+	var part_count: int = header.part_count
+	var count: int = header.count
 	# A snapshot comes in parts with the same tick, so only an older tick is out of date.
 	if tick < newest_snapshot_tick or part >= part_count:
 		return # arrived out of order; a newer one already replaced it
@@ -143,6 +143,17 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	# Every entity in it read: this part goes in the next ACK.
 	if all_read:
 		note_part_read(tick, part, part_count)
+
+
+## A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin,
+## margin_long, missed, features, load_percent, load_step, part, part_count, count}. Empty if it's too short to hold one.
+static func read_header(buffer: StreamPeerBuffer) -> Dictionary:
+	buffer.get_u8()
+	if not NetPackets.has_bytes(buffer, 19): # tick, margins, missed, features, load, step, part, part count, count
+		return {}
+	return {"tick": buffer.get_u32(), "margin": buffer.get_16(), "margin_long": buffer.get_16(), "missed": buffer.get_u32(),
+		"features": buffer.get_u8(), "load_percent": buffer.get_u8(), "load_step": buffer.get_u8(), "part": buffer.get_u8(),
+		"part_count": buffer.get_u8(), "count": buffer.get_u16()}
 
 
 ## Client: what a snapshot said of an entity before it was built ([method NetSpawnQueue.keep_entry]), applied once it is: its sync
@@ -274,34 +285,46 @@ func reconcile() -> void:
 func send_acks() -> void:
 	if acks_to_send.is_empty():
 		return
-	var ticks: Array = acks_to_send.keys()
+	var packet := ack_packet(acks_to_send)
+	acks_to_send.clear()
+	session._send(1, packet, false)
+
+
+## An ACK for the parts read (tick -> [NetworkSessionSingleton.PartsRead]): the newest [constant NetworkSessionSingleton.MAX_ACK_ENTRIES]
+## ticks, newest first.
+static func ack_packet(reads: Dictionary) -> PackedByteArray:
+	var ticks: Array = reads.keys()
 	ticks.sort()
 	ticks.reverse()
-	ticks = ticks.slice(0, session.MAX_ACK_ENTRIES)
+	ticks = ticks.slice(0, NetworkSessionSingleton.MAX_ACK_ENTRIES)
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.ACK)
 	buffer.put_u8(ticks.size())
 	for tick: int in ticks:
-		var entry: NetworkSessionSingleton.PartsRead = acks_to_send[tick]
+		var entry: NetworkSessionSingleton.PartsRead = reads[tick]
 		buffer.put_u32(tick)
 		buffer.put_u8(entry.part_count)
 		buffer.put_data(entry.bits)
-	acks_to_send.clear()
-	session._send(1, buffer.data_array, false)
+	return buffer.data_array
 
 
 ## Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
 func note_part_read(tick: int, part: int, part_count: int) -> void:
-	if not acks_to_send.has(tick):
+	mark_part_read(acks_to_send, tick, part, part_count)
+	newest_read_tick = maxi(newest_read_tick, tick)
+
+
+## Notes in reads (tick -> [NetworkSessionSingleton.PartsRead]) that this part of that tick's snapshot was read, for [method ack_packet].
+static func mark_part_read(reads: Dictionary, tick: int, part: int, part_count: int) -> void:
+	if not reads.has(tick):
 		var entry := NetworkSessionSingleton.PartsRead.new()
 		entry.part_count = part_count
 		entry.bits.resize(ceili(part_count / 8.0))
 		entry.bits.fill(0)
-		acks_to_send[tick] = entry
-	var read: NetworkSessionSingleton.PartsRead = acks_to_send[tick]
+		reads[tick] = entry
+	var read: NetworkSessionSingleton.PartsRead = reads[tick]
 	@warning_ignore("integer_division") # whole numbers on purpose: which byte
 	read.bits[part / 8] |= 1 << (part % 8)
-	newest_read_tick = maxi(newest_read_tick, tick)
 
 
 ## Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.

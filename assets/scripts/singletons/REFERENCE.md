@@ -194,6 +194,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `time_dilation_enabled: bool` = `true`: A client's lead follows its connection. Off: it's set once, and jumps back when it drifts.
 - `adaptive_interpolation_enabled: bool` = `true`: More jitter draws remote entities further in the past. Off: always interpolation_seconds.
 - `delta_snapshots_enabled: bool` = `true`: Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
+- `snapshot_build_mode: int` = `1`
 - `relevancy_distance: float` = `-1.0`: How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres: only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there. Below 0, the default: the game's world load distance (`PawnDefaultsRes.world_load_distance`), so a client is told of what stands on ground it has loaded. 0: everything is relevant. Its own entities and `NetworkEntity.always_relevant` ones always are.
 - `relevancy_leave_margin: float` = `0.1`: An entity stops being relevant this share further out than it starts (0.1: 10%), so one at the edge doesn't come and go.
 - `relevancy_interval_ticks: int` = `6`: How often each client's relevant entities are worked out, in ticks at 60 a second.
@@ -228,7 +229,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `max_packet_bytes: int` = `65536`: Server: the largest packet a client may send. See `max_packets_per_second`.
 - `packet_filter: Object` = `null`: Something that can hold packets back on their way out and in, or null, which is normal. NetDebugModule fills it with its fake network. It has hold_outgoing(peer, bytes, reliable), hold_incoming(peer, bytes), release_due(now_usec) and clear().
 - `stats: Dictionary` = `{...}`: Bytes, packets and more, for diagnostics. A server counts snapshots_sent and snapshot_bytes (one per client per snapshot); a client snapshot_bytes_received, snapshot_parts_received and deltas_without_baseline; both the largest packet each way. bytes_sent and bytes_received are what the game hands ENet and gets from it; wire_bytes_sent and wire_bytes_received are what ENet really put on the wire and took off it (after packet compression, with ENet's own headers and resends), counted every frame, 0 without ENet.
-- `render_tick: float` = `-1.0`: Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
+- `worst_send_usec: int` = `0`: Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot. Server, while the tick driver profiles: the longest any one tick's sending took (relevancy, introductions and snapshots), in microseconds. Diagnostics read it and set it back to 0.
+- `render_tick: float` = `-1.0`
 - `server_load_percent: int` = `-1`: Client: how loaded the server's ticks are, as a percentage of their budget (TickDriver.load_average), from the newest snapshot. -1 before the first. The samples' status line shows it, for profiling different hardware.
 - `server_load_step: int` = `-1`: Client: the server's load ladder step (TickDriver.load_step), from the newest snapshot. -1 before the first.
 - `relevancy: NetRelevancy` = `null`: Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
@@ -262,6 +264,9 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `NO_MARGIN = 32767`: What snapshots say when a client has sent no input lately.
 - `MARGIN_SHORT_WINDOW = 30`: How many recent input packets count for the quick check that speeds up: half a second at 60 a second.
 - `MARGIN_LONG_WINDOW = 300`: How many recent input packets count for the slow check that slows down: 5 seconds at 60 a second.
+- `SnapshotBuildMode.MAIN_THREAD = 0`
+- `SnapshotBuildMode.WORKERS = 1`
+- `SnapshotBuildMode.WORKERS_OVERLAPPED = 2`
 - `PacketCompression.NONE = 0`
 - `PacketCompression.RANGE_CODER = 1`
 - `PacketCompression.FASTLZ = 2`
@@ -289,10 +294,11 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 ### Functions
 
 - `_new_peer(welcomed: bool) -> NetworkSessionSingleton.PeerRecord`: A new client's record. Tests make theirs with this too.
+- `loaded_packet(built: int) -> PackedByteArray` *(static)*: A client's LOADED: how many entities it has built, while its server is held (the loading barrier, `peers_loaded()`).
 - `add_content_hash_part(part_name: String, part: Callable) -> void`: Adds a table a server and its clients must agree on to `content_hash()`, so the handshake refuses a client whose copy differs: a game's own item or recipe list, say. `part` returns the table as a String (a hash of it is fine). Add it on every machine, before hosting or joining; adding a name again replaces its part. The base adds "tags" and "input_actions".
 - `register_type(type_name: String, scene: PackedScene) -> void`: Adds a type of entity that can be spawned. Every machine must add the same ones.
 - `get_type_scene(type_name: String) -> PackedScene`: The scene registered for this type name, or null. SpawnManager reads a type's team from it.
-- `host(port: int, max_clients: int = 32) -> int`: Starts a server. Returns OK or an error.
+- `host(port: int, max_clients: int = 64) -> int`: Starts a server for up to max_clients players (64 by default: room for the 40-50 a match is planned for). Returns OK or an error. ENet turns away a client past the limit before the session hears of it.
 - `join(address: String, port: int) -> int`: Connects to a server. joined or refused follows later. Returns OK or an error.
 - `leave() -> void`: Ends the session and removes everything it spawned. Safe to call at any time.
 - `get_mode() -> int`: Whether this machine is offline, a server or a client.
@@ -323,14 +329,18 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `get_entity(entity_id: int) -> NetworkEntity`: The entity with this id, or null.
 - `get_entities() -> NetworkEntity[]`: Every live entity, in id order. The same list each time, rebuilt only when entities come and go, because several per-tick paths use it. Read it, don't change it.
 - `refresh_entities() -> void`: A switch changed: every entity works out its role again. NetDebugModule calls it after a feature switch, and a client after the server's features arrive.
+- `send_snapshot_parts(peer: int, packets: Array) -> void`: Server: one client's snapshot parts, sent unreliably, the counts added up once (`_send()` for each, as it adds them, with a `packet_filter`).
 - `send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void`: Sends bytes straight away, past `packet_filter`. NetDebugModule hands it to its fake network to send what it held back.
 - `_on_packet(peer: int, bytes: PackedByteArray) -> void`: Everything arriving comes through here. Connection packets act at once. Inputs and snapshots wait for the next tick, so they're applied at a fixed point in the tick's order.
 - `handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void`: Acts on one arrived packet, after `packet_filter`. NetDebugModule hands it to its fake network to deliver what it held back.
+- `hello_packet(build_hash: int) -> PackedByteArray` *(static)*: A client's HELLO: this build's protocol and its `content_hash()`, which the server checks before it welcomes it.
+- `ping_packet(sent_usec: int) -> PackedByteArray` *(static)*: A client's PING, stamped with when it went (microseconds); the server's PONG sends the stamp back with its tick.
 - `_jump_back_if_drifted() -> void`: Client: jumps the tick back to its target if it has drifted too far. Checked every frame, so a client that froze is back on time at once. The clock goes by the fastest recent ping, so a lag spike doesn't look like falling behind.
 - `kind_of(type_name: String, definition_uid: int, faction_uid: int) -> int` *(static)*: An entity's kind (`NetworkEntity.kind`) from its type and a unit's definition and faction UIDs (0: none). The same on every machine of one build, so a client knows an entity's kind from its spawn, before it's built.
 - `_profile_part(part: StringName, mark: int) -> int`: Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.
 - `get_snapshot_interval() -> int`: Ticks between snapshots: a server sends one when the tick is a multiple of this. 1 without a tick driver.
 - `_send_inputs(tick: int) -> void`: Client: sends this tick's input for each entity it controls, plus a few past ones in case some were lost.
+- `input_packet(entity_id: int, tick: int, newest_read: int, inputs: Array, encodings: Array) -> PackedByteArray` *(static)*: A client's INPUT for one entity: inputs holds its input lists newest first (tick, tick - 1, ...), at most `MAX_INPUTS_PER_PACKET`, with their encodings; newest_read is the newest snapshot tick it has read (-1: none), for lag compensation. The newest goes whole, then each older one as its changes from the one after it: held inputs repeat, so a repeat costs a few bytes.
 - `get_input_redundancy() -> int`: Client: how many inputs each packet carries now: `input_redundancy_on_loss` while the server reported a missed input in the last `loss_redundancy_seconds`, else `input_redundancy`.
 - `_on_input(peer: int, bytes: PackedByteArray, tick: int) -> void`: Server: stores a client's inputs for the ticks they belong to. Only the owner may send them, and they're cleaned first.
 - `_note_input_timing(peer: int, newest: int, acknowledged: int, tick: int) -> void`: Server: how early this input packet arrived, for time dilation. Only packets with something new count (a duplicate isn't late input). What a client acknowledges only moves forward, and a client can't have seen the future.

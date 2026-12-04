@@ -40,6 +40,7 @@ The tick driver holds one (`TickDriverSingleton.store`) and commits it at the en
 ### Constants
 
 - `MISSING = &"__tick_state_missing__"`: Stored for a value whose node or property was missing that tick. `load_row()` skips it.
+- `NEVER_UNCHANGED = 4611686018427387904`: What `last_change_tick()` gives for a dead handle: later than any tick, so never taken as unchanged.
 
 ### Functions
 
@@ -72,6 +73,7 @@ The tick driver holds one (`TickDriverSingleton.store`) and commits it at the en
 - `set_value(handle: int, column: int, tick: int, value: Variant) -> bool`: Overwrites one value in a held row (a correction from the server). False if the row isn't held.
 - `load_row(handle: int, tick: int) -> bool`: Writes a held row back into a bound entity's nodes (`MISSING` values skipped) and its pushed values. False if not bound or not held.
 - `newest_tick(handle: int) -> int`: The newest tick this entity has a row for; -1 for none.
+- `last_change_tick(handle: int) -> int`: The last tick this entity's row differed from the row before it (-1: none yet). A row copied forward, or gathered equal to the tick before with nothing pushed since, isn't a change; a row written whole (`write_row()`, `set_value()`) always is. So a row at any tick after this one is the same as at this one: a snapshot can leave the entity out against a baseline from then on without encoding it. Never later than it should be, only earlier is possible. A dead handle gives `NEVER_UNCHANGED`.
 - `get_column(layout_index: int, column: int, tick: int) -> Dictionary`: One column of a layout at a tick: {"handles": PackedInt64Array, "values": Array}, for every row held for that tick.
 - `get_vector3s(handles: PackedInt64Array, column: StringName, tick: int) -> PackedVector3Array`: One Vector3 column, by name, for each of these entities at a tick, in their order: one call for a whole crowd instead of one read a node each. A NaN x where the row isn't held, the entity's layout has no such column, or the value isn't a Vector3.
 - `find_long_moves(tick: int, dt: float, allowance: float, slack: float) -> Dictionary`: The move check's first pass ([`MoveSanityCheck`](../diagnostics/REFERENCE.md#movesanitycheck)): every entity, in a layout with Vector3 "position" and "velocity" columns, whose move from tick - 1 to tick is longer than max(|velocity then|, |velocity now|) * dt * allowance + slack. Returns {"handles", "moved", "speeds", "checked"}: the long moves, their lengths and the speeds they were held to, and how many moves were compared.

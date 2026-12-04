@@ -40,11 +40,13 @@ StateStore::StateStore() :
 }
 
 void StateStore::clear() {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	m_layouts.clear();
 	m_now = -1;
 }
 
 bool StateStore::set_depth(int64_t depth) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	for (const Layout &layout : m_layouts) {
 		if (!layout.slots.empty()) {
 			return false;
@@ -59,6 +61,7 @@ int64_t StateStore::get_depth() const {
 }
 
 int64_t StateStore::define_layout(const PackedStringArray &names, const Array &encodings, const PackedByteArray &pushed) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	if (names.size() != encodings.size() || (pushed.size() != 0 && pushed.size() != names.size())) {
 		UtilityFunctions::push_error("StateStore.define_layout: names, encodings and pushed must be the same size");
 		return -1;
@@ -111,6 +114,7 @@ PackedStringArray StateStore::get_layout_columns(int64_t layout) const {
 }
 
 int64_t StateStore::add_entity(int64_t layout_index, Object *owner) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	if (layout_index < 0 || layout_index >= (int64_t)m_layouts.size()) {
 		return -1;
 	}
@@ -151,6 +155,8 @@ int64_t StateStore::add_entity(int64_t layout_index, Object *owner) {
 	// A reused slot starts clean: nothing of its last occupant's carries over.
 	entity.carry_forward = false;
 	entity.changed = true;
+	entity.pushed_since_commit = true;
+	entity.changed_tick = -1;
 	entity.written_tick = -1;
 	entity.written.clear();
 	entity.written_mask.clear();
@@ -165,6 +171,7 @@ int64_t StateStore::add_entity(int64_t layout_index, Object *owner) {
 }
 
 void StateStore::remove_entity(int64_t handle) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	int64_t slot = 0;
 	Layout *layout = layout_of(handle, slot);
 	if (layout == nullptr) {
@@ -280,6 +287,7 @@ void StateStore::push(int64_t handle, int64_t column, const Variant &value) {
 		return;
 	}
 	layout->slots[slot].pushed[column] = copy_value(value);
+	layout->slots[slot].pushed_since_commit = true;
 }
 
 void StateStore::set_carry_forward(int64_t handle, bool on) {
@@ -411,6 +419,11 @@ bool StateStore::commit_one(Layout &layout, int64_t slot, int64_t tick, bool may
 		layout.row_tick[row] = tick;
 		layout.row_generation[row] = entity.generation;
 		entity.newest = tick > entity.newest ? tick : entity.newest;
+		// Copied forward: the same row, unless a pushed value arrived meanwhile.
+		if (entity.pushed_since_commit && tick > entity.changed_tick) {
+			entity.changed_tick = tick;
+		}
+		entity.pushed_since_commit = false;
 		m_rows_carried++;
 		return true;
 	}
@@ -462,6 +475,21 @@ bool StateStore::commit_one(Layout &layout, int64_t slot, int64_t tick, bool may
 	if (tick > entity.newest) {
 		entity.newest = tick;
 	}
+	// A change since the tick before: anything pushed meanwhile, no row then, or a gathered value of another type or value. Pushed
+	// columns aren't compared (they'd be deep compares; a push is taken as a change).
+	if (tick > entity.changed_tick) {
+		bool differs = entity.pushed_since_commit || !row_held(layout, slot, entity.generation, entity.depth, tick - 1);
+		if (!differs) {
+			const Variant *before = layout.cells.data() + size_t((slot * m_depth + frame_of(tick - 1)) * width);
+			for (int64_t c = 0; c < width && !differs; c++) {
+				differs = !layout.pushed[c] && (cells[c].get_type() != before[c].get_type() || cells[c] != before[c]);
+			}
+		}
+		if (differs) {
+			entity.changed_tick = tick;
+		}
+	}
+	entity.pushed_since_commit = false;
 	entity.changed = false;
 	// Used: a re-run of this tick (a rollback) writes its own, and must not find this run's left over.
 	entity.written_tick = -1;
@@ -488,6 +516,9 @@ bool StateStore::write_row(int64_t handle, int64_t tick, const Array &values) {
 	layout->row_generation[row] = entity.generation;
 	if (tick > entity.newest) {
 		entity.newest = tick;
+	}
+	if (tick > entity.changed_tick) {
+		entity.changed_tick = tick; // written whole: taken as a change
 	}
 	return true;
 }
@@ -563,6 +594,10 @@ bool StateStore::set_value(int64_t handle, int64_t column, int64_t tick, const V
 		return false;
 	}
 	layout.cells[size_t((slot * m_depth + frame_of(tick)) * layout.width + column)] = copy_value(value);
+	Entity &entity = layout.slots[slot];
+	if (tick > entity.changed_tick) {
+		entity.changed_tick = tick; // a value overwritten: taken as a change
+	}
 	return true;
 }
 
@@ -600,6 +635,11 @@ bool StateStore::load_row(int64_t handle, int64_t tick) {
 int64_t StateStore::newest_tick(int64_t handle) const {
 	const Entity *entity = entity_of(handle);
 	return entity ? entity->newest : -1;
+}
+
+int64_t StateStore::last_change_tick(int64_t handle) const {
+	const Entity *entity = entity_of(handle);
+	return entity ? entity->changed_tick : NEVER_UNCHANGED;
 }
 
 Dictionary StateStore::get_column(int64_t layout_index, int64_t column, int64_t tick) const {
@@ -905,6 +945,7 @@ void StateStore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("push", "handle", "column", "value"), &StateStore::push);
 	ClassDB::bind_method(D_METHOD("set_carry_forward", "handle", "on"), &StateStore::set_carry_forward);
 	ClassDB::bind_method(D_METHOD("mark_changed", "handle"), &StateStore::mark_changed);
+	ClassDB::bind_method(D_METHOD("last_change_tick", "handle"), &StateStore::last_change_tick);
 	ClassDB::bind_method(D_METHOD("commit", "tick"), &StateStore::commit);
 	ClassDB::bind_method(D_METHOD("commit_entities", "tick", "handles"), &StateStore::commit_entities);
 	ClassDB::bind_method(D_METHOD("write_row", "handle", "tick", "values"), &StateStore::write_row);

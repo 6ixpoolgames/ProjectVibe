@@ -90,6 +90,7 @@ var _debug_draw: AbilityDebugDraw = null # Claude 2026-11-09: swing spheres and 
 ## --look=courier: units, goblins, heroes and the player alike. A test bed for the animator, its clips and its cost.
 var _look_override: CharacterLook = null
 var _port := PORT # Claude 2026-11-09: --port= changes it, so a scripted check doesn't land in a game already hosting on PORT
+var _max_clients := 64 # Claude 2026-12-04 (C1): --max-clients= changes it (NetworkSession.host's default, 64)
 var _timeline: AIDebugTimeline = null # Claude 2026-11-09: the view-only rewind, for P and the arrow keys
 var _paused_note := "" # Claude 2026-11-09: why P did nothing, shown in the status lines
 var _left_pawn: Pawn = null # Claude 2026-11-16: the pawn U let go of, which U takes back
@@ -293,7 +294,7 @@ func _stop_listening_to_match_starter() -> void:
 ## Claude 2026-11-17: dedicated: a server with no player of its own, as a game's dedicated server is; only clients' players get pawns
 ## (--dedicated on the command line).
 func _host(dedicated: bool = false) -> void:
-	var error := NetworkSession.host(_port) # Claude 2026-11-09: was PORT; --port= can change it
+	var error := NetworkSession.host(_port, _max_clients) # Claude 2026-11-09: was PORT; --port= can change it. Claude 2026-12-04: and --max-clients=
 	if error != OK:
 		_status.text = "Couldn't host: error %d" % error
 		return
@@ -817,6 +818,8 @@ func _read_command_line() -> void:
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--port="): # Claude 2026-11-09: read before --host and --join, in this first loop
 			_port = int(argument.trim_prefix("--port="))
+		if argument.begins_with("--max-clients="): # Claude 2026-12-04 (C1): more than NetworkSession.host's 32, for the fake-client swarm
+			_max_clients = maxi(int(argument.trim_prefix("--max-clients=")), 1)
 		if argument.begins_with("--ping="):
 			var bench := NetTestBench.new()
 			add_child(bench)
