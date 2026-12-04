@@ -57,6 +57,8 @@ Advancing works as most games do: a tap while a line reveals shows the rest of i
 - `line_finished(line: DialogueLine)`: The player moved past `line` (it was showing whole, and they advanced, or it auto-advanced).
 - `queue_finished()`: The last line of the queue was moved past.
 - `event_reached(event_name: StringName)`: The text reached an `[event=name]` tag (passed on from the revealer).
+- `face_cue_reached(expression: StringName, seconds: float)`: The text reached a `[face]` tag (`DialogueTextRevealer.face_cue_reached`).
+- `mood_changed(mood: StringName)`: The mood of the text showing changed (`DialogueTextRevealer.mood_changed`).
 
 ### Functions
 
@@ -107,6 +109,9 @@ The dialogue tags, in BBCode's style:
 
 `[event=name]` reached when the text gets there, for the game to hook.
 
+`[face=smirk]` the speaker's face takes that expression from there on; `[face=smirk,1.5]` shows it for 1.5
+seconds as a reaction. The face's own system reads it (`DialogueTextRevealer.face_cue_reached`).
+
 Godot's own BBCode (`[b]`, `[color]`, `[wave]`...) is kept for the label. A tag neither knows is
 left in, and the label shows it as written, so a typo is seen, not lost. Positions are counted in visible characters, as a
 [`RichTextLabel`](https://docs.godotengine.org/en/stable/classes/class_richtextlabel.html)'s `RichTextLabel.visible_characters` counts them.
@@ -114,7 +119,7 @@ left in, and the label shows it as written, so a typo is seen, not lost. Positio
 ### Constants
 
 - `DEFAULT_PAUSE = 0.5`: Seconds a `[pause]` with no value waits.
-- `DIALOGUE_TAGS = [&"pause", &"speed", &"mood", &"voice", &"event"]`
+- `DIALOGUE_TAGS = [&"pause", &"speed", &"mood", &"voice", &"event", &"face"]`
 - `STYLE_TAGS = [&"b", &"i", &"u", &"s", &"code", &"p", &"center", &"left", &"right", &"fill", &"indent", &"url", &"hint", &"font", &"font_size", &"opentype_features", &"otf", &"lang", &"table", &"cell", &"ul", &"ol", &"color", &"bgcolor", &"fgcolor", &"outline_size", &"outline_color", &"wave", &"tornado", &"shake", &"fade", &"rainbow", &"pulse", &"dropcap"]`
 - `OBJECT_CHARACTER = 65532`
 - `CHARACTER_TAGS = {&"br": 10, &"lb": 91, &"lrm": 8206, &"rb": 93, &"rlm": 8207, &"shy": 173, &"wj": 8288, &"zwj": 8205, &"zwnj": 8204}`
@@ -243,6 +248,8 @@ Reveals a line letter by letter in a [`RichTextLabel`](https://docs.godotengine.
 - `line_started(line: DialogueLine)`: A line started: nothing of it is showing yet.
 - `characters_revealed(from_index: int, to_index: int)`: Characters `from_index` up to (not including) `to_index` just appeared. Several at once on a slow frame or a skip.
 - `event_reached(event_name: StringName)`: The text reached an `[event=name]` tag.
+- `face_cue_reached(expression: StringName, seconds: float)`: The text reached a `[face]` tag: the speaker's face takes `expression`, for `seconds` as a reaction, or from here on if `seconds` is 0.
+- `mood_changed(mood: StringName)`: The mood of the text showing changed: at a line's start (its first character's mood) and where the reveal crosses a `[mood]` tag's edge. Empty: the speaker's usual. For the face; the voice reads moods from the schedule itself.
 - `reveal_skipped()`: The line was shown whole before its time (`reveal_all()`). Comes before `reveal_finished`.
 - `reveal_finished()`: The whole line is showing.
 
@@ -326,7 +333,8 @@ In the world: with `speaker_node` set (the character talking), the voice comes f
 ### Functions
 
 - `is_placed() -> bool`: True while the voice comes from a speaker in the world.
-- `stop_voice() -> void`: Fades the voice out and drops the rest of the line. A skip, a stopped box, or a new line does this.
+- `seconds_until(audio_frame: int) -> float`: Fades the voice out and drops the rest of the line. A skip, a stopped box, or a new line does this. How long until `audio_frame` (a frame of `synth`, as `syllable_started` gives) is heard, in seconds: the frames still to render plus those already waiting in the audio buffer. 0 if it's already playing. For keeping something in step with the voice, such as a face's mouth.
+- `stop_voice() -> void`
 - `reschedule() -> void`: Works out the rest of the line's voice again from the profile as it is now, so a change to it is heard mid-line (a voice tuner calls this as its sliders move). The tone's own settings (waveform, vowels, consonants, vibrato, volume) are read as each sound is made and need no call; pitch and the speech melody are planned when the line starts, so they need this.
 - `schedule_notes(delta: float, play_frame: int) -> void`: Queues the syllables the line's clock is about to reach. `play_frame` is the synthesizer frame being heard now; `delta` the frame's length, which sets how late a syllable may be and still sound. What `_process()` does each frame.
 

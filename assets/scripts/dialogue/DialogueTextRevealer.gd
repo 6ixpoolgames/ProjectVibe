@@ -14,6 +14,12 @@ signal line_started(line: DialogueLine)
 signal characters_revealed(from_index: int, to_index: int)
 ## The text reached an [code][event=name][/code] tag.
 signal event_reached(event_name: StringName)
+## The text reached a [code][face][/code] tag: the speaker's face takes [param expression], for [param seconds] as a reaction, or from
+## here on if [param seconds] is 0.
+signal face_cue_reached(expression: StringName, seconds: float)
+## The mood of the text showing changed: at a line's start (its first character's mood) and where the reveal crosses a
+## [code][mood][/code] tag's edge. Empty: the speaker's usual. For the face; the voice reads moods from the schedule itself.
+signal mood_changed(mood: StringName)
 ## The line was shown whole before its time ([method reveal_all]). Comes before [signal reveal_finished].
 signal reveal_skipped
 ## The whole line is showing.
@@ -41,6 +47,8 @@ var clock_speed := 1.0
 
 var _shown := 0
 var _next_event := 0
+var _next_face := 0
+var _mood_shown := &""
 var _revealing := false
 
 
@@ -67,11 +75,14 @@ func start(new_line: DialogueLine) -> void:
 	clock_speed = 1.0
 	_shown = 0
 	_next_event = 0
+	_next_face = 0
 	_revealing = true
 	if label:
 		label.text = parsed.bbcode
 		label.visible_characters = 0
 	line_started.emit(line)
+	_mood_shown = parsed.moods[0] if not parsed.moods.is_empty() else line.mood
+	mood_changed.emit(_mood_shown)
 	if player.instant_text:
 		clock = schedule.duration
 	_update()
@@ -112,10 +123,18 @@ func _update() -> void:
 		if label:
 			label.visible_characters = count
 		characters_revealed.emit(from, count)
+		var mood: StringName = parsed.moods[count - 1]
+		if mood != _mood_shown:
+			_mood_shown = mood
+			mood_changed.emit(mood)
 	while _next_event < parsed.events.size() and int(parsed.events[_next_event]["index"]) <= count:
 		var event_name: StringName = parsed.events[_next_event]["name"]
 		_next_event += 1
 		event_reached.emit(event_name)
+	while _next_face < parsed.face_cues.size() and int(parsed.face_cues[_next_face]["index"]) <= count:
+		var cue: Dictionary = parsed.face_cues[_next_face]
+		_next_face += 1
+		face_cue_reached.emit(cue["expression"], cue["seconds"])
 	if _revealing and schedule.is_finished_at(clock):
 		_revealing = false
 		if label:

@@ -58,6 +58,12 @@ func _test_dialogue_tags() -> void:
 	_check_equal(parsed.events.size(), 2, "two events")
 	_check_equal(parsed.events[0], {"index": 4, "name": &"shake"}, "an event is reached when the characters before it show")
 	_check_equal(parsed.events[1]["index"], parsed.length(), "an event at the end is reached when the line is done")
+	parsed = DialogueMarkup.parse("Oh[face=surprise,1.5] fine.[face=smirk]")
+	_check_equal(parsed.text, "Oh fine.", "face tags show nothing")
+	_check_equal(parsed.face_cues[0], {"index": 2, "expression": &"surprise", "seconds": 1.5}, "a timed face cue, reached after Oh")
+	_check_equal(parsed.face_cues[1], {"index": 8, "expression": &"smirk", "seconds": 0.0}, "a held face cue, at the end")
+	_check_equal(DialogueMarkup.parse("a[face=smile,x]b").warnings.size(), 1, "a face cue with bad seconds is a warning")
+	_check(DialogueMarkup.parse("a[face=smile,x]b").face_cues.is_empty(), "and isn't used")
 	_check(parsed.warnings.is_empty(), "good tags give no warnings")
 
 

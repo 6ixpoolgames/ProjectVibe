@@ -69,6 +69,18 @@ func _test_revealer() -> void:
 	_check_equal(events, [&"a", &"b"] as Array[StringName], "skipping reaches the events it passed, in order")
 	revealer.start(DialogueLine.make(""))
 	_check(not revealer.is_revealing(), "an empty line is done at once")
+	# Face cues and mood changes, for the face's own system.
+	var faces: Array = []
+	var moods: Array[StringName] = []
+	revealer.face_cue_reached.connect(func(expression: StringName, seconds: float) -> void: faces.append([expression, seconds]))
+	revealer.mood_changed.connect(func(mood: StringName) -> void: moods.append(mood))
+	revealer.start(DialogueLine.make("ab[mood=angry][face=callout,0.5]cd[/mood]ef", null, &"calm"))
+	_check_equal(moods, [&"calm"] as Array[StringName], "a line starts in its own mood")
+	revealer.advance_clock(0.25)
+	_check_equal(moods, [&"calm", &"angry"] as Array[StringName], "crossing into a [mood] tag changes it")
+	_check_equal(faces, [[&"callout", 0.5]], "the face cue is reached with the text")
+	revealer.reveal_all()
+	_check_equal(moods.back(), &"calm", "and leaving it changes it back")
 	revealer.queue_free()
 
 
