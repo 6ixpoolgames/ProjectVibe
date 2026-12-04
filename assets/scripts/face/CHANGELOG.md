@@ -14,6 +14,10 @@ a day, L more.
 | The parts' places on the head don't follow a skinned head | `FaceAnimator._place_anchors` | The hybrid and billboard views place parts from points found in the mesh's rest space. On a rigged character they must ride the head bone. Do it with whichever view is picked. | S |
 | The nose's shadows are smoothed away instead of drawn | `FaceAnimator._build` (the code is in `assets/shaders/face/face.gdshader`, `nose_calm`) | The computed shadow map's nose shadows are ragged blobs, so the shader swaps the split round the nose for a smooth one worked out from the layout. A painted shadow mask (the proposal's step 6) gives the nose a drawn shadow and removes this. | M |
 
+## 2026-12-05
+
+- **The reel character has Inez's base head** (the owner: the new head is in). `assets/face/inez_reel/` is re-exported from art's rig with the base head (retopo v3, relaxed where the owner painted: 18k triangles, a dense band along the jaw so the chin's outline is a smooth curve) and the trimmed hair. The face layout comes out 2% larger on it (irises 68.7 mm apart). Known: the sculpted nostrils draw as two small dark ticks in the nose's shading.
+
 ## 2026-12-04
 
 - **Dialogue drives the face** (the owner: hook the expressions up to dialogue cues and markers through the dialogue system; agreed with ui-dialogue, whose side is the `[face]` tag, `face_cue_reached`, `mood_changed` and `DialogueVoice.seconds_until`).

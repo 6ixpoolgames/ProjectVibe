@@ -1,8 +1,8 @@
 {
  "scaled_by": "nose",
  "tilt_degrees": 8.0,
- "concept_px_per_metre": 1318.7,
- "layout_per_metre": 6.816,
+ "concept_px_per_metre": 1293.4,
+ "layout_per_metre": 6.685,
  "eye_scale": 1.226,
  "eye_offset": [
   0.0,
@@ -11,16 +11,16 @@
  "mouth_scale": 1.57,
  "mouth_offset": [
   0.0,
-  0.0321
+  0.0318
  ],
  "nose_tip": [
   0.5,
   0.499
  ],
- "iris_apart_m": 0.0673,
- "eyes_above_chin_m": 0.1004,
- "mouth_below_eyes_m": 0.058,
- "nose_below_eyes_m": 0.0328,
+ "iris_apart_m": 0.0687,
+ "eyes_above_chin_m": 0.1031,
+ "mouth_below_eyes_m": 0.0591,
+ "nose_below_eyes_m": 0.0334,
  "blend_shapes": [
   "jaw_open",
   "jaw_squash",
