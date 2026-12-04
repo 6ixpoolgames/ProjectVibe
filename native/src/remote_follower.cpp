@@ -369,7 +369,16 @@ void RemoteFollower::derive_velocity(Entity &e, int64_t before, int64_t after, c
 	if (e.velocity_index < 0 || e.position_index < 0 || !is_missing(older[e.velocity_index])) {
 		return;
 	}
-	const Variant from = older[e.position_index];
+	// A pair that is one snapshot (extrapolating from the newest): it and the snapshot received before it, so it keeps moving.
+	const Array *from_values = &older;
+	if (before == after) {
+		const int64_t previous = find_authoritative(e, before - 1, -1);
+		if (previous >= 0) {
+			before = previous;
+			from_values = &e.ring_values[size_t(previous % (int64_t)e.ring_ticks.size())];
+		}
+	}
+	const Variant from = (*from_values)[e.position_index];
 	const Variant to = newer[e.position_index];
 	const Variant::Type type = from.get_type();
 	if (type != to.get_type() || !(type == Variant::VECTOR3 || type == Variant::VECTOR2)) {

@@ -20,6 +20,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **A remote entity not sent its velocity keeps moving when it extrapolates (the lead's call).** Its velocity (`owner_only`, so worked out from positions) came from the pair of snapshots it's drawn between; extrapolating, that pair is the newest snapshot alone, which gave zero, so it held still. A one-snapshot pair now uses that snapshot and the one received before it, tick-spaced (`_derive_velocity`, and its twin in `RemoteFollower`). `remote_follower_selftest` checks it keeps moving at its last velocity, in both paths, bit for bit.
+
 - **Client: remote entities placed by the C++ RemoteFollower (N1).**
   - **Why:** at 60 snapshots a second the pair of snapshots changes every tick, so `follow_server_at` took its full path for every remote entity every tick (about 30 µs each in GDScript): 4-5 ms a tick at ~150 pawns.
   - **The change:** `NetSnapshotReceiver` places every `REMOTE_FOLLOWING` entity with one `RemoteFollower.follow` call a tick. It does what `follow_server_at` does, value for value, extrapolating included, and writes the root's transform once. `follow_server_at` stays the backup and the reference (`native_remote_follow`, on by default).
@@ -30,7 +32,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
     - One transform write per root: the position, with a root `rotation:y` entry if there is one. A pawn's body never turns (its yaw is a plain property), so for pawns it's the position alone.
     - Both rings: `receive_authoritative_values` keeps the list and passes the same list to the follower; GDScript's ring stays the truth (README, "The C++ follower").
   - **Also:** `Pawn.get_visual_placement` and `VisualSmoother.get_placement`, so the follower tells the Visual's slot directly. `NetworkEntity` tells the receiver when it's freed, so a follower list never holds a freed entity.
-  - **Found on the way, not changed:** an entity not sent its velocity (`owner_only`, so it's derived from positions) holds still when it extrapolates: the extrapolating tick's pair is one snapshot, which derives a zero velocity just before `_extrapolate` reads it. The C++ follower does the same, as its twin.
+  - **Found on the way, not changed:** an entity not sent its velocity (`owner_only`, so it's derived from positions) holds still when it extrapolates: the extrapolating tick's pair is one snapshot, which derives a zero velocity just before `_extrapolate` reads it. The C++ follower does the same, as its twin. (Fixed the same day: see the entry above.)
   - **Measured** on the real client, with 100 fake clients and 60 snapshots a second (the client's "remote pawns" part, GDScript then C++):
     - ~150 pawns: 4.54 to 2.15 ms a tick; frame p50 8.7 to 7.5 ms, p99 21.4 to 18.3 ms.
     - ~250 pawns: 4.4-5.7 to 1.4-1.8 ms; ~400 pawns: 8.8-9.9 to 3.1-3.6 ms; ~540 pawns: 10.1-14.2 to 4.6 ms.

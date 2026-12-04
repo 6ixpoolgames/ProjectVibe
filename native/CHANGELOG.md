@@ -22,6 +22,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **`RemoteFollower`: the derived velocity of a one-snapshot pair** comes from that snapshot and the one received before it, as `TickStateComponent._derive_velocity` now does, so an entity extrapolating without a sent velocity keeps moving.
+
 - **`RemoteFollower`: a client's snapshot-drawn entities placed in one call a tick (N1).** New class (`remote_follower.h/.cpp`), the twin of `TickStateComponent.follow_server_at`. Per entity: a ring mirroring the component's (the same `Array`s), its write cache, the derived velocity and the refresh turn. `follow(render_tick, allow_extrapolation, tick_dt)` places every entity, extrapolating past the newest snapshot as `_extrapolate` does, and returns the ones it let go of because a node it writes was freed. `set_derived_velocity` carries on from GDScript's when it takes an entity over. Blends use GDScript's types (a vector's weight as `real_t`, floats as double), so values match bit for bit. Root `position` and `rotation:y` go in one transform write; plain properties use `set`, others `set_indexed`. Tells a pawn's `VisualPlacement` slot directly (`HOOK_PLACEMENT`) or calls `_on_network_interpolated` (`HOOK_CALL`).
 
 - **`NetSnapshotBuilder`: flat records, two passes (N1).**

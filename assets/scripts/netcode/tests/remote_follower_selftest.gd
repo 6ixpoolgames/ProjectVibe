@@ -54,6 +54,7 @@ func _ready() -> void:
 	_follower = ClassDB.instantiate(&"RemoteFollower")
 	await get_tree().process_frame # the tick driver and the components ready
 	_test_twins()
+	_test_extrapolating_without_velocity()
 	_test_turning()
 	_finish()
 
@@ -199,6 +200,39 @@ func _test_twins() -> void:
 	_check(_follower.get_count() == placed_before, "a freed node it doesn't write changes nothing")
 	_state(native).end_native_follow()
 	_check(_follower.get_count() == 0 and not _state(native).is_native_following(), "end_native_follow lets go")
+	reference.free()
+	native.free()
+
+
+# An entity not sent its velocity (owner_only) keeps moving at its last velocity when snapshots stop: worked out from the last two
+# it received, tick-spaced (here 2 apart), not from the newest alone (which would hold it still). Both paths, bit for bit.
+func _test_extrapolating_without_velocity() -> void:
+	var reference := _body()
+	var native := _body()
+	var states := [_state(reference), _state(native)]
+	var speed := Vector3(0.5, 0.0, 0.25) # metres a tick
+	for tick in range(3000, 3010, 2): # every second tick
+		for state: TickStateComponent in states:
+			state.receive_authoritative_values(tick, [speed * float(tick - 3000), MISSING, 0.0, 1, []])
+	_check(_begin(native), "no velocity sent: (the follower takes it)")
+	var dt: float = TickDriver.get_tick_dt()
+	var expected_velocity := speed / dt
+	var all_same := true
+	var kept_moving := true
+	var last := Vector3.INF
+	# The newest is 3008; draw past it for a few ticks, within the extrapolation cap.
+	for step in 6:
+		var render := 3008.0 + 0.5 + step
+		_place(reference, native, render)
+		all_same = all_same and _same(reference, native) == ""
+		var expected := speed * 8.0 + Vector3(expected_velocity.x, 0.0, expected_velocity.z) * minf(render - 3008.0,
+				float(TickDriver.seconds_to_ticks(_state(reference).extrapolation_cap_seconds))) * dt
+		kept_moving = kept_moving and reference.position.is_equal_approx(expected) and reference.position != last
+		last = reference.position
+	_check(kept_moving and reference.velocity.is_equal_approx(expected_velocity),
+			"no velocity sent: it keeps moving at its last velocity, from the last two snapshots (%s, %s)" % [reference.position, reference.velocity])
+	_check(all_same, "no velocity sent: the C++ follower moves it the same, bit for bit")
+	_state(native).end_native_follow()
 	reference.free()
 	native.free()
 

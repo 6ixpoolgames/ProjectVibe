@@ -576,7 +576,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
   
   On a client the C++ RemoteFollower does the same for the entities it places (`begin_native_follow()`); this is its backup and the reference its test compares with.
 - `_place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
-- `_derive_velocity(before: int, after: int, older: Array, newer: Array) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
+- `_derive_velocity(before: int, after: int, older: Array, newer: Array) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and the snapshot received before it, so it keeps moving at its last velocity; zero with none before it.
 - `_refresh_follow_if_due(tick: int) -> void`: On a new pair of snapshots, forgets what was last written once `follow_refresh_seconds` has passed. Entity numbers spread entities' turns, so they don't all refresh on one tick.
 - `_blends(a: Variant, b: Variant) -> bool` *(static)*: True if a value differs between the two snapshots in a way blend() moves smoothly (same-type vectors and floats).
 - `_forget_follow() -> void`: Something else wrote the properties, so the next placement writes everything.

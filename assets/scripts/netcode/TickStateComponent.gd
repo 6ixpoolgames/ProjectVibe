@@ -620,10 +620,16 @@ func _place_between(before: int, after: int, older: Array, newer: Array, weight:
 
 
 ## A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it
-## (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
+## (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and
+## the snapshot received before it, so it keeps moving at its last velocity; zero with none before it.
 func _derive_velocity(before: int, after: int, older: Array, newer: Array) -> void:
 	if _velocity_index < 0 or _position_index < 0 or not is_same(older[_velocity_index], MISSING):
 		return
+	if before == after:
+		var previous := _find_authoritative(before - 1, -1)
+		if previous >= 0:
+			before = previous
+			older = _authoritative_values[previous % history_size]
 	var from: Variant = older[_position_index]
 	var to: Variant = newer[_position_index]
 	if typeof(from) != typeof(to) or not (from is Vector3 or from is Vector2) or _driver == null:
