@@ -32,6 +32,9 @@
 ##   --snapshot-breakdown  Claude 2026-12-04: each client's totals add what its snapshots held, before compression: entities in full
 ##                   (by kind, and their values by entry) and as deltas (framing apart from values, values by entry), position
 ##                   changes by size, and how many ticks back the baselines were
+##   --send-rates=NEAR,FAR,SLOWEST  Claude 2026-12-04: NetworkSession's send rates by distance (send_rate_near_distance,
+##                   send_rate_far_distance, slowest_send_interval) on every machine; the server's rows then add the fight's spread
+##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
 ## Anything else is passed on to every machine, so the sample's own settings work too: --near-middle, --tick-rate=30, --no-record.
 ##
 ## Each row, per machine, is diagnostics v0's summary over those seconds (DiagnosticsManager.get_summary):
@@ -67,6 +70,7 @@ var _host_window := false # Claude 2026-11-16
 var _dedicated := false # Claude 2026-11-17: a dedicated server instead of a host (--dedicated)
 var _snapshot_rate := 0 # Claude 2026-12-04: NetworkSession.snapshot_rate on every machine (--snapshot-rate=; 0: the game's own)
 var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
+var _send_rates: Array = [] # Claude 2026-12-04: [near m, far m, slowest interval] for NetworkSession's send rates (--send-rates=); empty: the game's own
 var _wire_sent := 0 # bytes ENet sent and received, after compressing, counted at each row
 var _wire_received := 0
 
@@ -96,6 +100,11 @@ func _ready() -> void:
 			_pass_on.append(argument)
 		elif argument.begins_with("--compression="): # Claude 2026-11-30
 			_compression = argument.trim_prefix("--compression=")
+			_pass_on.append(argument)
+		elif argument.begins_with("--send-rates="): # Claude 2026-12-04
+			var dials := argument.trim_prefix("--send-rates=").split(",")
+			if dials.size() == 3:
+				_send_rates = [float(dials[0]), float(dials[1]), int(dials[2])]
 			_pass_on.append(argument)
 		else:
 			_pass_on.append(argument)
@@ -205,6 +214,10 @@ func _play() -> void:
 		NetworkSession.snapshot_rate = _snapshot_rate
 	if _compression != "":
 		NetworkSession.packet_compression = modes.get(_compression, 0)
+	if not _send_rates.is_empty(): # Claude 2026-12-04: only the server's count, set everywhere for one rule
+		NetworkSession.send_rate_near_distance = _send_rates[0]
+		NetworkSession.send_rate_far_distance = _send_rates[1]
+		NetworkSession.slowest_send_interval = _send_rates[2]
 	if _role == "host":
 		arena._host()
 	elif _role == "server": # Claude 2026-11-17: a dedicated server
@@ -227,6 +240,8 @@ func _play() -> void:
 			@warning_ignore("integer_division") # whole seconds on purpose
 			_print_row((Time.get_ticks_msec() - started) / 1000, diagnostics.get_summary(_every))
 			_print_enet_row()
+			if _role != "client":
+				_print_spread()
 	_count_wire_bytes()
 	_print_totals()
 	NetworkSession.leave()
@@ -268,6 +283,41 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 
 # Claude 2026-11-30: the bandwidth trip wire on this row (5 s by default, so a peak shows): a client's download and upload against
 # NetRun's targets, the host's or server's upload per client and in all. Claude 2026-12-03: bytes on the wire, after compression.
+# Claude 2026-12-04: the server's row adds the fight's spread as each client sees it: how many entities it knows are within 15 m
+# and 30 m of its viewer (straight distance), and how many fall in each send interval under the current send rates (the facing-weighted
+# distance, NetSnapshotSender.send_interval). Reaches into the session's records (test code).
+func _print_spread() -> void:
+	var session := NetworkSession
+	var parts: PackedStringArray = []
+	for peer: int in session._peers:
+		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		if not info.welcomed:
+			continue
+		var viewer: Variant = session.relevancy._viewer_of(peer, info)
+		if not (viewer is Vector3):
+			continue
+		var within_15 := 0
+		var within_30 := 0
+		var by_interval := {}
+		for entity: NetworkEntity in session.get_entities():
+			if not info.known.has(entity.entity_id) or entity.owner_peer == peer:
+				continue
+			var at: Variant = entity.get_position_or_null()
+			if not (at is Vector3):
+				continue
+			var distance: float = (at as Vector3).distance_to(viewer)
+			within_15 += 1 if distance <= 15.0 else 0
+			within_30 += 1 if distance <= 30.0 else 0
+			var interval := session.snapshot_sender.send_interval(at, viewer, info.has_view, info.view_yaw)
+			by_interval[interval] = int(by_interval.get(interval, 0)) + 1
+		var intervals: Array = by_interval.keys()
+		intervals.sort()
+		var shares := ", ".join(intervals.map(func(i: int) -> String: return "every %d: %d" % [i, by_interval[i]]))
+		parts.append("%d within 15 m, %d within 30 m (%s)" % [within_15, within_30, shares])
+	if not parts.is_empty():
+		_row("       spread per client: " + " | ".join(parts))
+
+
 func _check_bandwidth(s: Dictionary) -> void:
 	var targets := NetRun.bandwidth_targets()
 	var net: Dictionary = s.net

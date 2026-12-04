@@ -99,8 +99,8 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `deltas_from_like_entities` | `NetworkSession` | on | An entity new to a client goes as its changes from one of the same kind the client has, not in full |
 | `packet_compression` | `NetworkSession` | range coder | ENet's compression of every packet, the same on both ends |
 | `send_rate_near_distance` | `NetworkSession` | 15 m | Within this of what a client views (weighted by facing), an entity goes in every snapshot |
-| `send_rate_far_distance` | `NetworkSession` | 60 m | From this on, an entity goes every `slowest_send_interval` snapshots |
-| `slowest_send_interval` | `NetworkSession` | 3 | Snapshots between a far entity's updates; 1 turns send rates off |
+| `send_rate_far_distance` | `NetworkSession` | 40 m | From this on, an entity goes every `slowest_send_interval` snapshots |
+| `slowest_send_interval` | `NetworkSession` | 4 | Snapshots between a far entity's updates (tuned for 60 a second: 15 a second at the far end); 1 turns send rates off |
 | `snapshot_bytes_per_second` | `NetworkSession` | 512 KB | Snapshot bytes a client gets a second at most; what doesn't fit waits for the next snapshot |
 | `enet_throttle` | `NetworkSession` | off | ENet's own packet throttle, which drops unreliable packets when the round trip rises |
 | `input_redundancy_on_loss` | `NetworkSession` | 6 | Inputs a packet while the server has been missing this client's inputs lately |

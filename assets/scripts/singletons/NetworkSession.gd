@@ -126,13 +126,14 @@ const MARGIN_LONG_WINDOW := 300
 ## [member send_rate_far_distance] the interval grows to [member slowest_send_interval] snapshots. The distance is weighted by facing as
 ## introductions are (in front as it is, to the side twice, behind three times). A client's own entities and ones it predicts go every
 ## snapshot. The client draws each entity between its own updates, so keep the slowest interval within its interpolation delay
-## ([member interpolation_seconds]; past that it extrapolates).
+## ([member interpolation_seconds]; past that it extrapolates). The defaults are tuned for 60 snapshots a second: a far entity every
+## 4th (15 a second, 67 ms apart, inside the 0.1 s delay; one lost update extrapolates it briefly).
 @export var send_rate_near_distance := 15.0
 ## Where the slowest interval is reached, in metres (facing-weighted).
-@export var send_rate_far_distance := 60.0
+@export var send_rate_far_distance := 40.0
 ## The most snapshots between an entity's updates to a client, at [member send_rate_far_distance] and beyond. 1: every entity every
-## snapshot, as before.
-@export_range(1, 8, 1) var slowest_send_interval := 3
+## snapshot, as before. Counts snapshots, so a lower [member snapshot_rate] stretches it: at 30 a second, 2 keeps the same gap.
+@export_range(1, 8, 1) var slowest_send_interval := 4
 @export_group("")
 ## How far back lag compensation may go. At 200 ms ping a shooter sees others about 350 ms behind its own tick (round trip,
 ## margin and interpolation), so this covers that and not much more. Past it, players have to lead their shots.
