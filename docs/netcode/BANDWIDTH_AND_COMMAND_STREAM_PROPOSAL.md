@@ -43,9 +43,35 @@ The figures above are at the default 30 snapshots a second (one every 2 ticks). 
 
 A delta barely shrinks at 60: the baseline is as old as the acknowledgement round trip, not the snapshot interval, so twice the snapshots is nearly twice the bytes. Shares are the same at both rates: ability records ~25%, positions ~23%, delta framing ~29% of a delta, yaw ~9%, status effects 5%. At 60, 15 KB/s needs about a 45% cut from here; 50 clients at 25 KB/s would need ~10 Mbit/s of host upload.
 
-Every lever is measured at 60, 40 and 30 (the owner: 30 is the worst case a project would accept; each project picks its rate). **40 can't run yet:** the send interval is a whole number of ticks, so at 60 ticks a second 40 rounds to every 2 ticks, which is 30. It needs an uneven schedule (1, 2, 1, 2 ticks apart), the coding instance's first job.
+**60 is the baseline** (the owner, 2026-12-04). Rates stay whole tick intervals (60, 30, 20, 15 at 60 ticks): 40 was dropped, since its 1-2 tick gaps need the interpolation delay of 30 for ~1.33x the bytes.
 
-Levers sized for 60 (not yet agreed): ability records as events (a start tick and what changed, the client runs the timeline itself, rather than its step state every tick it changes); framing shared across a snapshot (ticks back once per snapshot, not per entity); lever 3; and send rates by distance tuned for 60 (every snapshot only close in).
+### 2.3 Roadmap: 15 KB/s a client at 60 snapshots a second, ~100 pawns (the owner, 2026-12-04)
+
+From ~25 KB/s at ~91-107 pawns, about a 45% cut. Shares of a client's stream at 60: ability records ~26%, positions ~24%, delta framing ~27% (5.4 of 18.4 bytes a delta), yaw ~9%, status effects ~5%, fulls 4-7%, headers 4%. Each step is measured at 60 on the standard run (4 clients, ~100 pawns), against the step before.
+
+| Step | What | Standard | Guess |
+|---|---|---|---|
+| R1 | *Built 2026-12-04 (net-coder, a244d20): near 15 m, far 60 -> 40 m, slowest every 3rd -> 4th; -18% bytes a snapshot at ~100 pawns (0.44 -> 0.36 KB, ~26 -> ~22 KB/s a client at a true 60).* **Send rates by distance retuned for 60**: dials only (`send_rate_near_distance`, `send_rate_far_distance`, `slowest_send_interval`), the slowest interval kept within the interpolation delay. Also the ~100-pawn baseline itself | Unreal's net update frequency | -10-20% |
+| R2 | **Ability records for pawns a client only draws**: what drawing needs (which ability, when it started, its step) rather than the full step state every tick it runs; full records still to clients that simulate the pawn (their own, predicted ones). Surveyed first: what the animator, VFX cues and hit reactions read on a client | Unreal's replication conditions (`COND_OwnerOnly`, `COND_SkipOwner`) | -15-20% |
+| R3 | **Leaner framing**: ticks back once per snapshot (per entity only where it differs), entity ids as gaps in id order | Quake 3 / Tribes snapshot headers | -8-10% |
+| R4 | **Positions as errors from a prediction** (the baseline moved on by its velocity), so most changes fit 8-bit steps; centimetres and 8-bit yaw for pawns a client only draws (old lever 3) | dead reckoning, Halo / Overwatch-style | -10-15% |
+
+Together ~0.55-0.65 of today, about the cut needed; R2 and R4 carry the risk. Order: R1 first (dials, quick, and it sets the 100-pawn baseline), then R2, R3, R4.
+
+**Agreed (the owner, 2026-12-04):** the roadmap as above. For R2: a client gets the minimum for pawns it only draws, what its visual cues for abilities need (Unreal GAS's gameplay cues), plus enough to guess how a pawn will react. The client fires that guess on its side as a cosmetic prediction (GAS's locally predicted cues); the server alone registers the gameplay effects (damage, status, knockback) and sends them out as now, correcting the guess. Hits stay server-side (step 9's decision). The survey of what the animator, VFX cues and hit reactions read on a client comes first, as part of R2's build.
+
+### 2.4 The CPU track: sending to 50 clients at 60 (the owner, 2026-12-04)
+
+Encoding per client is the dedicated server's cost. Measured 2026-12-03 at 30 a second, every client seeing ~95 pawns: ~0.25 ms per client per snapshot, ~2.6 µs a pawn, on the main thread. At 60 that's every tick, and encodings are shared only between clients with the same baseline tick, which at 60 is rarely. Projected for 50 clients at 60 with ~100 pawns each in view (estimates): ~13 ms a tick today, ~8 with R1's send rates, ~1.3-1.5 built on 6 workers, under 1 with shared baselines. At 1000 entities the relevancy pass (every entity against every client, 50,000 checks) breaks first. Measured with R1 (net-coder, ~100 pawns, shared PC): ~1.2 ms a snapshot fixed plus ~0.45 per client, so **~24 ms a tick at 50 clients** projected, worse than the estimate. Leads for C2: per-client records are Godot Dictionaries marshalled into C++ every snapshot; the encode cache rarely hits across clients; the like-entity donor scan runs before the not-due check (quadratic in spawn bursts, both twins). **Target: sending to 50 clients at 60 within ~2 ms a tick on a dedicated server.** R1 and R2 help here too (fewer pawns and fields sent).
+
+| Step | What | Standard |
+|---|---|---|
+| C1 | **A swarm of fake clients** (`net_swarm`): one headless process with N real ENet connections (a `SceneMultiplayer` each), each doing the real handshake, acknowledging what it receives, sending inputs every tick and its view every 6 with a viewer moving through the battle; no pawns built. Reports the server's sending cost per tick and per client, and each fake client's KB/s; 1-2 real clients alongside for quality. Scale curve at 4, 10, 25, 50 clients, then a 1000-entity world | Bot / headless load-test clients |
+| C2 | **Each client's snapshot built on workers** (`NetSnapshotBuilder` per client is already one C++ call) on the job scheduler | Scaling spec 9 |
+| C3 | **Relevancy by range query** on the pawn grid (a refactor row in the netcode changelog) | Unreal's replication graph spatial grid |
+| C4 | **Shared baselines**, only if C2 isn't enough: clients take baselines from a coarser set of ticks so one encoding serves most of them, priced against R3/R4's savings | Unreal's shared serialization |
+
+Order: C1 right after R1, so every later step is measured on both bytes and CPU.
 
 ### 2.1 The audit: what's built against spec 19
 

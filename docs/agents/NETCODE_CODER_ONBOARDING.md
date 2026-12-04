@@ -50,11 +50,11 @@ You'll rebuild the C++ library, so link the two `native/thirdparty/` submodules 
 
 ## Measures (the baseline)
 
-The owner budgets for **~15 KB/s per client on the wire** (40-50 players on a home upload) and wants every lever measured at **60, 40 and 30 snapshots a second**, 30 being the worst case a project would accept, so each project can pick its rate. The standard run, alone on the machine (measures never overlap other runs):
+The owner budgets for **~15 KB/s per client on the wire** (40-50 players on a home upload) and measures every lever at **60 snapshots a second**, the baseline (rates stay whole tick intervals: 60, 30, 20, 15). The standard run, alone on the machine (measures never overlap other runs):
 
 ```bash
 bash tools/godot_run.sh --headless --path . res://assets/scripts/samples/tests/mass_battle_net_measure.tscn -- \
-  --size=25 --spawn-distance=40 --countdown=1 --seconds=40 --clients=4 --snapshot-breakdown --snapshot-rate=60
+  --size=28 --spawn-distance=40 --countdown=1 --seconds=40 --clients=4 --snapshot-breakdown --snapshot-rate=60
 ```
 
-Report from its log: the host's "on the wire" total, each client's in-play rows (KB/s on the wire), the breakdown's shares, interpolation underruns, and deltas that couldn't be rebuilt. The current numbers are in the proposal's section 2.2. `net_cost_measure.tscn` prices a format change before it's built.
+Report from its log: the host's "on the wire" total, each client's in-play rows (KB/s on the wire), the breakdown's shares, interpolation underruns, and deltas that couldn't be rebuilt. `--size` sets pawns a faction (three factions, plus projectiles): pick it so ~100 pawns are in play, and say which. The current numbers and the roadmap are in the proposal's sections 2.2 and 2.3. `net_cost_measure.tscn` prices a format change before it's built.
