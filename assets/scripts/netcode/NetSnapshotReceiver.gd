@@ -20,6 +20,10 @@ var newest_read_tick := -1
 ## Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against.
 ## Separate from the TickStateComponent's history, which a respawn clears.
 var baselines: Dictionary = {}
+## Entity id -> its kind ([member NetworkEntity.kind]), from its spawn: known before it's built.
+var kinds: Dictionary = {}
+## Kind -> the state encodings of an entity of that kind built here: the layout to rebuild a delta for one not built yet.
+var layouts: Dictionary = {}
 ## Entity id -> {"state", "input", "custom"} from the newest snapshot, for the entities this client predicts ([method reconcile]).
 var reconcile_values: Dictionary = {}
 ## The tick those values are for; -1 with nothing to reconcile.
@@ -90,15 +94,28 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 			# A full entry is kept as a baseline even before this machine has heard of the entity: snapshots are unreliable and
 			# spawns reliable, on another channel, so a snapshot can overtake the spawn, and the server sends its next changes against
 			# that full without waiting for an acknowledgement (NetworkSession.unacked_full_baseline_ticks). Dropping it cost ~200
-			# deltas a client that couldn't be rebuilt, each pawn then waiting for another full. A despawn forgets it.
+			# deltas a client that couldn't be rebuilt, each pawn then waiting for another full. A despawn forgets it. A new entity's
+			# changes from a like entity (NetworkSession.deltas_from_like_entities) count as its full: rebuilt with that entity's
+			# layout, the same as this one's (dropping those cost ~120 deltas a client).
+			var full_list: Variant = null
 			if not (item[0] & session.DELTA_ID_BIT):
-				keep_baseline(entity_id, tick, item[1])
+				full_list = item[1]
+			else:
+				# A delta for an entity not built yet, rebuilt with its kind's layout (from any entity of that kind built here): the
+				# kind of the like entity it's from, or its own from its spawn. A like entity acknowledged may itself still be waiting to
+				# be built (builds are paced), so its layout can't come from it (~20 deltas a client were lost that way).
+				var from_like: bool = not (item[1] as Array).is_empty() and item[1][0] is Vector2i
+				var layout: Variant = layouts.get(kinds.get(item[1][0].y if from_like else entity_id, 0))
+				if layout != null:
+					full_list = rebuild_with_layout(entity_id, (layout as Array).size(), layout, tick, item[1])
+			if full_list != null:
+				keep_baseline(entity_id, tick, full_list)
 			if session.spawn_queue.has(entity_id):
-				# Its spawn is here but waits to be built (max_builds_per_frame). A full entry is also kept to apply at the build, so
-				# the part is still acknowledged: building late mustn't cost resends and lost baselines. A delta can't be rebuilt
-				# without the entity's encodings, so that one hurries its build and holds the part back.
-				if not (item[0] & session.DELTA_ID_BIT):
-					session.spawn_queue.keep_entry(entity_id, tick, item)
+				# Its spawn is here but waits to be built (max_builds_per_frame). A full entry (or a delta rebuilt into one) is also kept
+				# to apply at the build, so the part is still acknowledged: building late mustn't cost resends and lost baselines. A
+				# delta that couldn't be rebuilt hurries its build and holds the part back.
+				if full_list != null:
+					session.spawn_queue.keep_entry(entity_id, tick, [entity_id, full_list, item[2], item[3], item[4]])
 					continue
 				session.spawn_queue.hurry(entity_id)
 			all_read = false # its spawn hasn't arrived yet; the next snapshot covers it, and this part isn't acknowledged
@@ -140,14 +157,28 @@ func apply_kept_entry(entity: NetworkEntity, tick: int, item: Array) -> void:
 ## Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this
 ## client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
 func rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant:
-	var size: int = entity.state.get_list_sizes()[0]
+	return rebuild_with_layout(entity.entity_id, entity.state.get_list_sizes()[0], entity.state.get_state_encodings(), tick, delta)
+
+
+## [method rebuild_from_delta] for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
+func rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant:
 	var masks_needed := ceili(size / float(session.DELTA_MASK_BITS))
-	if size == 0 or delta.size() < 1 + masks_needed or typeof(delta[0]) != TYPE_INT:
+	if size == 0 or delta.size() < 1 + masks_needed:
 		return null
-	var base: Variant = baseline_at(entity.entity_id, tick - int(delta[0]))
+	# Ticks back as a Vector2i: a delta from another entity's baseline (one of the same kind, NetworkSession.deltas_from_like_entities).
+	var from_id := entity_id
+	var back := 0
+	if delta[0] is Vector2i:
+		back = delta[0].x
+		from_id = delta[0].y
+	elif typeof(delta[0]) == TYPE_INT:
+		back = delta[0]
+	else:
+		return null
+	var base: Variant = baseline_at(from_id, tick - back)
 	if base == null or (base as Array).size() != size:
 		return null
-	return NetDeltas.apply_changes(base, delta, entity.state.get_state_encodings())
+	return NetDeltas.apply_changes(base, delta, encodings)
 
 
 ## Client: keeps what the server sent for an entity on a tick, to decode later deltas against.

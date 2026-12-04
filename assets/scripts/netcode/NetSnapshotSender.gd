@@ -110,10 +110,11 @@ func _native_builder(tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dic
 	builder.set_send_rates(session.send_rate_near_distance, session.send_rate_far_distance, session.slowest_send_interval,
 		session.get_snapshot_interval())
 	builder.set_unacked_full_ticks(session.unacked_full_baseline_ticks)
+	builder.set_like_entity_deltas(session.deltas_from_like_entities)
 	for entity: NetworkEntity in in_snapshot:
 		builder.add_entity(entity.entity_id, entity.state.get_store_handle(), entity.owner_peer, entity.is_predicted or session.default_predicted,
 			entity.state.get_state_encodings(), entity.state.get_hidden_entries(true), entity.state.get_hidden_entries(false),
-			lists_of[entity.entity_id], int(extras_changed_at.get(entity.entity_id, tick)), entity.get_position_or_null())
+			lists_of[entity.entity_id], int(extras_changed_at.get(entity.entity_id, tick)), entity.get_position_or_null(), entity.kind)
 	return builder
 
 
@@ -160,23 +161,31 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 					and full_at >= int(info.view_since.get(entity.entity_id, -1)):
 				baseline = full_at
 				unacked = true
+		# Still no baseline: its changes from a like entity's acknowledged state, if there's one ([method like_entity_baseline]).
+		var donor: Array = like_entity_baseline(entity, peer, info, tick, in_snapshot, simulates) if baseline < 0 else []
 		# Far from the client and sent recently: not due yet (before encoding, so it costs nothing). Once due, it goes as anything does.
 		if not simulates and info.last_sent.has(entity.entity_id):
 			var interval := send_interval(entity.get_position_or_null(), viewer, info.has_view, info.view_yaw)
 			if interval > 1 and tick - int(info.last_sent[entity.entity_id]) < interval * snapshot_ticks:
 				not_due += 1
 				continue
-		var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
-		if not encoded.has(key):
-			encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id])
-		var made: Array = encoded[key]
+		var made: Array
+		if not donor.is_empty(): # not shared: which like entity a client has differs
+			made = entity_bytes(entity, tick, donor[1], entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id], donor[0])
+		else:
+			var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
+			if not encoded.has(key):
+				encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id])
+			made = encoded[key]
 		# Nothing changed since its baseline, which is recent and acknowledged: left out (B). Its baseline isn't refreshed, so it goes
 		# again later. Not against an unacknowledged full: if that was lost, the client has nothing of it.
 		if made[1] and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
 				and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
 			skipped += 1
 			continue
-		if baseline < 0:
+		# Only a real full: a delta from a like entity isn't kept by a client that hasn't built that kind yet (at a match start, none), so
+		# deltas against it would fail; until acknowledged, each snapshot sends another, from an acknowledged like entity.
+		if baseline < 0 and donor.is_empty():
 			in_full[entity.entity_id] = true
 		chunks.append(made[0])
 		ids.append(entity.entity_id)
@@ -224,6 +233,30 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 		packets.append(packet.data_array)
 	return {"packets": packets, "part_ids": part_ids, "left_out": left_out, "skipped_unchanged": skipped, "not_due": not_due,
 		"entity_bytes": entity_byte_count}
+
+
+## For an entity this client has no baseline of: another in this snapshot of the same kind ([member NetworkEntity.kind]) whose state
+## the client has acknowledged, as [entity, tick], or empty. That one must be known to the client, simulated by it or not as this one
+## is (so the same entries are hidden from it), and its baseline valid (recent, from after the client's view of it began); the newest
+## baseline wins, the first in the snapshot on a tie. Twin of NetSnapshotBuilder's like_entity_baseline.
+func like_entity_baseline(entity: NetworkEntity, peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int,
+		in_snapshot: Array[NetworkEntity], simulates: bool) -> Array:
+	if not session.deltas_from_like_entities or not session.delta_snapshots_enabled or entity.kind == 0:
+		return []
+	var best: NetworkEntity = null
+	var best_tick := -1
+	for other: NetworkEntity in in_snapshot:
+		if other.kind != entity.kind or other.entity_id == entity.entity_id or not info.known.has(other.entity_id):
+			continue
+		if (other.is_predicted or session.default_predicted or other.owner_peer == peer) != simulates:
+			continue
+		var at := int(info.baselines.get(other.entity_id, -1))
+		if at < 0 or at >= tick or tick - at > session.DELTA_MAX_BASELINE_AGE or at < int(info.view_since.get(other.entity_id, -1)):
+			continue
+		if at > best_tick:
+			best = other
+			best_tick = at
+	return [best, best_tick] if best else []
 
 
 ## How many snapshots apart an entity at position goes to a client seeing from viewer (null: every snapshot): every one within
@@ -276,24 +309,27 @@ func _encode_entities(entries: Array) -> PackedByteArray:
 ## An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too
 ## long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is
 ## true for a delta with no changed state entry. side: its lists beside the state ([method _side_lists]), read here if not given.
-## In C++ when the library and the C++ state store are there ([method NetCodec.encode_entity], reading the rows in place); else
-## [method _entity_bytes_gd], its twin, which gives the same bytes.
-func entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array = []) -> Array:
+## With from_entity, the baseline is that entity's state at baseline (one of the same kind: [method like_entity_baseline]), its ticks
+## back sent as a Vector2i with that entity's id; never unchanged. In C++ when the library and the C++ state store are there
+## ([method NetCodec.encode_entity], reading the rows in place); else [method _entity_bytes_gd], its twin, which gives the same bytes.
+func entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array = [], from_entity: NetworkEntity = null) -> Array:
 	if side.is_empty():
 		side = _side_lists(entity, tick)
 	if session._codec != null:
 		var made: Array = session._codec.encode_entity(entity.state.get_store(), entity.state.get_store_handle(), tick, baseline,
-			entity.entity_id, session.DELTA_ID_BIT, session.DELTA_MASK_BITS, hidden, entity.state.get_state_encodings(), side)
+			entity.entity_id, session.DELTA_ID_BIT, session.DELTA_MASK_BITS, hidden, entity.state.get_state_encodings(), side,
+			from_entity.entity_id if from_entity else -1, from_entity.state.get_store_handle() if from_entity else -1)
 		if not made.is_empty():
 			return made
-	return _entity_bytes_gd(entity, tick, baseline, hidden, side)
+	return _entity_bytes_gd(entity, tick, baseline, hidden, side, from_entity)
 
 
 ## The GDScript twin of [method NetCodec.encode_entity]: the same bytes, from the rows copied out of the store.
-func _entity_bytes_gd(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array) -> Array:
+func _entity_bytes_gd(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array, from_entity: NetworkEntity = null) -> Array:
 	var now := entity.state.get_state_values(tick)
-	if baseline >= 0 and not now.is_empty() and entity.state.has_state(baseline):
-		var then := entity.state.get_state_values(baseline)
+	var base_state := from_entity.state if from_entity else entity.state
+	if baseline >= 0 and not now.is_empty() and base_state.has_state(baseline):
+		var then := base_state.get_state_values(baseline)
 		if then.size() == now.size():
 			var encodings := entity.state.get_state_encodings()
 			# NetCodec.delta_state in C++ when the library is there, delta_state_lists otherwise. Same lists (tests/net_codec_selftest
@@ -302,6 +338,9 @@ func _entity_bytes_gd(entity: NetworkEntity, tick: int, baseline: int, hidden: P
 				else NetDeltas.delta_state_lists(now, then, encodings, tick - baseline, hidden)
 			if not lists.is_empty():
 				var unchanged: bool = (lists[0] as Array).size() == 1 + ceili(now.size() / float(session.DELTA_MASK_BITS))
+				if from_entity:
+					lists[0][0] = Vector2i(tick - baseline, from_entity.entity_id)
+					unchanged = false
 				return [_encode_entities(_snapshot_entry(entity.entity_id | session.DELTA_ID_BIT, lists[0], lists[1], side)), unchanged]
 	return [_encode_entities(_snapshot_entry(entity.entity_id, NetDeltas.without_hidden(now, hidden), entity.state.get_state_encodings(), side)), false]
 

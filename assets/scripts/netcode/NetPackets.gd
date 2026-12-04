@@ -11,7 +11,7 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 10
+const PROTOCOL_VERSION := 11
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
 ## MATCH_STATE: the server's match start (loading, countdown, begun) or a hold in play (busy, waiting for players) for its clients;
@@ -41,6 +41,8 @@ const WORLD_ENTRY_SIZE := 8
 const DELTA_ID_BIT := 1 << 31
 ## The most change masks a delta's state holds: a list holds at most 255 values, 30 entries to a mask (NetDeltas.MASK_BITS).
 const MAX_DELTA_MASKS := 9
+# In a delta's mask-count byte: its baseline is another entity's (a Vector2i ticks back), whose id follows the ticks back.
+const _FROM_OTHER := 128
 # An entity's flags, the low 4 bits of its first varint: a delta, and which of its side lists follow (an empty one isn't written).
 const _HAS_DELTA := 1
 const _HAS_SYNC := 2
@@ -249,14 +251,20 @@ static func write_world(entries: Array) -> PackedByteArray:
 
 # A delta's state ([ticks back, masks..., changed values], NetDeltas.delta_state_lists): how many masks (a byte), the ticks back
 # and each mask as varints (untagged: the reader knows they're ints), then the values. A mask count of 0 means a plain list follows,
-# for a list that isn't that shape.
+# for a list that isn't that shape. Ticks back as a Vector2i (ticks back, entity id) is a delta from another entity's baseline
+# (NetworkSession.deltas_from_like_entities): the count's top bit set, and the entity's id after the ticks back.
 static func _write_delta_state(buffer: StreamPeerBuffer, values: Array, encodings: Array) -> void:
 	var masks := _delta_mask_count(values)
-	buffer.put_u8(masks)
+	var from_other := masks > 0 and values[0] is Vector2i
+	buffer.put_u8(masks | (_FROM_OTHER if from_other else 0))
 	if masks == 0:
 		write_list(buffer, values, encodings)
 		return
-	put_varint(buffer, values[0])
+	if from_other:
+		put_varint(buffer, values[0].x)
+		put_varint(buffer, values[0].y)
+	else:
+		put_varint(buffer, values[0])
 	for m in masks:
 		put_varint(buffer, values[1 + m])
 	for k in range(1 + masks, values.size()):
@@ -266,7 +274,10 @@ static func _write_delta_state(buffer: StreamPeerBuffer, values: Array, encoding
 # How many masks a delta's state list holds, or 0 if it isn't that shape. The list doesn't say: it's the m for which 1 + m + the bits
 # set in the first m masks is the list's size. The smallest such m is the right one, as a longer guess counts at least one more item.
 static func _delta_mask_count(values: Array) -> int:
-	if values.size() < 2 or values.size() > MAX_LIST_SIZE or typeof(values[0]) != TYPE_INT or values[0] < 0:
+	if values.size() < 2 or values.size() > MAX_LIST_SIZE:
+		return 0
+	var back: Variant = values[0]
+	if not ((typeof(back) == TYPE_INT and back >= 0) or (back is Vector2i and back.x >= 0 and back.y >= 0)):
 		return 0
 	var changed := 0
 	for m in range(1, mini(MAX_DELTA_MASKS, values.size() - 1) + 1):
@@ -282,15 +293,21 @@ static func _delta_mask_count(values: Array) -> int:
 static func _read_delta_state(buffer: StreamPeerBuffer) -> Variant:
 	if not has_bytes(buffer, 1):
 		return null
-	var masks := buffer.get_u8()
-	if masks == 0:
+	var count_byte := buffer.get_u8()
+	if count_byte == 0:
 		return read_list(buffer)
-	if masks > MAX_DELTA_MASKS:
+	var masks := count_byte & ~_FROM_OTHER
+	if masks == 0 or masks > MAX_DELTA_MASKS:
 		return null
 	var ticks_back := get_varint(buffer)
-	if ticks_back < 0:
+	if ticks_back < 0 or ticks_back > 0x7FFFFFFF:
 		return null
 	var values: Array = [ticks_back]
+	if count_byte & _FROM_OTHER:
+		var other := get_varint(buffer)
+		if other < 0 or other > 0x7FFFFFFF:
+			return null
+		values[0] = Vector2i(ticks_back, other)
 	var changed := 0
 	for m in masks:
 		var mask := get_varint(buffer)

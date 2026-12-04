@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <algorithm>
+#include <deque>
 
 namespace godot {
 
@@ -26,6 +27,41 @@ void NetSnapshotBuilder::begin(const Ref<NetCodec> &codec, Object *store, int64_
 	m_encoded.clear();
 	m_slowest = 1; // send rates off until set_send_rates
 	m_unacked_full_ticks = 0; // and deltas against unacknowledged fulls until set_unacked_full_ticks
+	m_like_entity_deltas = false; // and deltas from like entities until set_like_entity_deltas
+}
+
+void NetSnapshotBuilder::set_like_entity_deltas(bool enabled) {
+	m_like_entity_deltas = enabled;
+}
+
+int64_t NetSnapshotBuilder::like_entity_baseline(size_t index, int64_t peer, const Dictionary &known, const Dictionary &baselines,
+		const Dictionary &view_since, bool simulates_it, int64_t &baseline_out) const {
+	const EntityInfo &entity = m_entities[index];
+	if (!m_like_entity_deltas || !m_delta_enabled || entity.kind == 0) {
+		return -1;
+	}
+	int64_t best = -1;
+	int64_t best_tick = -1;
+	for (size_t j = 0; j < m_entities.size(); ++j) {
+		const EntityInfo &other = m_entities[j];
+		const Variant other_id = other.id;
+		if (other.kind != entity.kind || other.id == entity.id || !known.has(other_id)) {
+			continue;
+		}
+		if ((other.predicted || other.owner == peer) != simulates_it) {
+			continue;
+		}
+		const int64_t at = baselines.get(other_id, -1);
+		if (at < 0 || at >= m_tick || m_tick - at > m_max_baseline_age || at < int64_t(view_since.get(other_id, -1))) {
+			continue;
+		}
+		if (at > best_tick) {
+			best = int64_t(j);
+			best_tick = at;
+		}
+	}
+	baseline_out = best_tick;
+	return best;
 }
 
 void NetSnapshotBuilder::set_unacked_full_ticks(int64_t ticks) {
@@ -66,7 +102,7 @@ int64_t NetSnapshotBuilder::send_interval(const Variant &position, const Variant
 
 void NetSnapshotBuilder::add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
 		const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at,
-		const Variant &position) {
+		const Variant &position, int64_t kind) {
 	EntityInfo info;
 	info.id = entity_id;
 	info.handle = handle;
@@ -78,6 +114,7 @@ void NetSnapshotBuilder::add_entity(int64_t entity_id, int64_t handle, int64_t o
 	info.side = side;
 	info.side_changed_at = side_changed_at;
 	info.position = position;
+	info.kind = kind;
 	m_entities.push_back(info);
 }
 
@@ -91,6 +128,8 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 	Dictionary result;
 	int64_t not_due = 0;
 	Dictionary in_full; // entity id -> true: going in full, so its full_sent is set once it's in a part
+	// Encodings from like entities, this client's only. A deque, so pointers to them stay good as more are added.
+	std::deque<Encoded> from_like;
 	// The entities this client gets, in snapshot order, then ordered: its own, those the last snapshot had no room for, the rest.
 	std::vector<const PackedByteArray *> own, waited, rest;
 	std::vector<int32_t> own_ids, waited_ids, rest_ids;
@@ -123,6 +162,9 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 				unacked = true;
 			}
 		}
+		// Still no baseline: its changes from a like entity's acknowledged state, if there's one.
+		int64_t donor_tick = -1;
+		const int64_t donor = baseline < 0 ? like_entity_baseline(index, peer, known, baselines, view_since, simulates_it, donor_tick) : -1;
 		// Far from the client and sent recently: not due yet (before encoding, so it costs nothing).
 		if (!simulates_it && last_sent.has(id)) {
 			const int64_t interval = send_interval(entity.position, viewer, has_view, view_yaw);
@@ -131,20 +173,36 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 				continue;
 			}
 		}
-		// Shared between clients: one encoding per entity, baseline and whether the client simulates it.
-		const uint64_t key = (uint64_t(index) << 34) | (uint64_t(baseline + 1) << 1) | (simulates_it ? 1u : 0u);
-		auto found = m_encoded.find(key);
-		if (found == m_encoded.end()) {
+		// Shared between clients: one encoding per entity, baseline and whether the client simulates it. One from a like entity isn't
+		// (which like entity a client has differs), so it's kept per client, for this call only.
+		const Encoded *made_ptr = nullptr;
+		if (donor >= 0) {
+			const EntityInfo &from = m_entities[size_t(donor)];
+			const Array encoded = m_codec->encode_entity(m_store, entity.handle, m_tick, donor_tick, entity.id, m_delta_id_bit, m_mask_bits,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, from.id, from.handle);
 			Encoded made;
-			const Array encoded = m_codec->encode_entity(m_store, entity.handle, m_tick, baseline, entity.id, m_delta_id_bit, m_mask_bits,
-					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side);
 			if (encoded.size() == 2) {
 				made.bytes = encoded[0];
 				made.unchanged = encoded[1];
 			}
-			found = m_encoded.emplace(key, made).first;
+			from_like.push_back(made);
+			made_ptr = &from_like.back();
+		} else {
+			const uint64_t key = (uint64_t(index) << 34) | (uint64_t(baseline + 1) << 1) | (simulates_it ? 1u : 0u);
+			auto found = m_encoded.find(key);
+			if (found == m_encoded.end()) {
+				Encoded made;
+				const Array encoded = m_codec->encode_entity(m_store, entity.handle, m_tick, baseline, entity.id, m_delta_id_bit, m_mask_bits,
+						simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side);
+				if (encoded.size() == 2) {
+					made.bytes = encoded[0];
+					made.unchanged = encoded[1];
+				}
+				found = m_encoded.emplace(key, made).first;
+			}
+			made_ptr = &found->second;
 		}
-		const Encoded &made = found->second;
+		const Encoded &made = *made_ptr;
 		// Nothing changed since its baseline, which is recent and acknowledged: left out. Its baseline isn't refreshed, so it goes again
 		// later. Not against an unacknowledged full: if that was lost, the client has nothing of it.
 		if (made.unchanged && !unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks &&
@@ -152,7 +210,7 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 			skipped++;
 			continue;
 		}
-		if (baseline < 0) {
+		if (baseline < 0 && donor < 0) { // only a real full: see NetSnapshotSender._build_for_peer_gd for why
 			in_full[id] = true;
 		}
 		if (entity.owner == peer) {
@@ -248,8 +306,9 @@ void NetSnapshotBuilder::_bind_methods() {
 								 "unchanged_refresh_ticks", "part_bytes", "max_parts", "delta_id_bit", "mask_bits"),
 			&NetSnapshotBuilder::begin);
 	ClassDB::bind_method(D_METHOD("add_entity", "entity_id", "handle", "owner_peer", "predicted", "state_encodings", "hidden_simulating",
-								 "hidden_drawing", "side", "side_changed_at", "position"),
-			&NetSnapshotBuilder::add_entity, DEFVAL(Variant()));
+								 "hidden_drawing", "side", "side_changed_at", "position", "kind"),
+			&NetSnapshotBuilder::add_entity, DEFVAL(Variant()), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_like_entity_deltas", "enabled"), &NetSnapshotBuilder::set_like_entity_deltas);
 	ClassDB::bind_method(D_METHOD("set_send_rates", "near", "far", "slowest", "snapshot_ticks"), &NetSnapshotBuilder::set_send_rates);
 	ClassDB::bind_method(D_METHOD("set_unacked_full_ticks", "ticks"), &NetSnapshotBuilder::set_unacked_full_ticks);
 	ClassDB::bind_method(D_METHOD("send_interval", "position", "viewer", "has_view", "view_yaw"), &NetSnapshotBuilder::send_interval);

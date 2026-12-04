@@ -27,6 +27,8 @@
 ##                   each machine's totals then add the bytes ENet really sent and received, after compressing
 ##                   (Claude 2026-11-30) after each row, an ENet row: what the game handed ENet against what it sent, and each
 ##                   connection's packet throttle, loss and round trip; and any packet over 10 KB is named
+##   --snapshot-rate=N  Claude 2026-12-04: snapshots a second on every machine (by default the game's own, NetworkSession.snapshot_rate, 30);
+##                   60 sends one every tick at 60 ticks a second
 ##   --snapshot-breakdown  Claude 2026-12-04: each client's totals add what its snapshots held, before compression: entities in full
 ##                   (by kind, and their values by entry) and as deltas (framing apart from values, values by entry), position
 ##                   changes by size, and how many ticks back the baselines were
@@ -63,6 +65,7 @@ var _pass_on := PackedStringArray() # settings for the machines that the coordin
 var _ended := false # client: its connection has ended
 var _host_window := false # Claude 2026-11-16
 var _dedicated := false # Claude 2026-11-17: a dedicated server instead of a host (--dedicated)
+var _snapshot_rate := 0 # Claude 2026-12-04: NetworkSession.snapshot_rate on every machine (--snapshot-rate=; 0: the game's own)
 var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
 var _wire_sent := 0 # bytes ENet sent and received, after compressing, counted at each row
 var _wire_received := 0
@@ -88,6 +91,9 @@ func _ready() -> void:
 			_dedicated = true
 		elif argument.begins_with("--build-id="): # Claude 2026-11-30: every machine of one run names one build (see _coordinate)
 			ProjectSettings.set_setting(NetworkSessionSingleton.BUILD_ID_SETTING, argument.trim_prefix("--build-id="))
+		elif argument.begins_with("--snapshot-rate="): # Claude 2026-12-04
+			_snapshot_rate = maxi(int(argument.trim_prefix("--snapshot-rate=")), 0)
+			_pass_on.append(argument)
 		elif argument.begins_with("--compression="): # Claude 2026-11-30
 			_compression = argument.trim_prefix("--compression=")
 			_pass_on.append(argument)
@@ -195,6 +201,8 @@ func _play() -> void:
 	if NetworkSession.packet_filter is _BigPacketLog and _role == "client" and _pass_on.has("--snapshot-breakdown"): # Claude 2026-12-04
 		(NetworkSession.packet_filter as _BigPacketLog).breakdown_on = true
 	var modes := {"none": 0, "range": 1, "fastlz": 2, "zlib": 3, "zstd": 4}
+	if _snapshot_rate > 0:
+		NetworkSession.snapshot_rate = _snapshot_rate
 	if _compression != "":
 		NetworkSession.packet_compression = modes.get(_compression, 0)
 	if _role == "host":
@@ -204,7 +212,7 @@ func _play() -> void:
 	else:
 		arena._join("127.0.0.1")
 	# Claude 2026-11-16: and the spawn distance (the sample's --spawn-distance=)
-	_row("%s, %d a faction, spawns %.0f m out, %d ticks a second, %s" % [_role, _size, arena.spawn_distance, TickDriver.get_tick_rate(), " ".join(_pass_on) if not _pass_on.is_empty() else "no extra settings"])
+	_row("%s, %d a faction, spawns %.0f m out, %d ticks a second, %d snapshots a second, %s" % [_role, _size, arena.spawn_distance, TickDriver.get_tick_rate(), NetworkSession.snapshot_rate, " ".join(_pass_on) if not _pass_on.is_empty() else "no extra settings"])
 	var started := Time.get_ticks_msec()
 	var next_row := started + _every * 1000
 	var spectate_at := started + 3000 if _role == "client" and _pass_on.has("--spectate") else -1 # Claude 2026-11-16

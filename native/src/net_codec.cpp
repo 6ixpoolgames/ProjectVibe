@@ -61,7 +61,7 @@ bool is_int_patch(const Variant &value);
 // shared with StateStore.
 using namespace state_encoding;
 
-const int64_t PROTOCOL_VERSION = 10; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
+const int64_t PROTOCOL_VERSION = 11; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
 const int64_t WORLD_ENTRY_SIZE = 8; // the same as NetPackets.WORLD_ENTRY_SIZE
 const int64_t MAX_LIST_SIZE = 255;
 const int64_t INT24_LIMIT = 8388607;
@@ -72,6 +72,7 @@ const int64_t VARINT_MAX_BYTES = 9; // NetPackets.VARINT_MAX_BYTES
 // a mask covers (NetDeltas.MASK_BITS), and its flags, the low 4 bits of its first varint.
 const int64_t DELTA_ID_BIT = int64_t(1) << 31;
 const int64_t MAX_DELTA_MASKS = 9;
+const int64_t FROM_OTHER = 128; // in a delta's mask-count byte: its baseline is another entity's (NetPackets._FROM_OTHER)
 const int64_t DELTA_MASK_BITS = 30;
 const uint64_t HAS_DELTA = 1;
 const uint64_t HAS_SYNC = 2;
@@ -89,7 +90,20 @@ int64_t bit_count(int64_t value) {
 
 // How many masks a delta's state list holds, or 0 if it isn't that shape. The same as NetPackets._delta_mask_count.
 int64_t delta_mask_count(const Array &values) {
-	if (values.size() < 2 || values.size() > MAX_LIST_SIZE || values[0].get_type() != Variant::INT || int64_t(values[0]) < 0) {
+	if (values.size() < 2 || values.size() > MAX_LIST_SIZE) {
+		return 0;
+	}
+	const Variant &back = values[0];
+	if (back.get_type() == Variant::INT) {
+		if (int64_t(back) < 0) {
+			return 0;
+		}
+	} else if (back.get_type() == Variant::VECTOR2I) {
+		const Vector2i pair = back;
+		if (pair.x < 0 || pair.y < 0) {
+			return 0;
+		}
+	} else {
 		return 0;
 	}
 	int64_t changed = 0;
@@ -636,12 +650,19 @@ void NetCodec::write_entity(int64_t id, const Array &state, const Array &state_e
 
 void NetCodec::write_delta_state(const Array &values, const Array &encodings) {
 	const int64_t masks = delta_mask_count(values);
-	put_u8((uint8_t)masks);
+	const bool from_other = masks > 0 && values[0].get_type() == Variant::VECTOR2I;
+	put_u8((uint8_t)(masks | (from_other ? FROM_OTHER : 0)));
 	if (masks == 0) {
 		write_list(values, encodings);
 		return;
 	}
-	put_varint(uint64_t(int64_t(values[0])));
+	if (from_other) {
+		const Vector2i pair = values[0];
+		put_varint(uint64_t(pair.x));
+		put_varint(uint64_t(pair.y));
+	} else {
+		put_varint(uint64_t(int64_t(values[0])));
+	}
 	for (int64_t m = 0; m < masks; ++m) {
 		put_varint(uint64_t(int64_t(values[1 + m])));
 	}
@@ -1007,20 +1028,29 @@ bool NetCodec::read_delta_state(Array &out) {
 	if (get_available_bytes() < 1) {
 		return false;
 	}
-	const int64_t masks = m_read[m_read_at];
+	const int64_t count_byte = m_read[m_read_at];
 	m_read_at += 1;
-	if (masks == 0) {
+	if (count_byte == 0) {
 		return read_list_into(out);
 	}
-	if (masks > MAX_DELTA_MASKS) {
+	const int64_t masks = count_byte & ~FROM_OTHER;
+	if (masks == 0 || masks > MAX_DELTA_MASKS) {
 		return false;
 	}
 	uint64_t ticks_back = 0;
-	if (!get_varint(ticks_back)) {
+	if (!get_varint(ticks_back) || ticks_back > 0x7FFFFFFF) {
 		return false;
 	}
 	out.clear();
-	out.push_back(int64_t(ticks_back));
+	if (count_byte & FROM_OTHER) {
+		uint64_t other = 0;
+		if (!get_varint(other) || other > 0x7FFFFFFF) {
+			return false;
+		}
+		out.push_back(Vector2i(int32_t(ticks_back), int32_t(other)));
+	} else {
+		out.push_back(int64_t(ticks_back));
+	}
 	int64_t changed = 0;
 	for (int64_t m = 0; m < masks; ++m) {
 		uint64_t mask = 0;
@@ -1424,7 +1454,9 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 }
 
 Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
-		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras) {
+		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras, int64_t baseline_entity_id,
+		int64_t baseline_handle) {
+	const bool from_other = baseline_handle >= 0;
 	Array result;
 	StateStore *states = Object::cast_to<StateStore>(store);
 	if (states == nullptr || extras.size() < 5) {
@@ -1443,7 +1475,7 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 	}
 	if (baseline >= 0 && !now.is_empty()) {
 		int64_t then_width = 0;
-		const Variant *then_cells = states->peek_row(handle, baseline, then_width);
+		const Variant *then_cells = states->peek_row(from_other ? baseline_handle : handle, baseline, then_width);
 		if (then_cells != nullptr && then_width == width) {
 			Array then;
 			then.resize(width);
@@ -1452,11 +1484,14 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 			}
 			const Array lists = delta_state(now, then, state_encodings, tick - baseline, mask_bits, hidden);
 			if (!lists.is_empty()) {
-				const Array values = lists[0];
+				Array values = lists[0];
+				if (from_other) {
+					values[0] = Vector2i(int32_t(tick - baseline), int32_t(baseline_entity_id));
+				}
 				begin_write();
 				write_entity(entity_id | delta_id_bit, values, lists[1], extras[0], extras[1], extras[2], extras[3], extras[4]);
 				result.push_back(get_written());
-				result.push_back(values.size() == 1 + (width + mask_bits - 1) / mask_bits);
+				result.push_back(!from_other && values.size() == 1 + (width + mask_bits - 1) / mask_bits);
 				return result;
 			}
 		}
@@ -1490,7 +1525,7 @@ void NetCodec::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("read_list"), &NetCodec::read_list);
 	ClassDB::bind_method(D_METHOD("read_world", "bytes", "start", "count"), &NetCodec::read_world);
 	ClassDB::bind_method(D_METHOD("encode_entity", "store", "handle", "tick", "baseline", "entity_id", "delta_id_bit", "mask_bits", "hidden",
-			"state_encodings", "extras"), &NetCodec::encode_entity);
+			"state_encodings", "extras", "baseline_entity_id", "baseline_handle"), &NetCodec::encode_entity, DEFVAL(-1), DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("delta_state", "now", "then", "encodings", "ticks_back", "mask_bits", "hidden"), &NetCodec::delta_state,
 			DEFVAL(PackedInt32Array()));
 }

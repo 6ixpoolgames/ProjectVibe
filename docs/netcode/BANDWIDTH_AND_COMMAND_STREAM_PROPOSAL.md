@@ -26,8 +26,26 @@ A player-hosted match of **40-50 players**, the host on a home connection **belo
 **What's left** (the real stream, `mass_battle_net_measure --snapshot-breakdown`, before compression): pawns sent in full ~30% (each new pawn every snapshot until acknowledged, 2-3 times, ~480 bytes, half the ability section), ability records in deltas ~19%, positions ~18% (mostly 16-bit steps), delta framing ~20%, yaw 7%. Levers, largest first, to agree with the owner:
 
 1. **Fewer full resends**: *built 2026-12-04* (`unacked_full_baseline_ticks`): full sends a client 780 → ~420 in 40 s, ~30% → ~19% of snapshot bytes; host 3.1 → 2.8 MB on the wire to 4 clients, **clients 15-18 KB/s** in play.
-2. **Smaller full pawns**: ability record names as indices into the pawn's ability list, or delta new pawns against their definition's defaults (Quake 3's spawn baselines, Unreal's default-object deltas). ~-10%.
+2. **Smaller full pawns**: *built 2026-12-04* as deltas from a like entity (`deltas_from_like_entities`): a new pawn goes as its changes from another of its kind the client has acknowledged (Unreal's archetype deltas, with a live entity as the archetype), rather than names as indices (a table to keep in step, ~140 bytes at best). Full sends a client 420 -> ~200 in 40 s; host 2.8 -> 2.5 MB on the wire to 4 clients; **clients mostly 14 KB/s** in play, 15-17 at times.
 3. **Centimetres for pawns a client only draws**: most position changes fit 8-bit steps. ~-6%.
+
+### 2.2 The baseline at 60 snapshots a second (the owner, 2026-12-04)
+
+The figures above are at the default 30 snapshots a second (one every 2 ticks). The owner: baseline at the full 60, since production decisions follow from how far the netcode can be pushed. `mass_battle_net_measure -- --snapshot-rate=60`, same run (4 clients, size 25, spawns 40 m out, 40 s, levers 1 and 2 on), against 30 on the same build:
+
+| | 30 a second | 60 a second |
+|---|---|---|
+| Host to 4 clients on the wire | 2.4 MB | 4.0 MB (×1.67) |
+| A client in play, on the wire | 13-15 KB/s | **22-28 KB/s** |
+| Bytes a sent entity (delta) | 18.7, framing 5.4 | 18.4, framing 5.4 |
+| Baselines, ticks back | mostly 4-6 | mostly 3-4 |
+| Interpolation underruns a client (first 5 s) | 36-90 | 47-150 |
+
+A delta barely shrinks at 60: the baseline is as old as the acknowledgement round trip, not the snapshot interval, so twice the snapshots is nearly twice the bytes. Shares are the same at both rates: ability records ~25%, positions ~23%, delta framing ~29% of a delta, yaw ~9%, status effects 5%. At 60, 15 KB/s needs about a 45% cut from here; 50 clients at 25 KB/s would need ~10 Mbit/s of host upload.
+
+Every lever is measured at 60, 40 and 30 (the owner: 30 is the worst case a project would accept; each project picks its rate). **40 can't run yet:** the send interval is a whole number of ticks, so at 60 ticks a second 40 rounds to every 2 ticks, which is 30. It needs an uneven schedule (1, 2, 1, 2 ticks apart), the coding instance's first job.
+
+Levers sized for 60 (not yet agreed): ability records as events (a start tick and what changed, the client runs the timeline itself, rather than its step state every tick it changes); framing shared across a snapshot (ticks back once per snapshot, not per entity); lever 3; and send rates by distance tuned for 60 (every snapshot only close in).
 
 ### 2.1 The audit: what's built against spec 19
 

@@ -679,6 +679,7 @@ func _check_delta_worlds(count: int) -> void:
 	var write_differences := 0
 	var read_differences := 0
 	var plain := 0
+	var from_other := 0
 	for n in count:
 		var entries: Array = []
 		for e in _rng.randi_range(1, 6):
@@ -702,6 +703,10 @@ func _check_delta_worlds(count: int) -> void:
 					state = state.duplicate()
 					state[0] = &"not a tick" # not a delta's shape: goes as a plain list
 					plain += 1
+				elif _rng.randf() < 0.3: # Claude 2026-12-04: from another entity's baseline (ticks back, its id)
+					state = state.duplicate()
+					state[0] = Vector2i(state[0], _rng.randi_range(0, 70000) if _rng.randf() < 0.9 else 0x7FFFFFFF)
+					from_other += 1
 			else:
 				var random: Array = _random_list()
 				state = random[0]
@@ -727,12 +732,14 @@ func _check_delta_worlds(count: int) -> void:
 			var at := e * NetPackets.WORLD_ENTRY_SIZE
 			var item: Array = from_script[e]
 			if item[0] != entries[at] or item[1].size() != (entries[at + 1] as Array).size() or item[2].size() != (entries[at + 3] as Array).size() \
-					or item[3].size() != (entries[at + 5] as Array).size() or item[4].size() != (entries[at + 7] as Array).size():
+					or item[3].size() != (entries[at + 5] as Array).size() or item[4].size() != (entries[at + 7] as Array).size() \
+					or (not (entries[at + 1] as Array).is_empty() and entries[at + 1][0] is Vector2i and not _same(item[1][0], entries[at + 1][0])): # a like entity's id comes back
 				read_differences += 1
 				break
 	_check(write_differences == 0, "delta worlds: %d of %d written differently by the twins" % [write_differences, count])
 	_check(read_differences == 0, "delta worlds: %d of %d read back wrong or differently" % [read_differences, count])
 	_check(plain > 0, "delta worlds: lists not of a delta's shape were tried (%d)" % plain)
+	_check(from_other > 0, "delta worlds: deltas from another entity were tried (%d)" % from_other)
 
 	# Hostile framing: both refuse it.
 	var hostile: Array[PackedByteArray] = []
@@ -749,6 +756,17 @@ func _check_delta_worlds(count: int) -> void:
 	buffer = NetPackets.new_buffer()
 	NetPackets.put_varint(buffer, (0x80000000 << 4)) # an id past 31 bits
 	buffer.put_u8(0)
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (5 << 4) | 1)
+	buffer.put_u8(128 | 1) # from another entity...
+	NetPackets.put_varint(buffer, 2)
+	NetPackets.put_varint(buffer, 0x80000000) # ...whose id is past 31 bits
+	NetPackets.put_varint(buffer, 0)
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (5 << 4) | 1)
+	buffer.put_u8(128) # from another entity, with no masks
 	hostile.append(buffer.data_array)
 	buffer = NetPackets.new_buffer()
 	NetPackets.put_varint(buffer, (5 << 4) | 1)

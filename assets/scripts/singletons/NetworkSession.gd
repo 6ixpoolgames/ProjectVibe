@@ -162,6 +162,11 @@ const MARGIN_LONG_WINDOW := 300
 ## acknowledge them, and once this runs out the entity goes in full again. Set it above the round trip plus a snapshot or two (written
 ## for 60 ticks a second: 20 is a third of a second). 0: wait for the acknowledgement, as before. Below [constant DELTA_MAX_BASELINE_AGE].
 @export_range(0, 47, 1) var unacked_full_baseline_ticks: int = 20
+## An entity new to a client goes as its changes from another entity of the same kind (type, a unit's definition and faction) whose
+## state that client has acknowledged, instead of in full: a new pawn is mostly the same as any idle one of its kind (its abilities'
+## records, at rest), so this sends its position and little else. If the client can't rebuild it, it goes in full after
+## [member unacked_full_baseline_ticks]. Unreal's deltas from an archetype, with a live entity as the archetype.
+@export var deltas_from_like_entities: bool = true
 ## The most snapshot bytes one client is sent a second (before compression), spread evenly over the snapshots. What doesn't fit waits
 ## for the next snapshot and goes first in it, so a big change (a client joining 300 pawns, each sent in full) arrives over several
 ## snapshots instead of flooding the link: a flood makes ENet's packet throttle drop most snapshot packets before sending, and those
@@ -589,6 +594,8 @@ func leave() -> void:
 	snapshot_receiver.acks_to_send.clear()
 	snapshot_receiver.newest_read_tick = -1
 	snapshot_receiver.baselines.clear()
+	snapshot_receiver.kinds.clear()
+	snapshot_receiver.layouts.clear()
 	render_tick = -1.0
 	_next_entity_id = 1
 	if packet_filter:
@@ -951,6 +958,9 @@ func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 		return null
 	var local := owner_peer == get_local_peer() and owner_peer != 0
 	entity.configure(entity_id, type_name, owner_peer, _role_for(entity, local), local, self)
+	entity.kind = kind_of(type_name, PawnDefinition.uid_of(definition) if definition else 0, PawnDefinition.uid_of(faction) if faction else 0)
+	if entity.state and _mode == Mode.CLIENT:
+		snapshot_receiver.layouts[entity.kind] = entity.state.get_state_encodings()
 	if entity.state:
 		entity.state.follows_during_rollback = follow_during_rollback
 	if at != null and "position" in root:
@@ -992,6 +1002,7 @@ func refresh_entities() -> void:
 func _forget_entity(entity_id: int) -> void:
 	_entities.erase(entity_id)
 	snapshot_receiver.baselines.erase(entity_id)
+	snapshot_receiver.kinds.erase(entity_id)
 	snapshot_sender.extras_sent.erase(entity_id)
 	snapshot_sender.extras_changed_at.erase(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
@@ -1353,6 +1364,14 @@ func _on_spawn(peer: int, bytes: PackedByteArray) -> void:
 		return
 	if not spawn_queue.add([entity_id, type_name, owner_peer, null if is_same(at, TickStateComponent.MISSING) else at, definition, faction]):
 		stats["bad_packets"] += 1 # told of twice
+		return
+	snapshot_receiver.kinds[entity_id] = kind_of(type_name, definition_uid, faction_uid)
+
+
+## An entity's kind ([member NetworkEntity.kind]) from its type and a unit's definition and faction UIDs (0: none). The same on every
+## machine of one build, so a client knows an entity's kind from its spawn, before it's built.
+static func kind_of(type_name: String, definition_uid: int, faction_uid: int) -> int:
+	return hash([type_name, definition_uid, faction_uid]) | 1
 
 
 func _on_despawn(peer: int, bytes: PackedByteArray) -> void:

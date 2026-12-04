@@ -34,13 +34,16 @@ public:
 	// state ([sync values, sync encodings, input values, input encodings, custom values]) and the tick those last changed.
 	void add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
 			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at,
-			const Variant &position = Variant());
+			const Variant &position = Variant(), int64_t kind = 0);
 	// Send rates by distance (NetworkSession's Send rates group): within near every snapshot, growing to slowest snapshots apart at far.
 	// snapshot_ticks: ticks between snapshots. Off (every entity every snapshot) until set, or with slowest 1.
 	void set_send_rates(double near, double far, int64_t slowest, int64_t snapshot_ticks);
 	// Deltas against an unacknowledged full send (NetworkSession.unacked_full_baseline_ticks): for up to this many ticks after an
 	// entity went to a client in full, with no acknowledged baseline. Off (0) until set.
 	void set_unacked_full_ticks(int64_t ticks);
+	// An entity new to a client as its changes from a like entity's acknowledged state (NetworkSession.deltas_from_like_entities).
+	// Off until set.
+	void set_like_entity_deltas(bool enabled);
 	// One client's snapshot: as NetSnapshotSender._build_for_peer_gd. known, baselines, simulates, view_since and left_out_before are
 	// the client's records (entity id -> ...); simulates and view_since are updated in place. Encodings are shared between the clients of
 	// this snapshot. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
@@ -70,7 +73,12 @@ private:
 		Array side;
 		int64_t side_changed_at = 0;
 		Variant position;
+		int64_t kind = 0;
 	};
+	// For an entity a client has no baseline of: the index of a like entity whose state it acknowledged, and that tick, or -1.
+	// NetSnapshotSender.like_entity_baseline's twin.
+	int64_t like_entity_baseline(size_t index, int64_t peer, const Dictionary &known, const Dictionary &baselines,
+			const Dictionary &view_since, bool simulates_it, int64_t &baseline_out) const;
 	struct Encoded {
 		PackedByteArray bytes;
 		bool unchanged = false;
@@ -92,6 +100,7 @@ private:
 	int64_t m_slowest = 1;
 	int64_t m_snapshot_ticks = 1;
 	int64_t m_unacked_full_ticks = 0;
+	bool m_like_entity_deltas = false;
 	std::vector<EntityInfo> m_entities;
 	// (entity index, baseline, simulates) packed in one key -> its encoding.
 	std::unordered_map<uint64_t, Encoded> m_encoded;

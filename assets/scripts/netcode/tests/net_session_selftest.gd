@@ -255,6 +255,21 @@ func _test_delta_round_trip() -> void:
 	root.add_child(entity)
 	add_child(root)
 	entity.entity_id = 9003
+	# Claude 2026-12-04: a second entity of the same kind, for deltas from a like entity (NetworkSession.deltas_from_like_entities).
+	var like_root := ManyValues.new()
+	like_root.name = "LikeValues"
+	var like_state := TickStateComponent.new()
+	like_state.name = "TickState"
+	like_state.state_properties = names
+	like_root.add_child(like_state)
+	var like := NetworkEntity.new()
+	like.name = "NetworkEntity"
+	like_root.add_child(like)
+	add_child(like_root)
+	like.entity_id = 9004
+	like.kind = 77
+	entity.kind = 77
+	like_root.v05 = 3 # it differs from the first in one value
 	for i in 3:
 		await get_tree().physics_frame
 	var first: int = TickDriver.tick - 1
@@ -328,16 +343,35 @@ func _test_delta_round_trip() -> void:
 		_check(not side.is_empty() and session._codec.encode_entity(not_a_store, 0, second, first, 1, 0, 32, none, [], side).is_empty(),
 			"C++ encoding: given a store that isn't the C++ one, it declines, and GDScript encodes")
 		not_a_store.free()
-		_compare_builders(entity, state, first, second, third)
+		_compare_builders(entity, state, first, second, third, like)
+	# Claude 2026-12-04: a delta from a like entity's baseline: its ticks back a Vector2i with that entity's id, the same bytes from
+	# both encoders, and a client holding that entity's baseline rebuilds this one exactly; one without it can't.
+	var from_like_made: Array = session.snapshot_sender.entity_bytes(entity, third, first, none, [], like)
+	var from_like: Array = decode.call(from_like_made[0])
+	var like_delta: Array = from_like[1] if from_like.size() > 1 else []
+	_check(not like_delta.is_empty() and like_delta[0] == Vector2i(third - first, 9004) and not from_like_made[1],
+		"like entity: ticks back and its id, never marked unchanged (%s)" % str(like_delta.slice(0, 1)))
+	var full_size: int = session.snapshot_sender.entity_bytes(entity, third, -1, none)[0].size()
+	_check(from_like_made[0].size() < full_size, "like entity: smaller than in full (%d bytes, %d in full)" % [from_like_made[0].size(), full_size])
+	if session._codec != null:
+		var slow_like: Array = session.snapshot_sender._entity_bytes_gd(entity, third, first, none, session.snapshot_sender._side_lists(entity, third), like)
+		_check(slow_like == from_like_made, "like entity: C++ and GDScript give the same bytes")
+	session.snapshot_receiver.baselines.erase(9004)
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == null, "like entity: without its baseline, refused")
+	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
+	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == state.get_state_values(third),
+		"like entity: with its baseline, the client rebuilds exactly what the server had")
 	session.snapshot_receiver.baselines.erase(9003)
+	session.snapshot_receiver.baselines.erase(9004)
 	root.free()
+	like_root.free()
 
 
 # Claude 2026-12-03: a client's whole snapshot built by NetSnapshotBuilder (C++) and by NetSnapshotSender._build_for_peer_gd, its twin:
 # the same packets, parts, left-out entities, counts and record updates. The one entity three times over (ids repeat, which both
 # treat alike), so a tiny byte budget leaves some out and the next snapshot sends those first; a client that draws it, one that owns
 # it, one whose baseline is from before a change of owner, and one whose baseline hasn't changed (left out as unchanged).
-func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: int, second: int, third: int) -> void:
+func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: int, second: int, third: int, like: NetworkEntity) -> void:
 	var session: NetworkSessionSingleton = NetworkSession
 	var sender := session.snapshot_sender
 	var in_snapshot: Array[NetworkEntity] = [entity, entity, entity]
@@ -410,7 +444,48 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 	var native_far: int = sender._native_builder(third, in_snapshot, lists_of).send_interval(at + Vector3(0, 0, 200), at, true, 0.0)
 	_check(near == 1 and far == session.slowest_send_interval and native_far == far,
 		"send rates: near goes every snapshot (%d), far every %d (%d, C++ %d)" % [near, session.slowest_send_interval, far, native_far])
+	# Claude 2026-12-04 (deltas from a like entity): the entity with no baseline beside a like one this client acknowledged at first
+	# (used), whose view began after that (not used), acknowledged too long ago (not used), not known to the client (not used); and
+	# with the setting off (not used).
+	var pair: Array[NetworkEntity] = [entity, like]
+	var pair_lists := {entity.entity_id: sender._side_lists(entity, third), like.entity_id: sender._side_lists(like, third)}
+	sender.extras_changed_at[like.entity_id] = first
+	var like_cases := [[first, -1, true, true], [first, third - 1, true, true], [third - session.DELTA_MAX_BASELINE_AGE - 2, -1, true, true],
+		[first, -1, false, true], [first, -1, true, false]] # [the like one's baseline, its view since, known, setting on]
+	var like_used := 0
+	var like_differing := []
+	var was_on := session.deltas_from_like_entities
+	for c: Array in like_cases:
+		session.deltas_from_like_entities = c[3]
+		var records := []
+		for side in 2:
+			var info := NetworkSessionSingleton.PeerRecord.new()
+			info.known = {entity.entity_id: true, like.entity_id: true} if c[2] else {entity.entity_id: true}
+			info.baselines = {like.entity_id: c[0]}
+			if c[1] >= 0:
+				info.view_since = {like.entity_id: c[1]}
+			records.append(info)
+		var builder: Object = sender._native_builder(third, pair, pair_lists)
+		var fast: Dictionary = builder.build_for_peer(5, records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
+			records[0].left_out, 0, header, null, false, 0.0, records[0].last_sent, records[0].full_sent)
+		var slow: Dictionary = sender._build_for_peer_gd(5, records[1], third, pair, pair_lists, {}, 0, header, null)
+		if Array(fast["packets"]) != Array(slow["packets"]) or fast["entity_bytes"] != slow["entity_bytes"] or records[0].full_sent != records[1].full_sent:
+			like_differing.append(c)
+		# Used: the snapshot is smaller than the same one built with the setting off.
+		session.deltas_from_like_entities = false
+		var off_record := NetworkSessionSingleton.PeerRecord.new()
+		off_record.known = records[1].known.duplicate()
+		off_record.baselines = {like.entity_id: c[0]}
+		if c[1] >= 0:
+			off_record.view_since = {like.entity_id: c[1]}
+		var off: Dictionary = sender._build_for_peer_gd(5, off_record, third, pair, pair_lists, {}, 0, header, null)
+		if int(slow["entity_bytes"]) < int(off["entity_bytes"]):
+			like_used += 1
+	session.deltas_from_like_entities = was_on
+	_check(like_differing.is_empty(), "like entity: the C++ builder gives the same packets as GDScript in all %d cases (differing: %s)" % [like_cases.size(), str(like_differing)])
+	_check(like_used == 1, "like entity: used only when known, acknowledged recently, after the client's view of it began, and switched on (%d of 1)" % like_used)
 	sender.extras_changed_at.erase(entity.entity_id)
+	sender.extras_changed_at.erase(like.entity_id)
 
 
 # Claude 2026-11-16 (audit double-check): a snapshot's entities cut into parts: full parts in order, an entity bigger than a part alone.

@@ -49,6 +49,9 @@ var entity_id: int = -1
 var is_lingering := false
 ## The name it was registered under with NetworkSession.register_type.
 var type_name: String = ""
+## What kind of entity it is, as a number: its type with a unit's definition and faction. Entities of one kind have the same state
+## layout, so a new one can go to a client as its changes from another's (NetworkSession.deltas_from_like_entities). 0: none.
+var kind: int = 0
 ## The peer that sends its input; 0 is the server itself, such as an AI pawn.
 var owner_peer: int = 0
 ## What this machine does with it.

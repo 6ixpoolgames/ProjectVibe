@@ -96,6 +96,7 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `history_size` | `TickStateComponent` | 64 | Ticks of history kept (about 1 s) |
 | `skip_unchanged_entities` | `NetworkSession` | on | Leave an entity out of a client's snapshot while nothing it gets changed |
 | `unacked_full_baseline_ticks` | `NetworkSession` | 20 | After an entity goes to a client in full, send its changes since that full for this many ticks without waiting for the acknowledgement; 0 waits |
+| `deltas_from_like_entities` | `NetworkSession` | on | An entity new to a client goes as its changes from one of the same kind the client has, not in full |
 | `packet_compression` | `NetworkSession` | range coder | ENet's compression of every packet, the same on both ends |
 | `send_rate_near_distance` | `NetworkSession` | 15 m | Within this of what a client views (weighted by facing), an entity goes in every snapshot |
 | `send_rate_far_distance` | `NetworkSession` | 60 m | From this on, an entity goes every `slowest_send_interval` snapshots |

@@ -152,6 +152,7 @@ func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 	if full:
 		_full_entities += 1
 		_full_bytes += bytes.size()
+		_note_full_records(entity, now)
 		return bytes
 	if now == then:
 		_unchanged_entities += 1
@@ -219,6 +220,39 @@ func _note_int_array(name: String, now: Variant, then: Variant, int_patch: Varia
 
 # Claude 2026-12-03: each changed value of each record, priced alone, under its ability's field name (test code reaching into
 # AbilityBase._record_fields, the way tests do). Record layout: name, origin, grant source, then the fields.
+var _full_record_parts := {} # Claude 2026-12-04: a full pawn's ability section, by part: "names", "origin uids", "sources", "fields", "framing"
+var _full_sections := 0
+var _section_example := ""
+
+
+# Claude 2026-12-04: what a pawn sent in full spends on its ability section, part by part (lever 2 of the bandwidth proposal).
+func _note_full_records(entity: NetworkEntity, now: Array) -> void:
+	for value: Variant in now:
+		if not NetDeltas.is_record_section(value):
+			continue
+		_full_sections += 1
+		var whole := NetPackets.new_buffer()
+		NetPackets.write_value(whole, value, StateEncoding.RAW)
+		var parts := {"names": 0, "origin uids": 0, "sources": 0, "fields": 0}
+		for record: Array in value:
+			parts["names"] += 1 + String(record[0]).to_utf8_buffer().size()
+			var uid := NetPackets.new_buffer()
+			NetPackets.write_value(uid, record[1], StateEncoding.RAW)
+			parts["origin uids"] += uid.data_array.size()
+			parts["sources"] += 1 + String(record[2]).to_utf8_buffer().size()
+			for k in range(3, record.size()):
+				var field := NetPackets.new_buffer()
+				NetPackets.write_value(field, record[k], StateEncoding.AUTO)
+				parts["fields"] += field.data_array.size()
+		var counted := 0
+		for part: String in parts:
+			_full_record_parts[part] = int(_full_record_parts.get(part, 0)) + parts[part]
+			counted += parts[part]
+		_full_record_parts["framing"] = int(_full_record_parts.get("framing", 0)) + whole.data_array.size() - counted
+		if _section_example == "":
+			_section_example = "%d records, %d bytes: %s" % [(value as Array).size(), whole.data_array.size(), str(value).left(700)]
+
+
 func _price_record_fields(entity: Node, now: Array, then: Array) -> void:
 	var pawn := entity.get_parent() as Pawn
 	var manager: Node = pawn.ability_manager if pawn else null
@@ -307,6 +341,11 @@ func _print_results(rate: int) -> void:
 	print("[cost]   unchanged since the last snapshot: %.0f%% of pawn entries, still %.1f bytes each (%.0f%% of all bytes)" % [
 		100.0 * _unchanged_entities / _pawn_snapshots, float(_unchanged_bytes) / maxi(_unchanged_entities, 1), 100.0 * _unchanged_bytes / _snapshot_bytes])
 	print("[cost]   sent in full (new to the snapshot): %d entries, %.0f bytes each" % [_full_entities, float(_full_bytes) / maxi(_full_entities, 1)])
+	var section_parts: Array = []
+	for part: String in _full_record_parts:
+		section_parts.append("%s %.0f" % [part, float(_full_record_parts[part]) / maxi(_full_sections, 1)])
+	print("[cost]   a full pawn's ability section, bytes by part: %s" % ", ".join(section_parts))
+	print("[cost]   for example: %s" % _section_example)
 	# Claude 2026-12-03: inside the ability section, which fields cost the most (each changed value priced alone).
 	var fields: Array = _record_field_bytes.keys()
 	fields.sort_custom(func(a, b): return _record_field_bytes[a] > _record_field_bytes[b])

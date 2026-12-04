@@ -62,8 +62,11 @@ public:
 	// delta from baseline when the store holds both rows (id | delta_id_bit, then delta_state's list), else in full with the hidden
 	// entries missing. extras: [sync values, sync encodings, input values, input encodings, custom values], as write_world takes them.
 	// Returns [bytes, unchanged] (unchanged: a delta with no changed entry), or an empty Array when store isn't the C++ StateStore.
+	// With baseline_handle 0 or more, the baseline is that entity's row at baseline (one of the same kind), its ticks back sent as a
+	// Vector2i with baseline_entity_id; never unchanged.
 	Array encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
-			int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras);
+			int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras,
+			int64_t baseline_entity_id = -1, int64_t baseline_handle = -1);
 
 protected:
 	static void _bind_methods();
