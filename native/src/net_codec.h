@@ -42,6 +42,10 @@ public:
 	void write_u32(int64_t value);
 	void write_list(const Array &values, const Array &encodings);
 	PackedByteArray get_written() const;
+	// A snapshot part packed by the game's own compression (net_pack.h): the packed packet, or an empty array when packing wouldn't
+	// make it smaller (send it raw). unpack_part undoes it; an empty array for a packet that isn't a well-formed packed part.
+	static PackedByteArray pack_part(const PackedByteArray &raw);
+	static PackedByteArray unpack_part(const PackedByteArray &packed);
 	void begin_read(const PackedByteArray &bytes);
 	int64_t get_available_bytes() const;
 	int64_t read_u32(); // 0 if there aren't 4 bytes left: check get_available_bytes first

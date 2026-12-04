@@ -99,7 +99,8 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `deltas_from_like_entities` | `NetworkSession` | on | An entity new to a client goes as its changes from one of the same kind the client has, not in full |
 | `max_introductions_total_per_tick` | `NetworkSession` | 48 | Introductions a tick across all clients, who take turns: joins stay ~2 ms of a tick however many clients join at once |
 | `snapshot_build_mode` | `NetworkSession` | workers | Where the server builds each client's snapshot: on the main thread, on the job system's workers (waited for in the same tick), or on workers overlapped with the next tick (sent one tick later); the packets are the same |
-| `packet_compression` | `NetworkSession` | range coder | ENet's compression of every packet, the same on both ends |
+| `packet_compression` | `NetworkSession` | none | ENet's compression of every packet, the same on both ends (off: snapshots are packed by the game, `pack_packets`) |
+| `pack_packets` | `NetworkSession` | on | Server: snapshot parts packed by the game's own compression on the job workers (~33% fewer bytes), sent as `PACKED` |
 | `send_rate_near_distance` | `NetworkSession` | 15 m | Within this of what a client views (weighted by facing), an entity goes in every snapshot |
 | `send_rate_far_distance` | `NetworkSession` | 40 m | From this on, an entity goes every `slowest_send_interval` snapshots |
 | `slowest_send_interval` | `NetworkSession` | 4 | Snapshots between a far entity's updates (tuned for 60 a second: 15 a second at the far end); 1 turns send rates off |

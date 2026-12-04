@@ -20,6 +20,18 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Packets packed by the game (snapshots on the workers); ENet's compression off (N1 step 4). PROTOCOL 12: clients and servers before it can't talk to these.**
+  - **Why:** ENet's range coder compressed every datagram at its flush on the main thread, ~10 ms a tick at 100 clients and ~540 pawns. ENet's compression can't run on other threads, so the game packs its own parts.
+  - **The coder:** each snapshot part is packed on its own (`NetPackets.pack_part`; C++ `net_pack.cpp` in the build jobs, GDScript twin `pack_part_gd` / `unpack_part_gd`). It's an adaptive binary range coder over a bit tree of each byte, with 4 contexts by the previous byte's top 2 bits, adapting fast at first.
+  - **Chosen by measuring** ~3000 real parts packed one at a time: ENet's range coder saves ~38% of the payload, deflate ~34%, this coder ~33%; contexts over the bit stream did worse (18-24%).
+  - **The new packet:** `PACKED`, sent where packing makes a part smaller; clients unpack before anything else reads it. `packet_compression` now defaults to none, and `pack_packets` (on) is new. GDScript-built snapshots are packed at send time, on the main thread.
+  - **Measured** (dedicated, 8 cores, 100 clients):
+    - ~150 pawns: ENet's flush 3.4-4.2 -> 0.8 ms a tick, the wait for builds +~1 ms, ticks a second 28.8 -> 33.5, p99 32 -> 28 ms.
+    - ~540 pawns: flush ~10 -> 0.9-1.5 ms, ticks a second 8.3 -> 9.5, p99 73 -> 65 ms, upload 1.4 -> 1.0 MB/s.
+    - Bytes per snapshot are about as ENet's coder made them.
+  - **Clients pack their inputs too** (`PACKED` is any packed packet; the one inside keeps its type byte). Without that, a client's inputs (sent again after a freeze) went over the 16 KB/s upload trip wire in net_selftest's hitches. Acks, views and spawns go unpacked.
+  - **A cap:** `PACK_MAX_RAW` (8192 bytes) caps what's packed or unpacked, as a server now unpacks what clients send.
+
 - **Joins spread out (N1 step 3).**
   - **Why:** at 100 clients joining a ~540-pawn game, introducing them cost 85-100 ms a tick, and only 88 of the 100 were welcomed within 40 s. Nearly all of that was `NetRelevancy._introduction_order` ranking every waiting entity for every client, every tick, in GDScript.
   - **Ranking in C++:** `NetSnapshotBuilder.introduction_order`, the twin of `_introduction_order` (kept as the backup; a comparison test). It reads the positions the relevancy pass reads once a tick and takes only the first few (`partial_sort`).

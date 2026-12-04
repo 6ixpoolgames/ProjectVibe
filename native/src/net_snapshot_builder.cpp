@@ -1,5 +1,6 @@
 // Written by Claude (claude-opus-5-5), 2026-12-03. History: native/CHANGELOG.md.
 #include "net_snapshot_builder.h"
+#include "net_pack.h"
 
 #include "state_store.h"
 
@@ -471,6 +472,9 @@ void NetSnapshotBuilder::start_kept_builds(const Array &requests) {
 				build(codec, request.peer, *request.records, request.budget, request.header, request.viewer, request.has_view, request.view_yaw,
 						request.use_full_sent, request.built);
 				keep_built(*request.records, request.built);
+				if (m_pack_parts) {
+					pack_built(request.built);
+				}
 			}
 			give_codec(codec);
 		});
@@ -486,6 +490,9 @@ void NetSnapshotBuilder::collect_builds() {
 			build(m_codec.ptr(), request.peer, *request.records, request.budget, request.header, request.viewer, request.has_view,
 					request.view_yaw, request.use_full_sent, request.built);
 			keep_built(*request.records, request.built);
+			if (m_pack_parts) {
+				pack_built(request.built);
+			}
 		}
 	}
 	m_building = false;
@@ -575,20 +582,35 @@ Array NetSnapshotBuilder::send_kept_builds() {
 		t[4] += built.entity_bytes;
 		for (int64_t i = 0; i < built.packets.size(); ++i) {
 			const PackedByteArray part = built.packets[i];
-			framed.resize(part.size() + 1);
+			const bool packed = size_t(i) < built.packed.size() && !built.packed[size_t(i)].empty();
+			const uint8_t *bytes = packed ? built.packed[size_t(i)].data() : part.ptr();
+			const int64_t size = packed ? int64_t(built.packed[size_t(i)].size()) : part.size();
+			framed.resize(size + 1);
 			uint8_t *w = framed.ptrw();
 			w[0] = RAW_COMMAND;
-			std::memcpy(w + 1, part.ptr(), size_t(part.size()));
+			std::memcpy(w + 1, bytes, size_t(size));
 			link->second->send(UNRELIABLE_CHANNEL, framed, flags);
 			t[5] += 1;
-			t[6] += part.size();
-			t[7] = std::max<int64_t>(t[7], part.size());
+			t[6] += size;
+			t[7] = std::max<int64_t>(t[7], size);
 		}
 	}
 	m_last_handoff_usec = int64_t(Time::get_singleton()->get_ticks_usec() - handing_from);
 	m_requests.clear();
 	run_deferred();
 	return result();
+}
+
+void NetSnapshotBuilder::set_pack_parts(bool on) {
+	m_pack_parts = on;
+}
+
+void NetSnapshotBuilder::pack_built(Built &built) {
+	built.packed.resize(size_t(built.packets.size()));
+	for (int64_t i = 0; i < built.packets.size(); ++i) {
+		const PackedByteArray part = built.packets[i];
+		netpack::pack(part.ptr(), size_t(part.size()), built.packed[size_t(i)]);
+	}
 }
 
 PackedInt64Array NetSnapshotBuilder::get_last_send_timing() const {
@@ -1061,6 +1083,7 @@ void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("introduction_order", "peer", "waiting", "focus", "has_view", "view_yaw", "limit", "tick"),
 			&NetSnapshotBuilder::introduction_order);
 	ClassDB::bind_method(D_METHOD("get_last_send_timing"), &NetSnapshotBuilder::get_last_send_timing);
+	ClassDB::bind_method(D_METHOD("set_pack_parts", "on"), &NetSnapshotBuilder::set_pack_parts);
 	ClassDB::bind_method(D_METHOD("relevancy_changes", "peer", "known", "waiting", "viewer", "distance", "leave_margin", "waiting_for_view", "tick"),
 			&NetSnapshotBuilder::relevancy_changes, DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("set_like_entity_deltas", "enabled"), &NetSnapshotBuilder::set_like_entity_deltas);

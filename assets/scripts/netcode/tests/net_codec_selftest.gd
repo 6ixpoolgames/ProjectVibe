@@ -42,6 +42,7 @@ func _ready() -> void:
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
 	_check_hostile_records() # Claude 2026-11-30 (code review H11, H12)
+	_check_packing(300) # Claude 2026-12-05 (N1: the game's own compression)
 	_check_int_patches(4000) # Claude 2026-12-03 (bandwidth A1: timelines and effects slot by slot)
 	_check_hostile_int_patches()
 	_check_int_arrays_whole(3000)
@@ -302,6 +303,54 @@ func _check_vector_deltas(count: int) -> void:
 
 ## Claude 2026-11-30 (code review H11, H12): a record section nested in a record's field is refused by both readers (a packet nesting
 ## them over and over would recurse until the stack ran out); a patch in a client's input is refused; a malformed patch is refused.
+# Claude 2026-12-05 (N1): the game's own compression of snapshot parts (NetPackets.pack_part, net_pack.cpp): C++ and GDScript pack to
+# the same bytes and both unpack them to the part; parts that wouldn't shrink stay unpacked; truncated or foreign packets unpack to
+# nothing or to some bytes, never a crash. Parts: real-shaped ones (a header, then entities written by write_world) and random bytes.
+func _check_packing(count: int) -> void:
+	if not ClassDB.class_exists(&"NetCodec"):
+		print("  (packing: no C++ library, skipped)")
+		return
+	var differing := 0
+	var round_trips := 0
+	var packed_count := 0
+	var saved := 0
+	var raw_total := 0
+	for n in count:
+		var raw := PackedByteArray()
+		if n % 3 == 2: # random bytes: rarely shrink
+			raw.resize(1 + _rng.randi_range(0, 1100))
+			for i in raw.size():
+				raw[i] = _rng.randi_range(0, 255)
+		else: # a snapshot-like part: a header and repetitive entity records
+			raw.append_array(PackedByteArray([NetPackets.Type.SNAPSHOT, 9, 0, 0, 1, 0]))
+			for e in _rng.randi_range(1, 40):
+				raw.append_array(PackedByteArray([e & 0xFF, 0x80 | (e % 3), _rng.randi_range(0, 3), _rng.randi_range(0, 255), 0, 0, 1, _rng.randi_range(120, 135)]))
+		var fast: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"pack_part", raw)
+		var slow := NetPackets.pack_part_gd(raw)
+		if fast != slow:
+			differing += 1
+		if fast.is_empty():
+			continue
+		packed_count += 1
+		raw_total += raw.size()
+		saved += raw.size() - fast.size()
+		var back: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"unpack_part", fast)
+		if back == raw and NetPackets.unpack_part_gd(fast) == raw:
+			round_trips += 1
+	_check(differing == 0 and round_trips == packed_count and packed_count > count / 2,
+		"packing: C++ and GDScript pack the same bytes and both unpack them, %d of %d parts packed (%.0f%% smaller), %d differing" % [packed_count, count, 100.0 * saved / maxi(raw_total, 1), differing])
+	var bad := 0
+	for n in 200:
+		var junk := PackedByteArray([NetPackets.Type.PACKED])
+		for i in _rng.randi_range(0, 40):
+			junk.append(_rng.randi_range(0, 255))
+		var a: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"unpack_part", junk)
+		var b := NetPackets.unpack_part_gd(junk)
+		if a != b:
+			bad += 1
+	_check(bad == 0 and (ClassDB.class_call_static(&"NetCodec", &"unpack_part", PackedByteArray([NetPackets.Type.SNAPSHOT, 1, 2])) as PackedByteArray).is_empty(),
+		"packing: hostile packed packets unpack the same in C++ and GDScript (to bytes or nothing), and a raw part isn't unpacked")
+
 func _check_hostile_records() -> void:
 	var inner: Array = [["Inner", 0, &"", 1, 2]]
 	var outer: Array = [["Outer", 0, &"", inner]]

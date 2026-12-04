@@ -22,6 +22,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **`net_pack` and packing in the builds (N1 step 4).** `netpack::pack` / `unpack` (`net_pack.h`): the game's own compression of a snapshot part, an adaptive binary range coder over each byte's bit tree in 4 contexts. `NetCodec.pack_part` / `unpack_part` are static bindings. `NetSnapshotBuilder.set_pack_parts`: each build job packs its client's parts (`Built.packed`), and `send_kept_builds` sends them packed where smaller. `PROTOCOL_VERSION` is 12.
+
 - **`NetSnapshotBuilder.introduction_order` (N1 step 3):** a client's introduction order, ranked as `NetRelevancy._introduction_order` ranks it (own first, then distance weighted by facing, ties by id), with only the first `limit` sorted. It uses the positions the relevancy pass reads once a tick (`refresh_positions`, split out of `relevancy_changes`).
 
 - **`NetSnapshotBuilder` sends to ENet (N1 step 1).** `link_peer` / `unlink_peer` / `is_linked` keep each client's `ENetPacketPeer`. `send_kept_builds` finishes the builds and hands the parts to ENet framed as `SceneMultiplayer.send_bytes` frames them, returning totals plus the unlinked clients' results; `get_last_send_timing` gives the wait and the hand-off, in microseconds. `remove_peer` unlinks at once. The totals are filled before going in the result: a packed array goes in by copy on write, so later writes didn't reach it.

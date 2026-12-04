@@ -79,6 +79,7 @@ func _kept_builder() -> Object:
 	var scheduler: Object = TickJobs.get_scheduler() # the clients' builds run on its workers (NetworkSession.snapshot_build_mode)
 	if scheduler:
 		_builder.set_scheduler(scheduler)
+	_builder.set_pack_parts(session.pack_packets) # packed in the build jobs, sent packed by send_kept_builds
 	_dirty.clear()
 	mark_all_dirty()
 	# Clients already here: their records so far move across (from then on they live in the builder; PeerRecord keeps known).
@@ -112,7 +113,7 @@ func collect_overlapped() -> void:
 # room, snapshots sent, entity bytes].
 func _finish_and_send(peers: PackedInt64Array) -> PackedInt64Array:
 	_last_handoff_usec = 0
-	if session.packet_filter != null:
+	if session.packet_filter != null: # each packet through the filter (packed there, on the main thread, if packing is on)
 		return _send_results(peers, _builder.finish_kept_builds())
 	var out: Array = _builder.send_kept_builds()
 	_last_handoff_usec = (_builder.get_last_send_timing() as PackedInt64Array)[1]

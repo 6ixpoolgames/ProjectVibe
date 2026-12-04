@@ -153,7 +153,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 11`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 12`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`
@@ -170,6 +170,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Type.VIEW = 14`
 - `Type.MATCH_STATE = 15`
 - `Type.LOADED = 16`
+- `Type.PACKED = 17`
 - `MatchStatus.BEGUN = 0`
 - `MatchStatus.LOADING = 1`
 - `MatchStatus.COUNTDOWN = 2`
@@ -202,13 +203,18 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Tag.VECTOR3I_16 = 17`
 - `Tag.INT_ARRAY_PATCH = 18`
 - `Tag.INT_ARRAY = 19`
+- `PACK_MAX_RAW = 8192`: The longest packet packed or unpacked: a server unpacks what clients send, so a short packet can't make it build a large one.
 - `VARINT_MAX_BYTES = 9`: The most bytes a change takes: it's under 2^62 in size (NetDeltas.INT_PATCH_LIMIT), so its zigzag form fits 63 bits, 9 bytes of 7.
 
 ### Functions
 
 - `is_unreliable(type: int) -> bool` *(static)*: True if packets of this type go unreliably (`UNRELIABLE_TYPES`).
 - `new_buffer() -> StreamPeerBuffer` *(static)*: An empty buffer to write a packet into.
-- `reader(bytes: PackedByteArray) -> StreamPeerBuffer` *(static)*: A buffer that reads these bytes from the start.
+- `pack_part(raw: PackedByteArray) -> PackedByteArray` *(static)*: A snapshot part packed: the packed packet, or an empty array when packing wouldn't make it smaller (send it raw). The C++ library's NetCodec.pack_part when it's there, else the GDScript twin (slow: a backup).
+- `unpack_part(packed: PackedByteArray) -> PackedByteArray` *(static)*: A packed part unpacked back to the raw part; an empty array for a packet that isn't a well-formed packed part.
+- `pack_part_gd(raw: PackedByteArray) -> PackedByteArray` *(static)*: `pack_part()` in GDScript: the twin of net_pack.cpp's pack.
+- `unpack_part_gd(packed: PackedByteArray) -> PackedByteArray` *(static)*: `unpack_part()` in GDScript: the twin of net_pack.cpp's unpack.
+- `reader(bytes: PackedByteArray) -> StreamPeerBuffer` *(static)*
 - `has_bytes(buffer: StreamPeerBuffer, count: int) -> bool` *(static)*: True if at least this many bytes are left to read.
 - `write_value(buffer: StreamPeerBuffer, value: Variant, encoding: StringName) -> void` *(static)*: Writes a value using its encoding. TickStateComponent.MISSING becomes a one-byte "nothing here".
 - `read_value(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads one value, or returns BAD. Vectors and angles come back exactly as StateEncoding.quantize would round them.

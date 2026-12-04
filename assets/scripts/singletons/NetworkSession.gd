@@ -202,9 +202,14 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## holds sending to what a link carries. The throttle reacts to round-trip spikes, not to loss: a client busy spawning 300 pawns
 ## answered late, and ENet dropped nearly every snapshot packet to it for about 2 s, which arrived only as more full resends.
 @export var enet_throttle: bool = false
-## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). By
-## default the range coder, ENet's own: in the mass battle it took 44% off the bytes on the wire, as zstd did, for less CPU.
-@export var packet_compression: PacketCompression = PacketCompression.RANGE_CODER
+## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). Off by
+## default: snapshots, nearly all the bytes, are packed by the game itself ([member pack_packets]) on the job workers, where ENet's
+## range coder compressed every datagram at its flush on the main thread (~10 ms a tick at 100 clients and ~540 pawns).
+@export var packet_compression: PacketCompression = PacketCompression.NONE
+## Packets packed by the game's own compression ([method NetPackets.pack_part]), sent as [constant NetPackets.Type.PACKED] where that's
+## smaller (~33% fewer bytes): a server's snapshot parts (in the build jobs with the kept builder), a client's inputs. Either end
+## unpacks what it gets, packed or not.
+@export var pack_packets: bool = true
 ## Server: a client over [member max_packets_per_second] or [member max_bytes_per_second] for this many seconds in a row is
 ## disconnected (0: only its packets are dropped).
 @export var flood_disconnect_seconds: int = 5
@@ -1087,6 +1092,8 @@ func _send(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 ## Server: one client's snapshot parts, sent unreliably, the counts added up once ([method _send] for each, as it adds them, with a
 ## [member packet_filter]).
 func send_snapshot_parts(peer: int, packets: Array) -> void:
+	if pack_packets:
+		packets = packets.map(_packed_or_raw)
 	if packet_filter:
 		for packet: PackedByteArray in packets:
 			_send(peer, packet, false)
@@ -1104,6 +1111,14 @@ func send_snapshot_parts(peer: int, packets: Array) -> void:
 	var scene_multiplayer := multiplayer as SceneMultiplayer
 	for packet: PackedByteArray in packets:
 		scene_multiplayer.send_bytes(packet, peer, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
+
+
+# A part as it goes: packed when that's on and smaller ([member pack_packets]).
+func _packed_or_raw(packet: PackedByteArray) -> PackedByteArray:
+	if not pack_packets:
+		return packet
+	var packed := NetPackets.pack_part(packet)
+	return packed if not packed.is_empty() else packet
 
 
 ## Server: a client's ENet connection (an ENetPacketPeer), or null when the session doesn't run on ENet or the client isn't there.
@@ -1173,6 +1188,11 @@ func _on_packet(peer: int, bytes: PackedByteArray) -> void:
 
 ## Acts on one arrived packet, after [member packet_filter]. NetDebugModule hands it to its fake network to deliver what it held back.
 func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
+	if bytes[0] == NetPackets.Type.PACKED: # unpacked here, then handled as the packet inside (a snapshot part, an input)
+		bytes = NetPackets.unpack_part(bytes)
+		if bytes.is_empty():
+			stats["bad_packets"] += 1
+			return
 	match int(bytes[0]):
 		NetPackets.Type.HELLO:
 			_on_hello(peer, bytes)
@@ -1587,7 +1607,7 @@ func _send_inputs(tick: int) -> void:
 			inputs.append(values)
 		# The newest snapshot this client has read any of, for lag compensation (how far back it can be seeing). Delta baselines come
 		# from ACK packets. -1 if none yet.
-		_send(1, input_packet(entity.entity_id, tick, snapshot_receiver.newest_read_tick, inputs, entity.state.get_input_encodings()), false)
+		_send(1, _packed_or_raw(input_packet(entity.entity_id, tick, snapshot_receiver.newest_read_tick, inputs, entity.state.get_input_encodings())), false)
 
 
 ## A client's INPUT for one entity: inputs holds its input lists newest first (tick, tick - 1, ...), at most

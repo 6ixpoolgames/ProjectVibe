@@ -123,6 +123,9 @@ public:
 	// clients sent to; unsent, [peer, result] for each client built but not linked, for the caller to send. A client removed meanwhile
 	// is in neither.
 	Array send_kept_builds();
+	// On: each client's parts are packed by the game's own compression (net_pack.h) in its build job, and send_kept_builds sends them
+	// packed (NetPackets.Type.PACKED) where that's smaller. Off by default.
+	void set_pack_parts(bool on);
 	// The last send_kept_builds's time, in microseconds: [waiting for the builds (running what's left here), handing the parts to ENet].
 	PackedInt64Array get_last_send_timing() const;
 
@@ -210,6 +213,7 @@ private:
 		std::vector<std::vector<int32_t>> part_ids;
 		std::unordered_set<int64_t> left_out;
 		std::vector<int32_t> left_out_order; // left_out in the order they were left out, for the Dictionary form
+		std::vector<std::vector<uint8_t>> packed; // each packet packed (net_pack.h), when packing is on; empty where it didn't shrink
 		int64_t skipped = 0;
 		int64_t not_due = 0;
 		int64_t entity_bytes = 0;
@@ -280,6 +284,8 @@ private:
 	std::unordered_map<int64_t, PeerState> m_peers;
 	Ref<JobScheduler> m_scheduler;
 	std::unordered_map<int64_t, Ref<ENetPacketPeer>> m_links; // client -> its ENet connection (send_kept_builds); main thread only
+	bool m_pack_parts = false;
+	static void pack_built(Built &built); // Built.packed from its packets: in the build job, so on a worker
 	int64_t m_last_wait_usec = 0;
 	int64_t m_last_handoff_usec = 0;
 	void collect_builds(); // finish_kept_builds's waiting, without the results

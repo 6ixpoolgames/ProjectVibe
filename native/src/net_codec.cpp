@@ -2,6 +2,7 @@
 // NetCodec: snapshot encoding in C++. Described in net_codec.h. Every rule here copies assets/scripts/netcode/NetPackets.gd,
 // and tests/net_codec_selftest fails if the two ever give different bytes or values. Change them together.
 #include "net_codec.h"
+#include "net_pack.h"
 #include "state_store.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -61,7 +62,7 @@ bool is_int_patch(const Variant &value);
 // shared with StateStore.
 using namespace state_encoding;
 
-const int64_t PROTOCOL_VERSION = 11; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
+const int64_t PROTOCOL_VERSION = 12; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
 const int64_t WORLD_ENTRY_SIZE = 8; // the same as NetPackets.WORLD_ENTRY_SIZE
 const int64_t MAX_LIST_SIZE = 255;
 const int64_t INT24_LIMIT = 8388607;
@@ -1512,7 +1513,29 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 	return result;
 }
 
+PackedByteArray NetCodec::pack_part(const PackedByteArray &raw) {
+	std::vector<uint8_t> packed;
+	PackedByteArray out;
+	if (netpack::pack(raw.ptr(), size_t(raw.size()), packed)) {
+		out.resize(int64_t(packed.size()));
+		std::copy(packed.begin(), packed.end(), out.ptrw());
+	}
+	return out;
+}
+
+PackedByteArray NetCodec::unpack_part(const PackedByteArray &packed) {
+	std::vector<uint8_t> raw;
+	PackedByteArray out;
+	if (netpack::unpack(packed.ptr(), size_t(packed.size()), raw)) {
+		out.resize(int64_t(raw.size()));
+		std::copy(raw.begin(), raw.end(), out.ptrw());
+	}
+	return out;
+}
+
 void NetCodec::_bind_methods() {
+	ClassDB::bind_static_method("NetCodec", D_METHOD("pack_part", "raw"), &NetCodec::pack_part);
+	ClassDB::bind_static_method("NetCodec", D_METHOD("unpack_part", "packed"), &NetCodec::unpack_part);
 	ClassDB::bind_method(D_METHOD("get_protocol_version"), &NetCodec::get_protocol_version);
 	ClassDB::bind_method(D_METHOD("begin_write"), &NetCodec::begin_write);
 	ClassDB::bind_method(D_METHOD("write_u32", "value"), &NetCodec::write_u32);
