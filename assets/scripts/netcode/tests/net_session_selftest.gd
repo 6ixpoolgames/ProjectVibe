@@ -34,6 +34,7 @@ func _ready() -> void:
 	await _test_delta_round_trip() # Claude 2026-11-16 (audit double-check)
 	await _test_kept_builder() # Claude 2026-12-04 (C5)
 	await _test_build_modes() # Claude 2026-12-04 (C5 step D)
+	await _test_staggered_snapshots() # Claude 2026-12-05 (N1)
 	_test_cut_into_parts() # Claude 2026-11-16 (audit double-check)
 	_test_unusable_inputs_dont_count()
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
@@ -795,6 +796,89 @@ func _test_build_modes() -> void:
 	world.queue_free()
 	await get_tree().physics_frame
 
+
+
+# Claude 2026-12-05 (N1): staggered snapshot sends. At 30 snapshots a second and 60 ticks (an interval of 2), four clients take turns:
+# each gets exactly one snapshot every 2 ticks, on its slot's tick, carrying the tick it's sent on; each tick serves half of them; and
+# with nothing acknowledged every snapshot is in full, the same entities for a client on either tick. Off, all four share the even ticks.
+func _test_staggered_snapshots() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	if TickDriver.get_tick_rate() != 60:
+		print("  (staggered snapshots: needs 60 ticks a second, skipped)")
+		return
+	var world := Node3D.new()
+	world.name = "StaggerWorld"
+	add_child(world)
+	var world_before: Node = session.world_root
+	session.world_root = world
+	session.register_type("stagger_plain", _plain_entity_scene())
+	var rate_before := session.snapshot_rate
+	var stagger_before := session.stagger_snapshots
+	var filter_before: Object = session.packet_filter
+	session.snapshot_rate = 30
+	var catcher := WholeCatcher.new()
+	session.packet_filter = catcher
+	_check(session.host(_next_port()) == OK, "(hosting, for staggered snapshots)")
+	for i in 5:
+		session.spawn("stagger_plain", 0, Vector3(i * 2.0, 0, 0))
+	var peers := [701, 702, 703, 704]
+	for peer: int in peers:
+		var info := session._new_peer(true)
+		info.welcomed = true
+		info.has_view = true
+		session._peers[peer] = info
+		for entity: NetworkEntity in session.get_entities():
+			info.known[entity.entity_id] = true
+			session.snapshot_sender.peer_knows(peer, entity.entity_id)
+	var run := func(staggered: bool) -> Dictionary: # peer -> [[sent on tick, header tick, entities], ...]
+		session.stagger_snapshots = staggered
+		await get_tree().physics_frame
+		catcher.caught.clear()
+		var got := {}
+		for t in 8:
+			await get_tree().physics_frame
+			var tick: int = TickDriver.tick
+			for c: Array in catcher.caught:
+				var bytes: PackedByteArray = c[1]
+				if bytes[0] == NetPackets.Type.PACKED:
+					bytes = NetPackets.unpack_part(bytes)
+				if bytes[0] != NetPackets.Type.SNAPSHOT:
+					continue
+				var header := NetSnapshotReceiver.read_header(NetPackets.reader(bytes))
+				got.get_or_add(c[0], []).append([tick, int(header.get("tick", -1)), int(header.get("count", -1))])
+			catcher.caught.clear()
+		return got
+	var staggered: Dictionary = await run.call(true)
+	var plain: Dictionary = await run.call(false)
+	var turns_ok := true
+	var per_tick := {}
+	for peer: int in peers:
+		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		var list: Array = staggered.get(peer, [])
+		turns_ok = turns_ok and list.size() == 4
+		for entry: Array in list:
+			turns_ok = turns_ok and entry[0] == entry[1] and entry[1] % 2 == info.snapshot_slot % 2
+			per_tick[entry[1]] = int(per_tick.get(entry[1], 0)) + 1
+	var halves := per_tick.values().all(func(n: int) -> bool: return n == 2)
+	var counts := {}
+	for peer: int in peers:
+		for entry: Array in staggered.get(peer, []):
+			counts[entry[2]] = true
+	var shared := true # off: every client on the even ticks
+	for peer: int in peers:
+		var list: Array = plain.get(peer, [])
+		shared = shared and list.size() == 4 and list.all(func(e: Array) -> bool: return e[1] % 2 == 0)
+	_check(turns_ok and halves and counts.size() == 1 and shared,
+		"staggered snapshots: four clients at 30 a second take turns, one snapshot each every 2 ticks on its own tick, half of them a tick, the same entities on either tick; off, all on the even ticks (staggered: %s; each tick: %s)" % [str(staggered), str(per_tick)])
+	for peer: int in peers:
+		session._peers.erase(peer)
+	session.leave()
+	session.packet_filter = filter_before
+	session.snapshot_rate = rate_before
+	session.stagger_snapshots = stagger_before
+	session.world_root = world_before
+	world.queue_free()
+	await get_tree().physics_frame
 
 # Claude 2026-12-04 (C5 step C): relevancy decided in C++ (NetSnapshotBuilder.relevancy_changes, through NetRelevancy.update_peer)
 # against its GDScript twin (update_peer_gd), from a viewer near some entities and then far from all: the same entities wait and are

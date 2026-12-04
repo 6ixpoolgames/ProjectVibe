@@ -210,6 +210,10 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## smaller (~33% fewer bytes): a server's snapshot parts (in the build jobs with the kept builder), a client's inputs. Either end
 ## unpacks what it gets, packed or not.
 @export var pack_packets: bool = true
+## Server: with fewer snapshots a second than ticks (30 at 60 ticks), each client's snapshot goes on its own tick of the interval, the
+## clients in turn, instead of all on the same tick: the same snapshots a second for each, the sending spread evenly over the ticks
+## (measured: the ticks that sent were ~3 ms longer than those that didn't at 50 clients). Each still gets the tick it's sent on.
+@export var stagger_snapshots: bool = true
 ## Server: a client over [member max_packets_per_second] or [member max_bytes_per_second] for this many seconds in a row is
 ## disconnected (0: only its packets are dropped).
 @export var flood_disconnect_seconds: int = 5
@@ -332,6 +336,7 @@ class PeerRecord:
 	var last_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in (send rates by distance)
 	var full_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in full (unacked_full_baseline_ticks)
 	var relevancy_slot := 0           # which tick of relevancy_interval_ticks its relevancy pass falls on (NetRelevancy.update_due)
+	var snapshot_slot := 0            # with stagger_snapshots, which tick of the snapshot interval its snapshot is built and sent on
 	# With the kept snapshot builder (NetSnapshotSender.get_kept_builder), baselines, sent_parts, simulates, view_since, left_out,
 	# last_sent and full_sent live there instead; known and waiting stay here, and it's told of each change.
 
@@ -343,6 +348,8 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 	record.connected_at = Time.get_ticks_usec()
 	record.relevancy_slot = _next_relevancy_slot # clients in turn, so their relevancy passes spread over the interval's ticks
 	_next_relevancy_slot += 1
+	record.snapshot_slot = _next_snapshot_slot # and their snapshots over the snapshot interval's ticks (stagger_snapshots)
+	_next_snapshot_slot += 1
 	return record
 
 ## One part of a snapshot on its way to a client: its encoded entities and their ids, so the client's ACK can say which arrived.
@@ -371,6 +378,7 @@ var _entity_list_dirty := true
 var _next_entity_id := 1
 var _peers: Dictionary = {}          # server: peer -> PeerRecord
 var _next_relevancy_slot := 0        # server: the next client's PeerRecord.relevancy_slot
+var _next_snapshot_slot := 0         # server: the next client's PeerRecord.snapshot_slot
 var _inbox: Array = []               # [peer, bytes] waiting for the next tick
 var _schema_warned := {} # entity types already warned about a schema mismatch, so it's said once each
 var _inbox_counts: Dictionary = {}   # peer -> how many of those are theirs
@@ -1568,8 +1576,8 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		relevancy.introduce()
 		if profiling:
 			_profile_part(&"send.introduce", part_mark)
-		if tick % _snapshot_interval() == 0:
-			snapshot_sender.send(tick)
+		if tick % _snapshot_interval() == 0 or (stagger_snapshots and _snapshot_interval() > 1):
+			snapshot_sender.send(tick) # staggered: every tick, for the clients whose turn it is (snapshot_due)
 		if profiling:
 			var sending := _profile_part(&"send_snapshots", mark) - mark
 			# The worst tick's sending, as well as the sum: spikes (a relevancy pass, a burst of introductions) matter as much.
@@ -1590,6 +1598,17 @@ func _snapshot_interval() -> int:
 ## Ticks between snapshots: a server sends one when the tick is a multiple of this. 1 without a tick driver.
 func get_snapshot_interval() -> int:
 	return _snapshot_interval() if _driver else 1
+
+
+## Server: true if this client gets a snapshot this tick: every snapshot interval of ticks, on a multiple of it, or with
+## [member stagger_snapshots] on the tick its slot gives, so the clients' snapshots spread over the interval's ticks.
+func snapshot_due(info: PeerRecord, tick: int) -> bool:
+	var interval := get_snapshot_interval()
+	if interval <= 1:
+		return true
+	if stagger_snapshots:
+		return info.snapshot_slot % interval == tick % interval
+	return tick % interval == 0
 
 
 # --- Inputs ------------------------------------------------------------------------------------

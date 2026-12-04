@@ -98,6 +98,7 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `unacked_full_baseline_ticks` | `NetworkSession` | 20 | After an entity goes to a client in full, send its changes since that full for this many ticks without waiting for the acknowledgement; 0 waits |
 | `deltas_from_like_entities` | `NetworkSession` | on | An entity new to a client goes as its changes from one of the same kind the client has, not in full |
 | `max_introductions_total_per_tick` | `NetworkSession` | 48 | Introductions a tick across all clients, who take turns: joins stay ~2 ms of a tick however many clients join at once |
+| `stagger_snapshots` | `NetworkSession` | on | With fewer snapshots than ticks, clients take turns across the interval's ticks, so sending is spread evenly |
 | `snapshot_build_mode` | `NetworkSession` | workers | Where the server builds each client's snapshot: on the main thread, on the job system's workers (waited for in the same tick), or on workers overlapped with the next tick (sent one tick later); the packets are the same |
 | `packet_compression` | `NetworkSession` | none | ENet's compression of every packet, the same on both ends (off: snapshots are packed by the game, `pack_packets`) |
 | `pack_packets` | `NetworkSession` | on | Server: snapshot parts packed by the game's own compression on the job workers (~33% fewer bytes), sent as `PACKED` |

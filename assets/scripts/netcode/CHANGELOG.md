@@ -20,6 +20,15 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Staggered snapshot sends (N1 step 6).**
+  - **How:** `NetworkSession.stagger_snapshots` (on). With fewer snapshots a second than ticks, each client gets its snapshot on its own tick of the interval (`PeerRecord.snapshot_slot`, given in turn; `snapshot_due`), instead of every client on the same tick. Each still gets one every interval, of the tick it's sent on. Nothing else assumed shared snapshot ticks: baselines, acks, send rates (a client's own last send) and the unacked-full and like-entity levers are all per client.
+  - **Measured** at 30 a second, 60 ticks, 50 clients, ~100 pawns, dedicated, 8 cores:
+    - ticks a second 57.9 -> **59.9**; worst tick 18.2 -> 15.6 ms; p99 13.7 -> 13.3;
+    - the interval's two ticks now even (p50 8.4 and 8.9 ms, where the sending tick was 10.3 against 6.9);
+    - 13.5 KB/s a client. P1's edge point at 30 a second now holds.
+  - **At 80 ticks with 40 snapshots** (same load): 12.1 ms p99 but only ~58 of the 80 ticks a second; the simulation doesn't fit 12.5 ms.
+  - Test: four clients take turns, one snapshot each per interval on their own tick, half a tick; off, all on the even ticks.
+
 - **Relevancy passes on the job workers (N1 step 5).** A tick's due clients are decided together (`NetSnapshotBuilder.relevancy_changes_batch`, from `NetRelevancy.update_due`), then applied in order on the main thread. One due client still goes alone (`update_peer`). At 100 clients and ~540 pawns, relevancy fell from 1.5-1.6 to ~0.56 ms a tick. A test checks the batch decides as one at a time.
 
 - **Packets packed by the game (snapshots on the workers); ENet's compression off (N1 step 4). PROTOCOL 12: clients and servers before it can't talk to these.**

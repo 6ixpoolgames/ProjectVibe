@@ -231,6 +231,14 @@ func send(tick: int) -> void:
 	# a client that joins later gets a full snapshot at the next snapshot tick.
 	if not session._has_welcomed_peer():
 		return
+	var anyone_due := false # staggered, some ticks may have nobody (fewer clients than ticks in the interval)
+	for peer: int in session._peers:
+		var record: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		if record.welcomed and session.snapshot_due(record, tick):
+			anyone_due = true
+			break
+	if not anyone_due:
+		return
 	var profiling: bool = session._driver.profile_enabled
 	var mark := Time.get_ticks_usec() if profiling else 0
 	# Each client gets each entity's changes since its baseline: the newest snapshot whose part holding that entity it acknowledged (_on_ack).
@@ -276,7 +284,7 @@ func send(tick: int) -> void:
 	var encoded: Dictionary = {}
 	for peer: int in session._peers:
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
-		if not info.welcomed:
+		if not info.welcomed or not session.snapshot_due(info, tick):
 			continue
 		# The header, the same for every part of this client's snapshot; each part adds its number.
 		var margins := margins_to_report(info, tick)
