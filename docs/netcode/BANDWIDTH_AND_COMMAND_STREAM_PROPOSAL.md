@@ -83,7 +83,9 @@ Order: C1 right after R1, so every later step is measured on both bytes and CPU.
 | 25 | 44-46 | 16.2-16.9 | 6.4-6.7 | 0.25-0.27 | 14-15 (fewer snapshots arrive) |
 | 50 | 25 | 26.4 | 13.3 | 0.27 | 8.9 (26 snapshots/s) |
 
-Sending is ~1.3 ms a snapshot fixed plus ~0.24 ms a client (~1.8 µs a pawn a client): **~7x over the target at 50**. The fixed part is most of the 2 ms on its own, hence C5; C2 and C4 work on the per-client part. Toward 1000 pawns (`--size=250`, 10 clients) the whole server falls over, the AI first (input and AI 21-113 ms a tick), sending ~25% of the tick: 1000 entities is a simulation target as much as a netcode one. `NetworkSession.host()` takes 32 clients unless told otherwise.
+Sending is ~1.3 ms a snapshot fixed plus ~0.24 ms a client (~1.8 µs a pawn a client): **~7x over the target at 50**. The fixed part is most of the 2 ms on its own, hence C5; C2 and C4 work on the per-client part. Toward 1000 pawns (`--size=250`, 10 clients) the whole server falls over, the AI first (input and AI 21-113 ms a tick), sending ~25% of the tick: 1000 entities is a simulation target as much as a netcode one. `NetworkSession.host()` takes 32 clients unless told otherwise (64 since C5).
+
+**C5, built 2026-12-04 (net-coder; replaces C2/C5 above, the owner's plan: profile split, register once and track changes, client records in C++, builds on workers):** sending at 50 clients 13.3 → ~5 ms a tick (`snapshot_build_mode` WORKERS, the default; OVERLAPPED ~3.5 at one tick's delay), the fixed part 1.4 → 0.13 ms, relevancy spread over ticks (a ~10 ms spike every 6 ticks → flat ~0.4), packets unchanged. At 50 clients the server is still over budget on the rest of its tick (12+ ms, the simulation). Next: profiles of a dedicated server (8 cores) and a consumer host (6 cores, windowed) to set entity-count targets, with upload capped a little above consumer plans (server ~50 Mbit/s, host 10-20; the owner, 2026-12-04).
 
 ### 2.1 The audit: what's built against spec 19
 
