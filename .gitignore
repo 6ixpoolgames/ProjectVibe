@@ -28,6 +28,9 @@ Thumbs.db
 
 # Imported assets
 *.import
+# The face's layers are texture arrays: that is set in their .import files, so those are kept (without them a fresh
+# checkout imports each as a plain picture and the face draws as white boxes).
+!assets/face/**/*.import
 *.md5
 *.stex
 # Claude 2026-11-03: native (GDExtension) build artifacts. The built DLL in bin/ is kept on purpose,
