@@ -1,0 +1,92 @@
+# Bandwidth for 40-50 players, and the command stream: a proposal
+
+*Written by Claude (claude-opus-5-5), 2026-12-03, at the owner's request ("we need to do way better for the 40-50 player realistic range"; "go with all 3": an audit, compression, and a command stream proposal). To agree before anything is built. Builds on netcode spec 19 (decided 2026-11-23) and the input-based replay agreed on 2026-12-03 (ROADMAP).*
+
+## 1. The target
+
+A player-hosted match of **40-50 players**, the host on a home connection **below the low end of home upload: ~8 Mbit/s**, of which the game takes ~6 Mbit/s. That is **~15 KB/s per client** on the wire, downstream. The mass battle (~91 pawns, every client seeing all of them) is the case to budget for.
+
+## 2. Today (measured 2026-12-03)
+
+- **On the wire: ~35 KB/s per client** (4 clients, 30 snapshots a second; 1.4-1.5 MB each over 40 s). The game hands ENet ~67 KB/s, ~2.2-2.5 KB a snapshot, and ENet's range coder, on by default since 2026-11-30, takes ~48% off. 50 clients would need **~14 Mbit/s** of host upload: a 2.3× cut is needed.
+  - Measuring caveat: the bandwidth figures in `NetworkSession.stats`, and so the 128/16 KB/s trip wire, are bytes **before** compression. `mass_battle_net_measure` printed "compression none" while the range coder ran (label fixed 2026-12-03).
+- **Where the bytes go** (`net_cost_measure -- --size=25 --spawn-distance=40`, changed values, before compression): positions 50%, `AbilityManager:ability_records` 31%, yaw 10%, `StatusManager:active_effects` 9%. Unchanged pawns cost nothing. About 10-12 bytes of framing per sent entity sit on top.
+- **Upstream** (inputs, acks, view) is ~4-5 KB/s per client: fine.
+
+### 2.0 Progress (measured on the wire, 4 clients, ~91 pawns in one fight)
+
+| Step | Built | Per client on the wire |
+|---|---|---|
+| Before | | ~35 KB/s (the "~67" above is before compression, which has been on since 2026-11-30) |
+| A4 | 2026-12-03: the trip wire counts wire bytes; host total | measurement |
+| A1 | 2026-12-04: **int array patches** instead of owner-only fields: any int array (a timeline's step state, status effects) goes as the slots that changed, or whole in a compact varint form. Generic, so abilities keep any parameters. Ability records 11.1 → 4.4 KB/s, status 3.3 → 1.0, before compression | |
+| A2 | 2026-12-04: **send rates by distance** (Unreal's net update frequency by distance) rather than a full priority accumulator: every snapshot within 15 m, every 3rd from 60 m, distance weighted by facing; own and predicted entities always | **16-21 KB/s** (spawn bursts 34-38) |
+| A3 | 2026-12-04: **compact entity framing** (an id-and-flags varint, untagged ticks back and masks, empty side lists left out): 12 → 5 bytes a changed entity, snapshots -30% before compression but -7% compressed. Yaw as a change priced at under 1% and dropped | host to 4 clients -11%, **~17 KB/s** a client |
+
+**What's left** (the real stream, `mass_battle_net_measure --snapshot-breakdown`, before compression): pawns sent in full ~30% (each new pawn every snapshot until acknowledged, 2-3 times, ~480 bytes, half the ability section), ability records in deltas ~19%, positions ~18% (mostly 16-bit steps), delta framing ~20%, yaw 7%. Levers, largest first, to agree with the owner:
+
+1. **Fewer full resends**: *built 2026-12-04* (`unacked_full_baseline_ticks`): full sends a client 780 → ~420 in 40 s, ~30% → ~19% of snapshot bytes; host 3.1 → 2.8 MB on the wire to 4 clients, **clients 15-18 KB/s** in play.
+2. **Smaller full pawns**: ability record names as indices into the pawn's ability list, or delta new pawns against their definition's defaults (Quake 3's spawn baselines, Unreal's default-object deltas). ~-10%.
+3. **Centimetres for pawns a client only draws**: most position changes fit 8-bit steps. ~-6%.
+
+### 2.1 The audit: what's built against spec 19
+
+| Spec 19 asks for | Today | Gap |
+|---|---|---|
+| Relevancy (19.5) | Built: per entity, by distance from the client's camera, with a leave margin; facing orders introductions | Chunk rings and clusters not built; every entity scanned for every client |
+| Delta compression | Built: baselines from acknowledged parts, change masks, unchanged entities skipped (refreshed every 24 ticks), `owner_only` and `server_only` entries | Sync and custom lists go whole when an entity is sent; ~10-12 bytes of framing per entity |
+| Fewer bytes per update (19.6.1) | Positions in mm, deltas of 1-2 bytes an axis against the baseline; yaw 3 bytes, always whole; a 1-byte tag on every value; packet compression on | Precision never drops with distance; no bit packing; no velocity prediction |
+| A budget with priorities (19.6.2) | A byte budget per client (512 KB/s), cutting own entities first, then last snapshot's left-outs | **No priority accumulator, no per-entity rate**: every changed relevant pawn goes in every snapshot |
+| Events for one-off things (19.3) | Ability records go as state, each with every step's rollback fields, which change every tick while it runs; status effects as a raw int64 array, whole on any change. Gameplay cues are derived on each machine | Observers get rollback bookkeeping they never read; no event path for abilities |
+| Rates per kind, keyframes, orders, the command stream (19.3, 19.11) | One global snapshot rate (30). Orders recorded and replayed offline only (the determinism check, a verbose test format); the replay records per-tick state and input | Not built |
+| Error-based updates, groups, relays (19.6.3-4) | Not built | |
+
+The spec is behind the code in places: 19's intro and 19.6 say "nothing built", 19.10 and 19.11.3 say every entity goes in every snapshot, 19.11.2 says the budget is unlimited, 11.4.1 lists relevancy as not yet, ROADMAP says "bandwidth isn't the limit". Fixed in the same change as whatever we build first.
+
+## 3. Proposal: two tracks
+
+The 15 KB/s target is reachable with state snapshots alone (track A). The command stream (track B) is the long-term route (1000 pawns, replays, lockstep) and needs no changes from track A, so the two don't collide.
+
+### Track A: snapshots to 15 KB/s (no new formats)
+
+In order, each measured on the wire before the next:
+
+| Step | What | Expected |
+|---|---|---|
+| A1 | **Observers get only what they draw from abilities**: the ability, its phase and its start tick. Step rollback fields become owner-only per field (the replication condition we have per entry, made per field). Status effects get a narrow encoding (small ints, patched per effect like ability records) | Ability and status bytes ~40% → ~5%: **~0.65×** |
+| A2 | **A priority accumulator** (19.6.2, Unreal's net priority): each entity builds up priority every snapshot, faster when near the client's pawn, in view, targeting it, or changing a lot; the snapshot sends the highest first until the budget is spent, and the sent ones start again from zero. Near pawns every snapshot, far ones every 3rd-6th. Clients already cope with entities skipped (unchanged skipping exercises it) | **~0.5-0.6×** with a fight spread over 40-80 m |
+| A3 | **Fewer bytes a value**: yaw as a delta, centimetres for pawns only drawn, the per-value tags dropped where the schema already knows the type (in the C++ codec) | ~0.8× |
+| A4 | Lower the trip wire to the target and make it count **wire** bytes; add a host-upload total | Measurement |
+
+Together, roughly 35 × 0.65 × 0.55 × 0.8 ≈ **10 KB/s per client**, room under 15 for 40-50 player pawns on top of the AI. These are estimates; each step reports its measured number.
+
+### Track B: the command stream (one format, three uses)
+
+Spec 19.3: orders and the commands pawns apply, with keyframes and a checksum, are the same data whether recorded (input-based replay), streamed (orders for AI crowds), or exchanged by every machine (lockstep). **Build it for replay first**: offline, no network risk, and it pays for itself (per-tick state recording costs ~0.57 ms a tick today).
+
+**What a tick of the stream holds**, each entry stamped with its tick and entity:
+
+| Entry | Contents | Where it comes from today |
+|---|---|---|
+| Input | A player pawn's applied input (move, look, held actions), only when changed | `ControllerManager`'s applied input; the replay's `input` channel |
+| Order | An AI behaviour starting or stopping a step, with the step's values (Follow pawn 1234, LookAt point) | `AIBehaviourManager.order_listener` (built 2026-11-27; the order-only replay matches the recording) |
+| Scheduled action | Spawns, despawns, possession, chunks, load ladder steps: everything the tick scheduler books (19.4) | The landing log |
+| Event | One-off happenings a client can't derive: a projectile fired with its seed, a death the server decided | Today derived on each machine from state |
+| Correction | One entity's whole state, staggered (each entity every N ticks, a few a tick), so drift is put right and detected | The state store's rows |
+| Checksum | A hash of the tick's state, to name the first tick two machines disagree | The determinism check's fingerprint |
+
+**The format**: little-endian, written and read in C++ (`NetCodec`'s style: ids as u24, kinds as u8, step values in the state encodings already defined), the same bytes in a replay channel (`commands`, replacing `motion` and `input` once it plays back true) and, later, in a network packet type.
+
+**Stages:**
+1. B1 **Input-based replay**: record inputs, orders, scheduled actions, corrections and checksums; play back by re-simulating. Proves the format and determinism on real games. Offline only.
+2. B2 **Orders for AI over the network** (the hybrid, 19.3): clients simulate AI pawns from orders, with corrections from snapshots; the priority accumulator (A2) then sends those pawns' state rarely. This is where ability **events** come in: a client simulating a pawn needs to know it started an ability; one that only draws it gets it from state (A1).
+3. B3 Lockstep, for an RTS: the far end of the dial. Not planned.
+
+## 4. Decided (the owner, 2026-12-03)
+
+1. **Order:** track A first, starting with A4 (the trip wire counting wire bytes, so every later step is measured right), then A1, A2, A3; then track B.
+2. **Replays record AI orders**, not re-run the AI: playback needs no AI (cheaper) and survives AI changes, for ~3-10 KB/s of file.
+3. **Corrections scale with relevancy.** Two dials, not one number:
+   - **In a replay**, re-simulation in the same build is exact, so corrections only detect a desync and give seek points: every entity once a second (60 ticks), spread evenly, as a default.
+   - **Online (B2)**, a client simulating pawns from orders drifts when it lacks something the server had; correcting them is the priority accumulator's job (A2), so near and important pawns are corrected every snapshot or two and far ones rarely.
+4. **Replays re-simulate only in the build that made them**, with reasonable effort for backwards compatibility and little upkeep: each file carries its own layout (entry kinds, step values and their encodings, in the header), and a replay from another build plays back from its corrections, smoothed between them, instead of re-simulating. Old files stay viewable at lower fidelity with no per-version converters to maintain.

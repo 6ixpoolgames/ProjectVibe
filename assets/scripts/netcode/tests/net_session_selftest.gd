@@ -203,7 +203,7 @@ func _test_acknowledgements() -> void:
 # Claude 2026-11-16 (audit double-check): the delta encoder and decoder, checked directly (before, only whole networked games used
 # them). An entity with 33 values, so its changes need two masks of 30: a change in entry 29 is the first mask's last bit, entry 30
 # the second mask's first. v30 is a Vector3, to show a changed value keeps its own entry's encoding.
-class ManyValues extends Node:
+class ManyValues extends Node3D: # a Node3D so it has a position, for the send-rate cases
 	var v00 := 0
 	var v01 := 0
 	var v02 := 0
@@ -347,7 +347,23 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 	var cases := [ # [peer, baseline, simulates before, view since, left out before, budget]
 		[5, second, null, -1, {}, 0], [5, third - 1, null, -1, {}, 0], [5, first, false, -1, {}, 1], [entity.owner_peer, second, null, -1, {}, 0],
 		[5, second, true, -1, {}, 0], [5, second, null, third, {entity.entity_id: true}, 40], [5, -1, null, -1, {}, 0]]
+	# Claude 2026-12-03 (send rates by distance): then a viewer (near, mid-way, far, behind) and when the entity last went to this
+	# client (just now, a little before, long ago), so some are left until due; and the owner far away, never held back.
+	var at: Vector3 = entity.get_position_or_null() if entity.get_position_or_null() is Vector3 else Vector3.ZERO
+	var interval_ticks := session.get_snapshot_interval()
+	for viewer: Vector3 in [at + Vector3(3, 0, 0), at + Vector3(0, 0, 30), at + Vector3(0, 2, 90), at + Vector3(0, 0, -50)]:
+		for sent_ago: int in [interval_ticks, interval_ticks * 2, 200]:
+			cases.append([5, second, null, -1, {}, 0, viewer, third - sent_ago])
+	cases.append([entity.owner_peer, second, null, -1, {}, 0, at + Vector3(0, 0, 90), third - interval_ticks])
+	# Claude 2026-12-04 (deltas against an unacknowledged full): no acknowledged baseline, and a full sent lately (used), too long ago,
+	# before the client's view began, or this very tick (none of those used); and one with an acknowledged baseline as well (that wins).
+	var window := session.unacked_full_baseline_ticks
+	for full_case: Array in [[-1, third - 4, -1], [-1, third - window - 2, -1], [-1, third - 4, third - 2], [-1, third, -1], [second, third - 4, -1]]:
+		cases.append([5, full_case[0], null, full_case[2], {}, 0, null, -1, full_case[1]])
+	var unacked_used := 0
+	var full_bytes := -1
 	var differing := []
+	var not_due_cases := 0
 	for c: Array in cases:
 		var records := []
 		for side in 2:
@@ -359,17 +375,41 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 			if c[3] >= 0:
 				info.view_since = {entity.entity_id: c[3]}
 			info.left_out = (c[4] as Dictionary).duplicate()
+			var seen_from: Variant = c[6] if c.size() > 6 else null
+			info.has_view = seen_from != null
+			info.view_position = seen_from if seen_from != null else Vector3.ZERO
+			info.view_yaw = 0.4
+			if c.size() > 7 and c[7] >= 0:
+				info.last_sent = {entity.entity_id: c[7]}
+			if c.size() > 8:
+				info.full_sent = {entity.entity_id: c[8]}
 			records.append(info)
+		var view: Variant = c[6] if c.size() > 6 else null
 		var builder: Object = sender._native_builder(third, in_snapshot, lists_of)
 		var fast: Dictionary = builder.build_for_peer(c[0], records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
-			records[0].left_out, c[5], header)
-		var slow: Dictionary = sender._build_for_peer_gd(c[0], records[1], third, in_snapshot, lists_of, {}, c[5], header)
+			records[0].left_out, c[5], header, view, records[0].has_view, records[0].view_yaw, records[0].last_sent, records[0].full_sent)
+		var slow: Dictionary = sender._build_for_peer_gd(c[0], records[1], third, in_snapshot, lists_of, {}, c[5], header, view)
+		if c.size() > 7 and int(slow["not_due"]) > 0:
+			not_due_cases += 1
+		if c[1] < 0 and c.size() <= 8:
+			full_bytes = int(slow["entity_bytes"]) # the plain full case, to compare the unacknowledged ones with
+		if c.size() > 8 and c[1] < 0 and full_bytes > 0 and int(slow["entity_bytes"]) < full_bytes:
+			unacked_used += 1
 		var same: bool = Array(fast["packets"]) == Array(slow["packets"]) and Array(fast["part_ids"]) == Array(slow["part_ids"]) \
 			and fast["left_out"] == slow["left_out"] and fast["skipped_unchanged"] == slow["skipped_unchanged"] \
+			and fast["not_due"] == slow["not_due"] and records[0].last_sent == records[1].last_sent and records[0].full_sent == records[1].full_sent \
 			and fast["entity_bytes"] == slow["entity_bytes"] and records[0].simulates == records[1].simulates and records[0].view_since == records[1].view_since
 		if not same:
 			differing.append(c)
 	_check(differing.is_empty(), "C++ snapshot builder: the same packets, parts, left-out entities and record updates as GDScript in all %d cases (differing: %s)" % [cases.size(), str(differing)])
+	_check(not_due_cases >= 3, "send rates: an entity far from a client and sent just now is left until due, in both (%d cases)" % not_due_cases)
+	# Only the first of the four cases with no acknowledged baseline is in the window and after the view began.
+	_check(unacked_used == 1, "a full sent lately, unacknowledged, is a baseline only within the window and the client's view (%d of 1)" % unacked_used)
+	var near := sender.send_interval(at + Vector3(1, 0, 0), at, true, 0.0)
+	var far := sender.send_interval(at + Vector3(0, 0, 200), at, true, 0.0)
+	var native_far: int = sender._native_builder(third, in_snapshot, lists_of).send_interval(at + Vector3(0, 0, 200), at, true, 0.0)
+	_check(near == 1 and far == session.slowest_send_interval and native_far == far,
+		"send rates: near goes every snapshot (%d), far every %d (%d, C++ %d)" % [near, session.slowest_send_interval, far, native_far])
 	sender.extras_changed_at.erase(entity.entity_id)
 
 

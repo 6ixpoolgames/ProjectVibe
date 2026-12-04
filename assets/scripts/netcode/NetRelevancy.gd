@@ -166,6 +166,7 @@ func update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: 
 func _cull_for(peer: int, info: NetworkSessionSingleton.PeerRecord, entity_id: int) -> void:
 	info.known.erase(entity_id)
 	info.baselines.erase(entity_id)
+	info.full_sent.erase(entity_id)
 	info.simulates.erase(entity_id)
 	info.view_since[entity_id] = session._driver.tick if session._driver else 0 # older baselines are the client's dropped ones
 	info.left_out.erase(entity_id)

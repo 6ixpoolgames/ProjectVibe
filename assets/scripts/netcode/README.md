@@ -95,7 +95,11 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `keep_history_offline` | `NetworkEntity` | off | Offline, also keep input history, for a single-player rewind (state is recorded either way) |
 | `history_size` | `TickStateComponent` | 64 | Ticks of history kept (about 1 s) |
 | `skip_unchanged_entities` | `NetworkSession` | on | Leave an entity out of a client's snapshot while nothing it gets changed |
+| `unacked_full_baseline_ticks` | `NetworkSession` | 20 | After an entity goes to a client in full, send its changes since that full for this many ticks without waiting for the acknowledgement; 0 waits |
 | `packet_compression` | `NetworkSession` | range coder | ENet's compression of every packet, the same on both ends |
+| `send_rate_near_distance` | `NetworkSession` | 15 m | Within this of what a client views (weighted by facing), an entity goes in every snapshot |
+| `send_rate_far_distance` | `NetworkSession` | 60 m | From this on, an entity goes every `slowest_send_interval` snapshots |
+| `slowest_send_interval` | `NetworkSession` | 3 | Snapshots between a far entity's updates; 1 turns send rates off |
 | `snapshot_bytes_per_second` | `NetworkSession` | 512 KB | Snapshot bytes a client gets a second at most; what doesn't fit waits for the next snapshot |
 | `enet_throttle` | `NetworkSession` | off | ENet's own packet throttle, which drops unreliable packets when the round trip rises |
 | `input_redundancy_on_loss` | `NetworkSession` | 6 | Inputs a packet while the server has been missing this client's inputs lately |

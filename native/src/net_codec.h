@@ -87,10 +87,23 @@ private:
 	bool read_record(Array &out);
 	bool read_records(Variant &out);
 	bool read_record_patch(Variant &out);
+	// An int array's patch (NetDeltas.int_array_patch): see NetPackets._write_int_patch in GDScript.
+	void put_varint(uint64_t value);
+	void write_int_patch(const Array &patch);
+	bool read_int_patch(Variant &out);
+	// An int array whole, each number a zigzagged variable-length int: see NetPackets._write_int_array in GDScript.
+	void write_int_array(const Variant &value);
+	bool read_int_array(Variant &out);
 
 	int32_t get_int24();
 	bool read_value(Variant &out);
 	bool read_list_into(Array &out);
+	// One snapshot entity in the compact layout: see NetPackets.write_world in GDScript. id carries the delta bit.
+	void write_entity(int64_t id, const Array &state, const Array &state_encodings, const Array &sync, const Array &sync_encodings,
+			const Array &input, const Array &input_encodings, const Array &custom);
+	void write_delta_state(const Array &values, const Array &encodings);
+	bool get_varint(uint64_t &out);
+	bool read_delta_state(Array &out);
 
 	int encoding_id(const Variant &name) const;
 

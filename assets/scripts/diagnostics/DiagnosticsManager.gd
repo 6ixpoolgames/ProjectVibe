@@ -525,6 +525,7 @@ func _net_summary(sums: Dictionary, span: float) -> Dictionary:
 	var server: bool = _session.is_server()
 	var snapshots: float = sums.net_snapshots_encoded if server else sums.net_snapshots_received
 	var net := {"sent_kb_s": sums.net_bytes_sent / 1024.0 / span, "received_kb_s": sums.net_bytes_received / 1024.0 / span,
+		"wire_sent_kb_s": sums.net_wire_bytes_sent / 1024.0 / span, "wire_received_kb_s": sums.net_wire_bytes_received / 1024.0 / span,
 		"snapshots_per_second": snapshots / span,
 		"snapshot_kb": average_snapshot_kb(sums.net_snapshot_bytes if server else sums.net_snapshot_bytes_received, sums.net_snapshots_sent if server else sums.net_snapshots_received),
 		"largest_sent_kb": _session.stats.get("largest_packet_sent", 0) / 1024.0, "largest_received_kb": _session.stats.get("largest_packet_received", 0) / 1024.0,
@@ -667,8 +668,8 @@ static func net_text(n: Dictionary) -> String:
 	if not n.has("net"):
 		return ""
 	var net: Dictionary = n.net
-	return " | net: sent %.0f KB/s, received %.0f KB/s, %.0f snapshots/s of %.1f KB, largest packet so far sent %.1f KB, received %.1f KB, round trip %d ms, loss %.1f%%, last heard %.1f s ago, corrections %.1f/s, resyncs %d, underruns %.1f/s" % [
-		net.sent_kb_s, net.received_kb_s, net.snapshots_per_second, net.snapshot_kb, net.largest_sent_kb, net.largest_received_kb, net.rtt_ms, net.loss_percent,
+	return " | net: sent %.0f KB/s, received %.0f KB/s (on the wire %.0f and %.0f), %.0f snapshots/s of %.1f KB, largest packet so far sent %.1f KB, received %.1f KB, round trip %d ms, loss %.1f%%, last heard %.1f s ago, corrections %.1f/s, resyncs %d, underruns %.1f/s" % [
+		net.sent_kb_s, net.received_kb_s, net.get("wire_sent_kb_s", 0.0), net.get("wire_received_kb_s", 0.0), net.snapshots_per_second, net.snapshot_kb, net.largest_sent_kb, net.largest_received_kb, net.rtt_ms, net.loss_percent,
 		net.seconds_since_heard, net.corrections_per_second, net.resyncs, net.underruns_per_second]
 
 

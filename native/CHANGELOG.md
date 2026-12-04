@@ -20,6 +20,13 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-04
+
+- **`NetCodec`: int array patches and compact int arrays, protocol 9.** Tags `INT_ARRAY_PATCH` (kind, size, count, then a slot byte and a zigzag varint per change) and `INT_ARRAY` (kind, size, 64-bit zigzag varints); `int_array_patch` in `delta_state` and `record_patch`. Twin of `NetDeltas`/`NetPackets`; details in the [netcode changelog](../assets/scripts/netcode/CHANGELOG.md).
+- **`NetSnapshotBuilder`: deltas against an unacknowledged full.** `set_unacked_full_ticks`, and `full_sent` (entity id -> the tick it last went in full) read and updated in `build_for_peer`. Twin of `NetSnapshotSender._build_for_peer_gd`; details in the [netcode changelog](../assets/scripts/netcode/CHANGELOG.md).
+- **`NetCodec`: a compact entity framing, protocol 10.** `write_entity` (used by `write_world` and `encode_entity`) and `read_world`: an id-and-flags varint, empty side lists left out, a delta's ticks back and masks untagged. Twin of `NetPackets.write_world`; details in the [netcode changelog](../assets/scripts/netcode/CHANGELOG.md).
+- **`NetSnapshotBuilder`: send rates by distance.** `set_send_rates`, an entity's position in `add_entity`, and the viewer, facing and `last_sent` in `build_for_peer`; entities not due are left out before encoding and counted (`not_due`).
+
 ## 2026-12-03
 
 - **`StateStore`: commits share held values instead of deep-copying them** (carried rows and pushed values), with its twin `StateStoreGD`; commit ~0.97 to ~0.2 ms a tick at ~100 pawns. See `assets/scripts/state_store/CHANGELOG.md`.

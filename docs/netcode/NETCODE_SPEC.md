@@ -864,7 +864,7 @@ The server-side ones (6 and 7) only ask the server, which only obeys a client th
 
 ## 19. Netcode v2: the direction *(Claude, 2026-11-23, from the discussion with the owner the same day; to agree line by line before anything is built)*
 
-**Why now:** the first game puts hundreds of pawns in one fight and lets players jump into any of them, and the determinism work of 2026-11-22 and 23 changed what's possible (state store spec 13.11): the same build now plays a 603-pawn battle bit for bit the same across sessions, on a loaded machine, and on Windows against Linux. This section sets the targets every default is tuned against, and the shape the netcode grows into. Nothing in it is built yet.
+**Why now:** the first game puts hundreds of pawns in one fight and lets players jump into any of them, and the determinism work of 2026-11-22 and 23 changed what's possible (state store spec 13.11): the same build now plays a 603-pawn battle bit for bit the same across sessions, on a loaded machine, and on Windows against Linux. This section sets the targets every default is tuned against, and the shape the netcode grows into. Built so far (2026-12-04): relevancy by distance (19.5, one by one, not by clusters), a per-client byte budget (19.6.2, without priorities), send rates by distance and smaller int arrays (19.6.1-2); bandwidth work is tracked in [the bandwidth proposal](BANDWIDTH_AND_COMMAND_STREAM_PROPOSAL.md).
 
 ### 19.1 Targets
 
@@ -920,7 +920,7 @@ The owner's call: the landing-tick pattern (state store spec 13.12) becomes the 
 
 ### 19.6 Keeping the stream manageable at full co-relevancy
 
-Options, most general first. None is built now; 19.11 says which shape the code takes so they stay possible.
+Options, most general first. Built (2026-12-04): packet compression (ENet's range coder, on by default), deltas per value, int array patches, a per-client byte budget (512 KB/s), and send rates by distance (every snapshot near, every 3rd far, Unreal's net update frequency) in place of a full priority accumulator. The rest is open; 19.11 says which shape the code takes so they stay possible.
 
 1. **Fewer bytes per update** (general): coarser precision with distance (centimetres and a byte of yaw for a far soldier; 1 mm stays for your own pawn); only changed fields, bit-packed, in the C++ codec; compressing each packet (zstd or ENet's own).
 2. **Fewer updates: a bandwidth budget with priorities** (general; the big one). Each client gets a fixed budget; every entity builds up priority each tick, faster when near, in view, targeting you or changing a lot; each packet sends the highest first until the budget is spent. Near and important things update every tick, far crowds every few ticks, and quality degrades gracefully instead of breaking. Unreal's net priority works this way (a priority accumulator).
@@ -993,8 +993,8 @@ Before choosing between strategies, measure them side by side: a headless server
 
 Cheap choices, made as the code is touched anyway (the `NetworkSession` split, state store spec 12.2):
 1. **Replication is a strategy per kind of entity** (19.3), with its own rate and precision.
-2. **The snapshot sender works to a per-client budget,** unlimited to start.
-3. **Clients cope with entities updating at different rates:** today every relevant entity is in every snapshot (an unchanged one as a small delta), so this isn't exercised yet; to check when the budget or skipping unchanged entities arrives.
+2. **The snapshot sender works to a per-client budget** (512 KB/s; built).
+3. **Clients cope with entities updating at different rates:** exercised since unchanged entities are skipped and far ones sent every few snapshots; each entity is interpolated between its own samples.
 4. **The command stream is a format of its own,** shared by input-based replay and orders.
 5. **One tick scheduler** (19.4), grown from the landing schedule.
 

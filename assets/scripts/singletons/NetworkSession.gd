@@ -120,6 +120,19 @@ const MARGIN_LONG_WINDOW := 300
 ## everything, nearest first being unknowable. Meanwhile only its own and always-relevant entities reach it, so a join doesn't build
 ## pawns it culls a moment later. 0: told of everything at once, as before a view.
 @export_range(0.0, 10.0, 0.1, "suffix:s") var view_wait_seconds := 1.0
+@export_group("Send rates")
+## Server: entities far from a client's viewer are sent to it less often, as Unreal's net update frequency by distance (its
+## replication graph buckets by distance the same way). Within [member send_rate_near_distance] every snapshot; from there to
+## [member send_rate_far_distance] the interval grows to [member slowest_send_interval] snapshots. The distance is weighted by facing as
+## introductions are (in front as it is, to the side twice, behind three times). A client's own entities and ones it predicts go every
+## snapshot. The client draws each entity between its own updates, so keep the slowest interval within its interpolation delay
+## ([member interpolation_seconds]; past that it extrapolates).
+@export var send_rate_near_distance := 15.0
+## Where the slowest interval is reached, in metres (facing-weighted).
+@export var send_rate_far_distance := 60.0
+## The most snapshots between an entity's updates to a client, at [member send_rate_far_distance] and beyond. 1: every entity every
+## snapshot, as before.
+@export_range(1, 8, 1) var slowest_send_interval := 3
 @export_group("")
 ## How far back lag compensation may go. At 200 ms ping a shooter sees others about 350 ms behind its own tick (round trip,
 ## margin and interpolation), so this covers that and not much more. Past it, players have to lead their shots.
@@ -143,6 +156,12 @@ const MARGIN_LONG_WINDOW := 300
 ## The longest an unchanged entity is left out of a client's snapshots, in ticks. Below [constant DELTA_MAX_BASELINE_AGE], or it
 ## would come back in full.
 @export_range(2, 47, 1) var unchanged_refresh_ticks: int = 24
+## After an entity goes to a client in full, its next snapshots send only what changed since that full, without waiting for the
+## client to acknowledge it, for up to this many ticks. A new pawn otherwise goes in full (hundreds of bytes) every snapshot until the
+## acknowledgement comes back, 2 or 3 times on a good connection. If the full was lost the client can't rebuild those changes, doesn't
+## acknowledge them, and once this runs out the entity goes in full again. Set it above the round trip plus a snapshot or two (written
+## for 60 ticks a second: 20 is a third of a second). 0: wait for the acknowledgement, as before. Below [constant DELTA_MAX_BASELINE_AGE].
+@export_range(0, 47, 1) var unacked_full_baseline_ticks: int = 20
 ## The most snapshot bytes one client is sent a second (before compression), spread evenly over the snapshots. What doesn't fit waits
 ## for the next snapshot and goes first in it, so a big change (a client joining 300 pawns, each sent in full) arrives over several
 ## snapshots instead of flooding the link: a flood makes ENet's packet throttle drop most snapshot packets before sending, and those
@@ -198,8 +217,10 @@ var world_root: Node = null
 ## network. It has hold_outgoing(peer, bytes, reliable), hold_incoming(peer, bytes), release_due(now_usec) and clear().
 var packet_filter: Object = null
 ## Bytes, packets and more, for diagnostics. A server counts snapshots_sent and snapshot_bytes (one per client per snapshot); a client
-## snapshot_bytes_received, snapshot_parts_received and deltas_without_baseline; both the largest packet each way.
-var stats := {"bytes_sent": 0, "bytes_received": 0, "packets_sent": 0, "packets_received": 0, "snapshots_received": 0,
+## snapshot_bytes_received, snapshot_parts_received and deltas_without_baseline; both the largest packet each way. bytes_sent and
+## bytes_received are what the game hands ENet and gets from it; wire_bytes_sent and wire_bytes_received are what ENet really put on
+## the wire and took off it (after packet compression, with ENet's own headers and resends), counted every frame, 0 without ENet.
+var stats := {"bytes_sent": 0, "bytes_received": 0, "wire_bytes_sent": 0, "wire_bytes_received": 0, "packets_sent": 0, "packets_received": 0, "snapshots_received": 0,
 		"corrections": 0, "correction_total": 0.0, "correction_worst": 0.0, "jump_total": 0.0, "jump_worst": 0.0, "resyncs": 0,
 		"bad_packets": 0, "packets_over_limit": 0, "rejected_inputs": 0, "snapshots_encoded": 0, "schema_mismatches": 0, "interpolation_underruns": 0, "margin_total": 0, "margin_reports": 0,
 		"margin_lowest": NO_MARGIN, "speed_lowest": 1.0, "speed_highest": 1.0, "snapshots_sent": 0, "snapshot_bytes": 0, "snapshot_bytes_received": 0,
@@ -207,7 +228,7 @@ var stats := {"bytes_sent": 0, "bytes_received": 0, "packets_sent": 0, "packets_
 		"entities_left_out": 0, "entities_without_room": 0, "flood_disconnects": 0}
 ## The stats that only ever count up, which diagnostics turns into rates and averages per frame. Diagnostics' network summary also
 ## reads several by name (DiagnosticsManager._net_summary), so a rename goes there too.
-const COUNTING_STATS: Array[String] = ["bytes_sent", "bytes_received", "snapshots_encoded", "snapshots_sent", "snapshot_bytes", "snapshots_received",
+const COUNTING_STATS: Array[String] = ["bytes_sent", "bytes_received", "wire_bytes_sent", "wire_bytes_received", "snapshots_encoded", "snapshots_sent", "snapshot_bytes", "snapshots_received",
 	"snapshot_bytes_received", "corrections", "resyncs", "interpolation_underruns"]
 ## Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
 var render_tick: float = -1.0
@@ -241,7 +262,7 @@ const SNAPSHOT_PART_BYTES := 1100
 const MAX_SNAPSHOT_PARTS := 255
 ## An entity's id with this bit set means its state list is a delta: [ticks back to the baseline, the change masks, the changed
 ## values]. Ids never get this high.
-const DELTA_ID_BIT := 1 << 31
+const DELTA_ID_BIT := NetPackets.DELTA_ID_BIT
 ## How many state entries each change mask covers. 30 keeps a mask an int of at most 5 bytes, and 1 or 2 when only the first few
 ## entries changed.
 const DELTA_MASK_BITS := NetDeltas.MASK_BITS
@@ -279,6 +300,8 @@ class PeerRecord:
 	var view_position := Vector3.ZERO # its camera, for relevancy and priority
 	var view_yaw := 0.0               # its camera's facing, in radians
 	var built_count := -1             # while the server is held: how many entities it says it has built (LOADED); -1 none yet
+	var last_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in (send rates by distance)
+	var full_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in full (unacked_full_baseline_ticks)
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -387,12 +410,23 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	_pump()
+	_count_wire_bytes()
 	if not spawn_queue.is_empty():
 		spawn_queue.build()
 	if _mode == Mode.SERVER and _driver and (_driver.waiting_to_begin_play or _driver.is_held()):
 		_introduce_while_held()
 	elif _mode == Mode.CLIENT and _server_held:
 		_report_loaded()
+
+
+# What ENet put on the wire and took off it since the last count, into stats. ENet's statistics start again from zero when read
+# (pop_statistic), so this is their only reader.
+func _count_wire_bytes() -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet == null or enet.host == null:
+		return
+	stats["wire_bytes_sent"] += int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
+	stats["wire_bytes_received"] += int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
 
 
 # Server, in a loading phase or held: no ticks run, so clients are told of entities a frame at a time instead of a tick at a time,
@@ -966,6 +1000,7 @@ func _forget_entity(entity_id: int) -> void:
 		info.view_since.erase(entity_id)
 		info.known.erase(entity_id)
 		info.waiting.erase(entity_id)
+		info.full_sent.erase(entity_id)
 	_entity_list_dirty = true
 
 

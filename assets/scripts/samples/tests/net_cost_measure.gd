@@ -45,6 +45,11 @@ var _full_bytes := 0
 var _unchanged_entities := 0
 var _unchanged_bytes := 0
 var _entry_bytes := {} # state entry -> value bytes sent for it
+var _delta_entities := 0 # changed entities sent as a delta
+var _delta_bytes := 0 # their bytes, framing and values
+var _delta_value_bytes := 0 # of which the changed values
+var _vector_sizes := {} # Claude 2026-12-04: a changed position by how it went: "8-bit steps", "16-bit steps", "whole"
+var _angle_steps := {} # Claude 2026-12-04: a changed yaw by its change in angle_u16 steps: "<128", "<32768"
 var _entry_names := {} # TickStateComponent -> its state entries, without the pawn-specific part
 
 var _ticks := 0
@@ -134,11 +139,12 @@ func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 	var sync := [state.get_sync_values(), state.get_sync_encodings(), [], [], state.get_custom_values(tick)]
 	var then := NetDeltas.without_hidden(state.get_state_values(tick - _interval), hidden) if state.has_state(tick - _interval) else []
 	var entry: Array
+	var lists: Array = []
 	var full := then.size() != now.size()
 	if full:
 		entry = [entity.entity_id, now, encodings]
 	else:
-		var lists: Array = NetDeltas.delta_state_lists(now, then, encodings, _interval)
+		lists = NetDeltas.delta_state_lists(now, then, encodings, _interval)
 		entry = [entity.entity_id | NetworkSession.DELTA_ID_BIT, lists[0], lists[1]]
 	entry.append_array(sync)
 	var bytes := NetPackets.write_world(entry) # one entity's items, laid out flat as the server's snapshot lists them
@@ -155,18 +161,85 @@ func _price_snapshot_entry(entity: NetworkEntity, tick: int) -> PackedByteArray:
 		_unchanged_bytes += bytes.size()
 		return bytes
 	var names := _entry_names_of(state)
+	# Claude 2026-12-04: each changed value as the delta really holds it (a vector as its change in steps), and framing apart.
+	var delta_list: Array = lists[0]
+	var delta_codes: Array = lists[1]
+	var masks := ceili(now.size() / float(NetworkSession.DELTA_MASK_BITS))
+	var next := 1 + masks
+	_delta_entities += 1
+	_delta_bytes += bytes.size()
 	for i in now.size():
 		if typeof(now[i]) == typeof(then[i]) and now[i] == then[i]:
 			continue
+		var sent: Variant = delta_list[next]
+		var sent_code: StringName = delta_codes[next]
+		next += 1
+		var sent_buffer := NetPackets.new_buffer()
+		NetPackets.write_value(sent_buffer, sent, sent_code)
+		_delta_value_bytes += sent_buffer.data_array.size()
+		if now[i] is Vector3:
+			var how := "whole"
+			if sent is Vector3i:
+				how = "8-bit steps" if absi(sent.x) <= 127 and absi(sent.y) <= 127 and absi(sent.z) <= 127 else "16-bit steps"
+			_vector_sizes[how] = int(_vector_sizes.get(how, 0)) + 1
+		elif now[i] is float and then[i] is float and i < encodings.size() and encodings[i] == StateEncoding.ANGLE_U16:
+			var steps := absi(roundi(wrapf(now[i] - then[i], -PI, PI) / StateEncoding.U16_STEP))
+			var band := "<64" if steps < 64 else ("<8192" if steps < 8192 else ">=8192")
+			_angle_steps[band] = int(_angle_steps.get(band, 0)) + 1
 		var buffer := NetPackets.new_buffer()
 		# Claude 2026-11-30: a record section (the ability section) is sent as a patch of its changed records, so price that.
 		if NetDeltas.is_record_section(now[i]) and NetDeltas.is_record_section(then[i]):
 			NetPackets.write_value(buffer, NetDeltas.record_patch(now[i], then[i]), StateEncoding.RAW)
+			_price_record_fields(entity, now[i], then[i])
 		else:
-			NetPackets.write_value(buffer, now[i], encodings[i] if i < encodings.size() else StateEncoding.RAW)
+			# Claude 2026-12-03: an int array goes as its patch when that's smaller (NetDeltas.int_array_patch), so price that.
+			var int_patch: Variant = NetDeltas.int_array_patch(now[i], then[i])
+			NetPackets.write_value(buffer, sent, sent_code)
+			_note_int_array(names[i] if i < names.size() else "?", now[i], then[i], int_patch)
 		var name: String = names[i] if i < names.size() else "?"
 		_entry_bytes[name] = int(_entry_bytes.get(name, 0)) + buffer.data_array.size()
 	return bytes
+
+
+var _record_field_bytes := {} # "ability.field" -> bytes, inside the ability section
+var _int_array_kinds := {} # entry name -> {"type": count, "patched": count, "grew": count, "shrank": count, "same size": count}
+
+
+# Claude 2026-12-03: for each changed entry, its type and, for an int array, how it changed and whether it went as a patch.
+func _note_int_array(name: String, now: Variant, then: Variant, int_patch: Variant) -> void:
+	var counts: Dictionary = _int_array_kinds.get_or_add(name, {})
+	var type_name := type_string(typeof(now))
+	counts[type_name] = int(counts.get(type_name, 0)) + 1
+	if now is PackedInt64Array or now is PackedInt32Array:
+		var how := "same size" if then is Array or typeof(then) != typeof(now) or now.size() == then.size() else ("grew" if now.size() > then.size() else "shrank")
+		counts[how] = int(counts.get(how, 0)) + 1
+		if int_patch is Array:
+			counts["patched"] = int(counts.get("patched", 0)) + 1
+
+
+# Claude 2026-12-03: each changed value of each record, priced alone, under its ability's field name (test code reaching into
+# AbilityBase._record_fields, the way tests do). Record layout: name, origin, grant source, then the fields.
+func _price_record_fields(entity: Node, now: Array, then: Array) -> void:
+	var pawn := entity.get_parent() as Pawn
+	var manager: Node = pawn.ability_manager if pawn else null
+	var before := {}
+	for record: Array in then:
+		before[record[0]] = record
+	for record: Array in now:
+		var old: Array = before.get(record[0], [])
+		if old.size() != record.size():
+			continue
+		var ability: Node = manager.get_node_or_null(NodePath(record[0])) if manager else null
+		var field_names: PackedStringArray = ability.get("_record_fields") if ability else PackedStringArray()
+		for k in range(1, record.size()):
+			if typeof(record[k]) == typeof(old[k]) and record[k] == old[k]:
+				continue
+			var buffer := NetPackets.new_buffer()
+			var int_patch: Variant = NetDeltas.int_array_patch(record[k], old[k]) # as it's sent: an int array's patch when smaller
+			NetPackets.write_value(buffer, int_patch if int_patch is Array else record[k], StateEncoding.RAW)
+			var field := field_names[k - 3] if k >= 3 and k - 3 < field_names.size() else str(k)
+			var key := "%s.%s" % [record[0], field]
+			_record_field_bytes[key] = int(_record_field_bytes.get(key, 0)) + buffer.data_array.size() + 1 # +1: its bit and index, roughly
 
 
 func _entry_names_of(state: TickStateComponent) -> Array:
@@ -234,11 +307,23 @@ func _print_results(rate: int) -> void:
 	print("[cost]   unchanged since the last snapshot: %.0f%% of pawn entries, still %.1f bytes each (%.0f%% of all bytes)" % [
 		100.0 * _unchanged_entities / _pawn_snapshots, float(_unchanged_bytes) / maxi(_unchanged_entities, 1), 100.0 * _unchanged_bytes / _snapshot_bytes])
 	print("[cost]   sent in full (new to the snapshot): %d entries, %.0f bytes each" % [_full_entities, float(_full_bytes) / maxi(_full_entities, 1)])
+	# Claude 2026-12-03: inside the ability section, which fields cost the most (each changed value priced alone).
+	var fields: Array = _record_field_bytes.keys()
+	fields.sort_custom(func(a, b): return _record_field_bytes[a] > _record_field_bytes[b])
+	print("[cost]   inside the ability section, changed values by ability and field (bytes a second a client):")
+	for i in mini(fields.size(), 15):
+		print("[cost]     %-50s %8.1f KB/s" % [fields[i], _record_field_bytes[fields[i]] / seconds / 1024.0])
+	for entry_name: String in _int_array_kinds:
+		print("[cost]   changes to %s: %s" % [entry_name, _int_array_kinds[entry_name]])
 	var entries: Array = _entry_bytes.keys()
 	entries.sort_custom(func(a, b): return _entry_bytes[a] > _entry_bytes[b])
 	var changed_values := 0
 	for entry in entries:
 		changed_values += int(_entry_bytes[entry])
+	print("[cost]   changed entities: %.1f bytes each, %.1f of them framing (id, lists, ticks back, masks)" % [
+		float(_delta_bytes) / maxi(_delta_entities, 1), float(_delta_bytes - _delta_value_bytes) / maxi(_delta_entities, 1)])
+	print("[cost]   changed positions by how they went: %s" % _vector_sizes)
+	print("[cost]   changed yaws by their change in angle_u16 steps: %s" % _angle_steps)
 	print("[cost]   changed values, by entry (bytes a second a client, share of the values):")
 	for i in mini(entries.size(), 10):
 		var entry: String = entries[i]

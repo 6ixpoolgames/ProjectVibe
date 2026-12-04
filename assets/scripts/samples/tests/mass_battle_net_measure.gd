@@ -22,10 +22,14 @@
 ##                   --dedicated), as a game's server would run. Its section in the output is "server"
 ##   --spawn-distance=N  Claude 2026-11-16: passed on to the sample: the factions start N m from the middle (300). 40 is the quick
 ##                   peak-capacity test: they meet within seconds
-##   --compression=X Claude 2026-11-30: ENet's packet compression on every machine (none, range, fastlz, zlib, zstd; none by default);
+##   --compression=X Claude 2026-11-30: ENet's packet compression on every machine (none, range, fastlz, zlib, zstd; by default the game's own,
+##                   NetworkSession.packet_compression, the range coder);
 ##                   each machine's totals then add the bytes ENet really sent and received, after compressing
 ##                   (Claude 2026-11-30) after each row, an ENet row: what the game handed ENet against what it sent, and each
 ##                   connection's packet throttle, loss and round trip; and any packet over 10 KB is named
+##   --snapshot-breakdown  Claude 2026-12-04: each client's totals add what its snapshots held, before compression: entities in full
+##                   (by kind, and their values by entry) and as deltas (framing apart from values, values by entry), position
+##                   changes by size, and how many ticks back the baselines were
 ## Anything else is passed on to every machine, so the sample's own settings work too: --near-middle, --tick-rate=30, --no-record.
 ##
 ## Each row, per machine, is diagnostics v0's summary over those seconds (DiagnosticsManager.get_summary):
@@ -138,9 +142,9 @@ func _coordinate() -> void:
 	var targets := NetRun.bandwidth_targets()
 	print("")
 	if trips > 0:
-		print("=== BANDWIDTH TRIP WIRE: %d rows over target (%d KB/s down, %d up a player) ===" % [trips, targets[0] / 1024, targets[1] / 1024])
+		print("=== BANDWIDTH TRIP WIRE: %d rows over target (%d KB/s down, %d up a player, %d a host, on the wire) ===" % [trips, targets[0] / 1024, targets[1] / 1024, targets[2] / 1024])
 	else:
-		print("=== bandwidth within targets on every row (%d KB/s down, %d up a player) ===" % [targets[0] / 1024, targets[1] / 1024])
+		print("=== bandwidth within targets on every row (%d KB/s down, %d up a player, %d a host, on the wire) ===" % [targets[0] / 1024, targets[1] / 1024, targets[2] / 1024])
 	print("--- logs: %s ---" % folder)
 	get_tree().quit(0)
 
@@ -188,6 +192,8 @@ func _play() -> void:
 	# the large packet a joining client sees.
 	if NetworkSession.packet_filter == null:
 		NetworkSession.packet_filter = _BigPacketLog.new(_row)
+	if NetworkSession.packet_filter is _BigPacketLog and _role == "client" and _pass_on.has("--snapshot-breakdown"): # Claude 2026-12-04
+		(NetworkSession.packet_filter as _BigPacketLog).breakdown_on = true
 	var modes := {"none": 0, "range": 1, "fastlz": 2, "zlib": 3, "zstd": 4}
 	if _compression != "":
 		NetworkSession.packet_compression = modes.get(_compression, 0)
@@ -253,12 +259,12 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 
 
 # Claude 2026-11-30: the bandwidth trip wire on this row (5 s by default, so a peak shows): a client's download and upload against
-# NetRun's targets, the host's or server's upload per client.
+# NetRun's targets, the host's or server's upload per client and in all. Claude 2026-12-03: bytes on the wire, after compression.
 func _check_bandwidth(s: Dictionary) -> void:
 	var targets := NetRun.bandwidth_targets()
 	var net: Dictionary = s.net
-	var down := float(net.received_kb_s) * 1024.0
-	var up := float(net.sent_kb_s) * 1024.0
+	var down := float(net.wire_received_kb_s) * 1024.0
+	var up := float(net.wire_sent_kb_s) * 1024.0
 	if _role == "client":
 		if down > targets[0]:
 			_row("       ! bandwidth over target: received %.0f KB/s, over %d" % [down / 1024.0, targets[0] / 1024])
@@ -268,16 +274,17 @@ func _check_bandwidth(s: Dictionary) -> void:
 	var clients := maxi(multiplayer.get_peers().size(), 1)
 	if up / clients > targets[0]:
 		_row("       ! bandwidth over target: sent %.0f KB/s a client (%d), over %d" % [up / clients / 1024.0, clients, targets[0] / 1024])
+	if up > targets[2]:
+		_row("       ! bandwidth over target: sent %.0f KB/s in all, over a host's %d" % [up / 1024.0, targets[2] / 1024])
 
 
-# Claude 2026-11-30: what ENet put on the wire since the last count (after compression; pop_statistic starts its count again). Returns
-# [sent, received] since then.
+# Claude 2026-11-30: what ENet put on the wire since the last count (after compression). Returns [sent, received] since then.
+# Claude 2026-12-03: from NetworkSession's wire counts, ENet's statistics' only reader now (reading them resets them).
+var _wire_seen := [0, 0]
 func _count_wire_bytes() -> Array:
-	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-	if enet == null or enet.host == null:
-		return [0, 0]
-	var sent := int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_SENT_DATA))
-	var received := int(enet.host.pop_statistic(ENetConnection.HOST_TOTAL_RECEIVED_DATA))
+	var sent := int(NetworkSession.stats.wire_bytes_sent) - int(_wire_seen[0])
+	var received := int(NetworkSession.stats.wire_bytes_received) - int(_wire_seen[1])
+	_wire_seen = [int(NetworkSession.stats.wire_bytes_sent), int(NetworkSession.stats.wire_bytes_received)]
 	_wire_sent += sent
 	_wire_received += received
 	return [sent, received]
@@ -315,9 +322,33 @@ func _print_totals() -> void:
 		stats.bytes_sent / 1048576.0, stats.bytes_received / 1048576.0,
 		stats.snapshots_sent if host else stats.snapshots_received, "sent" if host else "received", average,
 		stats.largest_packet_sent / 1024.0, stats.largest_packet_received / 1024.0])
-	_row("        on the wire (ENet, compression %s): %.1f MB sent, %.1f MB received" % [_compression if _compression != "" else "none", _wire_sent / 1048576.0, _wire_received / 1048576.0])
+	# Claude 2026-12-03: names the mode in use (it read "none" whenever --compression= was left out, though the game's default applied).
+	_row("        on the wire (ENet, compression %s): %.1f MB sent, %.1f MB received" % [NetworkSession.PacketCompression.keys()[NetworkSession.packet_compression].to_lower(), _wire_sent / 1048576.0, _wire_received / 1048576.0])
 	if _role == "client":
 		_row("        corrections %d (worst %.2f m), resyncs %d, interpolation underruns %d" % [stats.corrections, stats.correction_worst, stats.resyncs, stats.interpolation_underruns])
+	if NetworkSession.packet_filter is _BigPacketLog and (NetworkSession.packet_filter as _BigPacketLog).breakdown_on: # Claude 2026-12-04
+		var b: Dictionary = (NetworkSession.packet_filter as _BigPacketLog).breakdown
+		var all := maxi(int(b.header) + int(b.full_bytes) + int(b.delta_bytes), 1)
+		_row("        snapshot breakdown (before compression), %d snapshots: headers %.0f%%, full entities %d at %.0f bytes (%.0f%%), deltas %d at %.1f bytes (%.0f%%), of which framing %.1f bytes" % [
+			b.snapshots, 100.0 * b.header / all, b.full, float(b.full_bytes) / maxi(b.full, 1), 100.0 * b.full_bytes / all,
+			b.delta, float(b.delta_bytes) / maxi(b.delta, 1), 100.0 * b.delta_bytes / all, float(b.delta_bytes - b.delta_values) / maxi(b.delta, 1)])
+		var entries: Dictionary = b.entries
+		var names: Array = entries.keys()
+		names.sort_custom(func(x, y): return entries[x] > entries[y])
+		var parts: Array = []
+		for name in names.slice(0, 6):
+			parts.append("%s %.0f%%" % [name, 100.0 * entries[name] / all])
+		_row("        delta values by entry (share of all bytes): %s" % ", ".join(parts))
+		var in_full: Dictionary = b.get("full_entries", {})
+		var full_names: Array = in_full.keys()
+		full_names.sort_custom(func(x, y): return in_full[x] > in_full[y])
+		var full_parts: Array = []
+		for name in full_names.slice(0, 6):
+			full_parts.append("%s %.0f bytes" % [name, float(in_full[name]) / maxi(b.full, 1)])
+		_row("        a full entity's values, on average: %s; full entities by kind: %s; deltas the client couldn't rebuild: %d; bad packets %d" % [
+			", ".join(full_parts), b.get("full_kinds", {}), NetworkSession.stats.get("deltas_without_baseline", 0), NetworkSession.stats.get("bad_packets", 0)])
+		_row("        a custom list, for example: %s" % b.get("custom_example", "none"))
+		_row("        position changes by their biggest axis, in steps: %s; ticks back to the baseline: %s" % [b.positions, b.ticks_back])
 
 
 func _on_connection_ended(peer: int, reason: String, details: Dictionary) -> void:
@@ -335,6 +366,10 @@ func _row(text: String) -> void:
 class _BigPacketLog:
 	var _say: Callable
 	var _named := {}
+	## Claude 2026-12-04: --snapshot-breakdown: a client tallies every snapshot it reads (see [method tally_snapshot]).
+	var breakdown_on := false
+	var breakdown := {"snapshots": 0, "header": 0, "full": 0, "full_bytes": 0, "delta": 0, "delta_bytes": 0, "delta_values": 0,
+		"entries": {}, "positions": {}, "ticks_back": {}}
 	func _init(say: Callable) -> void:
 		_say = say
 	func hold_outgoing(peer: int, bytes: PackedByteArray, reliable: bool) -> bool:
@@ -342,7 +377,91 @@ class _BigPacketLog:
 		return false
 	func hold_incoming(peer: int, bytes: PackedByteArray) -> bool:
 		_note("received from %d" % peer, bytes, not NetPackets.is_unreliable(bytes[0]))
+		if breakdown_on and bytes.size() > 20 and bytes[0] == NetPackets.Type.SNAPSHOT:
+			tally_snapshot(bytes)
 		return false
+
+	## Claude 2026-12-04: what the real stream holds, before compression, to price the bandwidth work (A3) on it rather than on the
+	## offline model: entities in full or as deltas, and for a delta its framing (id, flags, ticks back, masks) apart from its values,
+	## the values by entry, a position's change by size, and how far back the baseline is.
+	func tally_snapshot(bytes: PackedByteArray) -> void:
+		var reader := NetPackets.reader(bytes)
+		reader.seek(20)
+		var count := bytes.decode_u16(18)
+		breakdown.snapshots += 1
+		breakdown.header += 20
+		for e in count:
+			var start := reader.get_position()
+			var parsed: Variant = NetPackets.read_world(reader, 1)
+			if not parsed is Array:
+				return
+			var size := reader.get_position() - start
+			var item: Array = parsed[0]
+			if not item[0] & NetworkSessionSingleton.DELTA_ID_BIT:
+				breakdown.full += 1
+				breakdown.full_bytes += size
+				var full_entity: NetworkEntity = NetworkSession.get_entity(item[0])
+				if full_entity != null and full_entity.state != null:
+					var kinds: Dictionary = breakdown.get_or_add("full_kinds", {})
+					var kind := String(full_entity.get_parent().name).rstrip("0123456789_@")
+					kinds[kind] = int(kinds.get(kind, 0)) + 1
+					var full_encodings := full_entity.state.get_state_encodings()
+					var full_names: Array = []
+					for prop in full_entity.state._states:
+						full_names.append(prop.entry)
+					for k in (item[1] as Array).size():
+						var one := NetPackets.new_buffer()
+						NetPackets.write_value(one, item[1][k], full_encodings[k] if k < full_encodings.size() else StateEncoding.RAW)
+						var full_name: String = full_names[k] if k < full_names.size() else str(k)
+						var in_full: Dictionary = breakdown.get_or_add("full_entries", {})
+						in_full[full_name] = int(in_full.get(full_name, 0)) + one.data_array.size()
+					var side_names := ["(sync list)", "(input list)", "(custom list)"]
+					for s in 3:
+						var side_list: Array = item[2 + s]
+						if side_list.is_empty():
+							continue
+						var side := NetPackets.new_buffer()
+						NetPackets.write_list(side, side_list, full_entity.state.get_sync_encodings() if s == 0 else [])
+						var in_full_side: Dictionary = breakdown.get_or_add("full_entries", {})
+						in_full_side[side_names[s]] = int(in_full_side.get(side_names[s], 0)) + side.data_array.size()
+						if s == 2 and not breakdown.has("custom_example"):
+							breakdown["custom_example"] = str(side_list).left(600)
+				continue
+			breakdown.delta += 1
+			breakdown.delta_bytes += size
+			var entity: NetworkEntity = NetworkSession.get_entity(item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT)
+			if entity == null or entity.state == null:
+				continue
+			var names: Array = []
+			for prop in entity.state._states:
+				names.append(prop.entry)
+			var encodings := entity.state.get_state_encodings()
+			var values: Array = item[1]
+			var masks := NetPackets._delta_mask_count(values)
+			if masks == 0:
+				continue
+			var ticks: Dictionary = breakdown.ticks_back
+			ticks[values[0]] = int(ticks.get(values[0], 0)) + 1
+			var next := 1 + masks
+			for m in masks:
+				var mask: int = values[1 + m]
+				for bit in NetDeltas.MASK_BITS:
+					if not mask & (1 << bit) or next >= values.size():
+						continue
+					var index := m * NetDeltas.MASK_BITS + bit
+					var value: Variant = values[next]
+					next += 1
+					var one := NetPackets.new_buffer()
+					NetPackets.write_value(one, value, StateEncoding.RAW if value is Vector3i or index >= encodings.size() else encodings[index])
+					breakdown.delta_values += one.data_array.size()
+					var name: String = names[index] if index < names.size() else str(index)
+					var entries: Dictionary = breakdown.entries
+					entries[name] = int(entries.get(name, 0)) + one.data_array.size()
+					if value is Vector3i:
+						var biggest: int = maxi(absi(value.x), maxi(absi(value.y), absi(value.z)))
+						var band := "<64" if biggest < 64 else ("<128" if biggest < 128 else ("<1280" if biggest < 1280 else ">=1280"))
+						var positions: Dictionary = breakdown.positions
+						positions[band] = int(positions.get(band, 0)) + 1
 	func release_due(_now_usec: int) -> void:
 		pass
 	func clear() -> void:

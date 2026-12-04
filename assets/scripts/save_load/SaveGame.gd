@@ -16,7 +16,7 @@ class_name SaveGame
 extends RefCounted
 
 ## The file's own format number. A file with a higher one is refused; older ones load through migrations as the format grows.
-const FORMAT_VERSION := 1
+const FORMAT_VERSION := 2 # 2: int arrays in the compact NetPackets.Tag.INT_ARRAY (version 1 files still load)
 ## The first four bytes of every save file.
 const MAGIC := "PBSV"
 ## The largest body a file may claim once decompressed: past it the file counts as broken (a corrupt one could claim gigabytes).

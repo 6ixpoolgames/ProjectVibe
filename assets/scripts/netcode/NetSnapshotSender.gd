@@ -75,10 +75,16 @@ func send(tick: int) -> void:
 		header.put_u8(server_features)
 		header.put_u8(load_byte) # the server's tick load (percent of the budget) and load step, for clients' diagnostics
 		header.put_u8(session._driver.load_step)
+		var viewer: Variant = session.relevancy._viewer_of(peer, info)
+		# Deltas against an unacknowledged full only once this client has acknowledged a snapshot: one still joining drops snapshots
+		# unread (its clock isn't set), so its fulls would be baselines it never had (measured: ~200 deltas a client it couldn't rebuild).
+		var full_sent: Dictionary = info.full_sent if info.acknowledged_snapshot >= 0 else {}
 		var built: Dictionary = builder.build_for_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, budget,
-			header.data_array) if builder else _build_for_peer_gd(peer, info, tick, in_snapshot, lists_of, encoded, budget, header.data_array)
+			header.data_array, viewer, info.has_view, info.view_yaw, info.last_sent, full_sent) if builder \
+			else _build_for_peer_gd(peer, info, tick, in_snapshot, lists_of, encoded, budget, header.data_array, viewer, full_sent)
 		info.left_out = built["left_out"]
 		session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + int(built["skipped_unchanged"])
+		session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + int(built["not_due"])
 		session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + info.left_out.size()
 		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
 		var sent_parts: Dictionary = info.sent_parts
@@ -101,24 +107,34 @@ func _native_builder(tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dic
 	builder.begin(session._codec, in_snapshot[0].state.get_store(), tick, session.delta_snapshots_enabled, session.DELTA_MAX_BASELINE_AGE,
 		session.skip_unchanged_entities, session.unchanged_refresh_ticks, session.SNAPSHOT_PART_BYTES, session.MAX_SNAPSHOT_PARTS,
 		session.DELTA_ID_BIT, session.DELTA_MASK_BITS)
+	builder.set_send_rates(session.send_rate_near_distance, session.send_rate_far_distance, session.slowest_send_interval,
+		session.get_snapshot_interval())
+	builder.set_unacked_full_ticks(session.unacked_full_baseline_ticks)
 	for entity: NetworkEntity in in_snapshot:
 		builder.add_entity(entity.entity_id, entity.state.get_store_handle(), entity.owner_peer, entity.is_predicted or session.default_predicted,
 			entity.state.get_state_encodings(), entity.state.get_hidden_entries(true), entity.state.get_hidden_entries(false),
-			lists_of[entity.entity_id], int(extras_changed_at.get(entity.entity_id, tick)))
+			lists_of[entity.entity_id], int(extras_changed_at.get(entity.entity_id, tick)), entity.get_position_or_null())
 	return builder
 
 
 ## One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each
 ## entity's baseline for this client, encodes it (sharing encoded between clients), leaves out the unchanged, puts the client's own first,
-## then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. Updates
-## info.simulates and info.view_since. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
+## then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. An entity far from
+## viewer (the client's, or null) that went recently is left until it's due ([method send_interval]). An entity with no
+## acknowledged baseline that went in full lately goes as its changes since that full
+## ([member NetworkSessionSingleton.unacked_full_baseline_ticks]). Updates info.simulates, info.view_since, info.last_sent and
+## full_sent (info.full_sent when null). Returns {packets, part_ids, left_out, skipped_unchanged, not_due, entity_bytes}.
 func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dictionary,
-		encoded: Dictionary, budget: int, header_bytes: PackedByteArray) -> Dictionary:
+		encoded: Dictionary, budget: int, header_bytes: PackedByteArray, viewer: Variant = null, full_sent: Variant = null) -> Dictionary:
 	var baselines: Dictionary = info.baselines
+	var fulls: Dictionary = info.full_sent if full_sent == null else full_sent
 	var chunks: Array[PackedByteArray] = []
 	var ids := PackedInt32Array()
 	var owners := PackedInt32Array()
 	var skipped := 0
+	var not_due := 0
+	var snapshot_ticks := session.get_snapshot_interval()
+	var in_full := {} # entity id -> true: going in full, so its full_sent is set once it's in a part
 	for entity: NetworkEntity in in_snapshot:
 		if not info.known.has(entity.entity_id):
 			continue # not told of it yet (NetRelevancy.introduce)
@@ -136,15 +152,32 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 		info.simulates[entity.entity_id] = simulates
 		if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
 			baseline = -1
+		# No acknowledged baseline, but it went in full lately: its changes since that full, which the client has unless it was lost.
+		var unacked := false
+		if baseline < 0 and session.delta_snapshots_enabled and fulls.has(entity.entity_id):
+			var full_at := int(fulls[entity.entity_id])
+			if full_at < tick and tick - full_at <= session.unacked_full_baseline_ticks \
+					and full_at >= int(info.view_since.get(entity.entity_id, -1)):
+				baseline = full_at
+				unacked = true
+		# Far from the client and sent recently: not due yet (before encoding, so it costs nothing). Once due, it goes as anything does.
+		if not simulates and info.last_sent.has(entity.entity_id):
+			var interval := send_interval(entity.get_position_or_null(), viewer, info.has_view, info.view_yaw)
+			if interval > 1 and tick - int(info.last_sent[entity.entity_id]) < interval * snapshot_ticks:
+				not_due += 1
+				continue
 		var key := Vector3i(entity.entity_id, baseline, 1 if simulates else 0)
 		if not encoded.has(key):
 			encoded[key] = entity_bytes(entity, tick, baseline, entity.state.get_hidden_entries(simulates), lists_of[entity.entity_id])
 		var made: Array = encoded[key]
-		# Nothing changed since its baseline, which is recent: left out (B). Its baseline isn't refreshed, so it goes again later.
-		if made[1] and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
+		# Nothing changed since its baseline, which is recent and acknowledged: left out (B). Its baseline isn't refreshed, so it goes
+		# again later. Not against an unacknowledged full: if that was lost, the client has nothing of it.
+		if made[1] and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
 				and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
 			skipped += 1
 			continue
+		if baseline < 0:
+			in_full[entity.entity_id] = true
 		chunks.append(made[0])
 		ids.append(entity.entity_id)
 		owners.append(entity.owner_peer)
@@ -177,6 +210,10 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 	var entity_byte_count := 0
 	for i in parts.size():
 		part_ids.append(parts[i].ids)
+		for id in parts[i].ids:
+			info.last_sent[id] = tick
+			if in_full.has(id):
+				fulls[id] = tick
 		var packet := NetPackets.new_buffer()
 		packet.put_data(header_bytes)
 		packet.put_u8(i) # which part this is, and how many there are
@@ -185,7 +222,36 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 		packet.put_data(parts[i].bytes)
 		entity_byte_count += parts[i].bytes.size()
 		packets.append(packet.data_array)
-	return {"packets": packets, "part_ids": part_ids, "left_out": left_out, "skipped_unchanged": skipped, "entity_bytes": entity_byte_count}
+	return {"packets": packets, "part_ids": part_ids, "left_out": left_out, "skipped_unchanged": skipped, "not_due": not_due,
+		"entity_bytes": entity_byte_count}
+
+
+## How many snapshots apart an entity at position goes to a client seeing from viewer (null: every snapshot): every one within
+## [member NetworkSessionSingleton.send_rate_near_distance], growing to [member NetworkSessionSingleton.slowest_send_interval] at
+## [member NetworkSessionSingleton.send_rate_far_distance], the distance weighted by facing when the client has sent its view (in front
+## as it is, to the side twice, behind three times). Worked out in doubles from the vectors' parts, the same as NetSnapshotBuilder's
+## send_interval, so the twins agree to the bit. Twin of that.
+func send_interval(position: Variant, viewer: Variant, has_view: bool, view_yaw: float) -> int:
+	var slowest := session.slowest_send_interval
+	if slowest <= 1 or not (position is Vector3) or not (viewer is Vector3):
+		return 1
+	var dx: float = position.x - viewer.x
+	var dy: float = position.y - viewer.y
+	var dz: float = position.z - viewer.z
+	var distance := sqrt(dx * dx + dy * dy + dz * dz)
+	if has_view:
+		var flat := sqrt(dx * dx + dz * dz)
+		# The camera looks along its -z: (-sin, -cos) of its yaw.
+		var dot := (dx * -sin(view_yaw) + dz * -cos(view_yaw)) / flat if flat > 0.01 else 1.0
+		distance *= 2.0 - dot
+	var near := session.send_rate_near_distance
+	var far := session.send_rate_far_distance
+	var t := 0.0
+	if far > near:
+		t = clampf((distance - near) / (far - near), 0.0, 1.0)
+	elif distance > near:
+		t = 1.0
+	return 1 + floori(t * (slowest - 1) + 0.5)
 
 
 ## An entity's lists beside its state, as write_world takes them: [sync values, sync encodings, input values, input encodings, custom

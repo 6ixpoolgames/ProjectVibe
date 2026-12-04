@@ -18,10 +18,15 @@ static var _pruned := false
 ## Claude 2026-11-30 (the owner's request): a bandwidth trip wire. Every machine's bytes a second over its measuring window are
 ## compared with what a player's connection is expected to carry; going over doesn't stop anything, it's noted in
 ## [member bandwidth_trips], printed, and the tests check it is empty, as they do script errors. Targets, per player, in bytes a
-## second: a client's download (what the server sends it), and its upload (its inputs). The server's upload is counted per client.
-## From the command line, after "--": --bandwidth-down-kb=N and --bandwidth-up-kb=N.
-const BANDWIDTH_DOWN_TARGET := 128 * 1024 # 1 Mbit/s: what a crowded battle may send a player
+## second: a client's download (what the server sends it), and its upload (its inputs). The server's upload is counted per client,
+## and in total against what a home connection can give a host.
+## From the command line, after "--": --bandwidth-down-kb=N, --bandwidth-up-kb=N and --bandwidth-host-kb=N.
+## Claude 2026-12-03: bytes on the wire (after ENet's compression, NetworkSession.stats wire_bytes_*), and the targets of the
+## 40-50 player range (docs/netcode/BANDWIDTH_AND_COMMAND_STREAM_PROPOSAL.md): a host with ~8 Mbit/s of upload, ~6 of it the game's,
+## split over 50 clients. Was 128 KB/s down, counted before compression.
+const BANDWIDTH_DOWN_TARGET := 15 * 1024 # 120 kbit/s: what a crowded battle may send a player
 const BANDWIDTH_UP_TARGET := 16 * 1024 # 128 kbit/s: inputs only
+const BANDWIDTH_HOST_TARGET := 750 * 1024 # 6 Mbit/s: a host's whole upload
 ## Every trip so far, one line each ("client_1 received 140 KB/s, over its 128 KB/s"), over every run() in this test.
 static var bandwidth_trips: PackedStringArray = []
 
@@ -114,15 +119,19 @@ static func run(owner: Node, run_name: String, machines: Dictionary, port: int, 
 
 
 ## The bandwidth targets in force: [down, up] in bytes a second, the constants unless the command line says otherwise.
+## [down, up, host] in bytes a second.
 static func bandwidth_targets() -> Array:
 	var down := BANDWIDTH_DOWN_TARGET
 	var up := BANDWIDTH_UP_TARGET
+	var host := BANDWIDTH_HOST_TARGET
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--bandwidth-down-kb="):
 			down = int(argument.trim_prefix("--bandwidth-down-kb=")) * 1024
 		elif argument.begins_with("--bandwidth-up-kb="):
 			up = int(argument.trim_prefix("--bandwidth-up-kb=")) * 1024
-	return [down, up]
+		elif argument.begins_with("--bandwidth-host-kb="):
+			host = int(argument.trim_prefix("--bandwidth-host-kb=")) * 1024
+	return [down, up, host]
 
 
 ## Notes a trip (see [member bandwidth_trips]) and prints it. For a test that measures its own way (mass_battle_net_measure).
@@ -142,6 +151,10 @@ static func _check_bandwidth(results: Dictionary, machines: Dictionary) -> void:
 		var result: Dictionary = results[machine_name]
 		if not result.has("measure_start_usec"):
 			continue # it didn't get as far as measuring
+		# Claude 2026-12-03: a machine flooding on purpose (--garbage) is left out. Its flood goes past the game's own byte count,
+		# so only the wire count sees it.
+		if (machines.get(machine_name, {}) as Dictionary).has("garbage"):
+			continue
 		var band := bandwidth(result)
 		var server := String((machines.get(machine_name, {}) as Dictionary).get("role", "server")) == "server"
 		if server:
@@ -149,6 +162,8 @@ static func _check_bandwidth(results: Dictionary, machines: Dictionary) -> void:
 			if per_client > targets[0]:
 				trip_bandwidth("%s sent %.0f KB/s a client, over the %.0f KB/s a player may download" % [machine_name, per_client / 1024.0,
 					targets[0] / 1024.0])
+			if band.sent > targets[2]:
+				trip_bandwidth("%s sent %.0f KB/s in all, over a host's %.0f KB/s" % [machine_name, band.sent / 1024.0, targets[2] / 1024.0])
 		else:
 			if band.received > targets[0]:
 				trip_bandwidth("%s received %.0f KB/s, over its %.0f KB/s" % [machine_name, band.received / 1024.0, targets[0] / 1024.0])
@@ -253,14 +268,16 @@ static func view_error(client: Dictionary, server: Dictionary, entity_id: int) -
 
 
 ## Bytes per second this machine sent and received while measuring.
+## Claude 2026-12-03: bytes on the wire (after compression) where ENet counted any, else what the game handed it.
 static func bandwidth(machine: Dictionary) -> Dictionary:
 	var stats: Dictionary = machine.get("stats", {})
 	var seconds: float = (float(machine.get("measure_end_usec", 0)) - float(machine.get("measure_start_usec", 0))) / 1000000.0
 	if seconds <= 0.0:
 		return {"sent": 0.0, "received": 0.0}
+	var prefix := "wire_" if float(stats.get("wire_bytes_sent", 0)) > 0.0 else ""
 	return {
-		"sent": (float(stats.get("bytes_sent", 0)) - float(machine.get("bytes_sent_start", 0))) / seconds,
-		"received": (float(stats.get("bytes_received", 0)) - float(machine.get("bytes_received_start", 0))) / seconds,
+		"sent": (float(stats.get(prefix + "bytes_sent", 0)) - float(machine.get(prefix + "bytes_sent_start", 0))) / seconds,
+		"received": (float(stats.get(prefix + "bytes_received", 0)) - float(machine.get(prefix + "bytes_received_start", 0))) / seconds,
 	}
 
 

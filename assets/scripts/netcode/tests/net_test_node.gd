@@ -486,6 +486,8 @@ func _start_measuring() -> void:
 	NetTestPawn.path_calls = 0
 	result["bytes_sent_start"] = session.stats["bytes_sent"]
 	result["bytes_received_start"] = session.stats["bytes_received"]
+	result["wire_bytes_sent_start"] = session.stats["wire_bytes_sent"] # Claude 2026-12-03: the trip wire counts bytes on the wire
+	result["wire_bytes_received_start"] = session.stats["wire_bytes_received"]
 	result["measure_start_usec"] = Time.get_ticks_usec()
 	if _terrain is TerrainGenerator: # Claude 2026-11-07
 		result["chunks_at_measure_start"] = (_terrain as TerrainGenerator).get_loaded_chunks().size()

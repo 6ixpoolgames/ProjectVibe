@@ -123,6 +123,8 @@ Delta encoding for snapshots and inputs, as pure functions: what changed between
 ### Constants
 
 - `MASK_BITS = 30`: Values a change mask covers: one int's worth, short of the sign bit and the delta flag.
+- `INT_PATCH_MARK = &"~i"`: The first value of an int array's patch (`int_array_patch()`).
+- `INT_PATCH_LIMIT = 4611686018427387904`: A slot's change in an int array's patch is smaller than this in size, so its zigzag form fits 63 bits.
 
 ### Functions
 
@@ -131,6 +133,9 @@ Delta encoding for snapshots and inputs, as pure functions: what changed between
 - `_vector_step(encoding: Variant) -> float` *(static)*: The step a vector with this encoding is kept in (millimetres for mm and auto, centimetres for cm), or 0 for one that isn't.
 - `_in_step_range(v: Vector3, step: float) -> bool` *(static)*: Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the twins would differ). Twin of NetCodec's in_step_range.
 - `_steps_of(value: float, step: float) -> int` *(static)*: A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
+- `int_array_patch(now: Variant, then: Variant) -> Variant` *(static)*: An int array's change from its baseline, slot by slot: `["~i", kind, size, changes]`, kind 0 for a PackedInt32Array and 1 for a PackedInt64Array, size the new array's, changes a PackedInt64Array of slot and change pairs. The baseline is cut or grown to the new size first, a new slot starting at 0, so an effect added at the end sends only its own slots and one dropped from the end sends nothing but the size. A timeline's state or a status manager's effects change a slot or two at a time, and whole they cost 4 or 8 bytes a slot plus Godot's header. Null when the two aren't int arrays of one kind with 1 to 255 slots (the baseline 0 to 255), nothing changed, a change is too big, or the array whole would be as small. Twin of NetCodec's int_array_patch.
+- `is_int_patch(value: Variant) -> bool` *(static)*: True for an int array's patch that fits its wire layout (`int_array_patch()`).
+- `apply_int_patch(base: Variant, patch: Array) -> Variant` *(static)*: The array rebuilt from its baseline and a patch (`int_array_patch()`): the baseline cut or grown to the patch's size (new slots 0), then each change added. Null if the patch doesn't fit the baseline (another kind, over 255 slots, or a slot that would overflow): it comes off the wire, so nothing is trusted.
 - `is_record_section(value: Variant) -> bool` *(static)*: True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a patch against the baseline instead of whole (pawn spec 16.3; Unreal's FastArraySerializer). Twin of NetCodec's is_record_section.
 - `record_patch(now: Array, then: Array) -> Array` *(static)*: The patch for a record section: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in the baseline (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records (and ones whose shape changed); removed: baseline indices. NetPackets writes it compactly. Twin of NetCodec's record_patch.
 - `apply_record_patch(base: Variant, patch: Array) -> Variant` *(static)*: A record section rebuilt from the baseline's and a patch (`_record_patch()`), sorted by name as AbilityManager keeps it. Null if the patch doesn't fit the baseline.
@@ -148,7 +153,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 8`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 10`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`
@@ -175,6 +180,8 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `MAX_LIST_SIZE = 255`: The most values one list can hold: its count is one byte.
 - `INT24_LIMIT = 8388607`: The largest number 3 bytes hold, signed: about 8.3 km at 1 mm.
 - `WORLD_ENTRY_SIZE = 8`: Items per entity in `write_world()`'s list: id, state values and encodings, sync values and encodings, input values and encodings, custom values.
+- `DELTA_ID_BIT = 2147483648`: An entity's id with this bit set in `write_world()`'s list means its state list is a delta (NetworkSession.DELTA_ID_BIT).
+- `MAX_DELTA_MASKS = 9`: The most change masks a delta's state holds: a list holds at most 255 values, 30 entries to a mask (NetDeltas.MASK_BITS).
 - `Tag.MISSING = 0`
 - `Tag.VECTOR3_MM = 1`
 - `Tag.VECTOR3_CM = 2`
@@ -193,6 +200,9 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Tag.RECORD_PATCH = 15`
 - `Tag.VECTOR3I_8 = 16`
 - `Tag.VECTOR3I_16 = 17`
+- `Tag.INT_ARRAY_PATCH = 18`
+- `Tag.INT_ARRAY = 19`
+- `VARINT_MAX_BYTES = 9`: The most bytes a change takes: it's under 2^62 in size (NetDeltas.INT_PATCH_LIMIT), so its zigzag form fits 63 bits, 9 bytes of 7.
 
 ### Functions
 
@@ -205,7 +215,20 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `write_list(buffer: StreamPeerBuffer, values: Array, encodings: Array) -> void` *(static)*: Writes a count, then each value with its encoding. values and encodings must be the same size.
 - `read_list(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads a list. Returns null if the packet is broken.
 - `write_world(entries: Array) -> PackedByteArray` *(static)*: A snapshot's entities as bytes, from a flat list of `WORLD_ENTRY_SIZE` items per entity. Twin: NetCodec does the same in C++, same bytes.
+  
+  Each entity: a varint of its id shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state (a delta's in `_write_delta_state()`'s layout, a full one as a list), then each side list that isn't empty. Most entities change a value or two and have no side lists, so this framing is 5 or 6 bytes where a 4-byte id, four list counts and a tagged tick and mask were 12.
 - `read_world(buffer: StreamPeerBuffer, count: int) -> Variant` *(static)*: Reads count entities written by `write_world()`: [id, state, sync, input, custom] each. Null if the packet is broken.
+- `zigzag(value: int) -> int` *(static)*: A change as a positive number for `put_varint()`: 0, -1, 1, -2, 2... as 0, 1, 2, 3, 4. Its size must be under 2^62.
+- `unzigzag(value: int) -> int` *(static)*
+- `varint_size(value: int) -> int` *(static)*: How many bytes `put_varint()` takes for a number 0 or more.
+- `put_varint(buffer: StreamPeerBuffer, value: int) -> void` *(static)*
+- `get_varint(buffer: StreamPeerBuffer) -> int` *(static)*: A number `put_varint()` wrote, or -1 for a broken one (cut short, or longer than `VARINT_MAX_BYTES`).
+- `zigzag64(value: int) -> int` *(static)*: A number as a positive one for `put_varint64()`, over the full 64 bits: 0, -1, 1, -2 as 0, 1, 2, 3 (the biggest read as negative in GDScript's signed int; `put_varint64()` treats it as unsigned).
+- `unzigzag64(value: int) -> int` *(static)*
+- `varint64_size(value: int) -> int` *(static)*: Bytes `put_varint64()` takes for a number read as unsigned.
+- `put_varint64(buffer: StreamPeerBuffer, value: int) -> void` *(static)*
+- `get_varint64(buffer: StreamPeerBuffer) -> Variant` *(static)*: A number `put_varint64()` wrote, or `BAD` for a broken one (cut short, over 10 bytes, or a 10th byte past bit 63).
+- `int_array_bytes(value: Variant) -> int` *(static)*: The bytes an int array takes whole in this layout. NetDeltas.int_array_patch weighs a patch against it.
 
 ## NetRelevancy
 
@@ -279,7 +302,8 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 ### Functions
 
 - `send(tick: int) -> void`: Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
-- `_build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: NetworkEntity[], lists_of: Dictionary, encoded: Dictionary, budget: int, header_bytes: PackedByteArray) -> Dictionary`: One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each entity's baseline for this client, encodes it (sharing encoded between clients), leaves out the unchanged, puts the client's own first, then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. Updates info.simulates and info.view_since. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
+- `_build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: NetworkEntity[], lists_of: Dictionary, encoded: Dictionary, budget: int, header_bytes: PackedByteArray, viewer: Variant = null, full_sent: Variant = null) -> Dictionary`: One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each entity's baseline for this client, encodes it (sharing encoded between clients), leaves out the unchanged, puts the client's own first, then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. An entity far from viewer (the client's, or null) that went recently is left until it's due (`send_interval()`). An entity with no acknowledged baseline that went in full lately goes as its changes since that full (`NetworkSessionSingleton.unacked_full_baseline_ticks`). Updates info.simulates, info.view_since, info.last_sent and full_sent (info.full_sent when null). Returns {packets, part_ids, left_out, skipped_unchanged, not_due, entity_bytes}.
+- `send_interval(position: Variant, viewer: Variant, has_view: bool, view_yaw: float) -> int`: How many snapshots apart an entity at position goes to a client seeing from viewer (null: every snapshot): every one within `NetworkSessionSingleton.send_rate_near_distance`, growing to `NetworkSessionSingleton.slowest_send_interval` at `NetworkSessionSingleton.send_rate_far_distance`, the distance weighted by facing when the client has sent its view (in front as it is, to the side twice, behind three times). Worked out in doubles from the vectors' parts, the same as NetSnapshotBuilder's send_interval, so the twins agree to the bit. Twin of that.
 - `_side_lists(entity: NetworkEntity, tick: int, sync: Variant = null, custom: Variant = null) -> Array`: An entity's lists beside its state, as write_world takes them: [sync values, sync encodings, input values, input encodings, custom values]. sync and custom: already read this tick, or null to read them.
 - `_snapshot_entry(id: int, state_values: Array, state_encodings: Array, side: Array) -> Array`: One entity's lists for the codec, as write_world takes them, with the given id and state list.
 - `entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array = []) -> Array`: An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is true for a delta with no changed state entry. side: its lists beside the state (`_side_lists()`), read here if not given. In C++ when the library and the C++ state store are there (`NetCodec.encode_entity()`, reading the rows in place); else `_entity_bytes_gd()`, its twin, which gives the same bytes.

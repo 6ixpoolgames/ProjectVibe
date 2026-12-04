@@ -7,6 +7,14 @@ extends RefCounted
 
 ## Values a change mask covers: one int's worth, short of the sign bit and the delta flag.
 const MASK_BITS := 30
+## The first value of an int array's patch ([method int_array_patch]).
+const INT_PATCH_MARK := &"~i"
+## A slot's change in an int array's patch is smaller than this in size, so its zigzag form fits 63 bits.
+const INT_PATCH_LIMIT := 1 << 62
+const _INT64_MAX := 9223372036854775807
+const _INT64_MIN := -9223372036854775807 - 1
+const _INT32_MAX := 2147483647
+const _INT32_MIN := -2147483648
 
 
 # A state list with the entries at hidden as null (written as missing; null against null is no change).
@@ -51,6 +59,11 @@ static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_b
 				values.append(record_patch(a, b)) # only what changed, by record and by field
 				codes.append(StateEncoding.RAW)
 				continue
+			var int_patch: Variant = int_array_patch(a, b) # an int array: only the slots that changed, when that's smaller
+			if int_patch is Array:
+				values.append(int_patch)
+				codes.append(StateEncoding.RAW)
+				continue
 			# A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis.
 			var step := _vector_step(encodings[i] if i < encodings.size() else StateEncoding.RAW) if a is Vector3 and b is Vector3 else 0.0
 			if step > 0.0 and _in_step_range(a, step) and _in_step_range(b, step):
@@ -86,6 +99,88 @@ static func _in_step_range(v: Vector3, step: float) -> bool:
 ## A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
 static func _steps_of(value: float, step: float) -> int:
 	return floori(value / step + 0.5)
+
+
+## An int array's change from its baseline, slot by slot: [code]["~i", kind, size, changes][/code], kind 0 for a
+## PackedInt32Array and 1 for a PackedInt64Array, size the new array's, changes a PackedInt64Array of slot and change pairs. The
+## baseline is cut or grown to the new size first, a new slot starting at 0, so an effect added at the end sends only its own slots
+## and one dropped from the end sends nothing but the size. A timeline's state or a status manager's effects change a slot or two at
+## a time, and whole they cost 4 or 8 bytes a slot plus Godot's header. Null when the two aren't int arrays of one kind with 1 to 255
+## slots (the baseline 0 to 255), nothing changed, a change is too big, or the array whole would be as small. Twin of NetCodec's
+## int_array_patch.
+static func int_array_patch(now: Variant, then: Variant) -> Variant:
+	var kind := -1
+	if now is PackedInt32Array and then is PackedInt32Array:
+		kind = 0
+	elif now is PackedInt64Array and then is PackedInt64Array:
+		kind = 1
+	else:
+		return null
+	var size: int = now.size()
+	var old_size: int = then.size()
+	if size == 0 or size > 255 or old_size > 255:
+		return null
+	var changes := PackedInt64Array()
+	var patch_bytes := 4 # its tag, kind, size and count
+	for i in size:
+		var a: int = now[i]
+		var b: int = then[i] if i < old_size else 0
+		if a == b:
+			continue
+		# a - b checked before it's worked out, as it could overflow 64 bits.
+		if (b < 0 and a > _INT64_MAX + b) or (b > 0 and a < _INT64_MIN + b):
+			return null
+		var change := a - b
+		if change >= INT_PATCH_LIMIT or change <= -INT_PATCH_LIMIT:
+			return null
+		changes.append(i)
+		changes.append(change)
+		patch_bytes += 1 + NetPackets.varint_size(NetPackets.zigzag(change))
+	if (changes.is_empty() and old_size == size) or patch_bytes >= NetPackets.int_array_bytes(now):
+		return null
+	return [INT_PATCH_MARK, kind, size, changes]
+
+
+## True for an int array's patch that fits its wire layout ([method int_array_patch]).
+static func is_int_patch(value: Variant) -> bool:
+	if typeof(value) != TYPE_ARRAY or (value as Array).size() != 4 or typeof(value[0]) != TYPE_STRING_NAME or value[0] != INT_PATCH_MARK:
+		return false
+	if typeof(value[1]) != TYPE_INT or value[1] < 0 or value[1] > 1 or typeof(value[2]) != TYPE_INT or value[2] < 1 or value[2] > 255:
+		return false
+	if typeof(value[3]) != TYPE_PACKED_INT64_ARRAY:
+		return false
+	var changes: PackedInt64Array = value[3]
+	if changes.size() % 2 != 0 or changes.size() / 2 > value[2]:
+		return false
+	for k in range(0, changes.size(), 2):
+		if changes[k] < 0 or changes[k] >= value[2] or changes[k + 1] >= INT_PATCH_LIMIT or changes[k + 1] <= -INT_PATCH_LIMIT:
+			return false
+	return true
+
+
+## The array rebuilt from its baseline and a patch ([method int_array_patch]): the baseline cut or grown to the patch's size (new
+## slots 0), then each change added. Null if the patch doesn't fit the baseline (another kind, over 255 slots, or a slot that would
+## overflow): it comes off the wire, so nothing is trusted.
+static func apply_int_patch(base: Variant, patch: Array) -> Variant:
+	if not is_int_patch(patch):
+		return null
+	var kind: int = patch[1]
+	if not ((kind == 0 and base is PackedInt32Array) or (kind == 1 and base is PackedInt64Array)) or base.size() > 255:
+		return null
+	var out: Variant = base.duplicate()
+	out.resize(patch[2])
+	var changes: PackedInt64Array = patch[3]
+	for k in range(0, changes.size(), 2):
+		var at: int = changes[k]
+		var was: int = out[at]
+		var change: int = changes[k + 1]
+		if (change > 0 and was > _INT64_MAX - change) or (change < 0 and was < _INT64_MIN - change):
+			return null
+		var value := was + change
+		if kind == 0 and (value > _INT32_MAX or value < _INT32_MIN):
+			return null
+		out[at] = value
+	return out
 
 
 ## True for a record section (AbilityManager.ability_records): a list of records, each a list whose first value is its name. Sent as a
@@ -125,7 +220,12 @@ static func record_patch(now: Array, then: Array) -> Array:
 		for k in range(1, record.size()):
 			if not (typeof(record[k]) == typeof(old[k]) and record[k] == old[k]):
 				mask |= 1 << (k - 1)
-				values.append(record[k])
+				# An int array field (a timeline's state, changing a slot or two a tick while it runs): only the slots that changed.
+				var int_patch: Variant = int_array_patch(record[k], old[k])
+				if int_patch is Array:
+					values.append(int_patch)
+				else:
+					values.append(record[k])
 		if mask != 0:
 			changed.append([index_of[record[0]], mask] + values)
 	var removed: Array = []
@@ -170,7 +270,13 @@ static func apply_record_patch(base: Variant, patch: Array) -> Variant:
 			if mask & 1:
 				if k >= (record as Array).size() or next >= entry.size():
 					return null
-				record[k] = entry[next]
+				if is_int_patch(entry[next]):
+					var patched: Variant = apply_int_patch(record[k], entry[next])
+					if typeof(patched) == TYPE_NIL:
+						return null
+					record[k] = patched
+				else:
+					record[k] = entry[next]
 				next += 1
 			mask >>= 1
 			k += 1
@@ -217,8 +323,13 @@ static func apply_changes(base: Array, delta: Array, encodings: Array, allow_pat
 					if step <= 0.0:
 						return null
 					value = StateEncoding.quantize(rebuilt[i] + Vector3(value) * step, StateEncoding.VECTOR3_CM if encoding == StateEncoding.VECTOR3_CM else StateEncoding.VECTOR3_MM)
+				# An int array's patch: applied to the baseline's array. Flat and checked, so allowed in inputs too.
+				if is_int_patch(value):
+					value = apply_int_patch(rebuilt[i], value)
+					if typeof(value) == TYPE_NIL:
+						return null
 				# A record section's patch: applied to the baseline's section.
-				if typeof(value) == TYPE_ARRAY and (value as Array).size() == 4 and typeof(value[0]) == TYPE_STRING_NAME and value[0] == &"~p":
+				elif typeof(value) == TYPE_ARRAY and (value as Array).size() == 4 and typeof(value[0]) == TYPE_STRING_NAME and value[0] == &"~p":
 					if not allow_patches:
 						return null # a client's input never holds a record section, so a patch in one is refused
 					value = apply_record_patch(rebuilt[i], value)

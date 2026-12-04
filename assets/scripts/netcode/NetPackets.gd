@@ -11,7 +11,7 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 8
+const PROTOCOL_VERSION := 10
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
 ## MATCH_STATE: the server's match start (loading, countdown, begun) or a hold in play (busy, waiting for players) for its clients;
@@ -37,9 +37,18 @@ const MAX_LIST_SIZE := 255
 const INT24_LIMIT := 8388607
 ## Items per entity in [method write_world]'s list: id, state values and encodings, sync values and encodings, input values and encodings, custom values.
 const WORLD_ENTRY_SIZE := 8
+## An entity's id with this bit set in [method write_world]'s list means its state list is a delta (NetworkSession.DELTA_ID_BIT).
+const DELTA_ID_BIT := 1 << 31
+## The most change masks a delta's state holds: a list holds at most 255 values, 30 entries to a mask (NetDeltas.MASK_BITS).
+const MAX_DELTA_MASKS := 9
+# An entity's flags, the low 4 bits of its first varint: a delta, and which of its side lists follow (an empty one isn't written).
+const _HAS_DELTA := 1
+const _HAS_SYNC := 2
+const _HAS_INPUT := 4
+const _HAS_CUSTOM := 8
 
 ## The one-byte tag before every value. New tags go at the end, so numbers don't move. An int takes the smallest tag that holds it.
-enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH, VECTOR3I_8, VECTOR3I_16 }
+enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH, VECTOR3I_8, VECTOR3I_16, INT_ARRAY_PATCH, INT_ARRAY }
 
 
 ## An empty buffer to write a packet into.
@@ -163,6 +172,10 @@ static func read_value(buffer: StreamPeerBuffer) -> Variant:
 			return _read_nested(buffer, false)
 		Tag.RECORD_PATCH:
 			return _read_nested(buffer, true)
+		Tag.INT_ARRAY_PATCH:
+			return _read_int_patch(buffer)
+		Tag.INT_ARRAY:
+			return _read_int_array(buffer)
 		Tag.OTHER:
 			# get_var refuses to build objects when allow_objects is false, so this can't run anything. It does allocate
 			# whatever length the packet claims, so that's checked first: a forged length could ask for gigabytes.
@@ -206,28 +219,121 @@ static func read_list(buffer: StreamPeerBuffer) -> Variant:
 # --- A snapshot's entities -------------------------------------------------------------------------
 
 ## A snapshot's entities as bytes, from a flat list of [constant WORLD_ENTRY_SIZE] items per entity. Twin: NetCodec does the same in C++, same bytes.
+## [br]Each entity: a varint of its id shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state
+## (a delta's in [method _write_delta_state]'s layout, a full one as a list), then each side list that isn't empty. Most entities
+## change a value or two and have no side lists, so this framing is 5 or 6 bytes where a 4-byte id, four list counts and a tagged
+## tick and mask were 12.
 static func write_world(entries: Array) -> PackedByteArray:
 	var world := new_buffer()
 	for at in range(0, entries.size() - WORLD_ENTRY_SIZE + 1, WORLD_ENTRY_SIZE):
-		world.put_u32(entries[at])
-		write_list(world, entries[at + 1], entries[at + 2])
-		write_list(world, entries[at + 3], entries[at + 4])
-		write_list(world, entries[at + 5], entries[at + 6])
-		write_list(world, entries[at + 7], [])
+		var id: int = entries[at]
+		var sync: Array = entries[at + 3]
+		var input: Array = entries[at + 5]
+		var custom: Array = entries[at + 7]
+		var delta := (id & DELTA_ID_BIT) != 0
+		var flags := (_HAS_DELTA if delta else 0) | (_HAS_SYNC if not sync.is_empty() else 0) \
+			| (_HAS_INPUT if not input.is_empty() else 0) | (_HAS_CUSTOM if not custom.is_empty() else 0)
+		put_varint(world, ((id & 0x7FFFFFFF) << 4) | flags)
+		if delta:
+			_write_delta_state(world, entries[at + 1], entries[at + 2])
+		else:
+			write_list(world, entries[at + 1], entries[at + 2])
+		if not sync.is_empty():
+			write_list(world, sync, entries[at + 4])
+		if not input.is_empty():
+			write_list(world, input, entries[at + 6])
+		if not custom.is_empty():
+			write_list(world, custom, [])
 	return world.data_array
+
+
+# A delta's state ([ticks back, masks..., changed values], NetDeltas.delta_state_lists): how many masks (a byte), the ticks back
+# and each mask as varints (untagged: the reader knows they're ints), then the values. A mask count of 0 means a plain list follows,
+# for a list that isn't that shape.
+static func _write_delta_state(buffer: StreamPeerBuffer, values: Array, encodings: Array) -> void:
+	var masks := _delta_mask_count(values)
+	buffer.put_u8(masks)
+	if masks == 0:
+		write_list(buffer, values, encodings)
+		return
+	put_varint(buffer, values[0])
+	for m in masks:
+		put_varint(buffer, values[1 + m])
+	for k in range(1 + masks, values.size()):
+		write_value(buffer, values[k], encodings[k] if k < encodings.size() else StateEncoding.AUTO)
+
+
+# How many masks a delta's state list holds, or 0 if it isn't that shape. The list doesn't say: it's the m for which 1 + m + the bits
+# set in the first m masks is the list's size. The smallest such m is the right one, as a longer guess counts at least one more item.
+static func _delta_mask_count(values: Array) -> int:
+	if values.size() < 2 or values.size() > MAX_LIST_SIZE or typeof(values[0]) != TYPE_INT or values[0] < 0:
+		return 0
+	var changed := 0
+	for m in range(1, mini(MAX_DELTA_MASKS, values.size() - 1) + 1):
+		var mask: Variant = values[m]
+		if typeof(mask) != TYPE_INT or mask < 0 or mask >= 1 << NetDeltas.MASK_BITS:
+			return 0
+		changed += _bit_count(mask)
+		if 1 + m + changed == values.size():
+			return m
+	return 0
+
+
+static func _read_delta_state(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 1):
+		return null
+	var masks := buffer.get_u8()
+	if masks == 0:
+		return read_list(buffer)
+	if masks > MAX_DELTA_MASKS:
+		return null
+	var ticks_back := get_varint(buffer)
+	if ticks_back < 0:
+		return null
+	var values: Array = [ticks_back]
+	var changed := 0
+	for m in masks:
+		var mask := get_varint(buffer)
+		if mask < 0 or mask >= 1 << NetDeltas.MASK_BITS:
+			return null
+		values.append(mask)
+		changed += _bit_count(mask)
+	if 1 + masks + changed > MAX_LIST_SIZE:
+		return null
+	for k in changed:
+		var value: Variant = read_value(buffer)
+		if is_same(value, BAD):
+			return null
+		values.append(value)
+	return values
+
+
+static func _bit_count(value: int) -> int:
+	var count := 0
+	while value != 0:
+		count += value & 1
+		value >>= 1
+	return count
 
 
 ## Reads count entities written by [method write_world]: [id, state, sync, input, custom] each. Null if the packet is broken.
 static func read_world(buffer: StreamPeerBuffer, count: int) -> Variant:
 	var parsed: Array = []
 	for i in count:
-		if not has_bytes(buffer, 4):
+		var head := get_varint(buffer)
+		if head < 0 or (head >> 4) > 0x7FFFFFFF:
 			return null
-		var entity_id := buffer.get_u32()
-		var state_values: Variant = read_list(buffer)
-		var sync_values: Variant = read_list(buffer)
-		var input_values: Variant = read_list(buffer)
-		var custom_values: Variant = read_list(buffer)
+		var flags := head & 15
+		var entity_id := head >> 4
+		var state_values: Variant
+		if flags & _HAS_DELTA:
+			entity_id |= DELTA_ID_BIT
+			state_values = _read_delta_state(buffer)
+		else:
+			state_values = read_list(buffer)
+		var sync_values: Variant = read_list(buffer) if flags & _HAS_SYNC else []
+		var input_values: Variant = read_list(buffer) if flags & _HAS_INPUT else []
+		var custom_values: Variant = read_list(buffer) if flags & _HAS_CUSTOM else []
 		if state_values == null or sync_values == null or input_values == null or custom_values == null:
 			return null
 		parsed.append([entity_id, state_values, sync_values, input_values, custom_values])
@@ -276,9 +382,20 @@ static func _write_plain(buffer: StreamPeerBuffer, value: Variant) -> void:
 			else:
 				buffer.put_u8(Tag.OTHER)
 				buffer.put_var(value, false)
+		TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY:
+			# Each number as a variable-length int: Godot's encoding takes 13 bytes of header and 4 or 8 a number, and these hold
+			# small numbers (ticks, ids, counts) more often than not.
+			if (value as Variant).size() <= 255:
+				_write_int_array(buffer, value)
+			else:
+				buffer.put_u8(Tag.OTHER)
+				buffer.put_var(value, false)
 		TYPE_ARRAY:
-			# A record section or its patch (the ability section) in its own compact layout; any other list as Godot encodes it.
-			if _fits_patch(value):
+			# A record section or its patch (the ability section) in its own compact layout, an int array's patch in its own; any other
+			# list as Godot encodes it.
+			if NetDeltas.is_int_patch(value):
+				_write_int_patch(buffer, value)
+			elif _fits_patch(value):
 				_write_patch(buffer, value)
 			elif _fits_section(value):
 				buffer.put_u8(Tag.RECORDS)
@@ -396,6 +513,170 @@ static func _write_patch(buffer: StreamPeerBuffer, patch: Array) -> void:
 	buffer.put_u8((patch[3] as Array).size())
 	for index: int in patch[3]:
 		buffer.put_u8(index)
+
+
+# --- An int array's patch (NetDeltas.int_array_patch) ---
+# Its kind (0: PackedInt32Array, 1: PackedInt64Array), the new array's size and how many slots changed, one byte each; then each changed
+# slot's index (a byte) and its change as a variable-length int (zigzag, 7 bits a byte: a change of a tick or two is one byte).
+# Twin of NetCodec's write_int_patch and read_int_patch.
+
+## The most bytes a change takes: it's under 2^62 in size (NetDeltas.INT_PATCH_LIMIT), so its zigzag form fits 63 bits, 9 bytes of 7.
+const VARINT_MAX_BYTES := 9
+
+
+## A change as a positive number for [method put_varint]: 0, -1, 1, -2, 2... as 0, 1, 2, 3, 4. Its size must be under 2^62.
+static func zigzag(value: int) -> int:
+	return value * 2 if value >= 0 else -value * 2 - 1
+
+
+static func unzigzag(value: int) -> int:
+	return -(value >> 1) - 1 if value & 1 else value >> 1
+
+
+## How many bytes [method put_varint] takes for a number 0 or more.
+static func varint_size(value: int) -> int:
+	var size := 1
+	while value >= 128:
+		value >>= 7
+		size += 1
+	return size
+
+
+static func put_varint(buffer: StreamPeerBuffer, value: int) -> void:
+	while value >= 128:
+		buffer.put_u8((value & 127) | 128)
+		value >>= 7
+	buffer.put_u8(value)
+
+
+## A number [method put_varint] wrote, or -1 for a broken one (cut short, or longer than [constant VARINT_MAX_BYTES]).
+static func get_varint(buffer: StreamPeerBuffer) -> int:
+	var value := 0
+	for i in VARINT_MAX_BYTES:
+		if not has_bytes(buffer, 1):
+			return -1
+		var byte := buffer.get_u8()
+		value |= (byte & 127) << (7 * i)
+		if byte < 128:
+			return value
+	return -1
+
+
+# --- An int array whole: its kind (0: PackedInt32Array, 1: PackedInt64Array) and size, a byte each, then each number zigzagged to a
+# variable-length int over the full 64 bits (up to 10 bytes; a tick or a small id takes 1 to 3). Twin of NetCodec's write_int_array.
+# GDScript's int is a signed 64-bit one whose shifts wrap, as C++'s uint64_t does, so the two give the same bits: the masks below make
+# a right shift logical.
+
+## A number as a positive one for [method put_varint64], over the full 64 bits: 0, -1, 1, -2 as 0, 1, 2, 3 (the biggest read as
+## negative in GDScript's signed int; [method put_varint64] treats it as unsigned).
+static func zigzag64(value: int) -> int:
+	return (value << 1) ^ (value >> 63)
+
+
+static func unzigzag64(value: int) -> int:
+	return ((value >> 1) & 0x7FFFFFFFFFFFFFFF) ^ -(value & 1)
+
+
+## Bytes [method put_varint64] takes for a number read as unsigned.
+static func varint64_size(value: int) -> int:
+	var size := 1
+	while value < 0 or value >= 128:
+		value = (value >> 7) & 0x01FFFFFFFFFFFFFF
+		size += 1
+	return size
+
+
+static func put_varint64(buffer: StreamPeerBuffer, value: int) -> void:
+	while value < 0 or value >= 128:
+		buffer.put_u8((value & 127) | 128)
+		value = (value >> 7) & 0x01FFFFFFFFFFFFFF
+	buffer.put_u8(value)
+
+
+## A number [method put_varint64] wrote, or [constant BAD] for a broken one (cut short, over 10 bytes, or a 10th byte past bit 63).
+static func get_varint64(buffer: StreamPeerBuffer) -> Variant:
+	var value := 0
+	for i in 10:
+		if not has_bytes(buffer, 1):
+			return BAD
+		var byte := buffer.get_u8()
+		if i == 9 and byte > 1:
+			return BAD
+		value |= (byte & 127) << (7 * i)
+		if byte < 128:
+			return value
+	return BAD
+
+
+## The bytes an int array takes whole in this layout. NetDeltas.int_array_patch weighs a patch against it.
+static func int_array_bytes(value: Variant) -> int:
+	var size := 3 # tag, kind, count
+	for number: int in value:
+		size += varint64_size(zigzag64(number))
+	return size
+
+
+static func _write_int_array(buffer: StreamPeerBuffer, value: Variant) -> void:
+	buffer.put_u8(Tag.INT_ARRAY)
+	buffer.put_u8(0 if value is PackedInt32Array else 1)
+	buffer.put_u8((value as Variant).size())
+	for number: int in value:
+		put_varint64(buffer, zigzag64(number))
+
+
+static func _read_int_array(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 2):
+		return BAD
+	var kind := buffer.get_u8()
+	var size := buffer.get_u8()
+	if kind > 1:
+		return BAD
+	var out: Variant = PackedInt32Array() if kind == 0 else PackedInt64Array()
+	for i in size:
+		var read: Variant = get_varint64(buffer)
+		if is_same(read, BAD):
+			return BAD
+		var number := unzigzag64(read)
+		if kind == 0 and (number > 2147483647 or number < -2147483648):
+			return BAD
+		out.append(number)
+	return out
+
+
+static func _write_int_patch(buffer: StreamPeerBuffer, patch: Array) -> void:
+	var changes: PackedInt64Array = patch[3]
+	buffer.put_u8(Tag.INT_ARRAY_PATCH)
+	buffer.put_u8(patch[1])
+	buffer.put_u8(patch[2])
+	@warning_ignore("integer_division") # pairs
+	buffer.put_u8(changes.size() / 2)
+	for k in range(0, changes.size(), 2):
+		buffer.put_u8(changes[k])
+		put_varint(buffer, zigzag(changes[k + 1]))
+
+
+static func _read_int_patch(buffer: StreamPeerBuffer) -> Variant:
+	if not has_bytes(buffer, 3):
+		return BAD
+	var kind := buffer.get_u8()
+	var size := buffer.get_u8()
+	var count := buffer.get_u8()
+	if kind > 1 or size == 0 or count > size:
+		return BAD
+	var changes := PackedInt64Array()
+	for i in count:
+		if not has_bytes(buffer, 1):
+			return BAD
+		var index := buffer.get_u8()
+		var change := get_varint(buffer)
+		if index >= size or change < 0:
+			return BAD
+		var value := unzigzag(change)
+		if value >= NetDeltas.INT_PATCH_LIMIT or value <= -NetDeltas.INT_PATCH_LIMIT:
+			return BAD
+		changes.append(index)
+		changes.append(value)
+	return [NetDeltas.INT_PATCH_MARK, kind, size, changes]
 
 
 # A record section or patch, never inside another: their fields are read with read_value, so a packet nesting them over and over

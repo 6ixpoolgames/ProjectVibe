@@ -10,12 +10,7 @@ const PAWNS := 100
 const ROUNDS_PER_TIMING := 30
 const TIMINGS := 15 # the middle one is reported, so another program using the computer for a moment doesn't count
 
-const KIND_VECTOR3_MM := 1
-const KIND_ANGLE_U16 := 2
-const KIND_BOOL := 3
-const KIND_INT := 4
 const MM_VECTOR := Vector3(StateEncoding.MM, StateEncoding.MM, StateEncoding.MM)
-const INT24_LIMIT := NetPackets.INT24_LIMIT
 
 var _rng := RandomNumberGenerator.new()
 var _codec := NetCodec.new()
@@ -30,8 +25,6 @@ var _empty: Array = []
 var _state_encodings: Array = [&"vector3_mm", &"vector3_mm", &"angle_u16", &"raw"]
 var _sync_encodings: Array = [&"raw"]
 var _input_encodings: Array = [&"vector3_mm", &"raw", &"raw", &"raw", &"vector3_mm", &"float"]
-var _state_kinds := PackedByteArray([KIND_VECTOR3_MM, KIND_VECTOR3_MM, KIND_ANGLE_U16, KIND_BOOL])
-var _sync_kinds := PackedByteArray([KIND_INT])
 var _world_bytes: PackedByteArray
 var _entries: Array = []
 
@@ -49,6 +42,10 @@ func _ready() -> void:
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
 	_check_hostile_records() # Claude 2026-11-30 (code review H11, H12)
+	_check_int_patches(4000) # Claude 2026-12-03 (bandwidth A1: timelines and effects slot by slot)
+	_check_hostile_int_patches()
+	_check_int_arrays_whole(3000)
+	_check_delta_worlds(2000) # Claude 2026-12-04 (bandwidth A3: the compact entity framing)
 	print("")
 	if _failed == 0:
 		_print_timings()
@@ -398,6 +395,175 @@ func _check_record_patches(count: int) -> void:
 	print("%d record patches compared: %d bytes against %d whole, %d in the generic encoding" % [count, patch_bytes, whole_bytes, old_bytes])
 
 
+# Claude 2026-12-03: int arrays (a timeline's state, a status manager's effects) sent as a patch of the slots that changed, as entries
+# and as record fields: the same patches from both twins, the same bytes from both writers, the same values from both readers, and
+# rebuilt exactly. Values from small to the edges of 64 bits, so the overflow guards (a change too big goes whole) are exercised.
+func _random_int_array(size: int, wide: bool) -> Variant:
+	var out: Variant = PackedInt64Array() if wide else PackedInt32Array()
+	for i in size:
+		var pick := _rng.randf()
+		var value: int
+		if pick < 0.6:
+			value = _rng.randi_range(-3, 3000)
+		elif wide and pick < 0.8:
+			value = 9223372036854775807 - _rng.randi_range(0, 3) if _rng.randf() < 0.5 else -9223372036854775807 - 1 + _rng.randi_range(0, 3)
+		elif wide:
+			value = _rng.randi() * 4294967296 + _rng.randi()
+		else:
+			value = _rng.randi_range(-2147483648, 2147483647)
+		out.append(value)
+	return out
+
+
+func _check_int_patches(count: int) -> void:
+	var bad := 0
+	var wrong := 0
+	var bad_wire := 0
+	var bad_read := 0
+	var patched := 0
+	var whole_bytes := 0
+	var patch_bytes := 0
+	for n in count:
+		var wide := _rng.randf() < 0.5
+		var size := _rng.randi_range(1, 40) if _rng.randf() < 0.95 else _rng.randi_range(250, 260)
+		var then: Variant = _random_int_array(size, wide)
+		var now: Variant = then.duplicate()
+		for k in size:
+			if _rng.randf() < 0.15:
+				now[k] = clampi(now[k] + _rng.randi_range(-3, 3), -2147483648, 2147483647) if _rng.randf() < 0.8 else _random_int_array(1, wide)[0]
+		var pick := _rng.randf()
+		if pick < 0.1:
+			now.append_array(_random_int_array(_rng.randi_range(1, 10), wide)) # grown at the end (an effect added)
+		elif pick < 0.2 and now.size() > 1:
+			now.resize(_rng.randi_range(1, now.size() - 1)) # cut at the end (an effect dropped)
+		elif pick < 0.25:
+			now = _random_int_array(_rng.randi_range(1, 40), wide) # anything else
+		# As an entry, and as a record field (inside the ability section's patch).
+		var record_then: Array = ["Heavy", 7, &"granted", 3, then]
+		var record_now: Array = ["Heavy", 7, &"granted", 3, now]
+		var list_then: Array = [1, then, [record_then]]
+		var list_now: Array = [2, now, [record_now]]
+		var expected: Array = NetDeltas.delta_state_lists(list_now, list_then, [], 2)
+		var native: Array = _codec.delta_state(list_now, list_then, [], 2, NetworkSessionSingleton.DELTA_MASK_BITS)
+		if expected.is_empty() != native.is_empty() or (not expected.is_empty() and not _same_lists(expected[0], native[0])):
+			bad += 1
+			continue
+		if expected.is_empty():
+			continue
+		if NetDeltas.int_array_patch(now, then) is Array:
+			patched += 1
+		var rebuilt: Variant = NetDeltas.apply_changes(list_then, expected[0], [])
+		if not _same_lists(rebuilt, list_now):
+			wrong += 1
+		var buffer := NetPackets.new_buffer()
+		NetPackets.write_list(buffer, expected[0], expected[1])
+		_codec.begin_write()
+		_codec.write_list(expected[0], expected[1])
+		var native_bytes: PackedByteArray = _codec.get_written()
+		if native_bytes != buffer.data_array:
+			bad_wire += 1
+			continue
+		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
+		_codec.begin_read(native_bytes)
+		var native_read: Variant = _codec.read_list()
+		if not (read is Array) or not (native_read is Array) or not _same_lists(read, native_read) 				or not _same_lists(NetDeltas.apply_changes(list_then, read, []), list_now):
+			bad_read += 1
+		var whole := NetPackets.new_buffer()
+		NetPackets.write_value(whole, now, StateEncoding.RAW)
+		whole_bytes += whole.data_array.size()
+		var part := NetPackets.new_buffer()
+		NetPackets.write_value(part, expected[0][expected[0].size() - 2], StateEncoding.RAW)
+		patch_bytes += part.data_array.size()
+	_check(bad == 0, "int array patches: %d of %d deltas differ between GDScript and C++" % [bad, count])
+	_check(wrong == 0, "int array patches rebuild the new values exactly, as entries and as record fields (%d wrong)" % wrong)
+	_check(bad_wire == 0, "on the wire, both writers give the same bytes for them (%d differ)" % bad_wire)
+	_check(bad_read == 0, "and both readers read them back the same, rebuilding exactly (%d wrong)" % bad_read)
+	_check(patched > count / 3, "most changed int arrays went as a patch (%d of %d)" % [patched, count])
+	print("        int arrays as entries: %.1f KB whole, %.1f KB as sent (patch or whole, whichever is smaller)" % [whole_bytes / 1024.0, patch_bytes / 1024.0])
+
+
+# Claude 2026-12-03: broken int array patches off the wire are refused by both readers, and a patch that doesn't fit its baseline
+# (another kind or size, an index past the end, a slot overflowing) is refused when applied.
+func _check_hostile_int_patches() -> void:
+	var tag := NetPackets.Tag.INT_ARRAY_PATCH
+	var cases: Array[PackedByteArray] = [
+		PackedByteArray([1, tag, 0, 4, 1, 9, 2]), # index 9 in a 4-slot array
+		PackedByteArray([1, tag, 2, 4, 1, 0, 2]), # kind 2
+		PackedByteArray([1, tag, 0, 4, 1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]), # a change over 9 bytes
+		PackedByteArray([1, tag, 1, 4, 1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 127]), # a change of -2^62: past the limit
+		PackedByteArray([1, tag, 0, 4, 2, 0, 2]), # cut short
+		PackedByteArray([1, tag, 0, 4, 5, 0, 2, 1, 2, 2, 2, 3, 2, 0, 2]), # more slots than the array
+		PackedByteArray([1, tag, 0, 0, 0]), # an empty array
+	]
+	var refused := 0
+	for bytes in cases:
+		var read: Variant = NetPackets.read_list(NetPackets.reader(bytes))
+		_codec.begin_read(bytes)
+		var native: Variant = _codec.read_list()
+		if not (read is Array) and not (native is Array):
+			refused += 1
+	_check(refused == cases.size(), "broken int array patches are refused by both readers (%d of %d)" % [refused, cases.size()])
+	var base := PackedInt32Array([1, 2, 3])
+	var fits := [&"~i", 0, 3, PackedInt64Array([1, 5])]
+	_check(NetDeltas.apply_int_patch(base, fits) == PackedInt32Array([1, 7, 3]), "an int array patch applies to its baseline")
+	_check(NetDeltas.apply_int_patch(PackedInt32Array([1, 2, 3, 4]), fits) == PackedInt32Array([1, 7, 3])
+		and NetDeltas.apply_int_patch(PackedInt32Array([1]), fits) == PackedInt32Array([1, 5, 0]), "cut or grown to its size first")
+	var too_big := PackedInt32Array()
+	too_big.resize(300)
+	_check(typeof(NetDeltas.apply_int_patch(PackedInt64Array([1, 2, 3]), fits)) == TYPE_NIL
+		and typeof(NetDeltas.apply_int_patch(too_big, fits)) == TYPE_NIL
+		and typeof(NetDeltas.apply_int_patch(PackedInt32Array([1, 2147483647, 3]), fits)) == TYPE_NIL
+		and typeof(NetDeltas.apply_int_patch(TickStateComponent.MISSING, fits)) == TYPE_NIL,
+		"and is refused on another kind, a baseline over 255 slots, a slot overflowing, or no baseline")
+
+
+# Claude 2026-12-03: int arrays whole in their compact layout (each number a zigzagged variable-length int over the full 64 bits):
+# the same bytes from both writers, read back exactly by both readers, the edges of 64 and 32 bits included; and broken ones refused.
+func _check_int_arrays_whole(count: int) -> void:
+	var bad := 0
+	var compact := 0
+	var generic := 0
+	for n in count:
+		var wide := _rng.randf() < 0.5
+		var value: Variant = _random_int_array(_rng.randi_range(0, 30), wide)
+		if wide and _rng.randf() < 0.3:
+			value.append(9223372036854775807)
+			value.append(-9223372036854775807 - 1)
+			value.append(-1)
+		elif not wide and _rng.randf() < 0.3:
+			value.append(2147483647)
+			value.append(-2147483648)
+		var buffer := NetPackets.new_buffer()
+		NetPackets.write_value(buffer, value, StateEncoding.RAW)
+		_codec.begin_write()
+		_codec.write_list([value], [StateEncoding.RAW])
+		var native_bytes: PackedByteArray = _codec.get_written()
+		var read: Variant = NetPackets.read_value(NetPackets.reader(buffer.data_array))
+		_codec.begin_read(native_bytes)
+		var native_read: Variant = _codec.read_list()
+		if native_bytes.slice(1) != buffer.data_array or not _same(read, value) or not (native_read is Array) \
+				or not _same(native_read[0], value) or buffer.data_array.size() != NetPackets.int_array_bytes(value):
+			bad += 1
+		compact += buffer.data_array.size()
+		generic += var_to_bytes(value).size() + 5
+	_check(bad == 0, "int arrays whole: both writers give the same bytes and both readers read them back exactly (%d of %d wrong)" % [bad, count])
+	print("        int arrays whole: %.1f KB compact, %.1f KB in Godot's encoding" % [compact / 1024.0, generic / 1024.0])
+	var tag := NetPackets.Tag.INT_ARRAY
+	var cases: Array[PackedByteArray] = [
+		PackedByteArray([1, tag, 2, 1, 0]), # kind 2
+		PackedByteArray([1, tag, 0, 2, 4]), # cut short
+		PackedByteArray([1, tag, 1, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2]), # a 10th byte past bit 63
+		PackedByteArray([1, tag, 0, 1, 255, 255, 255, 255, 31]), # past 32 bits in a PackedInt32Array
+	]
+	var refused := 0
+	for bytes in cases:
+		var gd: Variant = NetPackets.read_list(NetPackets.reader(bytes))
+		_codec.begin_read(bytes)
+		if not (gd is Array) and not (_codec.read_list() is Array):
+			refused += 1
+	_check(refused == cases.size(), "broken int arrays are refused by both readers (%d of %d)" % [refused, cases.size()])
+
+
 func _random_section() -> Array:
 	var section: Array = []
 	for i in _rng.randi_range(0, 12):
@@ -476,16 +642,14 @@ func _check_oversized_list() -> void:
 
 func _check_world() -> void:
 	# Claude 2026-11-07: was 37. Health (1 to 100) now takes 2 bytes instead of 5, as an INT8.
-	_check(_world_bytes.size() == PAWNS * 34, "the test world is 34 bytes a pawn")
-	_check(_write_per_list() == _world_bytes, "whole world, one call per list: same bytes")
+	# Claude 2026-12-04: 28 bytes a pawn and its id: a 4-byte id and two empty lists' counts became one varint of the id and flags,
+	# 2 bytes for ids 1000-1023 and 3 from 1024 (protocol 10).
+	_check(_world_bytes.size() == PAWNS * 28 + 24 * 2 + (PAWNS - 24) * 3, "the test world is 28 bytes a pawn and its id")
 	_check(_write_native() == _world_bytes, "whole world, one call: same bytes")
-	_check(_tuned_write() == _world_bytes, "whole world, tuned GDScript: same bytes")
 
 	var expected: Variant = _read_gdscript()
 	_check(expected != null and expected.size() == PAWNS, "reading, NetPackets: the whole world")
-	_check(_same_worlds(expected, _read_per_list()), "reading, one call per list: same values")
 	_check(_same_worlds(expected, _codec.read_world(_world_bytes, 0, PAWNS)), "reading, one call: same values")
-	_check(_same_worlds(expected, _tuned_read(_world_bytes, PAWNS)), "reading, tuned GDScript: same values")
 
 	# A snapshot has a header in front, and the game hands over where the entities start.
 	var with_header := PackedByteArray([9, 9, 9])
@@ -504,9 +668,110 @@ func _check_world() -> void:
 	_check(_codec.read_world(_world_bytes, -1, 1) == null and _codec.read_world(_world_bytes, _world_bytes.size() + 1, 0) == null, "reading, one call: refuses a start outside the bytes")
 	_check(_same_lists(_codec.read_world(_world_bytes, _world_bytes.size(), 0), NetPackets.read_world(NetPackets.reader(_world_bytes), 0)), "reading, one call: no entities gives an empty list")
 	var damaged := _world_bytes.duplicate()
-	damaged[5] = 200 # not a tag
+	damaged[3] = 200 # not a tag (2 bytes of id and flags, then the state list's count)
 	_check(_codec.read_world(damaged, 0, PAWNS) == null and NetPackets.read_world(NetPackets.reader(damaged), PAWNS) == null, "reading, one call: refuses an unknown tag, like NetPackets")
 	_check(NetPackets.write_world(_entries.slice(0, 7)).is_empty() and _codec.write_world(_entries.slice(0, 7)).is_empty(), "writing: an incomplete entry writes nothing, in both")
+
+
+## Claude 2026-12-04: worlds of delta and full entities, with side lists empty or not, written by both twins: the same bytes, and read
+## back by both as they were written. Then lists that aren't a delta's shape (written plain), and hostile framing.
+func _check_delta_worlds(count: int) -> void:
+	var write_differences := 0
+	var read_differences := 0
+	var plain := 0
+	for n in count:
+		var entries: Array = []
+		for e in _rng.randi_range(1, 6):
+			var id := _rng.randi_range(0, 70000) if _rng.randf() < 0.9 else 0x7FFFFFFF
+			var state: Array
+			var encodings: Array
+			if _rng.randf() < 0.75:
+				var random: Array = _random_list()
+				var now: Array = random[0]
+				var then := now.duplicate()
+				for i in then.size():
+					if _rng.randf() < 0.4:
+						then[i] = _random_value()
+				var lists: Array = NetDeltas.delta_state_lists(now, then, random[1], _rng.randi_range(0, 300))
+				if lists.is_empty():
+					continue
+				id |= NetPackets.DELTA_ID_BIT
+				state = lists[0]
+				encodings = lists[1]
+				if _rng.randf() < 0.1:
+					state = state.duplicate()
+					state[0] = &"not a tick" # not a delta's shape: goes as a plain list
+					plain += 1
+			else:
+				var random: Array = _random_list()
+				state = random[0]
+				encodings = random[1]
+			var sync: Array = _random_list() if _rng.randf() < 0.3 else [[], []]
+			var input: Array = _random_list() if _rng.randf() < 0.2 else [[], []]
+			var custom: Array = _random_list()[0] if _rng.randf() < 0.2 else []
+			entries.append_array([id, state, encodings, sync[0], sync[1], input[0], input[1], custom])
+		var script_bytes := NetPackets.write_world(entries)
+		var native_bytes := _codec.write_world(entries)
+		if script_bytes != native_bytes:
+			write_differences += 1
+			continue
+		@warning_ignore("integer_division")
+		var entities := entries.size() / NetPackets.WORLD_ENTRY_SIZE
+		var from_script: Variant = NetPackets.read_world(NetPackets.reader(script_bytes), entities)
+		if not _same_worlds(from_script, _codec.read_world(script_bytes, 0, entities)):
+			read_differences += 1
+			continue
+		# Each entity reads back as written: its id with the delta bit, and each list's length (the values are rounded by their
+		# encodings, so the twins agreeing on them is the check above).
+		for e in entities:
+			var at := e * NetPackets.WORLD_ENTRY_SIZE
+			var item: Array = from_script[e]
+			if item[0] != entries[at] or item[1].size() != (entries[at + 1] as Array).size() or item[2].size() != (entries[at + 3] as Array).size() \
+					or item[3].size() != (entries[at + 5] as Array).size() or item[4].size() != (entries[at + 7] as Array).size():
+				read_differences += 1
+				break
+	_check(write_differences == 0, "delta worlds: %d of %d written differently by the twins" % [write_differences, count])
+	_check(read_differences == 0, "delta worlds: %d of %d read back wrong or differently" % [read_differences, count])
+	_check(plain > 0, "delta worlds: lists not of a delta's shape were tried (%d)" % plain)
+
+	# Hostile framing: both refuse it.
+	var hostile: Array[PackedByteArray] = []
+	var buffer := NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (5 << 4) | 1)
+	buffer.put_u8(NetPackets.MAX_DELTA_MASKS + 1) # too many masks
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (5 << 4) | 1)
+	buffer.put_u8(1)
+	NetPackets.put_varint(buffer, 2)
+	NetPackets.put_varint(buffer, 1 << NetDeltas.MASK_BITS) # a mask too wide
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (0x80000000 << 4)) # an id past 31 bits
+	buffer.put_u8(0)
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (5 << 4) | 1)
+	buffer.put_u8(9)
+	NetPackets.put_varint(buffer, 2)
+	for m in 9:
+		NetPackets.put_varint(buffer, (1 << NetDeltas.MASK_BITS) - 1) # 270 values: more than a list holds
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	NetPackets.put_varint(buffer, (5 << 4) | 1)
+	buffer.put_u8(1)
+	NetPackets.put_varint(buffer, 2)
+	NetPackets.put_varint(buffer, 3) # two values promised, none there
+	hostile.append(buffer.data_array)
+	buffer = NetPackets.new_buffer()
+	for b in 10:
+		buffer.put_u8(255) # a varint that never ends
+	hostile.append(buffer.data_array)
+	var refused := 0
+	for bytes in hostile:
+		if NetPackets.read_world(NetPackets.reader(bytes), 1) == null and _codec.read_world(bytes, 0, 1) == null:
+			refused += 1
+	_check(refused == hostile.size(), "delta worlds: hostile framing refused by both (%d of %d)" % [refused, hostile.size()])
 
 
 func _same_worlds(a: Variant, b: Variant) -> bool:
@@ -564,158 +829,10 @@ func _write_native() -> PackedByteArray:
 	return _codec.write_world(_entries)
 
 
-func _write_per_list() -> PackedByteArray:
-	_codec.begin_write()
-	for i in PAWNS:
-		_codec.write_u32(_ids[i])
-		_codec.write_list(_states[i], _state_encodings)
-		_codec.write_list(_syncs[i], _sync_encodings)
-		_codec.write_list(_empty, _input_encodings)
-		_codec.write_list(_empty, _empty)
-	return _codec.get_written()
-
-
-## GDScript written for speed: no StreamPeerBuffer, no looking up encodings by name. It only knows the four kinds of value this
-## pawn uses. A real version would need the rest as well, so this is slightly better than GDScript could really do.
-func _tuned_write() -> PackedByteArray:
-	var out := PackedByteArray()
-	out.resize(PAWNS * 40)
-	var at := 0
-	for i in PAWNS:
-		out.encode_u32(at, _ids[i])
-		at = _tuned_write_list(out, at + 4, _states[i], _state_kinds)
-		at = _tuned_write_list(out, at, _syncs[i], _sync_kinds)
-		out.encode_u8(at, 0)
-		out.encode_u8(at + 1, 0)
-		at += 2
-	return out.slice(0, at)
-
-
-func _tuned_write_list(out: PackedByteArray, start: int, values: Array, kinds: PackedByteArray) -> int:
-	var at := start
-	var count := values.size()
-	out.encode_u8(at, count)
-	at += 1
-	for i in count:
-		var kind := kinds[i]
-		if kind == KIND_VECTOR3_MM:
-			var v: Vector3 = values[i]
-			var x := clampi(roundi(v.x / StateEncoding.MM), -INT24_LIMIT, INT24_LIMIT)
-			var y := clampi(roundi(v.y / StateEncoding.MM), -INT24_LIMIT, INT24_LIMIT)
-			var z := clampi(roundi(v.z / StateEncoding.MM), -INT24_LIMIT, INT24_LIMIT)
-			out.encode_u8(at, NetPackets.Tag.VECTOR3_MM)
-			out.encode_u16(at + 1, x & 0xFFFF)
-			out.encode_s8(at + 3, x >> 16)
-			out.encode_u16(at + 4, y & 0xFFFF)
-			out.encode_s8(at + 6, y >> 16)
-			out.encode_u16(at + 7, z & 0xFFFF)
-			out.encode_s8(at + 9, z >> 16)
-			at += 10
-		elif kind == KIND_ANGLE_U16:
-			var steps := roundi(wrapf(values[i], -PI, PI) / StateEncoding.U16_STEP)
-			out.encode_u8(at, NetPackets.Tag.ANGLE_U16)
-			out.encode_s16(at + 1, steps - 65536 if steps >= 32768 else steps)
-			at += 3
-		elif kind == KIND_BOOL:
-			out.encode_u8(at, NetPackets.Tag.BOOL_TRUE if values[i] else NetPackets.Tag.BOOL_FALSE)
-			at += 1
-		elif values[i] >= -128 and values[i] <= 127: # Claude 2026-11-07: small ints, the same sizes NetPackets picks
-			out.encode_u8(at, NetPackets.Tag.INT8)
-			out.encode_s8(at + 1, values[i])
-			at += 2
-		elif values[i] >= -32768 and values[i] <= 32767:
-			out.encode_u8(at, NetPackets.Tag.INT16)
-			out.encode_s16(at + 1, values[i])
-			at += 3
-		else:
-			out.encode_u8(at, NetPackets.Tag.INT32)
-			out.encode_s32(at + 1, values[i])
-			at += 5
-	return at
-
-
 # --- The ways of reading a world -------------------------------------------------------------------
 
 func _read_gdscript() -> Variant:
 	return NetPackets.read_world(NetPackets.reader(_world_bytes), PAWNS)
-
-
-func _read_per_list() -> Variant:
-	_codec.begin_read(_world_bytes)
-	var parsed: Array = []
-	for i in PAWNS:
-		if _codec.get_available_bytes() < 4:
-			return null
-		var id := _codec.read_u32()
-		var state: Variant = _codec.read_list()
-		var sync: Variant = _codec.read_list()
-		var input: Variant = _codec.read_list()
-		var custom: Variant = _codec.read_list()
-		if state == null or sync == null or input == null or custom == null:
-			return null
-		parsed.append([id, state, sync, input, custom])
-	return parsed
-
-
-func _tuned_read(data: PackedByteArray, count: int) -> Variant:
-	var at := 0
-	var size := data.size()
-	var parsed: Array = []
-	parsed.resize(count)
-	for e in count:
-		if at + 4 > size:
-			return null
-		var item: Array = [data.decode_u32(at), null, null, null, null]
-		at += 4
-		for part in range(1, 5):
-			if at >= size:
-				return null
-			var list_size := data.decode_u8(at)
-			at += 1
-			var values: Array = []
-			values.resize(list_size)
-			for i in list_size:
-				if at >= size:
-					return null
-				var tag := data.decode_u8(at)
-				at += 1
-				if tag == NetPackets.Tag.VECTOR3_MM:
-					if at + 9 > size:
-						return null
-					var x := (data.decode_u16(at) + data.decode_s8(at + 2) * 65536) * StateEncoding.MM
-					var y := (data.decode_u16(at + 3) + data.decode_s8(at + 5) * 65536) * StateEncoding.MM
-					var z := (data.decode_u16(at + 6) + data.decode_s8(at + 8) * 65536) * StateEncoding.MM
-					values[i] = Vector3(x, y, z).snapped(MM_VECTOR)
-					at += 9
-				elif tag == NetPackets.Tag.ANGLE_U16:
-					if at + 2 > size:
-						return null
-					values[i] = Vector2(data.decode_s16(at) * StateEncoding.U16_STEP, 0.0).x
-					at += 2
-				elif tag == NetPackets.Tag.BOOL_TRUE:
-					values[i] = true
-				elif tag == NetPackets.Tag.BOOL_FALSE:
-					values[i] = false
-				elif tag == NetPackets.Tag.INT8: # Claude 2026-11-07
-					if at + 1 > size:
-						return null
-					values[i] = data.decode_s8(at)
-					at += 1
-				elif tag == NetPackets.Tag.INT16: # Claude 2026-11-07
-					if at + 2 > size:
-						return null
-					values[i] = data.decode_s16(at)
-					at += 2
-				elif tag == NetPackets.Tag.INT32:
-					if at + 4 > size:
-						return null
-					values[i] = data.decode_s32(at)
-					at += 4
-				else:
-					return null
-			item[part] = values
-		parsed[e] = item
-	return parsed
 
 
 # --- Part two: timings -----------------------------------------------------------------------------
@@ -723,14 +840,10 @@ func _tuned_read(data: PackedByteArray, count: int) -> Variant:
 func _print_timings() -> void:
 	var writers: Array = [
 		["GDScript (NetPackets, the fallback)", _write_gdscript],
-		["GDScript tuned for speed", _tuned_write],
-		["C++, one call per list", _write_per_list],
 		["C++, one call for the world (what the game uses)", _write_native],
 	]
 	var readers: Array = [
 		["GDScript (NetPackets, the fallback)", _read_gdscript],
-		["GDScript tuned for speed", func() -> Variant: return _tuned_read(_world_bytes, PAWNS)],
-		["C++, one call per list", _read_per_list],
 		["C++, one call for the world (what the game uses)", func() -> Variant: return _codec.read_world(_world_bytes, 0, PAWNS)],
 	]
 	print("Writing a snapshot, %d bytes a pawn, microseconds per pawn:" % (_world_bytes.size() / PAWNS))

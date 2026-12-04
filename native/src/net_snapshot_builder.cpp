@@ -3,7 +3,9 @@
 
 #include <godot_cpp/core/class_db.hpp>
 
+#include <cmath>
 #include <cstring>
+#include <algorithm>
 
 namespace godot {
 
@@ -22,10 +24,49 @@ void NetSnapshotBuilder::begin(const Ref<NetCodec> &codec, Object *store, int64_
 	m_mask_bits = mask_bits;
 	m_entities.clear();
 	m_encoded.clear();
+	m_slowest = 1; // send rates off until set_send_rates
+	m_unacked_full_ticks = 0; // and deltas against unacknowledged fulls until set_unacked_full_ticks
+}
+
+void NetSnapshotBuilder::set_unacked_full_ticks(int64_t ticks) {
+	m_unacked_full_ticks = ticks;
+}
+
+void NetSnapshotBuilder::set_send_rates(double near, double far, int64_t slowest, int64_t snapshot_ticks) {
+	m_near = near;
+	m_far = far;
+	m_slowest = slowest;
+	m_snapshot_ticks = std::max<int64_t>(snapshot_ticks, 1);
+}
+
+int64_t NetSnapshotBuilder::send_interval(const Variant &position, const Variant &viewer, bool has_view, double view_yaw) const {
+	if (m_slowest <= 1 || position.get_type() != Variant::VECTOR3 || viewer.get_type() != Variant::VECTOR3) {
+		return 1;
+	}
+	// In doubles from the vectors' parts, as GDScript works it out (its floats are doubles), so the twins agree to the bit.
+	const Vector3 at = position;
+	const Vector3 from = viewer;
+	const double dx = double(at.x) - double(from.x);
+	const double dy = double(at.y) - double(from.y);
+	const double dz = double(at.z) - double(from.z);
+	double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+	if (has_view) {
+		const double flat = std::sqrt(dx * dx + dz * dz);
+		const double dot = flat > 0.01 ? (dx * -std::sin(view_yaw) + dz * -std::cos(view_yaw)) / flat : 1.0;
+		distance *= 2.0 - dot;
+	}
+	double t = 0.0;
+	if (m_far > m_near) {
+		t = std::clamp((distance - m_near) / (m_far - m_near), 0.0, 1.0);
+	} else if (distance > m_near) {
+		t = 1.0;
+	}
+	return 1 + int64_t(std::floor(t * double(m_slowest - 1) + 0.5));
 }
 
 void NetSnapshotBuilder::add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
-		const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at) {
+		const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at,
+		const Variant &position) {
 	EntityInfo info;
 	info.id = entity_id;
 	info.handle = handle;
@@ -36,6 +77,7 @@ void NetSnapshotBuilder::add_entity(int64_t entity_id, int64_t handle, int64_t o
 	info.hidden_drawing = hidden_drawing;
 	info.side = side;
 	info.side_changed_at = side_changed_at;
+	info.position = position;
 	m_entities.push_back(info);
 }
 
@@ -44,8 +86,11 @@ int64_t NetSnapshotBuilder::get_encoding_count() const {
 }
 
 Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &known, const Dictionary &baselines, Dictionary simulates,
-		Dictionary view_since, const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header) {
+		Dictionary view_since, const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header, const Variant &viewer,
+		bool has_view, double view_yaw, Dictionary last_sent, Dictionary full_sent) {
 	Dictionary result;
+	int64_t not_due = 0;
+	Dictionary in_full; // entity id -> true: going in full, so its full_sent is set once it's in a part
 	// The entities this client gets, in snapshot order, then ordered: its own, those the last snapshot had no room for, the rest.
 	std::vector<const PackedByteArray *> own, waited, rest;
 	std::vector<int32_t> own_ids, waited_ids, rest_ids;
@@ -69,6 +114,23 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 		if (baseline >= 0 && baseline < int64_t(view_since.get(id, -1))) {
 			baseline = -1;
 		}
+		// No acknowledged baseline, but it went in full lately: its changes since that full, which the client has unless it was lost.
+		bool unacked = false;
+		if (baseline < 0 && m_delta_enabled && full_sent.has(id)) {
+			const int64_t full_at = full_sent[id];
+			if (full_at < m_tick && m_tick - full_at <= m_unacked_full_ticks && full_at >= int64_t(view_since.get(id, -1))) {
+				baseline = full_at;
+				unacked = true;
+			}
+		}
+		// Far from the client and sent recently: not due yet (before encoding, so it costs nothing).
+		if (!simulates_it && last_sent.has(id)) {
+			const int64_t interval = send_interval(entity.position, viewer, has_view, view_yaw);
+			if (interval > 1 && m_tick - int64_t(last_sent[id]) < interval * m_snapshot_ticks) {
+				not_due++;
+				continue;
+			}
+		}
 		// Shared between clients: one encoding per entity, baseline and whether the client simulates it.
 		const uint64_t key = (uint64_t(index) << 34) | (uint64_t(baseline + 1) << 1) | (simulates_it ? 1u : 0u);
 		auto found = m_encoded.find(key);
@@ -83,10 +145,15 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 			found = m_encoded.emplace(key, made).first;
 		}
 		const Encoded &made = found->second;
-		// Nothing changed since its baseline, which is recent: left out. Its baseline isn't refreshed, so it goes again later.
-		if (made.unchanged && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks && entity.side_changed_at <= baseline) {
+		// Nothing changed since its baseline, which is recent and acknowledged: left out. Its baseline isn't refreshed, so it goes again
+		// later. Not against an unacknowledged full: if that was lost, the client has nothing of it.
+		if (made.unchanged && !unacked && m_skip_unchanged && !simulates_it && m_tick - baseline < m_refresh_ticks &&
+				entity.side_changed_at <= baseline) {
 			skipped++;
 			continue;
+		}
+		if (baseline < 0) {
+			in_full[id] = true;
 		}
 		if (entity.owner == peer) {
 			own.push_back(&made.bytes);
@@ -159,11 +226,19 @@ Dictionary NetSnapshotBuilder::build_for_peer(int64_t peer, const Dictionary &kn
 		entity_bytes += int64_t(bytes.size());
 		packets.push_back(packet);
 		ids_by_part.push_back(part_ids[size_t(i)]);
+		const PackedInt32Array &sent = part_ids[size_t(i)];
+		for (int64_t k = 0; k < sent.size(); ++k) {
+			last_sent[sent[k]] = m_tick;
+			if (in_full.has(sent[k])) {
+				full_sent[sent[k]] = m_tick;
+			}
+		}
 	}
 	result["packets"] = packets;
 	result["part_ids"] = ids_by_part;
 	result["left_out"] = left_out;
 	result["skipped_unchanged"] = skipped;
+	result["not_due"] = not_due;
 	result["entity_bytes"] = entity_bytes;
 	return result;
 }
@@ -173,11 +248,14 @@ void NetSnapshotBuilder::_bind_methods() {
 								 "unchanged_refresh_ticks", "part_bytes", "max_parts", "delta_id_bit", "mask_bits"),
 			&NetSnapshotBuilder::begin);
 	ClassDB::bind_method(D_METHOD("add_entity", "entity_id", "handle", "owner_peer", "predicted", "state_encodings", "hidden_simulating",
-								 "hidden_drawing", "side", "side_changed_at"),
-			&NetSnapshotBuilder::add_entity);
+								 "hidden_drawing", "side", "side_changed_at", "position"),
+			&NetSnapshotBuilder::add_entity, DEFVAL(Variant()));
+	ClassDB::bind_method(D_METHOD("set_send_rates", "near", "far", "slowest", "snapshot_ticks"), &NetSnapshotBuilder::set_send_rates);
+	ClassDB::bind_method(D_METHOD("set_unacked_full_ticks", "ticks"), &NetSnapshotBuilder::set_unacked_full_ticks);
+	ClassDB::bind_method(D_METHOD("send_interval", "position", "viewer", "has_view", "view_yaw"), &NetSnapshotBuilder::send_interval);
 	ClassDB::bind_method(D_METHOD("build_for_peer", "peer", "known", "baselines", "simulates", "view_since", "left_out_before", "budget",
-								 "header"),
-			&NetSnapshotBuilder::build_for_peer);
+								 "header", "viewer", "has_view", "view_yaw", "last_sent", "full_sent"),
+			&NetSnapshotBuilder::build_for_peer, DEFVAL(Variant()), DEFVAL(false), DEFVAL(0.0), DEFVAL(Dictionary()), DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("get_encoding_count"), &NetSnapshotBuilder::get_encoding_count);
 }
 

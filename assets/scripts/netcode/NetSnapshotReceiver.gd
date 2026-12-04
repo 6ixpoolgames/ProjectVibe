@@ -87,12 +87,17 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		var entity_id: int = item[0] & ~session.DELTA_ID_BIT
 		var entity: NetworkEntity = session.get_entity(entity_id)
 		if entity == null or entity.state == null:
+			# A full entry is kept as a baseline even before this machine has heard of the entity: snapshots are unreliable and
+			# spawns reliable, on another channel, so a snapshot can overtake the spawn, and the server sends its next changes against
+			# that full without waiting for an acknowledgement (NetworkSession.unacked_full_baseline_ticks). Dropping it cost ~200
+			# deltas a client that couldn't be rebuilt, each pawn then waiting for another full. A despawn forgets it.
+			if not (item[0] & session.DELTA_ID_BIT):
+				keep_baseline(entity_id, tick, item[1])
 			if session.spawn_queue.has(entity_id):
-				# Its spawn is here but waits to be built (max_builds_per_frame). A full entry is kept, as a baseline and to apply at the
-				# build, so the part is still acknowledged: building late mustn't cost resends and lost baselines. A delta can't be
-				# rebuilt without the entity's encodings, so that one hurries its build and holds the part back.
+				# Its spawn is here but waits to be built (max_builds_per_frame). A full entry is also kept to apply at the build, so
+				# the part is still acknowledged: building late mustn't cost resends and lost baselines. A delta can't be rebuilt
+				# without the entity's encodings, so that one hurries its build and holds the part back.
 				if not (item[0] & session.DELTA_ID_BIT):
-					keep_baseline(entity_id, tick, item[1])
 					session.spawn_queue.keep_entry(entity_id, tick, item)
 					continue
 				session.spawn_queue.hurry(entity_id)

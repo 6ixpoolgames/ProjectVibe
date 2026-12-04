@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <cstdint>
+#include <vector>
 #include <algorithm>
 
 using namespace godot;
@@ -42,6 +44,10 @@ enum Tag : uint8_t {
 	// A Vector3i in 1 or 2 bytes an axis: how a vector's change from the baseline goes in a delta (in steps of its encoding).
 	TAG_VECTOR3I_8,
 	TAG_VECTOR3I_16,
+	// An int array's change from its baseline, slot by slot (a timeline's state, a status manager's effects).
+	TAG_INT_ARRAY_PATCH,
+	// An int array whole, each number a zigzagged variable-length int.
+	TAG_INT_ARRAY,
 };
 
 bool fits_section(const Array &value);
@@ -49,15 +55,87 @@ int64_t steps_of(double value, double step);
 bool in_step_range(const Vector3 &v, double step);
 bool fits_patch(const Array &value);
 bool fits_record(const Variant &record);
+bool is_int_patch(const Variant &value);
 
 // The encoding numbers and the rounding steps (MM, CM, PI_VALUE, TAU_VALUE, U16_STEP and BYTE_STEP) come from state_encoding.h,
 // shared with StateStore.
 using namespace state_encoding;
 
-const int64_t PROTOCOL_VERSION = 8; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
+const int64_t PROTOCOL_VERSION = 10; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
 const int64_t WORLD_ENTRY_SIZE = 8; // the same as NetPackets.WORLD_ENTRY_SIZE
 const int64_t MAX_LIST_SIZE = 255;
 const int64_t INT24_LIMIT = 8388607;
+// An int array patch's slot changes are smaller than this in size, so their zigzag form fits 63 bits (NetDeltas.INT_PATCH_LIMIT).
+const int64_t INT_PATCH_LIMIT = int64_t(1) << 62;
+const int64_t VARINT_MAX_BYTES = 9; // NetPackets.VARINT_MAX_BYTES
+// A snapshot entity's layout (NetPackets.write_world): the delta bit of its id in the list, the most masks a delta holds, the entries
+// a mask covers (NetDeltas.MASK_BITS), and its flags, the low 4 bits of its first varint.
+const int64_t DELTA_ID_BIT = int64_t(1) << 31;
+const int64_t MAX_DELTA_MASKS = 9;
+const int64_t DELTA_MASK_BITS = 30;
+const uint64_t HAS_DELTA = 1;
+const uint64_t HAS_SYNC = 2;
+const uint64_t HAS_INPUT = 4;
+const uint64_t HAS_CUSTOM = 8;
+
+int64_t bit_count(int64_t value) {
+	int64_t count = 0;
+	while (value != 0) {
+		count += value & 1;
+		value >>= 1;
+	}
+	return count;
+}
+
+// How many masks a delta's state list holds, or 0 if it isn't that shape. The same as NetPackets._delta_mask_count.
+int64_t delta_mask_count(const Array &values) {
+	if (values.size() < 2 || values.size() > MAX_LIST_SIZE || values[0].get_type() != Variant::INT || int64_t(values[0]) < 0) {
+		return 0;
+	}
+	int64_t changed = 0;
+	const int64_t last = values.size() - 1 < MAX_DELTA_MASKS ? values.size() - 1 : MAX_DELTA_MASKS;
+	for (int64_t m = 1; m <= last; ++m) {
+		if (values[m].get_type() != Variant::INT) {
+			return 0;
+		}
+		const int64_t mask = values[m];
+		if (mask < 0 || mask >= (int64_t(1) << DELTA_MASK_BITS)) {
+			return 0;
+		}
+		changed += bit_count(mask);
+		if (1 + m + changed == values.size()) {
+			return m;
+		}
+	}
+	return 0;
+}
+
+// 0, -1, 1, -2, 2... as 0, 1, 2, 3, 4. The same as NetPackets.zigzag; the size is under INT_PATCH_LIMIT, so nothing overflows.
+uint64_t zigzag(int64_t value) {
+	return value >= 0 ? uint64_t(value) * 2 : uint64_t(-value) * 2 - 1;
+}
+
+int64_t unzigzag(uint64_t value) {
+	return (value & 1) ? -int64_t(value >> 1) - 1 : int64_t(value >> 1);
+}
+
+// Over the full 64 bits: the same as NetPackets.zigzag64 and unzigzag64.
+uint64_t zigzag64(int64_t value) {
+	return (uint64_t(value) << 1) ^ uint64_t(value >> 63);
+}
+
+int64_t unzigzag64(uint64_t value) {
+	return int64_t((value >> 1) ^ (uint64_t(0) - (value & 1)));
+}
+
+int64_t varint_size(uint64_t value) {
+	int64_t size = 1;
+	while (value >= 128) {
+		value >>= 7;
+		size += 1;
+	}
+	return size;
+}
 
 // The engine's own wrapf and roundi. godot-cpp's Math::wrapf is 32-bit and leaves out the check at the top of the range, so
 // using it could round an angle differently from GDScript.
@@ -215,9 +293,30 @@ void NetCodec::write_plain(const Variant &value) {
 		case Variant::OBJECT:
 			put_u8(TAG_MISSING); // objects never go over the wire
 			break;
+		case Variant::PACKED_INT32_ARRAY:
+		case Variant::PACKED_INT64_ARRAY: {
+			// Each number as a variable-length int, as NetPackets does: these hold ticks, ids and counts more often than not.
+			const int64_t count = value.get_type() == Variant::PACKED_INT32_ARRAY ? PackedInt32Array(value).size() : PackedInt64Array(value).size();
+			if (count <= 255) {
+				write_int_array(value);
+				break;
+			}
+			const PackedByteArray encoded = UtilityFunctions::var_to_bytes(value);
+			put_u8(TAG_OTHER);
+			put_u32((uint32_t)encoded.size());
+			const size_t at = m_written.size();
+			m_written.resize(at + encoded.size());
+			std::memcpy(m_written.data() + at, encoded.ptr(), encoded.size());
+			break;
+		}
 		case Variant::ARRAY: {
-			// A record section or its patch (the ability section) in its own compact layout; any other list as Godot encodes it.
+			// A record section or its patch (the ability section) in its own compact layout, an int array's patch in its own; any
+			// other list as Godot encodes it.
 			const Array list = value;
+			if (is_int_patch(list)) {
+				write_int_patch(list);
+				break;
+			}
 			if (fits_patch(list)) {
 				write_record_patch(list);
 				break;
@@ -348,6 +447,145 @@ void NetCodec::write_record_patch(const Array &patch) {
 	}
 }
 
+void NetCodec::put_varint(uint64_t value) {
+	while (value >= 128) {
+		put_u8(uint8_t((value & 127) | 128));
+		value >>= 7;
+	}
+	put_u8(uint8_t(value));
+}
+
+void NetCodec::write_int_array(const Variant &value) {
+	put_u8(TAG_INT_ARRAY);
+	if (value.get_type() == Variant::PACKED_INT32_ARRAY) {
+		const PackedInt32Array numbers = value;
+		put_u8(0);
+		put_u8((uint8_t)numbers.size());
+		for (int64_t i = 0; i < numbers.size(); ++i) {
+			put_varint(zigzag64(numbers[i]));
+		}
+		return;
+	}
+	const PackedInt64Array numbers = value;
+	put_u8(1);
+	put_u8((uint8_t)numbers.size());
+	for (int64_t i = 0; i < numbers.size(); ++i) {
+		put_varint(zigzag64(numbers[i]));
+	}
+}
+
+bool NetCodec::read_int_array(Variant &out) {
+	if (get_available_bytes() < 2) {
+		return false;
+	}
+	const int64_t kind = m_read[m_read_at];
+	const int64_t size = m_read[m_read_at + 1];
+	m_read_at += 2;
+	if (kind > 1) {
+		return false;
+	}
+	PackedInt32Array narrow;
+	PackedInt64Array wide;
+	for (int64_t i = 0; i < size; ++i) {
+		uint64_t read = 0;
+		bool ended = false;
+		for (int64_t b = 0; b < 10; ++b) {
+			if (get_available_bytes() < 1) {
+				return false;
+			}
+			const uint8_t byte = m_read[m_read_at];
+			m_read_at += 1;
+			if (b == 9 && byte > 1) {
+				return false; // past bit 63
+			}
+			read |= uint64_t(byte & 127) << (7 * b);
+			if (byte < 128) {
+				ended = true;
+				break;
+			}
+		}
+		if (!ended) {
+			return false;
+		}
+		const int64_t number = unzigzag64(read);
+		if (kind == 0) {
+			if (number > 2147483647LL || number < -2147483648LL) {
+				return false;
+			}
+			narrow.push_back(int32_t(number));
+		} else {
+			wide.push_back(number);
+		}
+	}
+	if (kind == 0) {
+		out = narrow;
+	} else {
+		out = wide;
+	}
+	return true;
+}
+
+void NetCodec::write_int_patch(const Array &patch) {
+	const PackedInt64Array changes = patch[3];
+	put_u8(TAG_INT_ARRAY_PATCH);
+	put_u8((uint8_t)(int64_t)patch[1]);
+	put_u8((uint8_t)(int64_t)patch[2]);
+	put_u8((uint8_t)(changes.size() / 2));
+	for (int64_t k = 0; k < changes.size(); k += 2) {
+		put_u8((uint8_t)changes[k]);
+		put_varint(zigzag(changes[k + 1]));
+	}
+}
+
+bool NetCodec::read_int_patch(Variant &out) {
+	if (get_available_bytes() < 3) {
+		return false;
+	}
+	const int64_t kind = m_read[m_read_at];
+	const int64_t size = m_read[m_read_at + 1];
+	const int64_t count = m_read[m_read_at + 2];
+	m_read_at += 3;
+	if (kind > 1 || size == 0 || count > size) {
+		return false;
+	}
+	PackedInt64Array changes;
+	for (int64_t i = 0; i < count; ++i) {
+		if (get_available_bytes() < 1) {
+			return false;
+		}
+		const int64_t index = m_read[m_read_at];
+		m_read_at += 1;
+		uint64_t change = 0;
+		bool ended = false;
+		for (int64_t b = 0; b < VARINT_MAX_BYTES; ++b) {
+			if (get_available_bytes() < 1) {
+				return false;
+			}
+			const uint8_t byte = m_read[m_read_at];
+			m_read_at += 1;
+			change |= uint64_t(byte & 127) << (7 * b);
+			if (byte < 128) {
+				ended = true;
+				break;
+			}
+		}
+		// 9 bytes of 7 bits never reach bit 63, but they can reach 2^62: past the limit, refused as GDScript refuses it.
+		const int64_t value = unzigzag(change);
+		if (!ended || index >= size || value >= INT_PATCH_LIMIT || value <= -INT_PATCH_LIMIT) {
+			return false;
+		}
+		changes.push_back(index);
+		changes.push_back(value);
+	}
+	Array patch;
+	patch.push_back(StringName("~i"));
+	patch.push_back(kind);
+	patch.push_back(size);
+	patch.push_back(changes);
+	out = patch;
+	return true;
+}
+
 void NetCodec::begin_write() {
 	m_written.clear(); // keeps its memory, so later packets don't allocate
 }
@@ -366,15 +604,50 @@ void NetCodec::write_list(const Array &values, const Array &encodings) {
 
 PackedByteArray NetCodec::write_world(const Array &entries) {
 	begin_write();
-	const Array no_encodings;
 	for (int64_t at = 0; at + WORLD_ENTRY_SIZE <= entries.size(); at += WORLD_ENTRY_SIZE) {
-		put_u32((uint32_t)(int64_t)entries[at]);
-		write_list(entries[at + 1], entries[at + 2]);
-		write_list(entries[at + 3], entries[at + 4]);
-		write_list(entries[at + 5], entries[at + 6]);
-		write_list(entries[at + 7], no_encodings);
+		write_entity(entries[at], entries[at + 1], entries[at + 2], entries[at + 3], entries[at + 4], entries[at + 5], entries[at + 6],
+				entries[at + 7]);
 	}
 	return get_written();
+}
+
+void NetCodec::write_entity(int64_t id, const Array &state, const Array &state_encodings, const Array &sync, const Array &sync_encodings,
+		const Array &input, const Array &input_encodings, const Array &custom) {
+	const bool delta = (id & DELTA_ID_BIT) != 0;
+	const uint64_t flags = (delta ? HAS_DELTA : 0) | (sync.is_empty() ? 0 : HAS_SYNC) | (input.is_empty() ? 0 : HAS_INPUT) |
+			(custom.is_empty() ? 0 : HAS_CUSTOM);
+	put_varint((uint64_t(id & 0x7FFFFFFF) << 4) | flags);
+	if (delta) {
+		write_delta_state(state, state_encodings);
+	} else {
+		write_list(state, state_encodings);
+	}
+	const Array no_encodings;
+	if (!sync.is_empty()) {
+		write_list(sync, sync_encodings);
+	}
+	if (!input.is_empty()) {
+		write_list(input, input_encodings);
+	}
+	if (!custom.is_empty()) {
+		write_list(custom, no_encodings);
+	}
+}
+
+void NetCodec::write_delta_state(const Array &values, const Array &encodings) {
+	const int64_t masks = delta_mask_count(values);
+	put_u8((uint8_t)masks);
+	if (masks == 0) {
+		write_list(values, encodings);
+		return;
+	}
+	put_varint(uint64_t(int64_t(values[0])));
+	for (int64_t m = 0; m < masks; ++m) {
+		put_varint(uint64_t(int64_t(values[1 + m])));
+	}
+	for (int64_t k = 1 + masks; k < values.size(); ++k) {
+		write_value(values[k], k < encodings.size() ? encoding_id(encodings[k]) : (int)ENC_AUTO);
+	}
 }
 
 PackedByteArray NetCodec::get_written() const {
@@ -540,6 +813,10 @@ bool NetCodec::read_value(Variant &out) {
 			out = Vector3i(axes[0], axes[1], axes[2]);
 			return true;
 		}
+		case TAG_INT_ARRAY_PATCH:
+			return read_int_patch(out);
+		case TAG_INT_ARRAY:
+			return read_int_array(out);
 		case TAG_RECORDS:
 		case TAG_RECORD_PATCH: {
 			// Never one inside another: their fields are read with read_value, so a packet nesting them over and over would recurse
@@ -710,19 +987,89 @@ Variant NetCodec::read_list() {
 	return out;
 }
 
+bool NetCodec::get_varint(uint64_t &out) {
+	out = 0;
+	for (int64_t b = 0; b < VARINT_MAX_BYTES; ++b) {
+		if (get_available_bytes() < 1) {
+			return false;
+		}
+		const uint8_t byte = m_read[m_read_at];
+		m_read_at += 1;
+		out |= uint64_t(byte & 127) << (7 * b);
+		if (byte < 128) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool NetCodec::read_delta_state(Array &out) {
+	if (get_available_bytes() < 1) {
+		return false;
+	}
+	const int64_t masks = m_read[m_read_at];
+	m_read_at += 1;
+	if (masks == 0) {
+		return read_list_into(out);
+	}
+	if (masks > MAX_DELTA_MASKS) {
+		return false;
+	}
+	uint64_t ticks_back = 0;
+	if (!get_varint(ticks_back)) {
+		return false;
+	}
+	out.clear();
+	out.push_back(int64_t(ticks_back));
+	int64_t changed = 0;
+	for (int64_t m = 0; m < masks; ++m) {
+		uint64_t mask = 0;
+		if (!get_varint(mask) || mask >= (uint64_t(1) << DELTA_MASK_BITS)) {
+			return false;
+		}
+		out.push_back(int64_t(mask));
+		changed += bit_count(int64_t(mask));
+	}
+	if (1 + masks + changed > MAX_LIST_SIZE) {
+		return false;
+	}
+	for (int64_t k = 0; k < changed; ++k) {
+		Variant value;
+		if (!read_value(value)) {
+			return false;
+		}
+		out.push_back(value);
+	}
+	return true;
+}
+
 Variant NetCodec::read_world(const PackedByteArray &bytes, int64_t start, int64_t count) {
 	begin_read(bytes);
-	// An entity takes at least 8 bytes, so a forged count can't ask for a huge list here.
-	if (start < 0 || start > m_read_size || count < 0 || count > (m_read_size - start) / 8) {
+	// An entity takes at least 2 bytes, so a forged count can't ask for a huge list here.
+	if (start < 0 || start > m_read_size || count < 0 || count > (m_read_size - start) / 2) {
 		return Variant();
 	}
 	m_read_at = start;
 	Array out;
 	out.resize(count);
 	for (int64_t i = 0; i < count; i++) {
-		const int64_t id = read_u32();
+		uint64_t head = 0;
+		if (!get_varint(head) || (head >> 4) > 0x7FFFFFFF) {
+			return Variant();
+		}
+		int64_t id = int64_t(head >> 4);
 		Array state, sync, input, custom;
-		if (!read_list_into(state) || !read_list_into(sync) || !read_list_into(input) || !read_list_into(custom)) {
+		bool read = true;
+		if (head & HAS_DELTA) {
+			id |= DELTA_ID_BIT;
+			read = read_delta_state(state);
+		} else {
+			read = read_list_into(state);
+		}
+		read = read && (!(head & HAS_SYNC) || read_list_into(sync));
+		read = read && (!(head & HAS_INPUT) || read_list_into(input));
+		read = read && (!(head & HAS_CUSTOM) || read_list_into(custom));
+		if (!read) {
 			return Variant();
 		}
 		Array item;
@@ -830,6 +1177,104 @@ bool same_value(const Variant &a, const Variant &b) {
 	return a.get_type() == b.get_type() && a == b;
 }
 
+// True for an int array's patch that fits its wire layout. The same as NetDeltas.is_int_patch.
+bool is_int_patch(const Variant &value) {
+	if (value.get_type() != Variant::ARRAY) {
+		return false;
+	}
+	const Array patch = value;
+	if (patch.size() != 4 || patch[0].get_type() != Variant::STRING_NAME || StringName(patch[0]) != StringName("~i")) {
+		return false;
+	}
+	if (patch[1].get_type() != Variant::INT || patch[2].get_type() != Variant::INT || patch[3].get_type() != Variant::PACKED_INT64_ARRAY) {
+		return false;
+	}
+	const int64_t kind = patch[1];
+	const int64_t size = patch[2];
+	if (kind < 0 || kind > 1 || size < 1 || size > 255) {
+		return false;
+	}
+	const PackedInt64Array changes = patch[3];
+	if (changes.size() % 2 != 0 || changes.size() / 2 > size) {
+		return false;
+	}
+	for (int64_t k = 0; k < changes.size(); k += 2) {
+		if (changes[k] < 0 || changes[k] >= size || changes[k + 1] >= INT_PATCH_LIMIT || changes[k + 1] <= -INT_PATCH_LIMIT) {
+			return false;
+		}
+	}
+	return true;
+}
+
+// An int array's change from its baseline, slot by slot: ["~i", kind, size, [slot, change, ...]], the baseline cut or grown to the new
+// size first (new slots 0). Nil when they aren't int arrays of one kind with 1 to 255 slots (the baseline 0 to 255), nothing changed,
+// a change is too big, or the whole array would be as small. The same as NetDeltas.int_array_patch, byte for byte (both work out the
+// sizes the same way).
+Variant int_array_patch(const Variant &now, const Variant &then) {
+	int64_t kind = -1;
+	if (now.get_type() == Variant::PACKED_INT32_ARRAY && then.get_type() == Variant::PACKED_INT32_ARRAY) {
+		kind = 0;
+	} else if (now.get_type() == Variant::PACKED_INT64_ARRAY && then.get_type() == Variant::PACKED_INT64_ARRAY) {
+		kind = 1;
+	} else {
+		return Variant();
+	}
+	// Read as int64 either way, as GDScript does.
+	std::vector<int64_t> a;
+	std::vector<int64_t> b;
+	if (kind == 0) {
+		const PackedInt32Array n = now;
+		const PackedInt32Array t = then;
+		a.assign(n.ptr(), n.ptr() + n.size());
+		b.assign(t.ptr(), t.ptr() + t.size());
+	} else {
+		const PackedInt64Array n = now;
+		const PackedInt64Array t = then;
+		a.assign(n.ptr(), n.ptr() + n.size());
+		b.assign(t.ptr(), t.ptr() + t.size());
+	}
+	const int64_t size = int64_t(a.size());
+	const int64_t old_size = int64_t(b.size());
+	if (size == 0 || size > 255 || old_size > 255) {
+		return Variant();
+	}
+	PackedInt64Array changes;
+	int64_t patch_bytes = 4; // its tag, kind, size and count
+	for (int64_t i = 0; i < size; ++i) {
+		const int64_t x = a[i];
+		const int64_t y = i < old_size ? b[i] : 0;
+		if (x == y) {
+			continue;
+		}
+		// x - y checked before it's worked out, as it could overflow 64 bits.
+		if ((y < 0 && x > INT64_MAX + y) || (y > 0 && x < INT64_MIN + y)) {
+			return Variant();
+		}
+		const int64_t change = x - y;
+		if (change >= INT_PATCH_LIMIT || change <= -INT_PATCH_LIMIT) {
+			return Variant();
+		}
+		changes.push_back(i);
+		changes.push_back(change);
+		patch_bytes += 1 + varint_size(zigzag(change));
+	}
+	// Whole, it goes as OTHER: a tag, a length, Godot's header (type and count), then each slot.
+	// Whole, it takes its tag, kind and count, then each number (NetPackets.int_array_bytes).
+	int64_t whole_bytes = 3;
+	for (int64_t i = 0; i < size; ++i) {
+		whole_bytes += varint_size(zigzag64(a[i]));
+	}
+	if ((changes.is_empty() && old_size == size) || patch_bytes >= whole_bytes) {
+		return Variant();
+	}
+	Array patch;
+	patch.push_back(StringName("~i"));
+	patch.push_back(kind);
+	patch.push_back(size);
+	patch.push_back(changes);
+	return patch;
+}
+
 // The patch: ["~p", changed, added, removed]. changed: [index, mask, each changed value], the record by its index in the baseline
 // (both sides hold it sorted by name), the mask's bit k for value k + 1 (the name never changes); added: whole new records; removed:
 // baseline indices. The same as NetworkSession._record_patch in GDScript.
@@ -861,7 +1306,9 @@ Array record_patch(const Array &now, const Array &then) {
 		for (int64_t k = 1; k < record.size(); ++k) {
 			if (!same_value(record[k], old[k])) {
 				mask |= int64_t(1) << (k - 1);
-				values.push_back(record[k]);
+				// An int array field (a timeline's state, changing a slot or two a tick while it runs): only the slots that changed.
+				const Variant int_patch = int_array_patch(record[k], old[k]);
+				values.push_back(int_patch.get_type() == Variant::ARRAY ? int_patch : record[k]);
 			}
 		}
 		if (mask != 0) {
@@ -945,6 +1392,12 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 			codes[at++] = raw;
 			continue;
 		}
+		const Variant int_patch = int_array_patch(value, before); // an int array: only the slots that changed, when that's smaller
+		if (int_patch.get_type() == Variant::ARRAY) {
+			values[at] = int_patch;
+			codes[at++] = raw;
+			continue;
+		}
 		// A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis instead of 3.
 		if (value.get_type() == Variant::VECTOR3 && before.get_type() == Variant::VECTOR3) {
 			const int encoding = i < encodings.size() ? encoding_id(encodings[i]) : ENC_RAW;
@@ -988,7 +1441,6 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 			now[c] = now_cells[c];
 		}
 	}
-	const Array no_encodings;
 	if (baseline >= 0 && !now.is_empty()) {
 		int64_t then_width = 0;
 		const Variant *then_cells = states->peek_row(handle, baseline, then_width);
@@ -1002,11 +1454,7 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 			if (!lists.is_empty()) {
 				const Array values = lists[0];
 				begin_write();
-				put_u32(uint32_t(entity_id | delta_id_bit));
-				write_list(values, lists[1]);
-				write_list(extras[0], extras[1]);
-				write_list(extras[2], extras[3]);
-				write_list(extras[4], no_encodings);
+				write_entity(entity_id | delta_id_bit, values, lists[1], extras[0], extras[1], extras[2], extras[3], extras[4]);
 				result.push_back(get_written());
 				result.push_back(values.size() == 1 + (width + mask_bits - 1) / mask_bits);
 				return result;
@@ -1023,11 +1471,7 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 		}
 	}
 	begin_write();
-	put_u32(uint32_t(entity_id));
-	write_list(now, state_encodings);
-	write_list(extras[0], extras[1]);
-	write_list(extras[2], extras[3]);
-	write_list(extras[4], no_encodings);
+	write_entity(entity_id, now, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
 	result.push_back(get_written());
 	result.push_back(false);
 	return result;

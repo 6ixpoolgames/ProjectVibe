@@ -33,12 +33,25 @@ public:
 	// its state encodings, the entries hidden from a client that simulates it and from one that only draws it, its lists beside the
 	// state ([sync values, sync encodings, input values, input encodings, custom values]) and the tick those last changed.
 	void add_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, const Array &state_encodings,
-			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at);
+			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t side_changed_at,
+			const Variant &position = Variant());
+	// Send rates by distance (NetworkSession's Send rates group): within near every snapshot, growing to slowest snapshots apart at far.
+	// snapshot_ticks: ticks between snapshots. Off (every entity every snapshot) until set, or with slowest 1.
+	void set_send_rates(double near, double far, int64_t slowest, int64_t snapshot_ticks);
+	// Deltas against an unacknowledged full send (NetworkSession.unacked_full_baseline_ticks): for up to this many ticks after an
+	// entity went to a client in full, with no acknowledged baseline. Off (0) until set.
+	void set_unacked_full_ticks(int64_t ticks);
 	// One client's snapshot: as NetSnapshotSender._build_for_peer_gd. known, baselines, simulates, view_since and left_out_before are
 	// the client's records (entity id -> ...); simulates and view_since are updated in place. Encodings are shared between the clients of
 	// this snapshot. Returns {packets, part_ids, left_out, skipped_unchanged, entity_bytes}.
+	// viewer (a Vector3, or nil), has_view and view_yaw: where the client sees from, for send rates; last_sent (entity id -> the tick it
+	// last went to this client) is read and updated in place, and so is full_sent (entity id -> the tick it last went in full).
+	// Returns {packets, part_ids, left_out, skipped_unchanged, not_due, entity_bytes}.
 	Dictionary build_for_peer(int64_t peer, const Dictionary &known, const Dictionary &baselines, Dictionary simulates, Dictionary view_since,
-			const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header);
+			const Dictionary &left_out_before, int64_t budget, const PackedByteArray &header, const Variant &viewer = Variant(),
+			bool has_view = false, double view_yaw = 0.0, Dictionary last_sent = Dictionary(), Dictionary full_sent = Dictionary());
+	// How many snapshots apart an entity at position goes to a client seeing from viewer: NetSnapshotSender.send_interval's twin.
+	int64_t send_interval(const Variant &position, const Variant &viewer, bool has_view, double view_yaw) const;
 	// How many encodings this snapshot has made, for diagnostics.
 	int64_t get_encoding_count() const;
 
@@ -56,6 +69,7 @@ private:
 		PackedInt32Array hidden_drawing;
 		Array side;
 		int64_t side_changed_at = 0;
+		Variant position;
 	};
 	struct Encoded {
 		PackedByteArray bytes;
@@ -73,6 +87,11 @@ private:
 	int64_t m_max_parts = 255;
 	int64_t m_delta_id_bit = 0;
 	int64_t m_mask_bits = 32;
+	double m_near = 0.0;
+	double m_far = 0.0;
+	int64_t m_slowest = 1;
+	int64_t m_snapshot_ticks = 1;
+	int64_t m_unacked_full_ticks = 0;
 	std::vector<EntityInfo> m_entities;
 	// (entity index, baseline, simulates) packed in one key -> its encoding.
 	std::unordered_map<uint64_t, Encoded> m_encoded;

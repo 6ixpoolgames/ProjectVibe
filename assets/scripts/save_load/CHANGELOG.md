@@ -9,6 +9,10 @@ Save and load is this folder: `SaveGame` (saving, loading and the file format). 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-04
+
+- **Format 2**: saved state uses the codec's protocol 9, where int arrays of up to 255 slots have their own compact encoding. Version 1 saves still load (their arrays are in Godot's encoding, which the reader still knows).
+
 ## 2026-12-02
 
 - **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md).
