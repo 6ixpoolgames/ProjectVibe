@@ -27,12 +27,21 @@ var _sync_encodings: Array = [&"raw"]
 var _input_encodings: Array = [&"vector3_mm", &"raw", &"raw", &"raw", &"vector3_mm", &"float"]
 var _world_bytes: PackedByteArray
 var _entries: Array = []
+# Claude 2026-12-05 (ClientSnapshotDecoder): every delta rebuilt in these checks goes through both twins of apply_changes.
+var _decoder: Object = null
+var _rebuilds_compared := 0
+var _rebuilds_differing: Array[String] = []
 
 
 func _ready() -> void:
 	_rng.seed = 20261105
 	await get_tree().process_frame
 	_make_world()
+	if ClassDB.class_exists(&"ClientSnapshotDecoder"):
+		_decoder = ClassDB.instantiate(&"ClientSnapshotDecoder")
+		_decoder.setup(NetworkSessionSingleton.BASELINE_RING, NetworkSessionSingleton.DELTA_MASK_BITS)
+	else:
+		_check(false, "the navcore library has ClientSnapshotDecoder (rebuild native/ with the editor closed)")
 	_check_random_lists(20000)
 	_check_cut_short_packets(300)
 	_check_garbage(3000)
@@ -47,6 +56,10 @@ func _ready() -> void:
 	_check_hostile_int_patches()
 	_check_int_arrays_whole(3000)
 	_check_delta_worlds(2000) # Claude 2026-12-04 (bandwidth A3: the compact entity framing)
+	_check_broken_deltas(4000) # Claude 2026-12-05 (ClientSnapshotDecoder)
+	_check(_rebuilds_compared > 10000 and _rebuilds_differing.is_empty(),
+			"delta rebuilds: NetDeltas.apply_changes and ClientSnapshotDecoder.apply_changes agree on all %d (%d differ%s)" % [
+			_rebuilds_compared, _rebuilds_differing.size(), "" if _rebuilds_differing.is_empty() else "; first: " + _rebuilds_differing[0]])
 	print("")
 	if _failed == 0:
 		_print_timings()
@@ -146,6 +159,60 @@ func _random_list() -> Array:
 
 
 ## Exactly equal: same type, same bits. A plain == would say NaN differs from itself, and 0.0 equals -0.0.
+## NetDeltas.apply_changes, and the same in C++ (ClientSnapshotDecoder) compared with it: the same result, or both refusing.
+func _apply_both(base: Array, delta: Array, encodings: Array, allow_patches := true) -> Variant:
+	var expected: Variant = NetDeltas.apply_changes(base, delta, encodings, allow_patches)
+	if _decoder:
+		var native: Variant = _decoder.apply_changes(base, delta, encodings, allow_patches)
+		_rebuilds_compared += 1
+		if not _same_lists(expected, native) and _rebuilds_differing.size() < 5:
+			_rebuilds_differing.append("%s against %s: %s vs %s" % [str(delta).left(120), str(base).left(80), str(expected).left(80), str(native).left(80)])
+		elif not _same_lists(expected, native):
+			_rebuilds_differing.append("")
+	return expected
+
+
+## Claude 2026-12-05 (ClientSnapshotDecoder): deltas off the wire can be anything. Real deltas of random lists, then broken: a value
+## dropped or added, a mask changed, a value swapped for another type, a Vector3i where the baseline holds something else, patches
+## cut or garbled. Both twins give the same list or both refuse.
+func _check_broken_deltas(count: int) -> void:
+	var refused := 0
+	for n in count:
+		var now := _random_list()
+		var then := now.duplicate()
+		for i in then.size():
+			if _rng.randf() < 0.4:
+				then[i] = _random_value()
+		var encodings: Array = []
+		for i in now.size():
+			encodings.append(_random_encoding())
+		var lists: Array = NetDeltas.delta_state_lists(now, then, encodings, 1)
+		if lists.is_empty():
+			continue
+		var delta: Array = (lists[0] as Array).duplicate()
+		match n % 8:
+			0: pass
+			1:
+				if delta.size() > 2:
+					delta.remove_at(_rng.randi_range(2, delta.size() - 1))
+			2: delta.append(_random_value())
+			3: delta[1] = _rng.randi_range(-5, 1 << 31)
+			4:
+				if delta.size() > 2:
+					delta[_rng.randi_range(2, delta.size() - 1)] = Vector3i(_rng.randi_range(-9, 9), 0, 3)
+			5:
+				if delta.size() > 2:
+					delta[_rng.randi_range(2, delta.size() - 1)] = [&"~i", _rng.randi_range(0, 1), _rng.randi_range(0, 300), PackedInt64Array([0, _rng.randi_range(-9, 9)])]
+			6:
+				if delta.size() > 2:
+					delta[_rng.randi_range(2, delta.size() - 1)] = [&"~p", [[_rng.randi_range(-1, 3), _rng.randi_range(0, 7), 5]], [], [_rng.randi_range(-1, 2)]]
+			7: delta[0] = "x"
+		var base: Array = then if n % 3 != 0 else then.map(func(v: Variant) -> Variant: return TickStateComponent.MISSING if _rng.randf() < 0.2 else v)
+		if _apply_both(base, delta, encodings, n % 5 != 0) == null:
+			refused += 1
+	_check(refused > 0 and refused < count, "broken deltas: some refused, some rebuilt (%d refused of %d)" % [refused, count])
+
+
 func _same(a: Variant, b: Variant) -> bool:
 	return typeof(a) == typeof(b) and var_to_bytes(a) == var_to_bytes(b)
 
@@ -269,7 +336,7 @@ func _check_vector_deltas(count: int) -> void:
 		if _codec.get_written() != buffer.data_array:
 			bad_bytes += 1
 		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
-		var rebuilt: Variant = NetDeltas.apply_changes(then, read, encodings)
+		var rebuilt: Variant = _apply_both(then, read, encodings)
 		var wanted := now.duplicate()
 		if not hidden.is_empty():
 			wanted[3] = then[3] # never sent, so the client keeps what it had
@@ -295,7 +362,7 @@ func _check_vector_deltas(count: int) -> void:
 		var changes: Array = NetDeltas.delta_state_lists(older, newer, input_encodings, 0)
 		var buffer := NetPackets.new_buffer()
 		NetPackets.write_list(buffer, changes[0], changes[1])
-		var back: Variant = NetDeltas.apply_changes(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
+		var back: Variant = _apply_both(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
 		if back == null or not _same_lists(back, older):
 			input_wrong += 1
 	_check(input_wrong == 0, "redundant inputs: each rebuilt exactly from the newer one and its changes (%d wrong)" % input_wrong)
@@ -390,7 +457,7 @@ func _check_hostile_records() -> void:
 	var patch: Array = [&"~p", [[0, 1, 9]], [], []]
 	var base: Array = [["A", 0, &"", 1]]
 	var delta := NetDeltas.delta_state_lists([patch], [base], [StateEncoding.RAW], 0)
-	_check(NetDeltas.apply_changes([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
+	_check(_apply_both([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
 	_check(NetDeltas.apply_record_patch(base, [&"~p", "x", [], []]) == null and NetDeltas.apply_record_patch(base, [&"~p", [["no"]], [], []]) == null
 		and NetDeltas.apply_record_patch(base, [&"~p", [], [[7]], []]) == null, "a malformed patch is refused, not trusted")
 
@@ -426,6 +493,7 @@ func _check_record_patches(count: int) -> void:
 			continue
 		var patch: Variant = expected[0][expected[0].size() - 1]
 		var rebuilt: Variant = NetDeltas.apply_record_patch(then, patch)
+		_apply_both([then], [1, 1, patch], [&"raw"]) # and the C++ twin, as a delta of one entry
 		if rebuilt != now:
 			wrong += 1
 		# Claude 2026-11-30: on the wire, the section and the patch in their compact layout, the same bytes from both writers, and
@@ -520,7 +588,7 @@ func _check_int_patches(count: int) -> void:
 			continue
 		if NetDeltas.int_array_patch(now, then) is Array:
 			patched += 1
-		var rebuilt: Variant = NetDeltas.apply_changes(list_then, expected[0], [])
+		var rebuilt: Variant = _apply_both(list_then, expected[0], [])
 		if not _same_lists(rebuilt, list_now):
 			wrong += 1
 		var buffer := NetPackets.new_buffer()
@@ -534,7 +602,7 @@ func _check_int_patches(count: int) -> void:
 		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
 		_codec.begin_read(native_bytes)
 		var native_read: Variant = _codec.read_list()
-		if not (read is Array) or not (native_read is Array) or not _same_lists(read, native_read) 				or not _same_lists(NetDeltas.apply_changes(list_then, read, []), list_now):
+		if not (read is Array) or not (native_read is Array) or not _same_lists(read, native_read) 				or not _same_lists(_apply_both(list_then, read, []), list_now):
 			bad_read += 1
 		var whole := NetPackets.new_buffer()
 		NetPackets.write_value(whole, now, StateEncoding.RAW)

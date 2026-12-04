@@ -45,6 +45,8 @@
 ##                   WORKERS, WORKERS_OVERLAPPED); the server's split row names it and adds collecting the overlapped builds
 ##   --gd-follow      Claude 2026-12-05 (RemoteFollower): clients place remote pawns with GDScript (follow_server_at), not the C++
 ##                   RemoteFollower (NetworkSession.native_remote_follow off), to compare
+##   --gd-decode      Claude 2026-12-05 (ClientSnapshotDecoder): clients keep baselines and rebuild deltas in GDScript, not the C++
+##                   ClientSnapshotDecoder (NetworkSession.native_snapshot_decoding off), to compare
 ##   --no-packet-log  Claude 2026-12-04 (N1): no packet filter (the big-packet log), so the server sends as a game does: a filter puts
 ##                   every packet through NetworkSession._send on its own, which the sending cost would include
 ##   --server-cores=N  Claude 2026-12-04 (P1, the hardware profiles): the server (or host) runs on N logical cores only (Windows process
@@ -360,6 +362,8 @@ func _play() -> void:
 			NetworkSession.snapshot_build_mode = build_modes.get(argument.trim_prefix("--build-mode="), NetworkSession.snapshot_build_mode)
 		elif argument == "--gd-follow": # Claude 2026-12-05 (RemoteFollower)
 			NetworkSession.native_remote_follow = false
+		elif argument == "--gd-decode": # Claude 2026-12-05 (ClientSnapshotDecoder)
+			NetworkSession.native_snapshot_decoding = false
 	if _role == "host":
 		arena._host()
 	elif _role == "server": # Claude 2026-11-17: a dedicated server

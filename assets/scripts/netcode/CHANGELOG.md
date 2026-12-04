@@ -20,6 +20,12 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Client: baselines and delta rebuilds in C++ (ClientSnapshotDecoder, stage one).**
+  - **Why:** timed on the real client at ~150 pawns, reading snapshots went: `read_world` (already C++) 4%, rebuilding deltas (`NetDeltas.apply_changes`, ~10 µs each) 45%, applying the lists to entities (~8 µs each) 33%, the loop the rest.
+  - **The change:** `NetSnapshotReceiver.keep_baseline`, `baseline_at` and `rebuild_with_layout` go to the C++ `ClientSnapshotDecoder`, which keeps each entity's baselines and rebuilds a delta with its twin of `apply_changes` (vectors in steps, int array patches, record patches). The GDScript baselines and `NetDeltas` stay the backup (`native_snapshot_decoding`, on by default). `forget_baselines` and `clear_baselines` replace the session's direct use of `baselines`.
+  - **Tests:** `net_codec_selftest` runs every delta it builds through both twins (over 10,000, record and int patches included), plus 4,000 broken ones (values dropped or added, masks changed, patches garbled, missing baselines): the same lists, or both refuse. `net_session_selftest`'s delta round trip runs with the decoder and without.
+  - **Measured** on the real client, 100 fake clients, 60 snapshots a second, ~150 pawns: "snapshots in" 3.28 to 2.38 ms a tick (rows 2.0-3.8 ms either way). Not yet the designed step of reading parts on the workers: what's left is mostly applying the lists to entities, on the main thread.
+
 - **A remote entity not sent its velocity keeps moving when it extrapolates (the lead's call).** Its velocity (`owner_only`, so worked out from positions) came from the pair of snapshots it's drawn between; extrapolating, that pair is the newest snapshot alone, which gave zero, so it held still. A one-snapshot pair now uses that snapshot and the one received before it, tick-spaced (`_derive_velocity`, and its twin in `RemoteFollower`). `remote_follower_selftest` checks it keeps moving at its last velocity, in both paths, bit for bit.
 
 - **Client: remote entities placed by the C++ RemoteFollower (N1).**

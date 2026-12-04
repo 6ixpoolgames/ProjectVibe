@@ -274,7 +274,7 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `parts_got: Dictionary` = `{}`: Which parts of the newest snapshot have come (part -> true), so a duplicate is read once.
 - `acks_to_send: Dictionary` = `{}`: The parts read since the last ACK went, tick -> PartsRead, sent at the end of the tick. Parts are acknowledged one by one because a large snapshot almost never arrives whole (netcode spec 11.4.1).
 - `newest_read_tick: int` = `-1`: The newest tick with any part read, which input packets carry for lag compensation.
-- `baselines: Dictionary` = `{}`: Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against. Separate from the TickStateComponent's history, which a respawn clears.
+- `baselines: Dictionary` = `{}`: Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against. Separate from the TickStateComponent's history, which a respawn clears. Kept here only when the C++ decoder isn't used (`NetworkSessionSingleton.native_snapshot_decoding`); else the decoder keeps them.
 - `kinds: Dictionary` = `{}`: Entity id -> its kind (`NetworkEntity.kind`), from its spawn: known before it's built.
 - `layouts: Dictionary` = `{}`: Kind -> the state encodings of an entity of that kind built here: the layout to rebuild a delta for one not built yet.
 - `reconcile_values: Dictionary` = `{}`: Entity id -> {"state", "input", "custom"} from the newest snapshot, for the entities this client predicts (`reconcile()`).
@@ -291,7 +291,9 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
 - `rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant`: `rebuild_from_delta()` for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
 - `keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
-- `baseline_at(entity_id: int, tick: int) -> Variant`
+- `baseline_at(entity_id: int, tick: int) -> Variant`: What was kept for an entity on a tick (`keep_baseline()`), or null.
+- `forget_baselines(entity_id: int) -> void`: Forgets an entity's baselines: it's gone.
+- `clear_baselines() -> void`: Forgets every baseline: the session ended.
 - `lists_fit(entity: NetworkEntity, item: Array) -> bool`
 - `reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
 - `send_acks() -> void`: Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first), then per tick its tick u32, part count u8 and a bit per part (1: read, every entity in it). Unreliable: a lost ACK only keeps older baselines in use.

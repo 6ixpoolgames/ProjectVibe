@@ -122,6 +122,9 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## Client: remote entities drawn from snapshots are placed by the C++ RemoteFollower, all in one call a tick, with the C++ library.
 ## Off, or without it: each by its TickStateComponent.follow_server_at in GDScript. The values written are the same.
 @export var native_remote_follow: bool = true
+## Client: snapshot baselines kept and deltas rebuilt by the C++ ClientSnapshotDecoder, with the C++ library. Off, or without it: in
+## GDScript (NetSnapshotReceiver.baselines, NetDeltas.apply_changes). The lists rebuilt are the same; switching forgets the baselines.
+@export var native_snapshot_decoding: bool = true
 @export_group("Relevancy")
 ## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
 ## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
@@ -646,7 +649,7 @@ func leave() -> void:
 	snapshot_receiver.parts_got.clear()
 	snapshot_receiver.acks_to_send.clear()
 	snapshot_receiver.newest_read_tick = -1
-	snapshot_receiver.baselines.clear()
+	snapshot_receiver.clear_baselines()
 	snapshot_receiver.kinds.clear()
 	snapshot_receiver.layouts.clear()
 	render_tick = -1.0
@@ -1060,7 +1063,7 @@ func _forget_entity(entity_id: int) -> void:
 	if is_instance_valid(leaving):
 		snapshot_receiver.forget_follower(leaving)
 	_entities.erase(entity_id)
-	snapshot_receiver.baselines.erase(entity_id)
+	snapshot_receiver.forget_baselines(entity_id)
 	snapshot_receiver.kinds.erase(entity_id)
 	snapshot_sender.forget(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it

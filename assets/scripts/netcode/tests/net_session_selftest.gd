@@ -301,17 +301,26 @@ func _test_delta_round_trip() -> void:
 	_check(delta.size() == 3 + 4 and delta[0] == second - first, "delta: ticks back, two masks, then the four changed values (%s)" % str(delta))
 	_check(delta.size() > 2 and delta[1] == (1 << 2) | (1 << 29) and delta[2] == (1 << 0) | (1 << 2), "delta: entries 2 and 29 in the first mask, 30 and 32 in the second")
 
-	# The client's side: with the baseline it kept, the full list comes back; without it, nothing.
-	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it")
+	# The client's side: with the baseline it kept, the full list comes back; without it, nothing. Claude 2026-12-05: both with the
+	# C++ decoder (ClientSnapshotDecoder) and without it (GDScript, the backup).
+	var native_before := session.native_snapshot_decoding
+	for native: bool in [true, false]:
+		session.native_snapshot_decoding = native
+		session.snapshot_receiver.clear_baselines()
+		var which := " (C++)" if native else " (GDScript)"
+		_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it" + which)
+		session.snapshot_receiver.keep_baseline(9003, first, state.get_state_values(first))
+		var rebuilt: Variant = session.snapshot_receiver.rebuild_from_delta(entity, second, delta)
+		_check(rebuilt != null and rebuilt == state.get_state_values(second), "delta: with the baseline, the client rebuilds exactly what the server had" + which)
+		var unchanged_made: Array = session.snapshot_sender.entity_bytes(entity, third, second, none)
+		var unchanged: Array = decode.call(unchanged_made[0])
+		session.snapshot_receiver.keep_baseline(9003, second, state.get_state_values(second))
+		_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session.snapshot_receiver.rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
+			"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline" + which)
+		_check(unchanged_made[1] and not session.snapshot_sender.entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
+
+	session.native_snapshot_decoding = native_before
 	session.snapshot_receiver.keep_baseline(9003, first, state.get_state_values(first))
-	var rebuilt: Variant = session.snapshot_receiver.rebuild_from_delta(entity, second, delta)
-	_check(rebuilt != null and rebuilt == state.get_state_values(second), "delta: with the baseline, the client rebuilds exactly what the server had")
-	var unchanged_made: Array = session.snapshot_sender.entity_bytes(entity, third, second, none)
-	var unchanged: Array = decode.call(unchanged_made[0])
-	session.snapshot_receiver.keep_baseline(9003, second, state.get_state_values(second))
-	_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session.snapshot_receiver.rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
-		"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline")
-	_check(unchanged_made[1] and not session.snapshot_sender.entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
 
 	# Claude 2026-11-30 (replication conditions): entries a client isn't sent are never a change, and missing in full.
 	var hidden := PackedInt32Array([2, 30])

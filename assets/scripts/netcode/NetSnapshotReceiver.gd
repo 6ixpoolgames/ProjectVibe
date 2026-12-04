@@ -18,7 +18,8 @@ var acks_to_send: Dictionary = {}
 ## The newest tick with any part read, which input packets carry for lag compensation.
 var newest_read_tick := -1
 ## Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against.
-## Separate from the TickStateComponent's history, which a respawn clears.
+## Separate from the TickStateComponent's history, which a respawn clears. Kept here only when the C++ decoder isn't used
+## ([member NetworkSessionSingleton.native_snapshot_decoding]); else the decoder keeps them.
 var baselines: Dictionary = {}
 ## Entity id -> its kind ([member NetworkEntity.kind]), from its spawn: known before it's built.
 var kinds: Dictionary = {}
@@ -36,6 +37,7 @@ var snapshot_jitter_usec := 0.0
 # Remote entities placed from snapshots (followers). Those the C++ RemoteFollower places are by its number in _native_followers;
 # the rest, and those waiting to be handed to it, are in _gd_followers and placed one by one (NetworkEntity.follow_server).
 var _follower: Object = null # RemoteFollower, or null without the C++ library
+var _decoder: Object = null # ClientSnapshotDecoder, or null without the C++ library
 var _native_followers: Dictionary = {} # RemoteFollower number -> NetworkEntity
 var _gd_followers: Dictionary = {} # NetworkEntity -> true
 
@@ -44,6 +46,9 @@ func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
 	if ClassDB.class_exists(&"RemoteFollower"):
 		_follower = ClassDB.instantiate(&"RemoteFollower")
+	if ClassDB.class_exists(&"ClientSnapshotDecoder"):
+		_decoder = ClassDB.instantiate(&"ClientSnapshotDecoder")
+		_decoder.setup(NetworkSessionSingleton.BASELINE_RING, NetworkSessionSingleton.DELTA_MASK_BITS)
 
 
 ## Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
@@ -181,6 +186,8 @@ func rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Varia
 
 ## [method rebuild_from_delta] for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
 func rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant:
+	if _decoding_natively():
+		return _decoder.rebuild(entity_id, size, encodings, tick, delta) # the same steps in C++
 	var masks_needed := ceili(size / float(session.DELTA_MASK_BITS))
 	if size == 0 or delta.size() < 1 + masks_needed:
 		return null
@@ -202,6 +209,9 @@ func rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int,
 
 ## Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
 func keep_baseline(entity_id: int, tick: int, values: Array) -> void:
+	if _decoding_natively():
+		_decoder.keep_baseline(entity_id, tick, values)
+		return
 	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null:
 		ring = NetworkSessionSingleton.BaselineRing.new()
@@ -214,11 +224,32 @@ func keep_baseline(entity_id: int, tick: int, values: Array) -> void:
 	ring.lists[slot] = values
 
 
+## What was kept for an entity on a tick ([method keep_baseline]), or null.
 func baseline_at(entity_id: int, tick: int) -> Variant:
+	if _decoding_natively():
+		return _decoder.baseline_at(entity_id, tick)
 	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null or tick < 0 or ring.ticks[tick % session.BASELINE_RING] != tick:
 		return null
 	return ring.lists[tick % session.BASELINE_RING]
+
+
+## Forgets an entity's baselines: it's gone.
+func forget_baselines(entity_id: int) -> void:
+	baselines.erase(entity_id)
+	if _decoder:
+		_decoder.forget(entity_id)
+
+
+## Forgets every baseline: the session ended.
+func clear_baselines() -> void:
+	baselines.clear()
+	if _decoder:
+		_decoder.clear()
+
+
+func _decoding_natively() -> bool:
+	return _decoder != null and session.native_snapshot_decoding
 
 
 # True if a snapshot's lists for this entity have the sizes its TickStateComponent expects (state, sync, input, custom: item[1] to item[4]). An empty
