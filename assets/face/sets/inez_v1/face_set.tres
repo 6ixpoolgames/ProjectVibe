@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="FaceSet" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/face/FaceSet.gd" id="1"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/inez_v1/eye_white.png" id="2"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/inez_v1/eye_line.png" id="3"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/inez_v1/brow.png" id="4"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/inez_v1/mouth.png" id="5"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/inez_v1/iris.png" id="6"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/inez_v1/catchlight.png" id="7"]
+
+[resource]
+script = ExtResource("1")
+set_name = &"inez_v1"
+eye_white = ExtResource("2")
+eye_line = ExtResource("3")
+brow = ExtResource("4")
+mouth = ExtResource("5")
+iris = ExtResource("6")
+catchlight = ExtResource("7")
+eye_shapes = PackedStringArray("poised", "battle_cry", "blink", "challenge", "dread", "flustered", "impact", "laugh", "side_eye")
+brow_shapes = PackedStringArray("none")
+mouth_shapes = PackedStringArray("poised", "battle_cry", "blink", "challenge", "dread", "flustered", "impact", "laugh", "side_eye")
+shut_eye_shapes = PackedStringArray("blink")
+blink_shapes = PackedStringArray("blink")
+talk_shapes = PackedStringArray("poised", "laugh", "battle_cry", "laugh")
+eye_l_box = Rect2(0.114258, 0.073242, 0.312500, 0.327148)
+eye_r_box = Rect2(0.573242, 0.073242, 0.312500, 0.327148)
+brow_l_box = Rect2(0.114258, 0.073242, 0.312500, 0.327148)
+brow_r_box = Rect2(0.573242, 0.073242, 0.312500, 0.327148)
+mouth_box = Rect2(0.312500, 0.468750, 0.375000, 0.294922)
+iris_l_centre = Vector2(0.270508, 0.275391)
+iris_r_centre = Vector2(0.729492, 0.275391)
+skin_colour = Color(0.9020, 0.6039, 0.4314, 1)
+skin_shadow_colour = Color(0.7255, 0.4549, 0.3059, 1)
+line_colour = Color(0.2000, 0.0784, 0.0588, 1)
+expressions = {
+&"poised": {&"eye_l": &"poised", &"eye_r": &"poised", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"poised"},
+&"battle_cry": {&"eye_l": &"battle_cry", &"eye_r": &"battle_cry", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"battle_cry"},
+&"blink": {&"eye_l": &"blink", &"eye_r": &"blink", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"blink"},
+&"challenge": {&"eye_l": &"challenge", &"eye_r": &"challenge", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"challenge"},
+&"dread": {&"eye_l": &"dread", &"eye_r": &"dread", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"dread"},
+&"flustered": {&"eye_l": &"flustered", &"eye_r": &"flustered", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"flustered"},
+&"impact": {&"eye_l": &"impact", &"eye_r": &"impact", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"impact"},
+&"laugh": {&"eye_l": &"laugh", &"eye_r": &"laugh", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"laugh"},
+&"side_eye": {&"eye_l": &"side_eye", &"eye_r": &"side_eye", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"side_eye"},
+&"neutral": {&"eye_l": &"poised", &"eye_r": &"poised", &"brow_l": &"none", &"brow_r": &"none", &"mouth": &"poised"}
+}

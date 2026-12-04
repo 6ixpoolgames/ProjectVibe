@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "canvas_px": [2048, 2048],
+  "origin": "top_left",
+  "sides": "as drawn: l is the viewer's left (the character's right), r is the viewer's right",
+  "anchors_px": {
+    "iris_l": [554, 564],
+    "iris_r": [1494, 564],
+    "nose_tip_guide": [1024, 1006],
+    "closed_mouth_seam": [1024, 1308]
+  },
+  "boxes_px": {
+    "eye_l": [234, 308, 640, 512],
+    "eye_r": [1174, 308, 640, 512],
+    "brow_l": [234, 150, 640, 384],
+    "brow_r": [1174, 150, 640, 384],
+    "mouth": [640, 1052, 768, 512]
+  },
+  "iris_px": [512, 512],
+  "eye_shapes": ["open", "half", "closed", "narrow", "wide", "happy_closed", "squeeze"],
+  "brow_shapes": ["neutral", "raised", "lowered", "pinched_up"],
+  "mouth_shapes": ["closed", "smirk", "smile", "laugh", "small_o", "clench", "shout", "hurt"],
+  "shut_eyes": ["closed", "happy_closed", "squeeze"],
+  "blink": ["half", "closed", "half"],
+  "talk": ["closed", "small_o", "shout", "small_o"],
+  "expressions": {
+    "neutral":   {"eye_l": "open", "eye_r": "open", "brow_l": "neutral", "brow_r": "neutral", "mouth": "closed"},
+    "aim_focus": {"eye_l": "narrow", "eye_r": "narrow", "brow_l": "lowered", "brow_r": "lowered", "mouth": "closed"},
+    "smirk":     {"eye_l": "open", "eye_r": "open", "brow_l": "neutral", "brow_r": "raised", "mouth": "smirk"},
+    "smile":     {"eye_l": "open", "eye_r": "open", "brow_l": "neutral", "brow_r": "neutral", "mouth": "smile"},
+    "laugh":     {"eye_l": "happy_closed", "eye_r": "happy_closed", "brow_l": "raised", "brow_r": "raised", "mouth": "laugh"},
+    "surprise":  {"eye_l": "wide", "eye_r": "wide", "brow_l": "raised", "brow_r": "raised", "mouth": "small_o"},
+    "effort":    {"eye_l": "narrow", "eye_r": "narrow", "brow_l": "lowered", "brow_r": "lowered", "mouth": "clench"},
+    "callout":   {"eye_l": "open", "eye_r": "open", "brow_l": "lowered", "brow_r": "lowered", "mouth": "shout"},
+    "hurt":      {"eye_l": "squeeze", "eye_r": "half", "brow_l": "pinched_up", "brow_r": "pinched_up", "mouth": "hurt"},
+    "wink":      {"eye_l": "open", "eye_r": "happy_closed", "brow_l": "neutral", "brow_r": "raised", "mouth": "smile"}
+  }
+}
