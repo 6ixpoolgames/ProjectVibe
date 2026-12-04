@@ -20,6 +20,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Server: a client's inputs read by the C++ codec (N1).**
+  - **The change:** `_on_input` reads the header from the bytes directly, and the input lists with `NetCodec.read_list`, the tested twin of `NetPackets.read_list`, which stays the backup.
+  - **Measured** at 100 clients, ~150 pawns: reading inputs fell from 0.58 to 0.47 ms a tick.
+  - **What's left** is per input on the main thread: applying its changes (`NetDeltas.apply_changes`), converting it to a Dictionary and handing it to the entity. Moving more would mean keeping inputs in the C++ store.
+
 - **Flat per-client records and an encoding pass (N1).**
   - **Records:** each client's snapshot records (known, baseline, simulates, view_since, left_out, last_sent, full_sent) are one flat array, indexed by each entity's slot. They were hash maps keyed by entity id.
     - A slot is given at registration (freed ones reused) and the arrays grow with the registry.
@@ -33,7 +38,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
   - **Measured** (dedicated, 8 cores, 100 clients):
     - ~150 pawns: the wait for builds 3.5-3.7 -> 1.8-2.7 ms; ticks a second 33.1 -> 40.2; sending 7.1 -> 4.8 ms a tick; worst tick 51 -> 37 ms.
     - ~540 pawns: wait 6-15 -> 5-10 ms; a client's build 1.4 -> 0.59 ms; sending 11.2 -> 9.7 ms. The simulation still dominates there.
-  - **One difference from before:** a like-entity choice now sees every entity's view_since as this snapshot leaves it. Before, it saw only the entities ahead of it in the snapshot. That only matters when who simulates an entity changes in the same snapshot as a like-entity delta.
+  - **One difference from before:** a like-entity choice now sees every entity's view_since as this snapshot leaves it. Before, it saw only the entities ahead of it in the snapshot. That only matters when who simulates an entity changes in the same snapshot as a like-entity delta. The GDScript twin (`_build_for_peer_gd`) now notes who simulates every entity first too, and the kept-against-GDScript test has that case: two like entities change who simulates them in one snapshot. The old order fails it.
 
 - **Fewer Godot allocations in the builds (N1, the allocation cut, part 1).**
   - **The check:** on the job workers, Godot's allocations barely scale: 1.1x faster with 8 workers, against 6.5x for plain C++ allocations and 7.6x for arithmetic.

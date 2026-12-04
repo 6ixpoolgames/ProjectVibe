@@ -451,6 +451,15 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 	var not_due := 0
 	var snapshot_ticks := session.get_snapshot_interval()
 	var in_full := {} # entity id -> true: going in full, so its full_sent is set once it's in a part
+	# Who simulates each entity is noted for all of them first, as the C++ builder's entity pass does, so a like-entity choice below
+	# sees every entity as this snapshot leaves it. Its baseline holds what this client was sent then: after a change of owner it lacks
+	# entries it now gets, so in full, and no baseline from before the change is used afterwards, even one acknowledged later.
+	for entity: NetworkEntity in in_snapshot:
+		if info.known.has(entity.entity_id):
+			var simulating: bool = entity.is_predicted or session.default_predicted or entity.owner_peer == peer
+			if info.simulates.get(entity.entity_id, simulating) != simulating:
+				info.view_since[entity.entity_id] = tick
+			info.simulates[entity.entity_id] = simulating
 	for entity: NetworkEntity in in_snapshot:
 		if not info.known.has(entity.entity_id):
 			continue # not told of it yet (NetRelevancy.introduce)
@@ -461,11 +470,6 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 		var baseline: int = baselines.get(entity.entity_id, -1) if session.delta_snapshots_enabled else -1
 		if baseline >= tick or tick - baseline > session.DELTA_MAX_BASELINE_AGE:
 			baseline = -1
-		# Its baseline holds what this client was sent then: after a change of owner it lacks entries it now gets, so in full, and
-		# no baseline from before the change is used afterwards, even one acknowledged later (the client's copy of it lacks them).
-		if info.simulates.get(entity.entity_id, simulates) != simulates:
-			info.view_since[entity.entity_id] = tick
-		info.simulates[entity.entity_id] = simulates
 		if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
 			baseline = -1
 		# No acknowledged baseline, but it went in full lately: its changes since that full, which the client has unless it was lost.

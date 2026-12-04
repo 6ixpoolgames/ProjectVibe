@@ -611,6 +611,11 @@ func _test_kept_builder() -> void:
 	_check(c_slot >= 0 and builder.get_entity_slot(d_id) == c_slot and c_baselined and fresh,
 		"kept builder: a new entity takes a gone one's slot (%d), and a client that had the old one's baseline has no record of the new one" % c_slot)
 	await step.call("after a despawn and a spawn", 4)
+	# Claude 2026-12-05 (N1): who simulates two like entities changes in one snapshot. a then has no baseline it may use and goes as a
+	# like entity's changes, and its only like entity, d, changed in the same snapshot, so it isn't one: C++ and GDScript must agree.
+	session.set_entity_owner((a.get_node("NetworkEntity") as NetworkEntity).entity_id, 5)
+	session.set_entity_owner(d_id, 5)
+	await step.call("two like entities change who simulates them at once", 2)
 	_check(not sender._builder.is_registered(c_id) and sender._builder.is_registered((d.get_node("NetworkEntity") as NetworkEntity).entity_id),
 		"kept builder: a despawned entity is unregistered, a new one registered")
 	_check_equal(sender._builder.get_registered_count(), session.get_entities().size(), "kept builder: one registration per entity")
@@ -619,7 +624,7 @@ func _test_kept_builder() -> void:
 	_check(not builder.has_peer(6) and builder.has_peer(5), "kept builder: a client that leaves takes its records with it")
 	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = false
 	await step.call("one no longer replicated, one client gone", 2)
-	_check(differing.is_empty() and compared[0] == 10 and compared[1] == 10 and compared[2] > 0,
+	_check(differing.is_empty() and compared[0] == 12 and compared[1] == 12 and compared[2] > 0,
 		"kept builder: kept records give the same packets, records and acknowledged baselines as GDScript's in all %d client snapshots, %d with entities; %d entities the store called unchanged encode as unchanged (differing: %s)" % [compared[0], compared[1], compared[2], str(differing)])
 	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = true
 	_compare_relevancy(a, d)

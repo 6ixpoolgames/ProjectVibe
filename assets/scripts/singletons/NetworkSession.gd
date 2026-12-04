@@ -1679,15 +1679,20 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 	if _mode != Mode.SERVER or not _peers[peer].welcomed:
 		stats["bad_packets"] += 1
 		return
-	var buffer := NetPackets.reader(bytes)
-	buffer.get_u8()
-	if not NetPackets.has_bytes(buffer, 13):
+	if bytes.size() < 14: # type, entity id, newest tick, acknowledged snapshot, count
 		stats["bad_packets"] += 1
 		return
-	var entity_id := buffer.get_u32()
-	var newest := buffer.get_u32()
-	var acknowledged := buffer.get_32()
-	var count := buffer.get_u8()
+	var entity_id := bytes.decode_u32(1)
+	var newest := bytes.decode_u32(5)
+	var acknowledged := bytes.decode_s32(9)
+	var count := bytes[13]
+	# The lists after the header: read by the C++ codec when it's there (NetCodec.read_list, the twin of NetPackets.read_list), else here.
+	var buffer: StreamPeerBuffer = null
+	if _codec:
+		_codec.begin_read(bytes.slice(14))
+	else:
+		buffer = NetPackets.reader(bytes)
+		buffer.seek(14)
 	var entity: NetworkEntity = get_entity(entity_id)
 	# An empty packet is rejected too (count 0), and so is one claiming a newest tick further ahead than any history could hold, which
 	# can't be real and would otherwise push this client's timing marker past every honest packet.
@@ -1701,7 +1706,7 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 	var encodings := entity.state.get_input_encodings()
 	var field_count: int = encodings.size()
 	for i in count:
-		var values: Variant = NetPackets.read_list(buffer)
+		var values: Variant = _codec.read_list() if _codec else NetPackets.read_list(buffer)
 		# After the first, each is the changes from the one before it in the packet (a newer tick).
 		if i > 0 and values is Array and not (values as Array).is_empty():
 			values = NetDeltas.apply_changes(lists[i - 1], values, encodings, false)
