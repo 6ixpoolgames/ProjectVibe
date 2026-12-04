@@ -13,6 +13,9 @@ constexpr uint16_t LOWEST = 31; // kept off the ends, so a surprise never costs 
 constexpr uint16_t HIGHEST = (1 << PROBABILITY_BITS) - 31;
 constexpr uint32_t TOP = 1u << 24;
 constexpr int CONTEXTS = 4; // the previous byte's top 2 bits
+// How far the decoder may read past a packet's end before it's refused: a well-formed part needs none (the encoder writes every byte
+// the decoder reads), so a short packet claiming a long part fails at once instead of decoding zeros (netcode N1 review).
+constexpr size_t MAX_OVERRUN = 4;
 
 // One part's model: a probability and a count of updates for each context and bit-tree node (1..255).
 struct Model {
@@ -93,7 +96,14 @@ struct Decoder {
 			code = (code << 8) | next();
 		}
 	}
-	uint8_t next() { return at < size ? in[at++] : 0; }
+	size_t overrun = 0; // bytes read past the end (as zeros)
+	uint8_t next() {
+		if (at < size) {
+			return in[at++];
+		}
+		overrun++;
+		return 0;
+	}
 	int bit(uint16_t probability) {
 		const uint32_t bound = (range >> PROBABILITY_BITS) * probability;
 		int value;
@@ -167,6 +177,10 @@ bool unpack(const uint8_t *packed, size_t size, std::vector<uint8_t> &out) {
 			const int value = decoder.bit(model.probability[context][node]);
 			model.learn(context, node, value);
 			node = (node << 1) | value;
+		}
+		if (decoder.overrun > MAX_OVERRUN) {
+			out.clear();
+			return false;
 		}
 		const int byte = node & 0xFF;
 		out.push_back(uint8_t(byte));

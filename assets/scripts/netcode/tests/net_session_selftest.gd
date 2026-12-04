@@ -40,6 +40,7 @@ func _ready() -> void:
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
 	_test_redundancy_follows_loss() # Claude 2026-11-30 (netcode GDScript pass)
 	_test_flood_disconnects()
+	_test_packed_limits() # Claude 2026-12-05 (N1 review)
 	await _test_velocity_worked_out_for_followers()
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
@@ -797,6 +798,28 @@ func _test_build_modes() -> void:
 	await get_tree().physics_frame
 
 
+
+# Claude 2026-12-05 (N1 review): a client's packed packet counts as what it unpacks to, and one claiming more than an input can be, or
+# far more than its own size, is refused before anything is decoded.
+func _test_packed_limits() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	_check(session.host(_next_port()) == OK, "(hosting, for packed limits)")
+	var peer := 811
+	var info := session._new_peer(true)
+	session._peers[peer] = info
+	var raw := PackedByteArray([NetPackets.Type.INPUT])
+	for i in 300:
+		raw.append(i % 3)
+	var packed := NetPackets.pack_part(raw)
+	var before := int(info.limit_bytes)
+	var ok := not packed.is_empty() and session.connections.within_limits(peer, packed) and int(info.limit_bytes) - before == raw.size()
+	var claims := PackedByteArray([NetPackets.Type.PACKED, 0x00, 0x20, 0x55]) # 8192 bytes from 4
+	var big := PackedByteArray([NetPackets.Type.PACKED, 0x00, 0x10]) # 4096 bytes, over what an input can be
+	big.resize(400)
+	_check(ok and not session.connections.within_limits(peer, claims) and not session.connections.within_limits(peer, big),
+		"packed limits: a packed input counts as its unpacked size; one claiming far more than its size, or more than an input, is refused")
+	session._peers.erase(peer)
+	session.leave()
 
 # Claude 2026-12-05 (N1): staggered snapshot sends. At 30 snapshots a second and 60 ticks (an interval of 2), four clients take turns:
 # each gets exactly one snapshot every 2 ticks, on its slot's tick, carrying the tick it's sent on; each tick serves half of them; and

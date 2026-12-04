@@ -131,11 +131,6 @@ public:
 
 	// A client's records as Dictionaries (and sent_parts: tick -> an Array of each part's PackedInt32Array of ids), for tests and diagnostics.
 	Dictionary get_peer_records(int64_t peer) const;
-	// One client's relevancy pass, NetRelevancy.update_peer's decisions for every registered entity: relevant if it's the client's own
-	// or always relevant, or distance is 0 or less, or there's no viewer (unless waiting_for_view), or it has no position, or it's within
-	// distance of viewer (with leave_margin more for one already known or waiting). known and waiting are the client's (entity id -> true).
-	// Returns [newly relevant (to wait), no longer relevant but waiting (to stop waiting), no longer relevant and known (to cull)], ids in
-	// registration order. tick: entities' positions are read once for every pass with the same tick (-1: read afresh).
 	// The entities a client is told of this tick, in order (NetRelevancy._introduction_order's twin): every waiting id in id order when
 	// they fit limit (or limit is 0 or less); else its own first, then the nearest to focus (weighted by facing when has_view: in front as
 	// it is, to the side twice as far, behind three times), ties by id, the first limit of them. An unregistered id ranks as gone
@@ -146,6 +141,11 @@ public:
 	// [peer, known, waiting, viewer, distance, leave_margin, waiting_for_view]; returns each one's [enter, unwait, cull] in order. The
 	// requests' Dictionaries are only read, and must not change until it returns (it waits for the jobs).
 	Array relevancy_changes_batch(const Array &requests, int64_t tick) const;
+	// One client's relevancy pass, NetRelevancy.update_peer's decisions for every registered entity: relevant if it's the client's own
+	// or always relevant, or distance is 0 or less, or there's no viewer (unless waiting_for_view), or it has no position, or it's within
+	// distance of viewer (with leave_margin more for one already known or waiting). known and waiting are the client's (entity id -> true).
+	// Returns [newly relevant (to wait), no longer relevant but waiting (to stop waiting), no longer relevant and known (to cull)], ids in
+	// registration order. tick: entities' positions are read once for every pass with the same tick (-1: read afresh).
 	Array relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer, double distance,
 			double leave_margin, bool waiting_for_view, int64_t tick = -1) const;
 

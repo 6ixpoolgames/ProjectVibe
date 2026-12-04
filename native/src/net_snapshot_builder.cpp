@@ -391,6 +391,16 @@ Dictionary NetSnapshotBuilder::result_of(const Built &built) {
 	result["skipped_unchanged"] = built.skipped;
 	result["not_due"] = built.not_due;
 	result["entity_bytes"] = built.entity_bytes;
+	if (!built.packed.empty()) { // packed in the build job: each part's packed bytes, or empty where packing didn't shrink it
+		Array packed;
+		for (const std::vector<uint8_t> &part : built.packed) {
+			PackedByteArray bytes;
+			bytes.resize(int64_t(part.size()));
+			std::copy(part.begin(), part.end(), bytes.ptrw());
+			packed.push_back(bytes);
+		}
+		result["packed"] = packed;
+	}
 	return result;
 }
 

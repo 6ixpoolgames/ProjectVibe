@@ -176,7 +176,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `MatchStatus.COUNTDOWN = 2`
 - `MatchStatus.BUSY = 3`
 - `MatchStatus.WAITING_FOR_PLAYERS = 4`
-- `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
+- `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14, 17])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably. PACKED is: only snapshot parts and inputs are packed.
 - `BAD = &"__net_bad_packet__"`: What `read_value()` returns for a broken packet. Stop reading when you see it.
 - `MAX_LIST_SIZE = 255`: The most values one list can hold: its count is one byte.
 - `INT24_LIMIT = 8388607`: The largest number 3 bytes hold, signed: about 8.3 km at 1 mm.
@@ -214,7 +214,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `unpack_part(packed: PackedByteArray) -> PackedByteArray` *(static)*: A packed part unpacked back to the raw part; an empty array for a packet that isn't a well-formed packed part.
 - `pack_part_gd(raw: PackedByteArray) -> PackedByteArray` *(static)*: `pack_part()` in GDScript: the twin of net_pack.cpp's pack.
 - `unpack_part_gd(packed: PackedByteArray) -> PackedByteArray` *(static)*: `unpack_part()` in GDScript: the twin of net_pack.cpp's unpack.
-- `reader(bytes: PackedByteArray) -> StreamPeerBuffer` *(static)*
+- `reader(bytes: PackedByteArray) -> StreamPeerBuffer` *(static)*: A buffer that reads these bytes from the start.
 - `has_bytes(buffer: StreamPeerBuffer, count: int) -> bool` *(static)*: True if at least this many bytes are left to read.
 - `write_value(buffer: StreamPeerBuffer, value: Variant, encoding: StringName) -> void` *(static)*: Writes a value using its encoding. TickStateComponent.MISSING becomes a one-byte "nothing here".
 - `read_value(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads one value, or returns BAD. Vectors and angles come back exactly as StateEncoding.quantize would round them.

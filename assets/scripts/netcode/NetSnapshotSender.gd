@@ -79,7 +79,6 @@ func _kept_builder() -> Object:
 	var scheduler: Object = TickJobs.get_scheduler() # the clients' builds run on its workers (NetworkSession.snapshot_build_mode)
 	if scheduler:
 		_builder.set_scheduler(scheduler)
-	_builder.set_pack_parts(session.pack_packets) # packed in the build jobs, sent packed by send_kept_builds
 	_dirty.clear()
 	mark_all_dirty()
 	# Clients already here: their records so far move across (from then on they live in the builder; PeerRecord keeps known).
@@ -167,7 +166,7 @@ func _send_results(peers: PackedInt64Array, results: Array) -> PackedInt64Array:
 		totals[2] += int(built["left_out"])
 		totals[3] += 1
 		totals[4] += int(built["entity_bytes"])
-		session.send_snapshot_parts(peers[i], built["packets"])
+		session.send_snapshot_parts(peers[i], built["packets"], built.get("packed", []))
 	return totals
 
 
@@ -399,6 +398,7 @@ func _begin_kept(builder: Object, tick: int) -> void:
 		session.get_snapshot_interval())
 	builder.set_unacked_full_ticks(session.unacked_full_baseline_ticks)
 	builder.set_like_entity_deltas(session.deltas_from_like_entities)
+	builder.set_pack_parts(session.pack_packets and session._codec != null) # packed in the build jobs (send_kept_builds)
 
 
 # An entity's lists beside its state for this snapshot ([method _side_lists]), noting in extras_changed_at the tick its sync and custom

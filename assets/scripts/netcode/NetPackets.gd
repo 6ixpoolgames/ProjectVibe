@@ -22,8 +22,9 @@ enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAP
 ## MATCH_STATE's states: play has begun or runs again (or there's no loading phase), the world is loading, counting down; held in play
 ## because the server is overloaded, or because players are still building what they were sent ([OverloadGuard]).
 enum MatchStatus { BEGUN = 0, LOADING = 1, COUNTDOWN = 2, BUSY = 3, WAITING_FOR_PLAYERS = 4 }
-## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
-const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW]
+## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably. PACKED is: only snapshot parts and inputs
+## are packed.
+const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW, Type.PACKED]
 
 
 ## True if packets of this type go unreliably ([constant UNRELIABLE_TYPES]).
@@ -61,13 +62,13 @@ static func new_buffer() -> StreamPeerBuffer:
 	return buffer
 
 
-## A buffer that reads these bytes from the start.
 # --- The game's own compression of snapshot parts (twin of native/src/net_pack.cpp) ---------------------------------------------------
 # An adaptive binary range coder (the LZMA kind) over a bit tree of each byte, in 4 contexts by the previous byte's top 2 bits, adapting
 # fast at first. A part is packed on its own (packets are unreliable). Packed: [PACKED][raw length, u16 LE][coded part].
 
 ## The longest packet packed or unpacked: a server unpacks what clients send, so a short packet can't make it build a large one.
 const PACK_MAX_RAW := 8192
+const _PACK_MAX_OVERRUN := 4
 const _PACK_PROBABILITY_BITS := 12
 const _PACK_LOWEST := 31
 const _PACK_HIGHEST := 4096 - 31
@@ -168,6 +169,7 @@ static func unpack_part_gd(packed: PackedByteArray) -> PackedByteArray:
 	for i in 5:
 		code = ((code << 8) | (packed[at] if at < packed.size() else 0)) & _U32
 		at += 1
+	# How far it may read past the end before it's refused (net_pack.cpp's MAX_OVERRUN): a well-formed part needs none.
 	var out := PackedByteArray()
 	out.resize(length)
 	var previous := 0
@@ -189,6 +191,8 @@ static func unpack_part_gd(packed: PackedByteArray) -> PackedByteArray:
 				at += 1
 			_pack_learn(probability, seen, context + node, value)
 			node = (node << 1) | value
+		if at - packed.size() > _PACK_MAX_OVERRUN:
+			return PackedByteArray()
 		out[i] = node & 0xFF
 		previous = node & 0xFF
 	return out
@@ -217,6 +221,7 @@ static func _pack_learn(probability: PackedInt32Array, seen: PackedByteArray, at
 	probability[at] = clampi(p, _PACK_LOWEST, _PACK_HIGHEST)
 
 
+## A buffer that reads these bytes from the start.
 static func reader(bytes: PackedByteArray) -> StreamPeerBuffer:
 	var buffer := StreamPeerBuffer.new()
 	buffer.data_array = bytes

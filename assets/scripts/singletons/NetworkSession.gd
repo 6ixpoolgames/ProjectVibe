@@ -104,15 +104,19 @@ const MARGIN_LONG_WINDOW := 300
 ## Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client
 ## acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
 @export var delta_snapshots_enabled: bool = true
+## SceneMultiplayer's framing of send_bytes, kept when a packet goes to ENet directly ([method send_reliable_queued],
+## NetSnapshotBuilder.send_kept_builds): its raw-bytes command (NETWORK_COMMAND_RAW) before the bytes, and ENetMultiplayerPeer's
+## reliable channel (unreliable is 1).
+const RAW_BYTES_COMMAND := 3
+const ENET_RELIABLE_CHANNEL := 0
+## Server: the longest a client's packed packet may unpack to (its inputs; [method NetConnections.within_limits]), and how many times its
+## own size it may unpack to: a short packet claiming a long one is refused before anything is decoded.
+const MAX_UNPACKED_FROM_CLIENT := 2048
+const MAX_PACK_RATIO := 16
 ## Where the server builds each client's snapshot (with the C++ library and store; else always here, in GDScript). MAIN_THREAD: one after
 ## another on the main thread. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited for at its end:
 ## the same timing, the main thread freed by the parallel speed-up. WORKERS_OVERLAPPED: started after tick T and sent during T+1, so
 ## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
-## SceneMultiplayer's framing of send_bytes, kept when a packet goes to ENet directly ([method send_reliable_queued],
-## NetSnapshotBuilder.send_kept_builds): its raw-bytes command (NETWORK_COMMAND_RAW) before the bytes, and ENetMultiplayerPeer's
-## channels for the transfer modes (0 reliable, 1 unreliable).
-const RAW_BYTES_COMMAND := 3
-const ENET_RELIABLE_CHANNEL := 0
 enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 @export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
 @export_group("Relevancy")
@@ -208,7 +212,8 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 @export var packet_compression: PacketCompression = PacketCompression.NONE
 ## Packets packed by the game's own compression ([method NetPackets.pack_part]), sent as [constant NetPackets.Type.PACKED] where that's
 ## smaller (~33% fewer bytes): a server's snapshot parts (in the build jobs with the kept builder), a client's inputs. Either end
-## unpacks what it gets, packed or not.
+## unpacks what it gets, packed or not. Packing needs the C++ library: without it nothing is packed (the GDScript coder is a backup
+## for unpacking and tests, too slow to pack every part).
 @export var pack_packets: bool = true
 ## Server: with fewer snapshots a second than ticks (30 at 60 ticks), each client's snapshot goes on its own tick of the interval, the
 ## clients in turn, instead of all on the same tick: the same snapshots a second for each, the sending spread evenly over the ticks
@@ -1099,8 +1104,13 @@ func _send(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 
 ## Server: one client's snapshot parts, sent unreliably, the counts added up once ([method _send] for each, as it adds them, with a
 ## [member packet_filter]).
-func send_snapshot_parts(peer: int, packets: Array) -> void:
-	if pack_packets:
+func send_snapshot_parts(peer: int, packets: Array, packed: Array = []) -> void:
+	if packed.size() == packets.size() and not packed.is_empty(): # packed in the build jobs already (empty where it didn't shrink)
+		var chosen: Array = []
+		for i in packets.size():
+			chosen.append(packed[i] if not (packed[i] as PackedByteArray).is_empty() else packets[i])
+		packets = chosen
+	elif pack_packets:
 		packets = packets.map(_packed_or_raw)
 	if packet_filter:
 		for packet: PackedByteArray in packets:
@@ -1123,7 +1133,7 @@ func send_snapshot_parts(peer: int, packets: Array) -> void:
 
 # A part as it goes: packed when that's on and smaller ([member pack_packets]).
 func _packed_or_raw(packet: PackedByteArray) -> PackedByteArray:
-	if not pack_packets:
+	if not pack_packets or _codec == null:
 		return packet
 	var packed := NetPackets.pack_part(packet)
 	return packed if not packed.is_empty() else packet

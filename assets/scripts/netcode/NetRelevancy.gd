@@ -9,7 +9,7 @@ extends RefCounted
 
 ## The session it works for.
 var session: NetworkSessionSingleton = null
-var _introduce_turn := 0 # the client whose turn to be told comes first in the next introduce (round robin)
+var _last_introduced_peer := -1 # the last client told of something: the next introduce starts with the one after it (turns by peer id)
 
 
 func _init(owner: NetworkSessionSingleton) -> void:
@@ -21,22 +21,24 @@ func _init(owner: NetworkSessionSingleton) -> void:
 # every client told of that entity this tick.
 func introduce() -> void:
 	var packets: Dictionary = {} # entity id -> its spawn packet, made once
-	# The clients take turns (_introduce_turn), each up to max_introductions_per_tick, until this tick's total
+	# The clients take turns by peer id (_last_introduced_peer), each up to max_introductions_per_tick, until this tick's total
 	# (max_introductions_total_per_tick) is used: a hundred clients joining a crowded game share it, so no tick spends long on joins.
 	var budget := session.max_introductions_total_per_tick
 	var builder: Object = session.snapshot_sender.get_kept_builder()
 	if builder:
 		session.snapshot_sender.register_dirty() # new entities ranked with their positions (introduction_order reads the registry)
 	var peers: Array = session._peers.keys()
+	peers.sort() # turns by peer id, so a client leaving doesn't move anyone else's turn
 	var count := peers.size()
+	var first := 0
+	while first < count and peers[first] <= _last_introduced_peer:
+		first += 1
 	var sent_any := false
 	var introduced := 0
-	var next_turn := _introduce_turn
 	for step in count:
 		if budget > 0 and introduced >= budget:
 			break
-		var at := (_introduce_turn + step) % count
-		var peer: int = peers[at]
+		var peer: int = peers[(first + step) % count]
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed or info.dropping or info.waiting.is_empty():
 			continue
@@ -44,7 +46,7 @@ func introduce() -> void:
 		if budget > 0:
 			limit = mini(limit, budget - introduced) if limit > 0 else budget - introduced
 		var order: Array = _introduction_order_fast(builder, peer, info, limit) if builder else _introduction_order(peer, info, limit)
-		next_turn = at + 1
+		_last_introduced_peer = peer
 		for entity_id: int in order:
 			var entity: NetworkEntity = session._entities.get(entity_id)
 			info.waiting.erase(entity_id)
@@ -57,15 +59,19 @@ func introduce() -> void:
 			session.snapshot_sender.peer_knows(peer, entity_id)
 			introduced += 1
 			session.stats["introductions"] = int(session.stats.get("introductions", 0)) + 1
-	_introduce_turn = next_turn % maxi(count, 1)
 	if sent_any:
 		session.flush_sends()
 
 
-# The C++ ranking (NetSnapshotBuilder.introduction_order), the twin of _introduction_order.
+# The C++ ranking (NetSnapshotBuilder.introduction_order), the twin of _introduction_order: both rank from the registered entities
+# (registered just before, so owners and new entities are current) and their positions now. Positions are read once per key: the tick,
+# or while the server is held (no ticks), the frame, so both read where entities are.
 func _introduction_order_fast(builder: Object, peer: int, info: NetworkSessionSingleton.PeerRecord, limit: int) -> Array:
+	var key := -1
+	if session._driver:
+		key = session._driver.tick if not (session._driver.waiting_to_begin_play or session._driver.is_held()) else (1 << 40) + Engine.get_process_frames()
 	return Array(builder.introduction_order(peer, PackedInt64Array(info.waiting.keys()), _viewer_of(peer, info), info.has_view,
-		info.view_yaw, limit, session._driver.tick if session._driver else -1))
+		info.view_yaw, limit, key))
 
 
 # The entities this client is told of this tick, in order: all it waits for when they fit the limit (in id order); else its own, then

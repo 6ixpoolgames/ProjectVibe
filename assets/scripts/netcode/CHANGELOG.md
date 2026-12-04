@@ -20,6 +20,22 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **N1 review fixes (steps 1-4).**
+  - **Decompression amplification:**
+    - The decoder (both twins) now fails once it reads more than 4 bytes past a packet's end. A short packet claiming a long part used to decode zeros: 65,536 bit decodes on the main thread for 4 bytes.
+    - A server refuses a client's packed packet claiming more than `MAX_UNPACKED_FROM_CLIENT` (2048) bytes, or more than `MAX_PACK_RATIO` (16) times its size, before decoding. That counts like an oversized packet, towards a disconnect.
+    - A packed packet counts as its unpacked size against the connection limits.
+  - **`PACKED` is unreliable** in `NetPackets.UNRELIABLE_TYPES`: the fake network had held packed snapshots and inputs as reliable, so the net tests weren't testing loss on them.
+  - **No packing without the C++ library:** the GDScript coder is a backup for unpacking and tests, too slow to pack every part.
+  - **No packing twice:** parts packed in the build jobs come back with a filter or to an unlinked client (`result_of`'s `packed`) and are sent as packed. `set_pack_parts` follows `pack_packets` at every snapshot.
+  - **Introductions:**
+    - Both rankings read the registered entities' positions now: per tick, or per frame while the server is held.
+    - Turns go by peer id, so a client leaving doesn't skip another's turn.
+  - **Docs and tests:**
+    - Four doc comments moved back onto their members.
+    - The packing test forces carry runs and adds hostile cases.
+    - A session test covers the packed limits.
+
 - **Staggered snapshot sends (N1 step 6).**
   - **How:** `NetworkSession.stagger_snapshots` (on). With fewer snapshots a second than ticks, each client gets its snapshot on its own tick of the interval (`PeerRecord.snapshot_slot`, given in turn; `snapshot_due`), instead of every client on the same tick. Each still gets one every interval, of the tick it's sent on. Nothing else assumed shared snapshot ticks: baselines, acks, send rates (a client's own last send) and the unacked-full and like-entity levers are all per client.
   - **Measured** at 30 a second, 60 ticks, 50 clients, ~100 pawns, dedicated, 8 cores:
