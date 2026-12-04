@@ -22,6 +22,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **`NetSnapshotBuilder.relevancy_changes_batch` (N1 step 5):** several clients' relevancy passes as one job run (kind "relevancy passes"), with positions read on the calling thread first. `relevancy_pass` is the shared core, into plain lists.
+
 - **`net_pack` and packing in the builds (N1 step 4).** `netpack::pack` / `unpack` (`net_pack.h`): the game's own compression of a snapshot part, an adaptive binary range coder over each byte's bit tree in 4 contexts. `NetCodec.pack_part` / `unpack_part` are static bindings. `NetSnapshotBuilder.set_pack_parts`: each build job packs its client's parts (`Built.packed`), and `send_kept_builds` sends them packed where smaller. `PROTOCOL_VERSION` is 12.
 
 - **`NetSnapshotBuilder.introduction_order` (N1 step 3):** a client's introduction order, ranked as `NetRelevancy._introduction_order` ranks it (own first, then distance weighted by facing, ties by id), with only the first `limit` sorted. It uses the positions the relevancy pass reads once a tick (`refresh_positions`, split out of `relevancy_changes`).

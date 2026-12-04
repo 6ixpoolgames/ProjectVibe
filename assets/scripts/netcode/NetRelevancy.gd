@@ -170,13 +170,28 @@ func _waits_for_view(info: NetworkSessionSingleton.PeerRecord) -> bool:
 ## one interval, as it did.
 func update_due(tick: int) -> void:
 	var distance := -1.0
+	var due: Array = [] # [peer, its PeerRecord]
 	for peer: int in session._peers:
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed or info.dropping or not is_due(info, tick):
 			continue
 		if distance < 0.0:
 			distance = get_distance()
-		update_peer(peer, info, distance)
+		due.append([peer, info])
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder == null or due.size() < 2:
+		for entry: Array in due:
+			update_peer(entry[0], entry[1], distance)
+		return
+	# Several passes: decided together on the job workers (NetSnapshotBuilder.relevancy_changes_batch), then applied here in order.
+	session.snapshot_sender.register_dirty()
+	var requests: Array = []
+	for entry: Array in due:
+		var info: NetworkSessionSingleton.PeerRecord = entry[1]
+		requests.append([entry[0], info.known, info.waiting, _viewer_of(entry[0], info), distance, session.relevancy_leave_margin, _waits_for_view(info)])
+	var results: Array = builder.relevancy_changes_batch(requests, session._driver.tick if session._driver else -1)
+	for i in due.size():
+		_apply_changes(due[i][0], due[i][1], results[i])
 
 
 ## True if this tick is the client's turn for its relevancy pass: once in every relevancy_interval_ticks, on the tick its
@@ -209,6 +224,11 @@ func update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: 
 	session.snapshot_sender.register_dirty() # this tick's new entities too
 	var changes: Array = builder.relevancy_changes(peer, info.known, info.waiting, _viewer_of(peer, info), distance, session.relevancy_leave_margin,
 		_waits_for_view(info), session._driver.tick if session._driver else -1) # positions read once a tick for every client's pass
+	_apply_changes(peer, info, changes)
+
+
+# A pass's decisions applied: [newly relevant (to wait), no longer relevant but waiting, no longer relevant and known (to cull)].
+func _apply_changes(peer: int, info: NetworkSessionSingleton.PeerRecord, changes: Array) -> void:
 	for entity_id: int in changes[0]:
 		info.waiting[entity_id] = true
 	for entity_id: int in changes[1]:

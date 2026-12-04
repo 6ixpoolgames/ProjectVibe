@@ -737,12 +737,84 @@ PackedInt64Array NetSnapshotBuilder::introduction_order(int64_t peer, const Pack
 
 Array NetSnapshotBuilder::relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer,
 		double distance, double leave_margin, bool waiting_for_view, int64_t tick) const {
-	PackedInt64Array enter;
-	PackedInt64Array unwait;
-	PackedInt64Array cull;
+	refresh_positions(tick);
+	std::vector<int64_t> enter, unwait, cull;
+	relevancy_pass(peer, known, waiting, viewer, distance, leave_margin, waiting_for_view, enter, unwait, cull);
+	const auto packed = [](const std::vector<int64_t> &ids) {
+		PackedInt64Array out;
+		out.resize(int64_t(ids.size()));
+		std::copy(ids.begin(), ids.end(), out.ptrw());
+		return out;
+	};
+	Array out;
+	out.push_back(packed(enter));
+	out.push_back(packed(unwait));
+	out.push_back(packed(cull));
+	return out;
+}
+
+Array NetSnapshotBuilder::relevancy_changes_batch(const Array &requests, int64_t tick) const {
+	refresh_positions(tick);
+	struct Pass {
+		int64_t peer = 0;
+		Dictionary known;
+		Dictionary waiting;
+		Variant viewer;
+		double distance = 0.0;
+		double leave_margin = 0.0;
+		bool waiting_for_view = false;
+		std::vector<int64_t> enter, unwait, cull;
+	};
+	std::vector<Pass> passes(size_t(requests.size()));
+	for (int64_t i = 0; i < requests.size(); ++i) { // Godot values copied here, on this thread; the workers only read them
+		const Array request = requests[i];
+		Pass &pass = passes[size_t(i)];
+		pass.peer = request[0];
+		pass.known = request[1];
+		pass.waiting = request[2];
+		pass.viewer = request[3];
+		pass.distance = request[4];
+		pass.leave_margin = request[5];
+		pass.waiting_for_view = request[6];
+	}
+	const auto run = [this, &passes](int32_t begin, int32_t end) {
+		for (int32_t i = begin; i < end; ++i) {
+			Pass &p = passes[size_t(i)];
+			relevancy_pass(p.peer, p.known, p.waiting, p.viewer, p.distance, p.leave_margin, p.waiting_for_view, p.enter, p.unwait, p.cull);
+		}
+	};
+	const int64_t workers = m_scheduler.is_valid() ? m_scheduler->get_planned_worker_count() : 0;
+	if (workers > 0 && passes.size() > 1) {
+		NetSnapshotBuilder *self = const_cast<NetSnapshotBuilder *>(this); // the job kind is made on first use
+		if (self->m_relevancy_job_kind < 0) {
+			self->m_relevancy_job_kind = m_scheduler->kind("relevancy passes", 30.0);
+		}
+		m_scheduler->finish(m_scheduler->start(m_relevancy_job_kind, int32_t(passes.size()), run));
+	} else {
+		run(0, int32_t(passes.size()));
+	}
+	const auto packed = [](const std::vector<int64_t> &ids) {
+		PackedInt64Array out;
+		out.resize(int64_t(ids.size()));
+		std::copy(ids.begin(), ids.end(), out.ptrw());
+		return out;
+	};
+	Array results;
+	for (const Pass &p : passes) {
+		Array one;
+		one.push_back(packed(p.enter));
+		one.push_back(packed(p.unwait));
+		one.push_back(packed(p.cull));
+		results.push_back(one);
+	}
+	return results;
+}
+
+void NetSnapshotBuilder::relevancy_pass(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer,
+		double distance, double leave_margin, bool waiting_for_view, std::vector<int64_t> &enter, std::vector<int64_t> &unwait,
+		std::vector<int64_t> &cull) const {
 	const bool has_viewer = viewer.get_type() == Variant::VECTOR3;
 	const Vector3 from = has_viewer ? Vector3(viewer) : Vector3();
-	refresh_positions(tick);
 	for (size_t index = 0; index < m_registry.size(); ++index) {
 		const Registered &entry = m_registry[index];
 		if (!entry.replicated) {
@@ -772,11 +844,6 @@ Array NetSnapshotBuilder::relevancy_changes(int64_t peer, const Dictionary &know
 			cull.push_back(id);
 		}
 	}
-	Array out;
-	out.push_back(enter);
-	out.push_back(unwait);
-	out.push_back(cull);
-	return out;
 }
 
 // --- Building ----------------------------------------------------------------------------------------------------------
@@ -1080,6 +1147,7 @@ void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("unlink_peer", "peer"), &NetSnapshotBuilder::unlink_peer);
 	ClassDB::bind_method(D_METHOD("is_linked", "peer"), &NetSnapshotBuilder::is_linked);
 	ClassDB::bind_method(D_METHOD("send_kept_builds"), &NetSnapshotBuilder::send_kept_builds);
+	ClassDB::bind_method(D_METHOD("relevancy_changes_batch", "requests", "tick"), &NetSnapshotBuilder::relevancy_changes_batch);
 	ClassDB::bind_method(D_METHOD("introduction_order", "peer", "waiting", "focus", "has_view", "view_yaw", "limit", "tick"),
 			&NetSnapshotBuilder::introduction_order);
 	ClassDB::bind_method(D_METHOD("get_last_send_timing"), &NetSnapshotBuilder::get_last_send_timing);

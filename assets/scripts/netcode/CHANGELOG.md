@@ -20,6 +20,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Relevancy passes on the job workers (N1 step 5).** A tick's due clients are decided together (`NetSnapshotBuilder.relevancy_changes_batch`, from `NetRelevancy.update_due`), then applied in order on the main thread. One due client still goes alone (`update_peer`). At 100 clients and ~540 pawns, relevancy fell from 1.5-1.6 to ~0.56 ms a tick. A test checks the batch decides as one at a time.
+
 - **Packets packed by the game (snapshots on the workers); ENet's compression off (N1 step 4). PROTOCOL 12: clients and servers before it can't talk to these.**
   - **Why:** ENet's range coder compressed every datagram at its flush on the main thread, ~10 ms a tick at 100 clients and ~540 pawns. ENet's compression can't run on other threads, so the game packs its own parts.
   - **The coder:** each snapshot part is packed on its own (`NetPackets.pack_part`; C++ `net_pack.cpp` in the build jobs, GDScript twin `pack_part_gd` / `unpack_part_gd`). It's an adaptive binary range coder over a bit tree of each byte, with 4 contexts by the previous byte's top 2 bits, adapting fast at first.

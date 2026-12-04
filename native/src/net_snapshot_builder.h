@@ -142,6 +142,10 @@ public:
 	// (not its own, distance 0), so it comes up and is dropped. Positions are the relevancy pass's, read once a tick.
 	PackedInt64Array introduction_order(int64_t peer, const PackedInt64Array &waiting, const Variant &focus, bool has_view, double view_yaw,
 			int64_t limit, int64_t tick) const;
+	// Several clients' relevancy passes at once, on the job workers (as relevancy_changes, positions read here first). Each request is
+	// [peer, known, waiting, viewer, distance, leave_margin, waiting_for_view]; returns each one's [enter, unwait, cull] in order. The
+	// requests' Dictionaries are only read, and must not change until it returns (it waits for the jobs).
+	Array relevancy_changes_batch(const Array &requests, int64_t tick) const;
 	Array relevancy_changes(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer, double distance,
 			double leave_margin, bool waiting_for_view, int64_t tick = -1) const;
 
@@ -301,6 +305,11 @@ private:
 	// Every registered entity's position, read once a tick for all the clients' relevancy passes in it (many a tick with many
 	// clients); read again when the tick or the registry changes.
 	void refresh_positions(int64_t tick) const; // m_relevancy_positions for this tick, read once
+	// One relevancy pass into plain lists (relevancy_changes's decisions), safe on a worker once refresh_positions ran for the tick.
+	void relevancy_pass(int64_t peer, const Dictionary &known, const Dictionary &waiting, const Variant &viewer, double distance,
+			double leave_margin, bool waiting_for_view, std::vector<int64_t> &enter, std::vector<int64_t> &unwait,
+			std::vector<int64_t> &cull) const;
+	int m_relevancy_job_kind = -1;
 	mutable std::vector<Variant> m_relevancy_positions;
 	mutable int64_t m_relevancy_tick = -1;
 	mutable uint64_t m_relevancy_version = ~uint64_t(0);

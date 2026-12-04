@@ -827,6 +827,27 @@ func _compare_relevancy(near: Node3D, far: Node3D) -> void:
 		sizes.append(infos[0].known.size())
 	_check(differing.is_empty() and sizes[0] > 0 and sizes[2] == 0,
 		"relevancy: decided in C++ the same as in GDScript, near, at the leaving distance and far (known after each: %s; differing: %s)" % [str(sizes), str(differing)])
+	# Claude 2026-12-05 (N1): several clients' passes at once on the job workers decide as one at a time does.
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder:
+		var workers_before := TickJobs.get_worker_count_setting()
+		TickJobs.set_worker_count(3)
+		var requests: Array = []
+		var one_at_a_time: Array = []
+		for k in 6:
+			var known := {}
+			var waiting := {}
+			for entity: NetworkEntity in session.get_entities():
+				if (entity.entity_id + k) % 3 == 0:
+					known[entity.entity_id] = true
+				elif (entity.entity_id + k) % 3 == 1:
+					waiting[entity.entity_id] = true
+			var viewer: Variant = Vector3(k * 9.0, 0, k * 4.0) if k != 5 else null
+			requests.append([20 + k, known, waiting, viewer, 20.0, 0.1, k == 5])
+			one_at_a_time.append(builder.relevancy_changes(20 + k, known, waiting, viewer, 20.0, 0.1, k == 5, TickDriver.tick))
+		var together: Array = builder.relevancy_changes_batch(requests, TickDriver.tick)
+		_check(together == one_at_a_time, "relevancy: six clients' passes on the job workers decide as one at a time does")
+		TickJobs.set_worker_count(workers_before)
 	session.relevancy_distance = distance_before
 	var interval := maxi(TickDriver.ticks_at_rate(session.relevancy_interval_ticks), 1)
 	var uneven := []
