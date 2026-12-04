@@ -33,6 +33,7 @@ func introduce() -> void:
 				packets[entity_id] = session._spawn_packet(entity)
 			session._send(peer, packets[entity_id], true)
 			info.known[entity_id] = true
+			session.snapshot_sender.peer_knows(peer, entity_id)
 			session.stats["introductions"] = int(session.stats.get("introductions", 0)) + 1
 
 
@@ -130,10 +131,31 @@ func _waits_for_view(info: NetworkSessionSingleton.PeerRecord) -> bool:
 	return not info.has_view and Time.get_ticks_usec() - info.connected_at < int(session.view_wait_seconds * 1000000.0)
 
 
-# Server, every relevancy_interval_ticks: works out each client's relevant entities. One newly relevant waits to be told of
-# (_introduce_entities); one no longer relevant is dropped from its waiting list, or, if it was told of it, removed on its machine (a
+## Server, every tick: the relevancy pass ([method update_peer]) of the clients whose turn it is. Each client has its turn every
+## relevancy_interval_ticks, on the tick its PeerRecord.relevancy_slot gives, so with many clients the passes spread over the
+## interval's ticks instead of all landing on one (at 50 clients that was a ~10 ms tick every 6). A change of relevance waits at most
+## one interval, as it did.
+func update_due(tick: int) -> void:
+	var distance := -1.0
+	for peer: int in session._peers:
+		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		if not info.welcomed or info.dropping or not is_due(info, tick):
+			continue
+		if distance < 0.0:
+			distance = get_distance()
+		update_peer(peer, info, distance)
+
+
+## True if this tick is the client's turn for its relevancy pass: once in every relevancy_interval_ticks, on the tick its
+## relevancy_slot gives.
+func is_due(info: NetworkSessionSingleton.PeerRecord, tick: int) -> bool:
+	var interval := maxi(TickDriver.ticks_at_rate(session.relevancy_interval_ticks), 1)
+	return info.relevancy_slot % interval == tick % interval
+
+
+# Server: every client's relevancy pass at once (while held, a frame at a time: _introduce_while_held). One newly relevant entity waits
+# to be told of (introduce); one no longer relevant is dropped from its waiting list, or, if it was told of it, removed on its machine (a
 # DESPAWN) and forgotten for it, so it's told of it again, in full, if it comes back.
-# REFACTOR: a scan of every entity for every client; for many players, a range query on the pawn grid (C++) per client. See CHANGELOG.md.
 func update() -> void:
 	var distance := get_distance()
 	for peer: int in session._peers:
@@ -143,8 +165,28 @@ func update() -> void:
 		update_peer(peer, info, distance)
 
 
-## Server: one client's pass of [method update] (also right after its handshake). The viewer and distance are worked out once for it.
+## Server: one client's relevancy pass ([method update], [method update_due]; also right after its handshake). The viewer and distance
+## are worked out once for it. With the kept snapshot builder, its registry decides in C++ (NetSnapshotBuilder.relevancy_changes) and
+## only the changes come back; else [method update_peer_gd], its twin, which decides the same.
 func update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: float) -> void:
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder == null:
+		update_peer_gd(peer, info, distance)
+		return
+	session.snapshot_sender.register_dirty() # this tick's new entities too
+	var changes: Array = builder.relevancy_changes(peer, info.known, info.waiting, _viewer_of(peer, info), distance, session.relevancy_leave_margin,
+		_waits_for_view(info), session._driver.tick if session._driver else -1) # positions read once a tick for every client's pass
+	for entity_id: int in changes[0]:
+		info.waiting[entity_id] = true
+	for entity_id: int in changes[1]:
+		info.waiting.erase(entity_id)
+	for entity_id: int in changes[2]:
+		_cull_for(peer, info, entity_id)
+
+
+## [method update_peer] in GDScript, every entity against the client: the twin of NetSnapshotBuilder.relevancy_changes.
+# REFACTOR: a scan of every entity for every client; for many players, a range query on the pawn grid (C++) per client. See CHANGELOG.md.
+func update_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: float) -> void:
 	var viewer: Variant = _viewer_of(peer, info)
 	var waiting_for_view := _waits_for_view(info)
 	for entity: NetworkEntity in session.get_entities():
@@ -170,6 +212,7 @@ func _cull_for(peer: int, info: NetworkSessionSingleton.PeerRecord, entity_id: i
 	info.simulates.erase(entity_id)
 	info.view_since[entity_id] = session._driver.tick if session._driver else 0 # older baselines are the client's dropped ones
 	info.left_out.erase(entity_id)
+	session.snapshot_sender.peer_culled(peer, entity_id, session._driver.tick if session._driver else 0)
 	var buffer := NetPackets.new_buffer()
 	buffer.put_u8(NetPackets.Type.DESPAWN)
 	buffer.put_u32(entity_id)

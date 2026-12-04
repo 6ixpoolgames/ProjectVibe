@@ -666,13 +666,13 @@ func _find_authoritative(from_tick: int, step: int) -> int:
 # What NetworkSession reads and writes. Lists are in declared order, which the handshake's hash guarantees
 # is the same on every machine.
 
-## The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the
-## server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
 ## True if it has values read beside the state every snapshot: sync properties or custom state (save_state).
 func has_side_values() -> bool:
 	return not _syncs.is_empty() or not _custom_paths.is_empty()
 
 
+## The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the
+## server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
 func get_hidden_entries(simulates: bool) -> PackedInt32Array:
 	return _hidden_from_all if simulates else _hidden_from_followers
 

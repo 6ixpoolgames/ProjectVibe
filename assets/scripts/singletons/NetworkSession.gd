@@ -237,6 +237,9 @@ var stats := {"bytes_sent": 0, "bytes_received": 0, "wire_bytes_sent": 0, "wire_
 const COUNTING_STATS: Array[String] = ["bytes_sent", "bytes_received", "wire_bytes_sent", "wire_bytes_received", "snapshots_encoded", "snapshots_sent", "snapshot_bytes", "snapshots_received",
 	"snapshot_bytes_received", "corrections", "resyncs", "interpolation_underruns"]
 ## Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
+## Server, while the tick driver profiles: the longest any one tick's sending took (relevancy, introductions and snapshots), in
+## microseconds. Diagnostics read it and set it back to 0.
+var worst_send_usec := 0
 var render_tick: float = -1.0
 ## Client: how loaded the server's ticks are, as a percentage of their budget (TickDriver.load_average), from the newest snapshot.
 ## -1 before the first. The samples' status line shows it, for profiling different hardware.
@@ -308,6 +311,9 @@ class PeerRecord:
 	var built_count := -1             # while the server is held: how many entities it says it has built (LOADED); -1 none yet
 	var last_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in (send rates by distance)
 	var full_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in full (unacked_full_baseline_ticks)
+	var relevancy_slot := 0           # which tick of relevancy_interval_ticks its relevancy pass falls on (NetRelevancy.update_due)
+	# With the kept snapshot builder (NetSnapshotSender.get_kept_builder), baselines, sent_parts, simulates, view_since, left_out,
+	# last_sent and full_sent live there instead; known and waiting stay here, and it's told of each change.
 
 
 ## A new client's record. Tests make theirs with this too.
@@ -315,6 +321,8 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 	var record := PeerRecord.new()
 	record.welcomed = welcomed
 	record.connected_at = Time.get_ticks_usec()
+	record.relevancy_slot = _next_relevancy_slot # clients in turn, so their relevancy passes spread over the interval's ticks
+	_next_relevancy_slot += 1
 	return record
 
 ## One part of a snapshot on its way to a client: its encoded entities and their ids, so the client's ACK can say which arrived.
@@ -342,6 +350,7 @@ var _entity_list: Array[NetworkEntity] = []
 var _entity_list_dirty := true
 var _next_entity_id := 1
 var _peers: Dictionary = {}          # server: peer -> PeerRecord
+var _next_relevancy_slot := 0        # server: the next client's PeerRecord.relevancy_slot
 var _inbox: Array = []               # [peer, bytes] waiting for the next tick
 var _schema_warned := {} # entity types already warned about a schema mismatch, so it's said once each
 var _inbox_counts: Dictionary = {}   # peer -> how many of those are theirs
@@ -1060,6 +1069,28 @@ func _send(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 		send_now(peer, bytes, reliable)
 
 
+## Server: one client's snapshot parts, sent unreliably, the counts added up once ([method _send] for each, as it adds them, with a
+## [member packet_filter]).
+func send_snapshot_parts(peer: int, packets: Array) -> void:
+	if packet_filter:
+		for packet: PackedByteArray in packets:
+			_send(peer, packet, false)
+		return
+	var bytes := 0
+	var largest := 0
+	for packet: PackedByteArray in packets:
+		bytes += packet.size()
+		largest = maxi(largest, packet.size())
+	stats["bytes_sent"] += bytes
+	stats["packets_sent"] += packets.size()
+	stats["largest_packet_sent"] = maxi(stats["largest_packet_sent"], largest)
+	if not is_connected_to_session() or not _peers.has(peer) or (_peers[peer] as PeerRecord).dropping:
+		return
+	var scene_multiplayer := multiplayer as SceneMultiplayer
+	for packet: PackedByteArray in packets:
+		scene_multiplayer.send_bytes(packet, peer, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
+
+
 ## Sends bytes straight away, past [member packet_filter]. NetDebugModule hands it to its fake network to send what it held back.
 func send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 	if not is_connected_to_session():
@@ -1169,6 +1200,7 @@ func _on_peer_disconnected(peer: int) -> void:
 		return
 	var welcomed: bool = _peers[peer].welcomed
 	_peers.erase(peer)
+	snapshot_sender.forget_peer(peer)
 	# After the erase, so nothing is sent to the peer that's gone, and before the loop, so anything given a new
 	# owner here isn't removed. A listener can also despawn things, because the loop below only looks at what's left afterwards.
 	if welcomed:
@@ -1458,17 +1490,18 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	elif _mode == Mode.SERVER:
 		# send_snapshots is the whole of it; the send.* parts split it (NetSnapshotSender.send adds its own).
 		var part_mark := mark
-		if tick % maxi(TickDriver.ticks_at_rate(relevancy_interval_ticks), 1) == 0:
-			relevancy.update()
-			if profiling:
-				part_mark = _profile_part(&"send.relevancy", part_mark)
+		relevancy.update_due(tick) # each client every relevancy_interval_ticks, a slice of them each tick
+		if profiling:
+			part_mark = _profile_part(&"send.relevancy", part_mark)
 		relevancy.introduce()
 		if profiling:
 			_profile_part(&"send.introduce", part_mark)
 		if tick % _snapshot_interval() == 0:
 			snapshot_sender.send(tick)
 		if profiling:
-			_profile_part(&"send_snapshots", mark)
+			var sending := _profile_part(&"send_snapshots", mark) - mark
+			# The worst tick's sending, as well as the sum: spikes (a relevancy pass, a burst of introductions) matter as much.
+			worst_send_usec = maxi(worst_send_usec, sending)
 
 
 ## Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.

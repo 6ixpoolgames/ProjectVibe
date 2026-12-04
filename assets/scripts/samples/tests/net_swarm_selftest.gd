@@ -34,7 +34,7 @@ func _ready() -> void:
 	_check_equal(_welcomed(session).size(), 2, "the server has two welcomed players")
 	_check(fakes.all(func(f: Node) -> bool: return f._own.size() == 1), "each fake client was told of its own pawn and drives it")
 	var infos := _welcomed(session)
-	_check(infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return info.acknowledged_snapshot >= 0 and not info.baselines.is_empty()),
+	_check(_welcomed_peers(session).all(func(peer: int) -> bool: return session._peers[peer].acknowledged_snapshot >= 0 and not _baselines(session, peer).is_empty()),
 		"the server took their acknowledgements: each has baselines")
 	_check(infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return info.newest_input > 0), "the server took their inputs")
 	_check(infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return info.has_view), "the server took their views")
@@ -55,7 +55,21 @@ func _settled(session: NetworkSessionSingleton, fakes: Array) -> bool:
 	if not fakes.all(func(f: Node) -> bool: return f.welcomed and f._own.size() == 1):
 		return false
 	var infos := _welcomed(session)
-	return infos.size() == 2 and infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return not info.baselines.is_empty() and info.newest_input > 0 and info.has_view)
+	return infos.size() == 2 and infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return info.newest_input > 0 and info.has_view) \
+		and _welcomed_peers(session).all(func(peer: int) -> bool: return not _baselines(session, peer).is_empty())
+
+
+func _welcomed_peers(session: NetworkSessionSingleton) -> Array:
+	return session._peers.keys().filter(func(peer: int) -> bool: return session._peers[peer].welcomed)
+
+
+# Claude 2026-12-04 (C5 step C): a client's acknowledged baselines, where they live: in the kept snapshot builder when there is one,
+# else in its PeerRecord.
+func _baselines(session: NetworkSessionSingleton, peer: int) -> Dictionary:
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder:
+		return builder.get_peer_records(peer).get("baselines", {})
+	return session._peers[peer].baselines
 
 
 func _welcomed(session: NetworkSessionSingleton) -> Array:

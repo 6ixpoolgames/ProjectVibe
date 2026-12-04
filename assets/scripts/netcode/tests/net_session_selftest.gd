@@ -519,49 +519,70 @@ func _test_kept_builder() -> void:
 	var ids := func() -> Array: return session.get_entities().map(func(e: NetworkEntity) -> int: return e.entity_id)
 	var differing := []
 	var compared := [0, 0, 0] # snapshots compared, how many held any entity, entities the store called unchanged (an Array: a lambda captures an int by value)
+	var builder: Object = sender._kept_builder()
+	# Clients, each with its records twice: in the kept builder (C++) and in a PeerRecord for the GDScript path. They live on from
+	# snapshot to snapshot; each snapshot's parts are acknowledged at the next, as a client's ACK arrives between snapshots.
+	var clients := {} # peer -> its PeerRecord
+	var pending := {} # peer -> [tick, part count]: its last snapshot, acknowledged at the next
+	var join := func(peer: int) -> void:
+		var info := NetworkSessionSingleton.PeerRecord.new()
+		info.has_view = true
+		info.view_position = Vector3.ZERO
+		info.view_yaw = 0.3
+		clients[peer] = info
 	var step := func(what: String, ticks: int) -> void:
 		for i in ticks:
 			a.position.x += 0.25 # one moves every tick; the others mostly don't, so some are left out as unchanged
 			await get_tree().physics_frame
 		var tick: int = TickDriver.tick
-		var known := {}
-		for id: int in ids.call():
-			known[id] = true
-		var records := []
-		for side in 2:
-			var info := NetworkSessionSingleton.PeerRecord.new()
-			info.known = known.duplicate()
-			for id: int in known:
-				info.baselines[id] = tick - 3 # an acknowledged baseline a few ticks back, as in play
-			info.has_view = true
-			info.view_position = Vector3.ZERO
-			info.view_yaw = 0.3
-			records.append(info)
 		var header := PackedByteArray([NetPackets.Type.SNAPSHOT, 9])
-		var builder: Object = sender._kept_builder()
 		sender._prepare_snapshot(tick, builder)
 		sender._begin_kept(builder, tick)
-		var fast: Dictionary = builder.build_for_peer(5, records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
-			records[0].left_out, 0, header, records[0].view_position, true, 0.3, records[0].last_sent, records[0].full_sent)
 		var gd: Array = sender._prepare_snapshot(tick, null)
-		var slow: Dictionary = sender._build_for_peer_gd(5, records[1], tick, gd[0], gd[1], {}, 0, header, records[1].view_position, records[1].full_sent)
-		compared[0] += 1
-		compared[1] += 1 if int(fast["entity_bytes"]) > 0 else 0
+		for peer: int in clients:
+			var info: NetworkSessionSingleton.PeerRecord = clients[peer]
+			# Told of every entity there is, as introductions would (pushed to the builder as NetRelevancy.introduce does).
+			for id: int in ids.call():
+				if not info.known.has(id):
+					info.known[id] = true
+					builder.peer_know(peer, id)
+			# Its last snapshot's ACK arrives: every part read.
+			if pending.has(peer):
+				var count: int = pending[peer][1]
+				var mask := PackedByteArray()
+				mask.resize(ceili(count / 8.0))
+				mask.fill(255)
+				sender.apply_ack(info, pending[peer][0], count, mask)
+				builder.peer_ack(peer, pending[peer][0], count, mask)
+				info.acknowledged_snapshot = pending[peer][0]
+			var fast: Dictionary = builder.build_for_kept_peer(peer, 0, header, info.view_position, true, 0.3, info.acknowledged_snapshot >= 0)
+			var slow: Dictionary = sender._build_for_peer_gd(peer, info, tick, gd[0], gd[1], {}, 0, header, info.view_position,
+				info.full_sent if info.acknowledged_snapshot >= 0 else {})
+			info.left_out = slow["left_out"]
+			info.sent_parts[tick] = slow["part_ids"]
+			pending[peer] = [tick, (slow["packets"] as Array).size()]
+			compared[0] += 1
+			compared[1] += 1 if int(fast["entity_bytes"]) > 0 else 0
+			var kept: Dictionary = builder.get_peer_records(peer)
+			if Array(fast["packets"]) != Array(slow["packets"]) or fast["not_due"] != slow["not_due"] or fast["skipped_unchanged"] != slow["skipped_unchanged"] \
+					or fast["entity_bytes"] != slow["entity_bytes"] or kept["last_sent"] != info.last_sent or kept["baselines"] != info.baselines \
+					or kept["full_sent"] != (info.full_sent if info.acknowledged_snapshot >= 0 else kept["full_sent"]) or kept["known"] != info.known:
+				differing.append("%s (client %d)" % [what, peer])
 		# The store's "unchanged since" (last_change_tick), which lets both builders leave an entity out without encoding it, must
-		# agree with the encoding: every entity it calls unchanged since the baseline encodes as unchanged.
+		# agree with the encoding: every entity it calls unchanged since a recent tick encodes as unchanged.
 		for e: NetworkEntity in session.get_entities():
 			var store: Object = e.state.get_store()
 			if e.is_replicated and store.last_change_tick(e.state.get_store_handle()) <= tick - 3 and store.has_row(e.state.get_store_handle(), tick - 3):
 				compared[2] += 1
 				if not sender.entity_bytes(e, tick, tick - 3, e.state.get_hidden_entries(false))[1]:
 					differing.append(what + ": store says unchanged, the encoding doesn't")
-		if Array(fast["packets"]) != Array(slow["packets"]) or Array(fast["part_ids"]) != Array(slow["part_ids"]) or fast["not_due"] != slow["not_due"] \
-				or fast["skipped_unchanged"] != slow["skipped_unchanged"] or records[0].last_sent != records[1].last_sent or fast["entity_bytes"] != slow["entity_bytes"]:
-			differing.append(what)
+	join.call(5)
 	await step.call("three entities, one with a sync property", 4)
-	await step.call("a tick later", 1)
+	await step.call("a tick later, the first snapshot acknowledged", 1)
 	b.set("health", 42) # its sync property changes
 	await step.call("a sync property changed", 2)
+	join.call(6)
+	await step.call("a second client joins", 2)
 	var a_state: TickStateComponent = (a.get_node("NetworkEntity") as NetworkEntity).state
 	var handle_before := a_state.get_store_handle()
 	a_state._settle() # its state list built again in play: it rejoins the store with a new handle
@@ -569,20 +590,74 @@ func _test_kept_builder() -> void:
 	await step.call("after a layout change", 4)
 	var c_id: int = (c.get_node("NetworkEntity") as NetworkEntity).entity_id
 	session.despawn(c_id)
+	for info: NetworkSessionSingleton.PeerRecord in clients.values(): # what NetworkSession._forget_entity does for its clients
+		for records: Dictionary in [info.baselines, info.simulates, info.view_since, info.known, info.full_sent]:
+			records.erase(c_id)
 	await get_tree().physics_frame
 	var d: Node3D = session.spawn("kept_plain", 0, Vector3(5, 0, 5))
 	await step.call("after a despawn and a spawn", 4)
 	_check(not sender._builder.is_registered(c_id) and sender._builder.is_registered((d.get_node("NetworkEntity") as NetworkEntity).entity_id),
 		"kept builder: a despawned entity is unregistered, a new one registered")
 	_check_equal(sender._builder.get_registered_count(), session.get_entities().size(), "kept builder: one registration per entity")
+	sender.forget_peer(6)
+	clients.erase(6)
+	_check(not builder.has_peer(6) and builder.has_peer(5), "kept builder: a client that leaves takes its records with it")
 	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = false
-	await step.call("one no longer replicated", 2)
-	_check(differing.is_empty() and compared[0] == 6 and compared[1] == 6 and compared[2] > 0, "kept builder: the same packets, parts and records as GDScript in all %d snapshots, %d with entities; %d entities the store called unchanged encode as unchanged (differing: %s)" % [compared[0], compared[1], compared[2], str(differing)])
+	await step.call("one no longer replicated, one client gone", 2)
+	_check(differing.is_empty() and compared[0] == 10 and compared[1] == 10 and compared[2] > 0,
+		"kept builder: kept records give the same packets, records and acknowledged baselines as GDScript's in all %d client snapshots, %d with entities; %d entities the store called unchanged encode as unchanged (differing: %s)" % [compared[0], compared[1], compared[2], str(differing)])
+	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = true
+	_compare_relevancy(a, d)
 	session.leave()
 	_check(sender._builder == null, "kept builder: leaving the session drops it")
 	session.world_root = world_before
 	world.queue_free()
 	await get_tree().physics_frame
+
+
+# Claude 2026-12-04 (C5 step C): relevancy decided in C++ (NetSnapshotBuilder.relevancy_changes, through NetRelevancy.update_peer)
+# against its GDScript twin (update_peer_gd), from a viewer near some entities and then far from all: the same entities wait and are
+# known and culled. And spread passes (update_due): every client has its pass exactly once in each interval of ticks.
+func _compare_relevancy(near: Node3D, far: Node3D) -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var relevancy := session.relevancy
+	var distance_before := session.relevancy_distance
+	session.relevancy_distance = 20.0
+	var infos := []
+	for side in 2:
+		var info := NetworkSessionSingleton.PeerRecord.new()
+		info.welcomed = true
+		info.has_view = true
+		info.view_position = Vector3(2, 0, 0)
+		infos.append(info)
+	var differing := []
+	var sizes := [] # how many the client knows after each pass
+	for at: Vector3 in [Vector3(2, 0, 0), Vector3(2, 0, 21), Vector3(500, 0, 0)]:
+		for info: NetworkSessionSingleton.PeerRecord in infos:
+			info.view_position = at
+		relevancy.update_peer(9, infos[0], relevancy.get_distance()) # the kept builder's, in C++
+		relevancy.update_peer_gd(9, infos[1], relevancy.get_distance())
+		for info: NetworkSessionSingleton.PeerRecord in infos: # told of what waits, so the next pass has known ones to keep or cull
+			for entity_id: int in info.waiting.keys():
+				info.known[entity_id] = true
+			info.waiting.clear()
+		if infos[0].known != infos[1].known:
+			differing.append(at)
+		sizes.append(infos[0].known.size())
+	_check(differing.is_empty() and sizes[0] > 0 and sizes[2] == 0,
+		"relevancy: decided in C++ the same as in GDScript, near, at the leaving distance and far (known after each: %s; differing: %s)" % [str(sizes), str(differing)])
+	session.relevancy_distance = distance_before
+	var interval := maxi(TickDriver.ticks_at_rate(session.relevancy_interval_ticks), 1)
+	var uneven := []
+	for slot in interval * 2:
+		var info := NetworkSessionSingleton.PeerRecord.new()
+		info.relevancy_slot = slot
+		var passes := 0
+		for tick in range(100, 100 + interval):
+			passes += 1 if relevancy.is_due(info, tick) else 0
+		if passes != 1:
+			uneven.append(slot)
+	_check(uneven.is_empty(), "relevancy spread over ticks: each client's pass comes once in every %d ticks, so a change waits at most one interval (uneven: %s)" % [interval, str(uneven)])
 
 
 # A plain networked entity as a scene: a Node3D with its position and yaw rolled back, no sync properties or custom state (most

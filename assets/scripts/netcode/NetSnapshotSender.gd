@@ -71,12 +71,41 @@ func _kept_builder() -> Object:
 	_builder = ClassDB.instantiate(&"NetSnapshotBuilder")
 	_dirty.clear()
 	mark_all_dirty()
+	# Clients already here: their records so far move across (from then on they live in the builder; PeerRecord keeps known).
+	for peer: int in session._peers:
+		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		if info.welcomed:
+			_builder.load_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, info.last_sent, info.full_sent)
 	return _builder
 
 
-# Registers the entities marked since the last snapshot, in the session's entity order (registration order is snapshot order).
-func _register_dirty() -> void:
-	if _dirty.is_empty():
+## The kept builder, or null: one is kept once a snapshot could use it (the library and the C++ state store are there).
+func get_kept_builder() -> Object:
+	return _builder
+
+
+## A client was told of an entity (NetRelevancy.introduce): its snapshot records in the kept builder hear of it.
+func peer_knows(peer: int, entity_id: int) -> void:
+	if _builder:
+		_builder.peer_know(peer, entity_id)
+
+
+## An entity was removed from a client's machine (NetRelevancy._cull_for): its snapshot records in the kept builder forget it.
+func peer_culled(peer: int, entity_id: int, tick: int) -> void:
+	if _builder:
+		_builder.peer_cull(peer, entity_id, tick)
+
+
+## A client is gone: its snapshot records in the kept builder go too.
+func forget_peer(peer: int) -> void:
+	if _builder:
+		_builder.remove_peer(peer)
+
+
+## Registers with the kept builder the entities marked since it last did, in the session's entity order (registration order is snapshot
+## order). The snapshot does it first, and relevancy before it asks the builder.
+func register_dirty() -> void:
+	if _dirty.is_empty() or _builder == null:
 		return
 	for entity_id: int in _dirty:
 		var entity: NetworkEntity = _dirty[entity_id]
@@ -84,12 +113,15 @@ func _register_dirty() -> void:
 			continue
 		var state := entity.state
 		var predicted := entity.is_predicted or session.default_predicted
-		if state == null:
-			_builder.register_entity(entity_id, -1, entity.owner_peer, predicted, false, [], PackedInt32Array(), PackedInt32Array(), [], entity.kind, null)
+		if state == null: # never in a snapshot (no store row), but relevancy still counts it
+			_builder.register_entity(entity_id, -1, entity.owner_peer, predicted, entity.is_replicated, [], PackedInt32Array(), PackedInt32Array(), [],
+				entity.kind, entity.get_parent(), entity.always_relevant)
+			_polled.erase(entity_id)
+			_owned.erase(entity_id)
 			continue
 		_builder.register_entity(entity_id, state.get_store_handle(), entity.owner_peer, predicted, entity.is_replicated,
 			state.get_state_encodings(), state.get_hidden_entries(true), state.get_hidden_entries(false), _side_lists(entity, session._driver.tick),
-			entity.kind, entity.get_parent())
+			entity.kind, entity.get_parent(), entity.always_relevant)
 		if state.has_side_values() or predicted:
 			_polled[entity_id] = entity
 		else:
@@ -138,6 +170,11 @@ func send(tick: int) -> void:
 		mark = session._profile_part(&"send.builder", mark)
 	var build_usec := 0
 	var packets_usec := 0
+	var skipped := 0
+	var not_due := 0
+	var without_room := 0
+	var sent := 0
+	var entity_bytes := 0
 	# GDScript's encodings, shared between clients. Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is
 	# "in full". Holds [bytes, unchanged].
 	var encoded: Dictionary = {}
@@ -159,30 +196,38 @@ func send(tick: int) -> void:
 		var viewer: Variant = session.relevancy._viewer_of(peer, info)
 		# Deltas against an unacknowledged full only once this client has acknowledged a snapshot: one still joining drops snapshots
 		# unread (its clock isn't set), so its fulls would be baselines it never had (measured: ~200 deltas a client it couldn't rebuild).
-		var full_sent: Dictionary = info.full_sent if info.acknowledged_snapshot >= 0 else {}
 		var build_started := Time.get_ticks_usec() if profiling else 0
-		var built: Dictionary = builder.build_for_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, budget,
-			header.data_array, viewer, info.has_view, info.view_yaw, info.last_sent, full_sent) if builder \
-			else _build_for_peer_gd(peer, info, tick, in_snapshot, lists_of, encoded, budget, header.data_array, viewer, full_sent)
+		var built: Dictionary
+		if builder:
+			# Its records are the kept builder's (baselines, what went when, which part held what), updated there.
+			built = builder.build_for_kept_peer(peer, budget, header.data_array, viewer, info.has_view, info.view_yaw, info.acknowledged_snapshot >= 0)
+			without_room += int(built["left_out"])
+		else:
+			var full_sent: Dictionary = info.full_sent if info.acknowledged_snapshot >= 0 else {}
+			built = _build_for_peer_gd(peer, info, tick, in_snapshot, lists_of, encoded, budget, header.data_array, viewer, full_sent)
+			info.left_out = built["left_out"]
+			without_room += info.left_out.size()
+			# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
+			var sent_parts: Dictionary = info.sent_parts
+			sent_parts[tick] = built["part_ids"]
+			for old_tick: int in sent_parts.keys():
+				if old_tick < tick - session.DELTA_MAX_BASELINE_AGE:
+					sent_parts.erase(old_tick)
 		if profiling:
 			build_usec += Time.get_ticks_usec() - build_started
-		info.left_out = built["left_out"]
-		session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + int(built["skipped_unchanged"])
-		session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + int(built["not_due"])
-		session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + info.left_out.size()
-		# Which entities went in which part, for this client's ACKs; older snapshots than a baseline may use are forgotten.
-		var sent_parts: Dictionary = info.sent_parts
-		sent_parts[tick] = built["part_ids"]
-		for old_tick: int in sent_parts.keys():
-			if old_tick < tick - session.DELTA_MAX_BASELINE_AGE:
-				sent_parts.erase(old_tick)
-		session.stats["snapshots_sent"] += 1 # one per client, with the bytes it carries below
-		session.stats["snapshot_bytes"] += int(built["entity_bytes"])
+		skipped += int(built["skipped_unchanged"])
+		not_due += int(built["not_due"])
+		sent += 1 # one per client, with the bytes it carries below
+		entity_bytes += int(built["entity_bytes"])
 		var send_started := Time.get_ticks_usec() if profiling else 0
-		for packet: PackedByteArray in built["packets"]:
-			session._send(peer, packet, false)
+		session.send_snapshot_parts(peer, built["packets"])
 		if profiling:
 			packets_usec += Time.get_ticks_usec() - send_started
+	session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + skipped
+	session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + not_due
+	session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + without_room
+	session.stats["snapshots_sent"] += sent
+	session.stats["snapshot_bytes"] += entity_bytes
 	# The per-client loop's parts: building (C++ or its twin), handing packets to ENet, and the rest (header, viewer, records).
 	if profiling:
 		var profile: Dictionary = session._driver.profile
@@ -200,7 +245,7 @@ func _prepare_snapshot(tick: int, builder: Object) -> Array:
 	var lists_of: Dictionary = {}
 	var missed_by_peer: Dictionary = {}
 	if builder:
-		_register_dirty()
+		register_dirty()
 		for entity_id: int in _polled:
 			var entity: NetworkEntity = _polled[entity_id]
 			if session._is_in_snapshot(entity, tick):
@@ -538,8 +583,6 @@ func on_ack(peer: int, bytes: PackedByteArray) -> void:
 		session.stats["bad_packets"] += 1
 		return
 	var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
-	var sent_parts: Dictionary = info.sent_parts
-	var baselines: Dictionary = info.baselines
 	var buffer := NetPackets.reader(bytes)
 	buffer.get_u8()
 	var entries := buffer.get_u8()
@@ -564,18 +607,29 @@ func on_ack(peer: int, bytes: PackedByteArray) -> void:
 			continue
 		ticks_done.append(tick)
 		info.acknowledged_snapshot = maxi(int(info.acknowledged_snapshot), tick)
-		var parts: Variant = sent_parts.get(tick)
-		if parts == null or (parts as Array).size() != part_count:
+		if _builder:
+			_builder.peer_ack(peer, tick, part_count, mask) # its records are there
+		else:
+			apply_ack(info, tick, part_count, mask)
+
+
+## One entry of a client's ACK, for its PeerRecord (the GDScript path; the kept builder's peer_ack is its twin): each entity in a part it
+## read, still known to it, takes that tick as its baseline if newer. A tick it wasn't sent, or a part count that doesn't match, does
+## nothing.
+func apply_ack(info: NetworkSessionSingleton.PeerRecord, tick: int, part_count: int, mask: PackedByteArray) -> void:
+	var parts: Variant = info.sent_parts.get(tick)
+	if parts == null or (parts as Array).size() != part_count:
+		return
+	var baselines: Dictionary = info.baselines
+	for part in part_count:
+		@warning_ignore("integer_division") # whole numbers on purpose: which byte
+		if mask[part / 8] & (1 << (part % 8)) == 0:
 			continue
-		for part in part_count:
-			@warning_ignore("integer_division") # whole numbers on purpose: which byte
-			if mask[part / 8] & (1 << (part % 8)) == 0:
-				continue
-			for entity_id in (parts[part] as PackedInt32Array):
-				# An entity culled since that snapshot went is gone from the client, baselines and all: a late ACK mustn't bring its
-				# baseline back, or the server would send a delta the client can't rebuild if it comes back into range.
-				if info.known.has(entity_id) and int(baselines.get(entity_id, -1)) < tick:
-					baselines[entity_id] = tick
+		for entity_id in (parts[part] as PackedInt32Array):
+			# An entity culled since that snapshot went is gone from the client, baselines and all: a late ACK mustn't bring its
+			# baseline back, or the server would send a delta the client can't rebuild if it comes back into range.
+			if info.known.has(entity_id) and int(baselines.get(entity_id, -1)) < tick:
+				baselines[entity_id] = tick
 
 
 ## Server: the two timing reports for a client's next snapshot: its worst margin over the last half second and over the last 5; NO_MARGIN if

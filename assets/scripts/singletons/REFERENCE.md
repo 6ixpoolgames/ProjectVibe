@@ -228,7 +228,8 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `max_packet_bytes: int` = `65536`: Server: the largest packet a client may send. See `max_packets_per_second`.
 - `packet_filter: Object` = `null`: Something that can hold packets back on their way out and in, or null, which is normal. NetDebugModule fills it with its fake network. It has hold_outgoing(peer, bytes, reliable), hold_incoming(peer, bytes), release_due(now_usec) and clear().
 - `stats: Dictionary` = `{...}`: Bytes, packets and more, for diagnostics. A server counts snapshots_sent and snapshot_bytes (one per client per snapshot); a client snapshot_bytes_received, snapshot_parts_received and deltas_without_baseline; both the largest packet each way. bytes_sent and bytes_received are what the game hands ENet and gets from it; wire_bytes_sent and wire_bytes_received are what ENet really put on the wire and took off it (after packet compression, with ENet's own headers and resends), counted every frame, 0 without ENet.
-- `render_tick: float` = `-1.0`: Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot.
+- `worst_send_usec: int` = `0`: Client: which tick of the server's remote entities are being drawn at. -1 before the first snapshot. Server, while the tick driver profiles: the longest any one tick's sending took (relevancy, introductions and snapshots), in microseconds. Diagnostics read it and set it back to 0.
+- `render_tick: float` = `-1.0`
 - `server_load_percent: int` = `-1`: Client: how loaded the server's ticks are, as a percentage of their budget (TickDriver.load_average), from the newest snapshot. -1 before the first. The samples' status line shows it, for profiling different hardware.
 - `server_load_step: int` = `-1`: Client: the server's load ladder step (TickDriver.load_step), from the newest snapshot. -1 before the first.
 - `relevancy: NetRelevancy` = `null`: Which entities each client is told of, and when (its known list, relevancy, introductions; a client's view).
@@ -324,6 +325,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `get_entity(entity_id: int) -> NetworkEntity`: The entity with this id, or null.
 - `get_entities() -> NetworkEntity[]`: Every live entity, in id order. The same list each time, rebuilt only when entities come and go, because several per-tick paths use it. Read it, don't change it.
 - `refresh_entities() -> void`: A switch changed: every entity works out its role again. NetDebugModule calls it after a feature switch, and a client after the server's features arrive.
+- `send_snapshot_parts(peer: int, packets: Array) -> void`: Server: one client's snapshot parts, sent unreliably, the counts added up once (`_send()` for each, as it adds them, with a `packet_filter`).
 - `send_now(peer: int, bytes: PackedByteArray, reliable: bool) -> void`: Sends bytes straight away, past `packet_filter`. NetDebugModule hands it to its fake network to send what it held back.
 - `_on_packet(peer: int, bytes: PackedByteArray) -> void`: Everything arriving comes through here. Connection packets act at once. Inputs and snapshots wait for the next tick, so they're applied at a fixed point in the tick's order.
 - `handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void`: Acts on one arrived packet, after `packet_filter`. NetDebugModule hands it to its fake network to deliver what it held back.

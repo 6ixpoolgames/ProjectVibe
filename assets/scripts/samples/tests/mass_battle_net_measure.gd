@@ -79,7 +79,9 @@ var _snapshot_rate := 0 # Claude 2026-12-04: NetworkSession.snapshot_rate on eve
 var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
 var _fake_clients := 0 # Claude 2026-12-04 (C1): fake clients in one swarm process (net_swarm.tscn), beside the real ones
 var _swarm_args := PackedStringArray() # Claude 2026-12-04 (C1): --viewer=, --latency-ms=, --loss=, for the swarm only
-var _send_rates: Array = [] # Claude 2026-12-04: [near m, far m, slowest interval] for NetworkSession's send rates (--send-rates=); empty: the game's own
+var _send_rates: Array = []
+var _tick_started_usec := 0 # Claude 2026-12-04 (C5 step C): when this tick began, for the worst tick in a row
+var _worst_tick_usec := 0 # Claude 2026-12-04: [near m, far m, slowest interval] for NetworkSession's send rates (--send-rates=); empty: the game's own
 var _wire_sent := 0 # bytes ENet sent and received, after compressing, counted at each row
 var _wire_received := 0
 
@@ -227,6 +229,11 @@ func _play() -> void:
 		get_tree().quit(1)
 		return
 	NetworkSession.connection_ended.connect(_on_connection_ended)
+	# Claude 2026-12-04 (C5 step C): each tick timed from its start to its end (both signals), for the worst one in a row.
+	TickDriver.before_tick.connect(func(_dt: float, _tick: int) -> void: _tick_started_usec = Time.get_ticks_usec())
+	TickDriver.after_tick.connect(func(_dt: float, _tick: int) -> void:
+		if _tick_started_usec > 0:
+			_worst_tick_usec = maxi(_worst_tick_usec, Time.get_ticks_usec() - _tick_started_usec))
 	var arena: Node = load(ARENA_SCENE).instantiate()
 	arena.team_size = _size
 	add_child(arena)
@@ -302,6 +309,10 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 			_row("         split, ms a tick: relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f, rest of the loop %.3f" % [
 				part.call("send.relevancy"), part.call("send.introduce"), part.call("send.gather"), part.call("send.builder"),
 				part.call("send.build_peers"), part.call("send.build_peers") / welcomed, part.call("send.packets"), part.call("send.peer_other")])
+			# Claude 2026-12-04 (C5 step C): the worst single tick in this row, whole and its sending, as well as the averages above.
+			_row("         worst tick %.2f ms, its sending at worst %.2f ms" % [_worst_tick_usec / 1000.0, NetworkSession.worst_send_usec / 1000.0])
+	_worst_tick_usec = 0
+	NetworkSession.worst_send_usec = 0
 	_row("       " + DiagnosticsManager.server_text(s.get("server", {}))) # Claude 2026-11-16: the server's tick rate and load, as this machine sees it
 	# Claude 2026-11-30 (step 11): spawns in this row (a joining client builds every pawn already there), and what each cost.
 	var built: Array = s.scopes.get(&"netcode.spawn.unit.build", [0.0, 0.0])
