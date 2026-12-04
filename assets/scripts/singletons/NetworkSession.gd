@@ -104,6 +104,12 @@ const MARGIN_LONG_WINDOW := 300
 ## Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client
 ## acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
 @export var delta_snapshots_enabled: bool = true
+## Where the server builds each client's snapshot (with the C++ library and store; else always here, in GDScript). MAIN_THREAD: one after
+## another on the main thread. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited for at its end:
+## the same timing, the main thread freed by the parallel speed-up. WORKERS_OVERLAPPED: started after tick T and sent during T+1, so
+## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
+enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
+@export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
 @export_group("Relevancy")
 ## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
 ## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
@@ -1490,6 +1496,9 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	elif _mode == Mode.SERVER:
 		# send_snapshots is the whole of it; the send.* parts split it (NetSnapshotSender.send adds its own).
 		var part_mark := mark
+		snapshot_sender.collect_overlapped() # the last tick's snapshot, if it was built on workers meanwhile (WORKERS_OVERLAPPED)
+		if profiling:
+			part_mark = _profile_part(&"send.collect", part_mark)
 		relevancy.update_due(tick) # each client every relevancy_interval_ticks, a slice of them each tick
 		if profiling:
 			part_mark = _profile_part(&"send.relevancy", part_mark)

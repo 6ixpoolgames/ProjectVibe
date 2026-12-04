@@ -29,8 +29,10 @@
 #include <godot_cpp/variant/string_name.hpp>
 #include <godot_cpp/variant/variant.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
+#include <shared_mutex>
 #include <vector>
 
 namespace godot {
@@ -115,6 +117,11 @@ public:
 	// after this one is the same as at this one: a snapshot can leave the entity out against a baseline from then on without encoding
 	// it. Never later than it should be, only earlier is possible. A dead handle gives NEVER_UNCHANGED (later than any tick).
 	int64_t last_change_tick(int64_t handle) const;
+	// C++ only: readers on worker threads (NetSnapshotBuilder's builds) hold this shared while they read rows (has_row, peek_row) of
+	// ticks already committed; whatever moves or frees the store's memory or a slot (clear, set_depth, define_layout, add_entity,
+	// remove_entity) takes it exclusively, so it waits for them. A commit doesn't: it writes only the new tick's frame of each ring,
+	// which no reader of an older tick touches, and fields readers don't read.
+	std::shared_mutex &readers_lock() const { return m_readers; }
 	static constexpr int64_t NEVER_UNCHANGED = int64_t(1) << 62;
 
 	// One column of a layout at a tick: {"handles": PackedInt64Array, "values": Array}, for every row held for that tick.
@@ -195,7 +202,8 @@ private:
 	static Variant copy_value(const Variant &value);
 
 	int64_t m_depth = 64;
-	int64_t m_now = -1; // the newest tick committed: freed slots wait until it has moved past the history
+	std::atomic<int64_t> m_now{ -1 }; // the newest tick committed: freed slots wait until it has moved past the history (read by readers)
+	mutable std::shared_mutex m_readers; // readers_lock
 	int64_t m_commit_usec = 0;
 	int64_t m_rows_read = 0;
 	int64_t m_rows_carried = 0;

@@ -20,6 +20,9 @@ var _builder: Object = null
 var _dirty := {} # entity id -> NetworkEntity: to register (again) at the next snapshot, in the order they were marked
 var _polled := {} # entity id -> NetworkEntity: sync properties, custom state, or predicted (its input goes to other clients)
 var _owned := {} # entity id -> NetworkEntity: owned by a player, whose missed inputs each snapshot reports
+# WORKERS_OVERLAPPED: the snapshot whose builds are still running on workers, collected and sent at the start of the next tick's
+# sending (collect_overlapped): [tick, the peers in build order]; empty with none.
+var _overlapped: Array = []
 
 
 func _init(owner: NetworkSessionSingleton) -> void:
@@ -52,6 +55,9 @@ func forget(entity_id: int) -> void:
 
 ## Forgets every entity and the kept builder (the session ended).
 func clear() -> void:
+	if _builder and _builder.is_building():
+		_builder.finish_kept_builds() # nothing may still read the store when it goes; the results go nowhere
+	_overlapped = []
 	_builder = null
 	_dirty.clear()
 	_polled.clear()
@@ -69,6 +75,9 @@ func _kept_builder() -> Object:
 	if session._codec == null or not ClassDB.class_exists(&"NetSnapshotBuilder") or store == null or not ClassDB.is_parent_class(store.get_class(), &"StateStore"):
 		return null
 	_builder = ClassDB.instantiate(&"NetSnapshotBuilder")
+	var scheduler: Object = TickJobs.get_scheduler() # the clients' builds run on its workers (NetworkSession.snapshot_build_mode)
+	if scheduler:
+		_builder.set_scheduler(scheduler)
 	_dirty.clear()
 	mark_all_dirty()
 	# Clients already here: their records so far move across (from then on they live in the builder; PeerRecord keeps known).
@@ -77,6 +86,40 @@ func _kept_builder() -> Object:
 		if info.welcomed:
 			_builder.load_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, info.last_sent, info.full_sent)
 	return _builder
+
+
+## Server, WORKERS_OVERLAPPED: the last snapshot, built on workers while this tick ran, sent now (NetworkSession calls it at the start of
+## a tick's sending, before relevancy and this tick's own snapshot). A client gone meanwhile gets nothing. Nothing when none is pending.
+func collect_overlapped() -> void:
+	if _overlapped.is_empty() or _builder == null:
+		_overlapped = []
+		return
+	var peers: PackedInt64Array = _overlapped[1]
+	_overlapped = []
+	var totals := _send_results(peers, _builder.finish_kept_builds())
+	session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + totals[0]
+	session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + totals[1]
+	session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + totals[2]
+	session.stats["snapshots_sent"] += totals[3]
+	session.stats["snapshot_bytes"] += totals[4]
+
+
+# The builds' results, in the order of peers, handed to ENet (a client gone has an empty result, or no record): [skipped unchanged,
+# not due, left out for room, snapshots sent, entity bytes].
+func _send_results(peers: PackedInt64Array, results: Array) -> PackedInt64Array:
+	var totals := PackedInt64Array([0, 0, 0, 0, 0])
+	for i in mini(peers.size(), results.size()):
+		var built: Dictionary = results[i]
+		var info: NetworkSessionSingleton.PeerRecord = session._peers.get(peers[i])
+		if built.is_empty() or info == null or not info.welcomed:
+			continue
+		totals[0] += int(built["skipped_unchanged"])
+		totals[1] += int(built["not_due"])
+		totals[2] += int(built["left_out"])
+		totals[3] += 1
+		totals[4] += int(built["entity_bytes"])
+		session.send_snapshot_parts(peers[i], built["packets"])
+	return totals
 
 
 ## The kept builder, or null: one is kept once a snapshot could use it (the library and the C++ state store are there).
@@ -175,6 +218,10 @@ func send(tick: int) -> void:
 	var without_room := 0
 	var sent := 0
 	var entity_bytes := 0
+	# With workers (NetworkSession.snapshot_build_mode), each client's build is a request, all started together after the loop.
+	var on_workers := builder != null and session.snapshot_build_mode != NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD
+	var requests: Array = []
+	var request_peers := PackedInt64Array()
 	# GDScript's encodings, shared between clients. Key: (entity id, baseline tick, whether the client simulates it); baseline -1 is
 	# "in full". Holds [bytes, unchanged].
 	var encoded: Dictionary = {}
@@ -196,6 +243,10 @@ func send(tick: int) -> void:
 		var viewer: Variant = session.relevancy._viewer_of(peer, info)
 		# Deltas against an unacknowledged full only once this client has acknowledged a snapshot: one still joining drops snapshots
 		# unread (its clock isn't set), so its fulls would be baselines it never had (measured: ~200 deltas a client it couldn't rebuild).
+		if on_workers:
+			requests.append([peer, budget, header.data_array, viewer, info.has_view, info.view_yaw, info.acknowledged_snapshot >= 0])
+			request_peers.append(peer)
+			continue
 		var build_started := Time.get_ticks_usec() if profiling else 0
 		var built: Dictionary
 		if builder:
@@ -223,6 +274,24 @@ func send(tick: int) -> void:
 		session.send_snapshot_parts(peer, built["packets"])
 		if profiling:
 			packets_usec += Time.get_ticks_usec() - send_started
+	if on_workers and not requests.is_empty():
+		var build_started := Time.get_ticks_usec() if profiling else 0
+		builder.start_kept_builds(requests)
+		if session.snapshot_build_mode == NetworkSessionSingleton.SnapshotBuildMode.WORKERS_OVERLAPPED:
+			_overlapped = [tick, request_peers] # sent at the start of the next tick's sending
+		else:
+			var results: Array = builder.finish_kept_builds() # the main thread runs what's left, then waits
+			if profiling:
+				build_usec += Time.get_ticks_usec() - build_started
+			var send_started := Time.get_ticks_usec() if profiling else 0
+			var totals := _send_results(request_peers, results)
+			if profiling:
+				packets_usec += Time.get_ticks_usec() - send_started
+			skipped += totals[0]
+			not_due += totals[1]
+			without_room += totals[2]
+			sent += totals[3]
+			entity_bytes += totals[4]
 	session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + skipped
 	session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + not_due
 	session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + without_room

@@ -40,11 +40,13 @@ StateStore::StateStore() :
 }
 
 void StateStore::clear() {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	m_layouts.clear();
 	m_now = -1;
 }
 
 bool StateStore::set_depth(int64_t depth) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	for (const Layout &layout : m_layouts) {
 		if (!layout.slots.empty()) {
 			return false;
@@ -59,6 +61,7 @@ int64_t StateStore::get_depth() const {
 }
 
 int64_t StateStore::define_layout(const PackedStringArray &names, const Array &encodings, const PackedByteArray &pushed) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	if (names.size() != encodings.size() || (pushed.size() != 0 && pushed.size() != names.size())) {
 		UtilityFunctions::push_error("StateStore.define_layout: names, encodings and pushed must be the same size");
 		return -1;
@@ -111,6 +114,7 @@ PackedStringArray StateStore::get_layout_columns(int64_t layout) const {
 }
 
 int64_t StateStore::add_entity(int64_t layout_index, Object *owner) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	if (layout_index < 0 || layout_index >= (int64_t)m_layouts.size()) {
 		return -1;
 	}
@@ -167,6 +171,7 @@ int64_t StateStore::add_entity(int64_t layout_index, Object *owner) {
 }
 
 void StateStore::remove_entity(int64_t handle) {
+	std::unique_lock<std::shared_mutex> no_readers(m_readers); // see readers_lock
 	int64_t slot = 0;
 	Layout *layout = layout_of(handle, slot);
 	if (layout == nullptr) {

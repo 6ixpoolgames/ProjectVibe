@@ -33,6 +33,7 @@ func _ready() -> void:
 	_test_acknowledgements() # Claude 2026-11-16
 	await _test_delta_round_trip() # Claude 2026-11-16 (audit double-check)
 	await _test_kept_builder() # Claude 2026-12-04 (C5)
+	await _test_build_modes() # Claude 2026-12-04 (C5 step D)
 	_test_cut_into_parts() # Claude 2026-11-16 (audit double-check)
 	_test_unusable_inputs_dont_count()
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
@@ -610,6 +611,185 @@ func _test_kept_builder() -> void:
 	_compare_relevancy(a, d)
 	session.leave()
 	_check(sender._builder == null, "kept builder: leaving the session drops it")
+	session.world_root = world_before
+	world.queue_free()
+	await get_tree().physics_frame
+
+
+# Claude 2026-12-04 (C5 step D): the three snapshot build modes give the same packets. Three kept builders get the same registrations,
+# clients and acknowledgements: one builds on the main thread (build_for_kept_peer), one on workers waited for at once (WORKERS), one on
+# workers collected at the next step while the game ticks on (WORKERS_OVERLAPPED). While the overlapped builds run, the main thread
+# changes things under them: acknowledgements, introductions, a spawn and a despawn, a layout change and a client leaving. The builder
+# defers its own changes until the builds are collected, and the store's spawns and frees wait for them, so the packets and records still
+# match; the client that left gets no result.
+func _test_build_modes() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var sender := session.snapshot_sender
+	if not ClassDB.class_exists(&"NetSnapshotBuilder"):
+		print("  (build modes: no C++ library, skipped)")
+		return
+	var world := Node3D.new()
+	world.name = "BuildModesWorld"
+	add_child(world)
+	var world_before: Node = session.world_root
+	session.world_root = world
+	session.register_type("modes_plain", _plain_entity_scene())
+	session.register_type("modes_synced", preload("res://assets/scripts/netcode/tests/net_test_pawn.tscn"))
+	_check(session.host(_next_port()) == OK, "(build modes: hosting)")
+	var main_builder: Object = sender._kept_builder()
+	if main_builder == null:
+		print("  (build modes: the state store isn't the C++ one, skipped)")
+		session.leave()
+		session.world_root = world_before
+		world.queue_free()
+		return
+	var workers_before := TickJobs.get_worker_count_setting()
+	TickJobs.set_worker_count(3) # fixed, so the builds really run beside the main thread on any machine
+	var scheduler: Object = TickJobs.get_scheduler()
+	if scheduler:
+		scheduler.reset_stats()
+	var workers: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
+	var overlapped: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
+	for x: Object in [workers, overlapped]:
+		if scheduler:
+			x.set_scheduler(scheduler)
+	var builders: Array = [main_builder, workers, overlapped]
+	var roots: Array = []
+	for i in 12: # enough entities that the builds take a while and run on several workers
+		roots.append(session.spawn("modes_synced" if i % 4 == 0 else "modes_plain", 0, Vector3(i * 7.0, 0, (i % 3) * 11.0)))
+	var entity_of := func(root: Node3D) -> NetworkEntity: return root.get_node("NetworkEntity")
+	var peers: Array = [5, 6, 7]
+	var acked := {} # peer -> acknowledged a snapshot yet (the same for all three builders)
+	var pending := {} # peer -> [tick, part count]: its last snapshot, acknowledged at the next step
+	var known := {} # peer -> {entity id: true}: what it has been told of
+	var in_flight: Array = [] # the overlapped builder's last builds: [tick, peers, the main thread's results for them]
+	var differing := []
+	var counts := [0, 0, 0, 0] # client snapshots compared, with entities, overlapped builds that saw changes deferred, results dropped for a client gone
+	var gone := [] # clients removed while the overlapped builder was building
+	var viewer := Vector3(10, 0, 5)
+	# Every builder registers every entity again and begins this tick's snapshot, as NetSnapshotSender.send does for its own.
+	var prepare := func(x: Object, tick: int) -> void:
+		var before: Object = sender._builder
+		sender._builder = x
+		sender.mark_all_dirty()
+		sender._prepare_snapshot(tick, x)
+		sender._begin_kept(x, tick)
+		sender._builder = before
+	var same := func(what: String, a: Dictionary, b: Dictionary) -> void:
+		if Array(a["packets"]) != Array(b["packets"]) or a["not_due"] != b["not_due"] or a["skipped_unchanged"] != b["skipped_unchanged"] \
+				or a["entity_bytes"] != b["entity_bytes"] or a["left_out"] != b["left_out"]:
+			differing.append(what)
+	# The changes between snapshots: acknowledgements and introductions, to every builder; the overlapped one may still be building.
+	var tell := func() -> void:
+		for peer: int in peers:
+			if not known.has(peer):
+				known[peer] = {}
+			for e: NetworkEntity in session.get_entities():
+				if not known[peer].has(e.entity_id):
+					known[peer][e.entity_id] = true
+					for x: Object in builders:
+						x.peer_know(peer, e.entity_id)
+			if pending.has(peer):
+				var count: int = pending[peer][1]
+				var mask := PackedByteArray()
+				mask.resize(ceili(count / 8.0))
+				mask.fill(255)
+				for x: Object in builders:
+					x.peer_ack(peer, pending[peer][0], count, mask)
+				acked[peer] = true
+				pending.erase(peer)
+	# The overlapped builder's last builds collected and checked against the main thread's, and its records against the others'.
+	var collect := func() -> void:
+		if in_flight.is_empty():
+			return
+		var results: Array = overlapped.finish_kept_builds()
+		var flight_peers: Array = in_flight[1]
+		for i in flight_peers.size():
+			var peer: int = flight_peers[i]
+			if gone.has(peer):
+				counts[3] += 1 if (results[i] as Dictionary).is_empty() else 0
+				continue
+			same.call("overlapped, tick %d, client %d" % [in_flight[0], peer], results[i], in_flight[2][i])
+		in_flight.clear()
+		gone.clear()
+		for peer: int in peers:
+			var main_records: Dictionary = main_builder.get_peer_records(peer)
+			for x: Object in [workers, overlapped]:
+				if x.get_peer_records(peer) != main_records:
+					differing.append("records of client %d after collecting" % peer)
+	var step := func(what: String, ticks: int, during_build: Callable) -> void:
+		for i in ticks:
+			(roots[0] as Node3D).position.x += 0.25
+			(roots[1] as Node3D).rotation.y += 0.05
+			await get_tree().physics_frame
+		var building: bool = overlapped.is_building()
+		tell.call()
+		during_build.call() # while the overlapped builder still builds the last snapshot
+		counts[2] += 1 if building else 0
+		collect.call()
+		var tick: int = TickDriver.tick
+		var header := PackedByteArray([NetPackets.Type.SNAPSHOT, 9])
+		for x: Object in builders:
+			prepare.call(x, tick)
+		var requests: Array = []
+		var main_results: Array = []
+		for peer: int in peers:
+			main_results.append(main_builder.build_for_kept_peer(peer, 0, header, viewer, true, 0.3, acked.has(peer)))
+			requests.append([peer, 0, header, viewer, true, 0.3, acked.has(peer)])
+		workers.start_kept_builds(requests)
+		var worker_results: Array = workers.finish_kept_builds()
+		overlapped.start_kept_builds(requests)
+		in_flight.append_array([tick, peers.duplicate(), main_results])
+		for i in peers.size():
+			var built: Dictionary = main_results[i]
+			counts[0] += 1
+			counts[1] += 1 if int(built["entity_bytes"]) > 0 else 0
+			same.call("%s, workers, client %d" % [what, peers[i]], worker_results[i], built)
+			pending[peers[i]] = [tick, (built["packets"] as Array).size()]
+	var nothing := func() -> void: pass
+	await step.call("first snapshots", 3, nothing)
+	await step.call("acknowledged", 1, nothing)
+	await step.call("a sync property changed", 2, func() -> void: (roots[0] as Node3D).set("health", 37))
+	peers.append(8)
+	await step.call("a client joins", 2, nothing)
+	await step.call("a spawn during a build", 2, func() -> void: roots.append(session.spawn("modes_plain", 0, Vector3(3, 0, 3))))
+	var a_state: TickStateComponent = (entity_of.call(roots[2]) as NetworkEntity).state
+	var handle_before := a_state.get_store_handle()
+	await step.call("a layout change during a build", 2, func() -> void: a_state._settle())
+	_check(a_state.get_store_handle() != handle_before, "(build modes: the layout change gave a new store handle)")
+	var despawned: int = (entity_of.call(roots[5]) as NetworkEntity).entity_id
+	var despawn := func() -> void:
+		session.despawn(despawned) # the main builder unregisters it (NetworkSession._forget_entity); the others are told here
+		for x: Object in [workers, overlapped]:
+			x.unregister_entity(despawned)
+		for peer: int in known:
+			known[peer].erase(despawned)
+	await step.call("a despawn during a build", 2, despawn)
+	var leave := func() -> void:
+		for x: Object in builders:
+			x.remove_peer(6)
+		peers.erase(6)
+		known.erase(6)
+		pending.erase(6)
+		acked.erase(6)
+		gone.append(6)
+	await step.call("a client leaves during a build", 2, leave)
+	await step.call("after it all", 3, nothing)
+	await get_tree().physics_frame
+	collect.call()
+	_check(differing.is_empty() and counts[0] >= 30 and counts[1] == counts[0] and counts[3] == 1,
+		"build modes: main thread, workers and overlapped workers give the same packets and records in all %d client snapshots (%d with entities), %d overlapped builds collected after the main thread changed things under them, the client that left mid-build got no result (%d); workers: %d (differing: %s)" \
+			% [counts[0], counts[1], counts[2], counts[3], scheduler.get_worker_count() if scheduler else 0, str(differing)])
+	_check(counts[2] >= 8, "build modes: the overlapped builds were still running when the changes came (%d of the steps)" % counts[2])
+	if scheduler: # the builds were handed to the workers, not run on the main thread at collection (the threads start on the first run)
+		var stats: Dictionary = (scheduler.get_stats()["kinds"] as Dictionary).get("snapshot builds", {})
+		_check(scheduler.get_worker_count() == 3 and int(stats.get("runs", 0)) >= 16 and int(stats.get("batches", 0)) > int(stats.get("batches_on_main", 0)),
+			"build modes: the builds ran on the job system's workers (%d workers; snapshot builds: %s)" % [scheduler.get_worker_count(), str(stats)])
+	_check(not main_builder.is_registered(despawned) and not overlapped.is_registered(despawned)
+		and overlapped.get_registered_count() == session.get_entities().size() and not overlapped.has_peer(6),
+		"build modes: the overlapped builder applied the despawn and the client leaving once its builds were collected")
+	TickJobs.set_worker_count(workers_before)
+	session.leave()
 	session.world_root = world_before
 	world.queue_free()
 	await get_tree().physics_frame

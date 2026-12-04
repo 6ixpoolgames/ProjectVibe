@@ -39,6 +39,16 @@ int64_t JobScheduler::get_worker_count() const {
 	return int64_t(_threads.size());
 }
 
+int64_t JobScheduler::get_planned_worker_count() const {
+	{
+		std::lock_guard<std::mutex> lock(_mutex);
+		if (!_threads.empty() || _requested_workers == 0) {
+			return int64_t(_threads.size());
+		}
+	}
+	return _requested_workers < 0 ? workers_for_machine() : _requested_workers;
+}
+
 int64_t JobScheduler::workers_for_machine() const {
 	const int64_t cores = std::max<int64_t>(int64_t(std::thread::hardware_concurrency()), 1);
 	int64_t count = cores - 1; // one core for the main thread

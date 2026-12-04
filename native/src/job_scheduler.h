@@ -56,6 +56,9 @@ public:
 	// -1 (the default): sized to the machine, as above. 0: no workers, everything on the main thread. Any other number: that many.
 	void set_worker_count(int64_t count);
 	int64_t get_worker_count() const; // how many are running now
+	// How many workers the next run will have: those running, or else those it will start (the threads start on the first run, so
+	// a job kind sizing per-thread scratch before its first run asks this, not get_worker_count). C++ only; main thread.
+	int64_t get_planned_worker_count() const;
 	int64_t workers_for_machine() const; // what -1 would give on this machine
 	void set_max_workers(int64_t count);
 	int64_t get_max_workers() const;

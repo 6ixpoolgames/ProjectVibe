@@ -194,6 +194,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `time_dilation_enabled: bool` = `true`: A client's lead follows its connection. Off: it's set once, and jumps back when it drifts.
 - `adaptive_interpolation_enabled: bool` = `true`: More jitter draws remote entities further in the past. Off: always interpolation_seconds.
 - `delta_snapshots_enabled: bool` = `true`: Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
+- `snapshot_build_mode: int` = `1`
 - `relevancy_distance: float` = `-1.0`: How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres: only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there. Below 0, the default: the game's world load distance (`PawnDefaultsRes.world_load_distance`), so a client is told of what stands on ground it has loaded. 0: everything is relevant. Its own entities and `NetworkEntity.always_relevant` ones always are.
 - `relevancy_leave_margin: float` = `0.1`: An entity stops being relevant this share further out than it starts (0.1: 10%), so one at the edge doesn't come and go.
 - `relevancy_interval_ticks: int` = `6`: How often each client's relevant entities are worked out, in ticks at 60 a second.
@@ -263,6 +264,9 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `NO_MARGIN = 32767`: What snapshots say when a client has sent no input lately.
 - `MARGIN_SHORT_WINDOW = 30`: How many recent input packets count for the quick check that speeds up: half a second at 60 a second.
 - `MARGIN_LONG_WINDOW = 300`: How many recent input packets count for the slow check that slows down: 5 seconds at 60 a second.
+- `SnapshotBuildMode.MAIN_THREAD = 0`
+- `SnapshotBuildMode.WORKERS = 1`
+- `SnapshotBuildMode.WORKERS_OVERLAPPED = 2`
 - `PacketCompression.NONE = 0`
 - `PacketCompression.RANGE_CODER = 1`
 - `PacketCompression.FASTLZ = 2`
