@@ -33,9 +33,17 @@ var last_snapshot_usec := 0
 var last_snapshot_tick := -1
 var snapshot_jitter_usec := 0.0
 
+# Remote entities placed from snapshots (followers). Those the C++ RemoteFollower places are by its number in _native_followers;
+# the rest, and those waiting to be handed to it, are in _gd_followers and placed one by one (NetworkEntity.follow_server).
+var _follower: Object = null # RemoteFollower, or null without the C++ library
+var _native_followers: Dictionary = {} # RemoteFollower number -> NetworkEntity
+var _gd_followers: Dictionary = {} # NetworkEntity -> true
+
 
 func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
+	if ClassDB.class_exists(&"RemoteFollower"):
+		_follower = ClassDB.instantiate(&"RemoteFollower")
 
 
 ## Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
@@ -353,9 +361,80 @@ func move_remote_entities() -> void:
 		session.render_tick += 1.0 + clampf((target - session.render_tick) * 0.1, -0.1, 0.1)
 	if session.interpolation_enabled and session.render_tick > newest_snapshot_tick:
 		session.stats["interpolation_underruns"] += 1
-	for entity: NetworkEntity in session.get_entities():
-		if entity.follows_snapshots():
-			entity.follow_server(session.render_tick, session.extrapolation_enabled)
+	var extrapolating: bool = session.extrapolation_enabled
+	if _follower and session.native_remote_follow:
+		_hand_waiting_to_native()
+		var dropped: PackedInt64Array = _follower.follow(session.render_tick, extrapolating, session._driver.get_tick_dt())
+		for id in dropped: # a node it wrote was freed: placed here from now on
+			var entity: NetworkEntity = _native_followers.get(id)
+			_native_followers.erase(id)
+			if is_instance_valid(entity):
+				entity.state.note_native_dropped()
+				_gd_followers[entity] = true
+	elif not _native_followers.is_empty():
+		for entity: NetworkEntity in _native_followers.values():
+			entity.state.end_native_follow() # the switch went off: back to follow_server
+	for entity: NetworkEntity in _gd_followers:
+		entity.follow_server(session.render_tick, extrapolating)
+
+
+## An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a
+## reset of its role or its owner taking it back all come here, and the C++ follower lets go of it at once. It's handed to the C++
+## follower again only once it's REMOTE_FOLLOWING and ready (_hand_waiting_to_native).
+func note_follow_role(entity: NetworkEntity) -> void:
+	if entity.state and entity.state.is_native_following():
+		entity.state.end_native_follow() # note_native_follow_ended takes it off the list
+	if entity.follows_snapshots():
+		_gd_followers[entity] = true
+	else:
+		_gd_followers.erase(entity)
+
+
+## The C++ follower let go of this entity (its role changed, its list was rebuilt, it left the tree): placed here until it takes it again.
+func note_native_follow_ended(entity: NetworkEntity, id: int) -> void:
+	if _native_followers.get(id) == entity:
+		_native_followers.erase(id)
+	if entity.follows_snapshots():
+		_gd_followers[entity] = true
+
+
+## The entity is gone (despawned or freed): no longer placed.
+func forget_follower(entity: NetworkEntity) -> void:
+	if is_instance_valid(entity.state) and entity.state.is_native_following():
+		entity.state.end_native_follow()
+	_gd_followers.erase(entity)
+
+
+## Remote entities placed by the C++ follower, for tests and readouts.
+func get_native_follower_count() -> int:
+	return _native_followers.size()
+
+
+# Followers waiting for the C++ follower that can go to it now: drawn from snapshots (REMOTE_FOLLOWING; your own unpredicted pawn
+# stays here), in the tree and ready, and every state entry bound.
+func _hand_waiting_to_native() -> void:
+	var handed: Array[NetworkEntity] = []
+	for entity: NetworkEntity in _gd_followers:
+		if entity.role != NetworkEntity.Role.REMOTE_FOLLOWING or entity.state == null or not entity.is_inside_tree():
+			continue
+		var root := entity.get_parent()
+		if not root.is_node_ready():
+			continue
+		var hook := 0 # HOOK_NONE
+		var placement: Object = null
+		var slot := -1
+		if root.has_method(&"_on_network_interpolated"):
+			hook = 2 # HOOK_CALL
+			if root.has_method(&"get_visual_placement"):
+				placement = root.get_visual_placement()
+				slot = root.get_visual_slot()
+				if placement and slot >= 0:
+					hook = 1 # HOOK_PLACEMENT: note_moved(slot, global position, yaw), as Pawn._on_network_interpolated does
+		if entity.state.begin_native_follow(_follower, hook, placement, slot, &"yaw"):
+			_native_followers[entity.state._native_follow_id] = entity
+			handed.append(entity)
+	for entity in handed:
+		_gd_followers.erase(entity)
 
 
 ## How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two

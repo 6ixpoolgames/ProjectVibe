@@ -300,6 +300,10 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `mark_part_read(reads: Dictionary, tick: int, part: int, part_count: int) -> void` *(static)*: Notes in reads (tick -> [NetworkSessionSingleton.PartsRead]) that this part of that tick's snapshot was read, for `ack_packet()`.
 - `apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
 - `move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
+- `note_follow_role(entity: NetworkEntity) -> void`: An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a reset of its role or its owner taking it back all come here, and the C++ follower lets go of it at once. It's handed to the C++ follower again only once it's REMOTE_FOLLOWING and ready (_hand_waiting_to_native).
+- `note_native_follow_ended(entity: NetworkEntity, id: int) -> void`: The C++ follower let go of this entity (its role changed, its list was rebuilt, it left the tree): placed here until it takes it again.
+- `forget_follower(entity: NetworkEntity) -> void`: The entity is gone (despawned or freed): no longer placed.
+- `get_native_follower_count() -> int`: Remote entities placed by the C++ follower, for tests and readouts.
 - `interpolation_ticks() -> float`: How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two to blend between.
 - `note_timing(tick: int) -> void`: How unevenly snapshots are arriving, as a slow average of how far each is from when it was expected.
 
@@ -517,6 +521,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 
 - `recorded_value_pushed()`: A pushed entry marked `recorded` was pushed, so a replay channel reads it again.
 - `layout_changed()`: What a snapshot needs of the state list changed: its store handle (joining or leaving the store), its encodings (an auto one settled) or its hidden entries. NetworkEntity passes it on to the server's snapshot builder, which registers the entity again.
+- `native_follow_ended(id: int)`: The C++ RemoteFollower stopped placing this entity (end_native_follow), with the number it had there.
 
 ### Constants
 
@@ -568,11 +573,17 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> void`: Places the entity for drawing, part way between the two snapshots around this tick.
   
   With nothing newer it moves on its velocity up to `extrapolation_cap_seconds`, then holds; with no data it stays put.
+  
+  On a client the C++ RemoteFollower does the same for the entities it places (`begin_native_follow()`); this is its backup and the reference its test compares with.
 - `_place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
 - `_derive_velocity(before: int, after: int, older: Array, newer: Array) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
 - `_refresh_follow_if_due(tick: int) -> void`: On a new pair of snapshots, forgets what was last written once `follow_refresh_seconds` has passed. Entity numbers spread entities' turns, so they don't all refresh on one tick.
 - `_blends(a: Variant, b: Variant) -> bool` *(static)*: True if a value differs between the two snapshots in a way blend() moves smoothly (same-type vectors and floats).
 - `_forget_follow() -> void`: Something else wrote the properties, so the next placement writes everything.
+- `begin_native_follow(follower: Object, hook: int, placement: Object, slot: int, yaw_property: StringName) -> bool`: Hands placing this entity to the C++ `RemoteFollower` (NetSnapshotReceiver does, for entities drawn from snapshots). hook says how the parent hears it moved (RemoteFollower.Hook), with placement, slot and yaw_property for a VisualPlacement slot. `extrapolation_cap_seconds` and `extrapolate_vertical` are read now. False if it can't yet: an entry has no node, or the list isn't built.
+- `end_native_follow() -> void`: Takes placing this entity back from the C++ follower, if it has it. The next follow_server_at writes everything.
+- `note_native_dropped() -> void`: The C++ follower dropped this entity (a node it writes was freed): follow_server_at places it from now on.
+- `is_native_following() -> bool`: Whether the C++ RemoteFollower places this entity now.
 - `_find_authoritative(from_tick: int, step: int) -> int`: The nearest tick with server data, starting at from_tick and looking one way (step is 1 or -1). -1 if there's none near.
 - `has_side_values() -> bool`: True if it has values read beside the state every snapshot: sync properties or custom state (save_state).
 - `get_hidden_entries(simulates: bool) -> PackedInt32Array`: The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the server_only ones; for one that only draws it, the owner_only ones too. Don't change it.

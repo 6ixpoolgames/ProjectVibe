@@ -43,6 +43,8 @@
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
 ##   --build-mode=main|workers|overlapped  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD,
 ##                   WORKERS, WORKERS_OVERLAPPED); the server's split row names it and adds collecting the overlapped builds
+##   --gd-follow      Claude 2026-12-05 (RemoteFollower): clients place remote pawns with GDScript (follow_server_at), not the C++
+##                   RemoteFollower (NetworkSession.native_remote_follow off), to compare
 ##   --no-packet-log  Claude 2026-12-04 (N1): no packet filter (the big-packet log), so the server sends as a game does: a filter puts
 ##                   every packet through NetworkSession._send on its own, which the sending cost would include
 ##   --server-cores=N  Claude 2026-12-04 (P1, the hardware profiles): the server (or host) runs on N logical cores only (Windows process
@@ -356,6 +358,8 @@ func _play() -> void:
 			var build_modes := {"main": NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD, "workers": NetworkSessionSingleton.SnapshotBuildMode.WORKERS,
 				"overlapped": NetworkSessionSingleton.SnapshotBuildMode.WORKERS_OVERLAPPED}
 			NetworkSession.snapshot_build_mode = build_modes.get(argument.trim_prefix("--build-mode="), NetworkSession.snapshot_build_mode)
+		elif argument == "--gd-follow": # Claude 2026-12-05 (RemoteFollower)
+			NetworkSession.native_remote_follow = false
 	if _role == "host":
 		arena._host()
 	elif _role == "server": # Claude 2026-11-17: a dedicated server
@@ -409,6 +413,9 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 	_row("       ms a tick: input+AI %.2f, simulate %.2f, record %.2f | snapshots in %.2f, reconcile %.2f, remote pawns %.2f | send snapshots %.2f, send inputs %.2f" % [
 		part.call("input") + part.call("capture"), part.call("simulate"), part.call("record"), part.call("flush"), part.call("reconcile"), part.call("remote"),
 		part.call("send_snapshots"), part.call("send_inputs")])
+	if not NetworkSession.is_server(): # Claude 2026-12-05 (RemoteFollower): who places the remote pawns
+		var receiver := NetworkSession.snapshot_receiver
+		_row("       remote pawns placed by the C++ follower %d, by GDScript %d" % [receiver.get_native_follower_count(), receiver._gd_followers.size()])
 	if NetworkSession.is_server(): # Claude 2026-12-04 (C1): the sending cost per client, for the scale curve
 		var welcomed := 0
 		for peer: int in NetworkSession._peers:

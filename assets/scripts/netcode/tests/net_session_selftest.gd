@@ -44,6 +44,7 @@ func _ready() -> void:
 	await _test_velocity_worked_out_for_followers()
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
+	_test_native_follow_owner_changes() # Claude 2026-12-05 (RemoteFollower)
 	_test_relevancy() # Claude 2026-11-30 (relevancy)
 	_test_match_start_barrier() # Claude 2026-12-03 (the loading barrier)
 	_test_client_held_by_server() # Claude 2026-12-03
@@ -1476,6 +1477,100 @@ func _test_client_builds_capped() -> void:
 		if session.get_entity(id):
 			session._remove_entity(id)
 	session.max_builds_per_frame = cap_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-05 (RemoteFollower, the lead's condition): possession is core to the first game, so the C++ follower lets go of an
+# entity the moment its owner or role changes, and takes it again only once it's remote again; both directions mid-stream, through
+# the session's own owner-change packets. Whoever places it, it stands where follow_server_at would put it.
+func _test_native_follow_owner_changes() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	if receiver._follower == null:
+		_check(false, "the navcore library has RemoteFollower")
+		return
+	var mode_before := session._mode
+	var prediction_before := session.prediction_enabled
+	var newest_before := receiver.newest_snapshot_tick
+	var render_before := session.render_tick
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	var local := session.get_local_peer()
+	var spawn := NetPackets.new_buffer()
+	spawn.put_u8(NetPackets.Type.SPAWN)
+	spawn.put_u32(9101)
+	spawn.put_u32(0)
+	NetPackets.write_value(spawn, "intro_probe", StateEncoding.RAW)
+	NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	session._on_spawn(1, spawn.data_array)
+	session.spawn_queue.build()
+	var entity := session.get_entity(9101)
+	var root := entity.get_parent() as Node3D
+	var owner_to := func(peer: int) -> void:
+		var packet := NetPackets.new_buffer()
+		packet.put_u8(NetPackets.Type.OWNER_CHANGED)
+		packet.put_u32(9101)
+		packet.put_u32(peer)
+		session._on_owner_changed(1, packet.data_array)
+	# Snapshots every tick, the probe moving 1 m a tick; each tick placed as the session does it.
+	var tick: Array[int] = [TickDriver.tick + 100]
+	var step := func() -> void:
+		tick[0] += 1
+		entity.state.receive_authoritative_values(tick[0], [Vector3(tick[0], 0, 0)])
+		receiver.newest_snapshot_tick = tick[0]
+		receiver.move_remote_entities()
+	# Whether it stands where follow_server_at puts it at this render tick (the GDScript reference, on the same ring).
+	var where_reference := func() -> bool:
+		var drawn := root.position
+		entity.state._forget_follow()
+		entity.state.follow_server_at(session.render_tick, session.extrapolation_enabled)
+		return drawn == root.position
+	for i in 4:
+		step.call()
+	_check(entity.role == NetworkEntity.Role.REMOTE_FOLLOWING and entity.state.is_native_following() and receiver.get_native_follower_count() == 1,
+			"native follow: a remote entity is placed by the C++ follower")
+	_check(where_reference.call(), "native follow: where follow_server_at would put it")
+	owner_to.call(local) # possessed: this client's own now
+	_check(entity.role == NetworkEntity.Role.LOCAL_PREDICTED and not entity.state.is_native_following() and receiver.get_native_follower_count() == 0,
+			"native follow: possessed, the follower lets go at once")
+	root.position = Vector3(-50, 0, 0) # where its own simulation would have it
+	for i in 3:
+		step.call()
+	_check(root.position == Vector3(-50, 0, 0), "native follow: and doesn't place it while it's simulated here")
+	owner_to.call(0) # let go of: an AI drives it again, on the server
+	_check(entity.role == NetworkEntity.Role.REMOTE_FOLLOWING and not entity.state.is_native_following(),
+			"native follow: remote again, it isn't taken until the next placement")
+	step.call()
+	_check(entity.state.is_native_following() and receiver.get_native_follower_count() == 1 and where_reference.call(),
+			"native follow: then taken again, standing where follow_server_at would put it (no jump from the reference)")
+	# Your own pawn without prediction is drawn from snapshots too, but by GDScript.
+	session.prediction_enabled = false
+	owner_to.call(local)
+	step.call()
+	_check(entity.role == NetworkEntity.Role.LOCAL_UNPREDICTED and not entity.state.is_native_following() and where_reference.call(),
+			"native follow: your own unpredicted pawn is placed by follow_server_at")
+	session.prediction_enabled = prediction_before
+	owner_to.call(0)
+	step.call()
+	_check(entity.state.is_native_following(), "native follow: (remote again)")
+	entity.state.clear_authoritative_state() # a respawn
+	root.position = Vector3(7, 0, 0)
+	receiver.move_remote_entities()
+	_check(root.position == Vector3(7, 0, 0), "native follow: a reset forgets what the server said, in both rings")
+	step.call()
+	_check(where_reference.call(), "native follow: and places it from the next snapshot")
+	session.native_remote_follow = false
+	step.call()
+	_check(receiver.get_native_follower_count() == 0 and where_reference.call(), "native follow: switched off, GDScript places it")
+	session.native_remote_follow = true
+	step.call()
+	_check(entity.state.is_native_following(), "native follow: switched on, the follower has it again")
+	session._remove_entity(9101)
+	_check(receiver.get_native_follower_count() == 0 and receiver._follower.get_count() == 0 and receiver._gd_followers.is_empty(),
+			"native follow: despawned, it's followed by neither")
+	receiver.newest_snapshot_tick = newest_before
+	session.render_tick = render_before
 	session._mode = mode_before
 
 

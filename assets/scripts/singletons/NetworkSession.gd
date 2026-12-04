@@ -119,6 +119,9 @@ const MAX_PACK_RATIO := 16
 ## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
 enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 @export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
+## Client: remote entities drawn from snapshots are placed by the C++ RemoteFollower, all in one call a tick, with the C++ library.
+## Off, or without it: each by its TickStateComponent.follow_server_at in GDScript. The values written are the same.
+@export var native_remote_follow: bool = true
 @export_group("Relevancy")
 ## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
 ## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
@@ -1053,6 +1056,9 @@ func refresh_entities() -> void:
 
 
 func _forget_entity(entity_id: int) -> void:
+	var leaving: NetworkEntity = _entities.get(entity_id, null)
+	if is_instance_valid(leaving):
+		snapshot_receiver.forget_follower(leaving)
 	_entities.erase(entity_id)
 	snapshot_receiver.baselines.erase(entity_id)
 	snapshot_receiver.kinds.erase(entity_id)

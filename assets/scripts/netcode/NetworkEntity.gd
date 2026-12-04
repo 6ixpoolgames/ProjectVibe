@@ -98,6 +98,7 @@ func configure(new_id: int, new_type: String, new_owner: int, new_role: Role, lo
 		push_warning("[NetworkEntity] %s has no TickStateComponent, so it has nothing to send" % _root.name)
 	elif not state.layout_changed.is_connected(_tell_snapshots):
 		state.layout_changed.connect(_tell_snapshots)
+		state.native_follow_ended.connect(_on_native_follow_ended)
 	_apply_role_to_state()
 	_root.set_meta(&"network_entity", self)
 	if _root.has_method(&"_on_network_role"):
@@ -113,6 +114,12 @@ func _enter_tree() -> void:
 func _exit_tree() -> void:
 	if _driver:
 		_driver.unregister(self)
+
+
+func _notification(what: int) -> void:
+	# However it goes (freed directly, not despawned), the receiver stops placing it.
+	if what == NOTIFICATION_PREDELETE and session and session.get(&"snapshot_receiver"):
+		session.snapshot_receiver.forget_follower(self)
 
 
 func _ready() -> void:
@@ -169,6 +176,14 @@ func _apply_role_to_state() -> void:
 	state.rollback_mode = TickStateComponent.RollbackMode.FOLLOW_SERVER if follows_snapshots() else TickStateComponent.RollbackMode.RESIMULATE
 	state.keep_input_history = is_local
 	refresh_input_saving()
+	if session and session.get(&"snapshot_receiver"):
+		session.snapshot_receiver.note_follow_role(self)
+
+
+# The C++ follower let go of it: the receiver places it until it's handed over again.
+func _on_native_follow_ended(id: int) -> void:
+	if session and session.get(&"snapshot_receiver"):
+		session.snapshot_receiver.note_native_follow_ended(self, id)
 
 
 ## Works out which inputs the TickStateComponent saves: a server only those a client predicting it needs; offline none unless

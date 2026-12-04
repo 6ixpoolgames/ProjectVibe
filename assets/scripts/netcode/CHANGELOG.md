@@ -20,6 +20,23 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **Client: remote entities placed by the C++ RemoteFollower (N1).**
+  - **Why:** at 60 snapshots a second the pair of snapshots changes every tick, so `follow_server_at` took its full path for every remote entity every tick (about 30 µs each in GDScript): 4-5 ms a tick at ~150 pawns.
+  - **The change:** `NetSnapshotReceiver` places every `REMOTE_FOLLOWING` entity with one `RemoteFollower.follow` call a tick. It does what `follow_server_at` does, value for value, extrapolating included, and writes the root's transform once. `follow_server_at` stays the backup and the reference (`native_remote_follow`, on by default).
+  - **Conditions (the lead's):**
+    - Ownership: `NetworkEntity._apply_role_to_state` tells the receiver (`note_follow_role`), and the follower lets go at once on any role or owner change; a rebuilt state list, leaving the tree, a despawn or a free do too. It takes an entity again only once it's `REMOTE_FOLLOWING` and ready. Tested both ways mid-stream through the session's owner-change packets (`net_session_selftest`).
+    - Hand-offs: whichever side places an entity after the other forgets its write cache, so it writes everything again with the same values; the derived velocity goes across both ways, and the Visual's samples carry on. `remote_follower_selftest` compares a GDScript-placed body with a C++-placed one bit for bit every tick: between snapshots, extrapolating, through one-tick hand-offs to GDScript and back (some while extrapolating), a reset, a longer let-go and take-back, and the Visuals' placing.
+    - Extrapolation in C++ too, a change from the approved design (which handed extrapolating ticks to GDScript). On the real client the server ran 45-50 of its 60 ticks a second, so about a quarter of the remote pawns extrapolated on any tick: each a GDScript placement, then a full rewrite of every entry when C++ took it back. That kept the gain to a quarter (4.7 to 3.4 ms a tick at ~150 pawns). `_extrapolate` is velocity maths, and the `_replay_base_tick` it sets is only read by a rollback, which sets it again itself.
+    - One transform write per root: the position, with a root `rotation:y` entry if there is one. A pawn's body never turns (its yaw is a plain property), so for pawns it's the position alone.
+    - Both rings: `receive_authoritative_values` keeps the list and passes the same list to the follower; GDScript's ring stays the truth (README, "The C++ follower").
+  - **Also:** `Pawn.get_visual_placement` and `VisualSmoother.get_placement`, so the follower tells the Visual's slot directly. `NetworkEntity` tells the receiver when it's freed, so a follower list never holds a freed entity.
+  - **Found on the way, not changed:** an entity not sent its velocity (`owner_only`, so it's derived from positions) holds still when it extrapolates: the extrapolating tick's pair is one snapshot, which derives a zero velocity just before `_extrapolate` reads it. The C++ follower does the same, as its twin.
+  - **Measured** on the real client, with 100 fake clients and 60 snapshots a second (the client's "remote pawns" part, GDScript then C++):
+    - ~150 pawns: 4.54 to 2.15 ms a tick; frame p50 8.7 to 7.5 ms, p99 21.4 to 18.3 ms.
+    - ~250 pawns: 4.4-5.7 to 1.4-1.8 ms; ~400 pawns: 8.8-9.9 to 3.1-3.6 ms; ~540 pawns: 10.1-14.2 to 4.6 ms.
+    - Tick p99 (the client's own ticks, which don't include this part): 1.1-2.3 ms either way.
+    - A bench of 150 real pawns placed every tick: 3.08 ms in GDScript, 0.67 ms in C++. On the real client more of each pawn's cost is the writes themselves (script setters, the hook) and the refresh.
+
 - **Server: a client's inputs read by the C++ codec (N1).**
   - **The change:** `_on_input` reads the header from the bytes directly, and the input lists with `NetCodec.read_list`, the tested twin of `NetPackets.read_list`, which stays the backup.
   - **Measured** at 100 clients, ~150 pawns: reading inputs fell from 0.58 to 0.47 ms a tick.
