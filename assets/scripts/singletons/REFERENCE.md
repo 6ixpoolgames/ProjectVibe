@@ -378,7 +378,7 @@ TickDriver.register(self)   # then write any of _tick_input(dt, tick), _tick_cap
                             # _tick_simulate(dt, tick), _tick_record(tick); each is optional
 ```
 
-One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture input, simulate, the scheduler's actions due after simulate (hits), `after_simulate`, record, commit, `after_tick`. Within a phase, lower `order` runs first, then registration order. The commit writes every entity's state into `store`, the record of play at tick boundaries. A participant with a `due_tick` property (a pawn) isn't called in input or simulate before that tick, so a pawn on a load step costs nothing on the ticks it skips. Rollback and the load ladder are in the README. Design: state store spec 4 and 9, netcode spec 3 (rollback 3.5), scaling spec 7, pawn spec 8.21 (load ladder).
+One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture input, simulate, the scheduler's actions due after simulate (hits), `after_simulate`, record, commit, `after_tick`. Within a phase, lower `order` runs first, then registration order. The commit writes every entity's state into `store`, the record of play at tick boundaries. A participant with a `due_tick` property (a pawn) isn't called in input or simulate before that tick, so a pawn on a load step costs nothing on the ticks it skips. One with a `tick_phases_off` property isn't called in the phases it leaves out (`phases_changed()`). Rollback and the load ladder are in the README. Design: state store spec 4 and 9, netcode spec 3 (rollback 3.5), scaling spec 7, pawn spec 8.21 (load ladder).
 
 ### Settings and properties
 
@@ -431,6 +431,10 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `FRAME_SHARE_CAP = 1.5`
 - `SPEED_WINDOW = 0.5`
 - `PROFILE_COUNTS = Array[String](["ticks", "rollbacks", "rollback_ticks"])`: The entries of `profile` that count things. The rest are times in microseconds.
+- `PHASE_INPUT = 1`: The per-tick phases a participant can leave out while it has nothing to do in them, as bits of its `tick_phases_off` property: input (`_tick_input`), capture (`_tick_capture_input`), simulate and record. See `phases_changed()`.
+- `PHASE_CAPTURE = 2`
+- `PHASE_SIMULATE = 16`
+- `PHASE_RECORD = 32`
 
 ### Functions
 
@@ -442,6 +446,7 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `entity_left(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn left.
 - `is_registered(participant: Object) -> bool`: True if this participant is registered.
 - `get_participant_count() -> int`: How many participants are registered.
+- `phases_changed(participant: Object) -> void`: A participant's `tick_phases_off` changed: the phases it leaves out (bits of `PHASE_INPUT`, `PHASE_CAPTURE`, `PHASE_SIMULATE`, `PHASE_RECORD`) aren't called from the next tick on. For a participant with nothing to do in a phase most of the time (a server's AI pawn's NetworkEntity has no input to hand over), so a crowd doesn't pay a call each that does nothing. Rollback replays and collision syncs still reach it.
 - `advance(elapsed: float) -> void`: Feeds elapsed time in and runs the ticks it covers, at most `max_ticks_per_frame` (the rest is dropped and counted). Called every physics frame while `active`; tests call it directly.
 - `hold(reason: StringName) -> void`: Holds the game, for a reason (a pause, an [`OverloadGuard`](../game_mode/REFERENCE.md#overloadguard) letting the server catch up): no ticks run until every reason is let go (`release()`); the time isn't owed. Unlike a loading phase, play has begun, so nothing waits for `_begin_play()`. Holding twice for one reason does nothing.
 - `release(reason: StringName) -> void`: Lets go of one reason for holding the game; ticks run again once none is left. Letting go of one not held does nothing.

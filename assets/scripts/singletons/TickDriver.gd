@@ -11,7 +11,8 @@
 ## due after simulate (hits), [signal after_simulate], record, commit, [signal after_tick]. Within a
 ## phase, lower [code]order[/code] runs first, then registration order. The commit writes every entity's state into [member store], the
 ## record of play at tick boundaries. A participant with a [code]due_tick[/code] property (a pawn) isn't called in input or simulate
-## before that tick, so a pawn on a load step costs nothing on the ticks it skips. Rollback and the load ladder are in the README.
+## before that tick, so a pawn on a load step costs nothing on the ticks it skips. One with a [code]tick_phases_off[/code] property isn't
+## called in the phases it leaves out ([method phases_changed]). Rollback and the load ladder are in the README.
 ## Design: state store spec 4 and 9, netcode spec 3 (rollback 3.5), scaling spec 7, pawn spec 8.21 (load ladder).
 extends Node
 class_name TickDriverSingleton
@@ -171,6 +172,13 @@ const _PHASE_SYNCING := 8
 const _PHASE_SIMULATE := 16
 const _PHASE_RECORD := 32
 const _PHASE_DUE := 64 # it has a due_tick, and isn't called in input or simulate before that tick
+const _PHASE_SWITCHABLE := 128 # it has a tick_phases_off, read each time the phases are rebuilt
+## The per-tick phases a participant can leave out while it has nothing to do in them, as bits of its [code]tick_phases_off[/code]
+## property: input ([code]_tick_input[/code]), capture ([code]_tick_capture_input[/code]), simulate and record. See [method phases_changed].
+const PHASE_INPUT := _PHASE_INPUT
+const PHASE_CAPTURE := _PHASE_CAPTURE
+const PHASE_SIMULATE := _PHASE_SIMULATE
+const PHASE_RECORD := _PHASE_RECORD
 var _input: Array = []        # participants per phase, rebuilt when the registry changes
 var _capture: Array = []
 var _simulate: Array = []
@@ -351,7 +359,18 @@ func _phases_of(o: Object) -> int:
 		phases |= _PHASE_RECORD
 	if &"due_tick" in o:
 		phases |= _PHASE_DUE
+	if &"tick_phases_off" in o:
+		phases |= _PHASE_SWITCHABLE
 	return phases
+
+
+## A participant's [code]tick_phases_off[/code] changed: the phases it leaves out (bits of [constant PHASE_INPUT],
+## [constant PHASE_CAPTURE], [constant PHASE_SIMULATE], [constant PHASE_RECORD]) aren't called from the next tick on. For a
+## participant with nothing to do in a phase most of the time (a server's AI pawn's NetworkEntity has no input to hand over), so a
+## crowd doesn't pay a call each that does nothing. Rollback replays and collision syncs still reach it.
+func phases_changed(participant: Object) -> void:
+	if is_registered(participant):
+		_dirty = true
 
 
 # --- Time --------------------------------------------------------------------------------------
@@ -714,6 +733,11 @@ func _run_tick(dt: float) -> void:
 	before_tick.emit(dt, tick)
 	mark = _profile_phase(&"before_tick", mark)
 	_in_phases = true # rollback is refused from here until the phases end
+	# Profiling (PerfScopes.detailed): the same phases, each participant's call timed by its kind. A separate path, so the plain one
+	# below pays nothing for it.
+	if PerfScopes.detailed and PerfScopes.enabled:
+		_run_phases_timed(dt, mark, tick_started)
+		return
 	# A participant with a due_tick (a pawn on a load step) isn't called before it: pawns grouped by step (state store spec 9).
 	for i in _input.size():
 		var p = _input[i] # untyped: a freed one can't go in an Object variable, and is dropped below
@@ -752,6 +776,11 @@ func _run_tick(dt: float) -> void:
 		elif _removed_now.is_empty() or not _removed_now.has(p):
 			p._tick_record(tick)
 	mark = _profile_phase(&"record", mark)
+	_finish_tick_phases(dt, mark, tick_started)
+
+
+# The tick's end, shared by the plain and the timed phases: the commit, after_tick, the load ladder.
+func _finish_tick_phases(dt: float, mark: int, tick_started: int) -> void:
 	_commit(tick)
 	mark = _profile_phase(&"commit", mark)
 	# Cleared before after_tick, so the finished tick counts as finished for a rollback from that signal
@@ -763,6 +792,81 @@ func _run_tick(dt: float) -> void:
 		profile["ticks"] += 1
 	_removed_now.clear()
 	_note_tick_cost(Time.get_ticks_usec() - tick_started, dt) # the load ladder
+
+
+# _run_tick's phases with every participant's call timed, for profiling (PerfScopes.detailed): each call adds to
+# "driver.<phase>.<kind>", the kind being the participant's class (a pawn's: pawn_ai or pawn_player, as it is on that tick), and each
+# participant passed over before its due_tick counts a call of "driver.<phase>.not_due" with no time. The phases' own timing
+# (profile) and order are as in _run_tick.
+func _run_phases_timed(dt: float, mark: int, tick_started: int) -> void:
+	for i in _input.size():
+		var p = _input[i]
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _input_due[i] == 1 and p.due_tick > tick:
+			PerfScopes.add(&"driver.input.not_due", 0)
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			var started := Time.get_ticks_usec()
+			p._tick_input(dt, tick)
+			PerfScopes.end(_timed_name(&"input", p), started)
+	mark = _profile_phase(&"input", mark)
+	for p in _capture:
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			var started := Time.get_ticks_usec()
+			p._tick_capture_input(tick)
+			PerfScopes.end(_timed_name(&"capture", p), started)
+	mark = _profile_phase(&"capture", mark)
+	_in_simulate = true
+	for i in _simulate.size():
+		var p = _simulate[i]
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _simulate_due[i] == 1 and p.due_tick > tick:
+			PerfScopes.add(&"driver.simulate.not_due", 0)
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			var started := Time.get_ticks_usec()
+			p._tick_simulate(dt, tick)
+			PerfScopes.end(_timed_name(&"simulate", p), started)
+	_in_simulate = false
+	var hits_started := PerfScopes.begin()
+	if scheduler.run_due(TickScheduler.Point.AFTER_SIMULATE, tick) > 0:
+		PerfScopes.end(&"pawn.hits", hits_started)
+	after_simulate.emit(dt, tick)
+	mark = _profile_phase(&"simulate", mark)
+	for p in _record:
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			var started := Time.get_ticks_usec()
+			p._tick_record(tick)
+			PerfScopes.end(_timed_name(&"record", p), started)
+	mark = _profile_phase(&"record", mark)
+	_finish_tick_phases(dt, mark, tick_started)
+
+
+var _timed_names := {} # "<phase>" -> {kind: the scope's name}, made as kinds turn up
+
+
+# The scope a participant's call is timed under in _run_phases_timed: "driver.<phase>.<kind>". A pawn's kind is pawn_player while a
+# player has it, else pawn_ai with an AI, else pawn; anything else's is its script's class name (or its engine class).
+func _timed_name(phase: StringName, p: Object) -> StringName:
+	var kind: StringName
+	if &"controller_manager" in p and &"ai" in p: # a pawn, asked without naming its class (the autoload loads before it)
+		var controllers: Object = p.controller_manager
+		kind = &"pawn_player" if controllers and controllers.has_player() else (&"pawn_ai" if p.ai else &"pawn")
+	else:
+		var script: Script = p.get_script()
+		kind = script.get_global_name() if script and script.get_global_name() != &"" else StringName(p.get_class())
+	var names: Dictionary = _timed_names.get(phase, {})
+	if names.is_empty():
+		_timed_names[phase] = names
+	var name: Variant = names.get(kind)
+	if name == null:
+		name = StringName("driver.%s.%s" % [phase, kind])
+		names[kind] = name
+	return name
 
 
 ## The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): forcing the load step. The ladder's own
@@ -841,6 +945,8 @@ func _rebuild_phases() -> void:
 	for e in _entries:
 		var o: Object = e.object
 		var phases: int = e.phases
+		if phases & _PHASE_SWITCHABLE: # only the per-tick phases can be left out; rollback and collision syncs still reach it
+			phases &= ~(int(o.tick_phases_off) & (_PHASE_INPUT | _PHASE_CAPTURE | _PHASE_SIMULATE | _PHASE_RECORD))
 		var due := 1 if phases & _PHASE_DUE else 0
 		if phases & _PHASE_INPUT:
 			_input.append(o)

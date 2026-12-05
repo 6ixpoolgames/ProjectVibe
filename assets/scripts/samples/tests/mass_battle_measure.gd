@@ -24,6 +24,9 @@
 ## line. --no-ranged switches the AI's shooting off and --melee-off its melee, to compare; projectiles suit smaller sizes (25 to 100).
 ## Claude 2026-11-27: --json=<file> writes each row as a line of JSON with every scope (detailed ones on), for
 ## tools/profiling/profile_mass_battle.py, which runs it several times and averages.
+## Claude 2026-12-05: --light (with --json) leaves the detailed scopes off; --ai-intervals=<step 2>,<step 4>[,<distant>] sets the
+## SignificanceManager's AI interval dials (ticks at 60 a second), to compare what sensing and deciding less often saves;
+## --load-step=N forces the load ladder's step.
 extends Node
 
 var _size := 50
@@ -48,6 +51,7 @@ var _bolts_in_flight := {}
 var _bolts_most := 0
 var _json_path := "" # Claude 2026-11-27: --json=<file>: each row's numbers and scopes as a line of JSON, for tools/profiling
 var _json: FileAccess = null
+var _ai_intervals := PackedInt32Array() # Claude 2026-12-05: --ai-intervals=<at step 2>,<at step 4>[,<distant>], the SignificanceManager's AI interval dials
 
 
 func _ready() -> void:
@@ -89,7 +93,14 @@ func _ready() -> void:
 			PawnDefinition.cache_scenes = false
 		elif argument.begins_with("--json="): # Claude 2026-11-27: also switches the scopes on, detailed ones included
 			_json_path = argument.trim_prefix("--json=")
-			PerfScopes.detailed = true
+			PerfScopes.detailed = not OS.get_cmdline_user_args().has("--light")
+		elif argument.begins_with("--load-step="): # Claude 2026-12-05: forces the load ladder's step (1, 2 or 4), so a cheaper change
+			TickDriver.load_step_override = int(argument.trim_prefix("--load-step=")) # isn't measured at another step than before
+		elif argument.begins_with("--ai-intervals="): # Claude 2026-12-05
+			for part in argument.trim_prefix("--ai-intervals=").split(","):
+				_ai_intervals.append(int(part))
+		elif argument == "--light": # Claude 2026-12-05: with --json, the detailed scopes stay off, so tick times carry no timing cost
+			PerfScopes.detailed = false
 	if _json_path != "":
 		_json = FileAccess.open(_json_path, FileAccess.WRITE)
 		if _json == null:
@@ -172,6 +183,13 @@ func _ready() -> void:
 		"" if _visuals else ", no toy visuals", "" if _shadows else ", no shadows", ", max_slides %d" % _max_slides if _max_slides > 0 else "",
 		"" if _pawn_collision else ", no pawn-pawn collision", ", skipping still moves" if _skip_still_moves else ""])
 	# Claude 2026-11-16 (pawn spec 8.21): --no-steps runs every AI pawn every tick (no distance steps, no load ladder), for comparing.
+	if not _ai_intervals.is_empty() and GameMode.significance_manager: # Claude 2026-12-05
+		var significance: SignificanceManager = GameMode.significance_manager
+		significance.ai_interval_at_step_2_ticks = _ai_intervals[0]
+		significance.ai_interval_at_step_4_ticks = _ai_intervals[1] if _ai_intervals.size() > 1 else 0
+		significance.distant_ai_interval_ticks = _ai_intervals[2] if _ai_intervals.size() > 2 else 0
+		print("--- AI intervals: at most every %d ticks at step 2, %d at step 4, %d distant ---" % [significance.ai_interval_at_step_2_ticks,
+				significance.ai_interval_at_step_4_ticks, significance.distant_ai_interval_ticks])
 	if not _steps:
 		if GameMode.significance_manager:
 			GameMode.significance_manager.steps_by_distance = false
@@ -235,6 +253,12 @@ func _ready() -> void:
 			@warning_ignore("integer_division")
 			row["second"] = i / TickDriver.get_tick_rate()
 			row["load_step"] = s.get("load_step", 1)
+			# Claude 2026-12-05: AI pawns at every tick, 2nd and 4th, for the profile's ladder line
+			var counts: Dictionary = s.get("step_counts", {})
+			var by_step := {}
+			for step: Variant in counts:
+				by_step[str(step)] = counts[step]
+			row["step_counts"] = by_step
 			row["steps_per_frame"] = s.steps_per_frame
 			row["tick_parts"] = s.tick_parts
 			var scopes := {}

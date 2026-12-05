@@ -18,6 +18,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-05
+
+- **Lag compensation reads past positions from the state store** (simulation profiling, Phase B): an entity whose position is recorded in the store (`TickStateComponent.has_position_history`, as deep as the rewind cap) no longer keeps its own ring of positions; `rewind_to` reads `TickStateComponent.get_position_at(tick)`, the recorded (1 mm rounded) position turned into world space through the parent. Entities without a recorded position keep the ring as before. Its `_tick_record` (a ring write every tick for every pawn, offline too) is then left out.
+- **`NetworkEntity` and `TickStateComponent` leave out the tick phases they have nothing to do in** (`tick_phases_off`, `TickDriver.phases_changed`): the entity's input unless it hands over a client's input (or runs its own unpredicted pawn's), its record unless it keeps its own positions; the TickState's capture while it saves no input (`skip_input_capture`, no inputs, following without history) and its record while it has no custom state. Worked out from the same tests the calls made before doing anything, again whenever a role, a setting or recording changes. Measured, mass battle size 45, `--light`: about 3 µs a pawn a tick (0.48 ms of 22.4 at every tick).
+
 ## 2026-12-04
 
 - **Snapshots built on worker threads (C5 step D).** `NetworkSession.snapshot_build_mode`: `MAIN_THREAD` (one client after another, as before), `WORKERS` (the default: every client's build is a job on the job system's workers, started after the tick and waited for at its end) or `WORKERS_OVERLAPPED` (started after tick T, collected and sent at the start of T+1's sending, so snapshots go out one tick later). The packets are the same in all three. Measured with the fake-client swarm, dedicated server, ~100-165 pawns, 60 a second, 8 workers (main thread -> workers -> overlapped; the sending's average ms a tick, then the worst tick in a 5 s row, averaged):

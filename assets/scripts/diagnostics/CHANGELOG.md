@@ -15,6 +15,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Split the manager | `DiagnosticsManager` | One 700-line class measures frames, writes the session log, takes captures, feeds the editor's monitors, starts recordings and sets the window title. A session log writer and a capture taker of their own would each be easier to read and to swap | M |
 | The diagnostics keys are fixed | `DiagnosticsPanels._unhandled_input` | F1 to F12 are physical keycodes, so they can't be rebound and aren't in Godot's InputMap with the game's bindings. Input actions (`debug_*`, in `project.godot`) make them rebindable and listed with the rest; game input already goes through InputMap | S |
 
+## 2026-12-05
+
+- **`physics.engine_step`**: Godot's own physics step (collision, Jolt) each frame, timed from the end of the physics scripts (a new marker that runs last in physics) to the next physics step or the frame's process. 0.53-0.63 ms a tick in the mass battle at size 45.
+- New detailed scopes elsewhere, listed in the README: the tick driver's `driver.<phase>.<kind>` per participant, the pawn's `pawn.bookkeeping.*`, `ai.run_covering.<N>`, and `pawn.abilities.timers`, `.every_tick` and `.records`.
+
 ## 2026-12-01
 
 - **Small refactors, diagnostics batch.** "Late" and "very late" are settings (`late_frame_ms`, 20, and `very_late_frame_ms`, 34); the F4 graph draws its lines there and the replay viewer's strip takes them from the module (it had 17.5). The window title is a setting (`title_with_role`) and only changes in debug builds. Always-on recordings moved to `ReplayRecorder.always_on`. The network summary's counters are listed (`SUMMARY_COUNTERS`) and checked against `NetworkSession.COUNTING_STATS` at start, so a rename says so. `DiagnosticsPanels.get_text` moved into `diagnostics_selftest`. The debugger graphs (`NetMonitors`) are added from here now, not by the session.

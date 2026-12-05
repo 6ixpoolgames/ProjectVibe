@@ -131,6 +131,25 @@ func _test_sight() -> void:
 	_check(is_equal_approx(memory.awareness_at(i, 5005), 0.5), "a pass 5 ticks later adds 5 ticks' worth: the checking rate doesn't matter")
 	observer.ai.sensing_manager.full_pass(5020)
 	_check(memory.is_certain_at(i), "after 20 ticks in front, close: certain (basically instant)")
+	# Claude 2026-12-05: the AI's interval floor (SignificanceManager's AI intervals) widens the passes, refreshes and decisions,
+	# and a first sighting counts the wider interval; 0 leaves each its own.
+	# These pawns never refresh or decide on schedule (NEVER, set as they're made): a decision interval is lent for the check, with no
+	# tick in between to use it.
+	observer.ai.interval_floor_ticks = 20
+	observer.ai.decision_interval_ticks = 15
+	var sensing := observer.ai.sensing_manager
+	var widened := [sensing.full_interval_now(), observer.ai.decision_interval_now(), sensing.refresh_interval_now()]
+	observer.ai.decision_interval_ticks = NEVER
+	_check(widened == [TickDriver.ticks_at_rate(20), TickDriver.ticks_at_rate(20), TickDriver.ticks_at_rate(NEVER)],
+			"an interval floor of 20 widens passes (10) and decisions (15) to 20, and a longer interval (refreshes, never) stays (%s)" % str(widened))
+	memory.clear()
+	sensing.full_pass(5050)
+	i = memory.find(front)
+	_check(i >= 0 and is_equal_approx(memory.awareness_at(i, 5050), 20.0 / 30.0), "and a first sighting counts the 20 ticks since the last pass (%.3f)" % memory.awareness_at(i, 5050))
+	observer.ai.interval_floor_ticks = 5
+	_check(sensing.full_interval_now() == TickDriver.ticks_at_rate(10) and observer.ai.decision_interval_now() == TickDriver.ticks_at_rate(observer.ai.decision_interval_ticks),
+			"a floor under the own intervals changes nothing")
+	observer.ai.interval_floor_ticks = 0
 	front.free()
 	memory.clear()
 	# Claude 2026-11-24: no scheduled passes from here on (the passes below are made by hand): which ticks they'd land on depends on

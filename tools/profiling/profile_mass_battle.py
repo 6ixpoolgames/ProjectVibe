@@ -7,6 +7,7 @@
 #   python tools/profiling/profile_mass_battle.py                       3 runs, size 25, 60 s each, the first 15 s left out
 #   python tools/profiling/profile_mass_battle.py --runs 5 --size 50 --seconds 90
 #   python tools/profiling/profile_mass_battle.py --compare build/profiles/<earlier>.json     the change since an earlier profile
+# --light leaves the detailed scopes off (Claude 2026-12-05), so the tick times carry no per-pawn timing cost: for comparing totals.
 # --arg passes an argument on to the measure (--arg=--no-ranged). --label names the saved files. Godot is looked for beside the
 # project folder, as tools/run_tests.sh does; set GODOT to use another. Exit code 0: done; 2: a run failed.
 #
@@ -31,7 +32,7 @@ NOISY_SPREAD = 0.05 # a tick time that differs by more than this between runs ge
 def run_once(index, args, out):
     # The rows come every 10 s; one more second so the last full row is in.
     command = [GODOT, "--headless", "--fixed-fps", "60", "--path", str(ROOT), SCENE, "--",
-               "--size=%d" % args.size, "--seconds=%d" % (args.seconds + 1), "--json=" + str(out)] + args.arg
+               "--size=%d" % args.size, "--seconds=%d" % (args.seconds + 1), "--json=" + str(out)] + (["--light"] if args.light else []) + args.arg
     print("run %d of %d ..." % (index + 1, args.runs), flush=True)
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -68,6 +69,9 @@ def average_run(rows):
         calls = mean([row["scopes"].get(name, [0.0, 0.0])[1] / max(row["steps_per_frame"], 1e-6) for row in rows])
         scopes[name] = {"ms": ms, "calls": calls}
     run["scopes"] = scopes
+    # AI pawns at each step (every tick, 2nd, 4th...), averaged over the rows: the ladder step each result was measured at.
+    steps = sorted({k for row in rows for k in row.get("step_counts", {})}, key=int)
+    run["step_counts"] = {k: mean([row.get("step_counts", {}).get(k, 0) for row in rows]) for k in steps}
     return run
 
 
@@ -86,6 +90,8 @@ def combine(runs):
         us_each = [1000.0 * m / c for m, c in zip(ms, calls) if c > 0]
         scopes[name] = {"ms": stats(ms), "calls": stats(calls), "us_each": stats(us_each) if us_each else None}
     out["scopes"] = scopes
+    steps = sorted({k for run in runs for k in run.get("step_counts", {})}, key=int)
+    out["step_counts"] = {k: statistics.fmean([run.get("step_counts", {}).get(k, 0.0) for run in runs]) for k in steps}
     return out
 
 
@@ -160,6 +166,8 @@ def report(summary, earlier, args, runs):
                  " ".join(args.arg) if args.arg else "default settings"))
     lines.append("pawns %.0f (dead %.0f), load step %.2f, ticks a frame %.2f" % (summary["pawns"]["mean"], summary["dead"]["mean"],
                  summary["load_step"]["mean"], summary["steps_per_frame"]["mean"]))
+    if summary.get("step_counts"):
+        lines.append("AI pawns by step: " + ", ".join("every %s: %.1f" % (k, v) for k, v in summary["step_counts"].items()))
     line = "tick %.2f ms %s (%.0f%% of the budget); runs %s" % (tick["mean"], spread(tick), 100.0 * tick["mean"] / budget,
                                                              ", ".join("%.2f" % run["tick_ms"] for run in runs))
     if earlier:
@@ -190,6 +198,8 @@ def main():
     parser.add_argument("--skip", type=int, default=15, help="seconds left out at the start (the march)")
     parser.add_argument("--min-ms", type=float, default=0.02, help="scopes cheaper than this (ms a tick) aren't listed")
     parser.add_argument("--arg", action="append", default=[], help="passed on to the measure, as --arg=--no-ranged")
+    parser.add_argument("--light", action="store_true", help="the detailed scopes off: tick times without their timing cost, "
+                        "for comparing totals (per-pawn scopes then don't show)")
     parser.add_argument("--compare", help="a summary saved by an earlier profile")
     parser.add_argument("--label", default="", help="added to the saved files' names")
     parser.add_argument("--out", default=str(ROOT / "build" / "profiles"))

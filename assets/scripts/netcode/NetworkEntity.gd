@@ -75,7 +75,12 @@ var missed_inputs: int = 0
 
 ## The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap
 ## ([member NetworkSessionSingleton.rewind_cap_seconds]) at the tick rate when the entity is ready, and never smaller than this.
+## An entity whose position is in the state store reads its past positions from there and keeps no record of its own.
 const HIT_HISTORY_MIN := 16
+## The tick phases this entity leaves out while it has nothing to do in them ([method TickDriverSingleton.phases_changed]): input
+## unless it hands over a client's input (or runs its own unpredicted pawn's), record unless it keeps its own record of positions.
+## Worked out when its role changes; read it, don't set it.
+var tick_phases_off := 0
 var _driver: Node = null
 var _root: Node = null
 var _hit_ticks := PackedInt64Array()
@@ -119,6 +124,9 @@ func _ready() -> void:
 	_root = get_parent()
 	if state == null:
 		state = _find_state()
+	# Its TickState joins the store when the root is ready, after this: whether its positions are there is worked out again then.
+	if state and not state.layout_changed.is_connected(_refresh_tick_phases):
+		state.layout_changed.connect(_refresh_tick_phases)
 	var size := _hit_history_size()
 	_hit_ticks.resize(size)
 	_hit_ticks.fill(-1)
@@ -215,6 +223,21 @@ func _apply_role_to_driver() -> void:
 	if state:
 		_driver.register(state)
 	_driver.register(self)
+	_refresh_tick_phases()
+
+
+# Which tick phases it can leave out now (tick_phases_off): the same tests _tick_input and _tick_record make before doing anything,
+# so leaving them out changes nothing but the calls. Most entities (every AI pawn on a server or offline) need neither.
+func _refresh_tick_phases() -> void:
+	if _root == null:
+		return
+	var needs_input := (role == Role.LOCAL_UNPREDICTED and _root.has_method(&"_tick_input")) 			or (role == Role.AUTHORITY and not is_local and owner_peer != 0 and state != null)
+	var needs_record := role == Role.AUTHORITY and _root is Node3D and not _positions_in_store()
+	var off := (0 if needs_input else TickDriverSingleton.PHASE_INPUT) | (0 if needs_record else TickDriverSingleton.PHASE_RECORD)
+	if off != tick_phases_off:
+		tick_phases_off = off
+		if _driver:
+			_driver.phases_changed(self)
 
 
 # --- Called by the tick driver -----------------------------------------------------------------
@@ -237,7 +260,8 @@ func _tick_input(dt: float, tick: int) -> void:
 			owner_node._network_input_missing()
 
 
-## Server: remembers where this entity was, so lag compensation can look back.
+## Server: remembers where this entity was, so lag compensation can look back. Only for an entity whose position isn't in the state
+## store: the store's history is the record otherwise, and the driver leaves this phase out (tick_phases_off).
 func _tick_record(tick: int) -> void:
 	if role != Role.AUTHORITY or not (_root is Node3D):
 		return
@@ -285,11 +309,11 @@ func rewind_to(view_tick: float) -> bool:
 	if not (_root is Node3D):
 		return false
 	var before := floori(view_tick)
-	var found_before: Variant = _hit_position_at(before)
+	var found_before: Variant = _position_at(before)
 	if found_before == null:
 		return false
 	var position: Vector3 = found_before
-	var found_after: Variant = _hit_position_at(before + 1)
+	var found_after: Variant = _position_at(before + 1)
 	if found_after != null:
 		position = position.lerp(found_after, view_tick - before)
 	_live_position = _root.global_position
@@ -313,6 +337,19 @@ func _hit_history_size() -> int:
 	if session == null or _driver == null:
 		return HIT_HISTORY_MIN
 	return maxi(HIT_HISTORY_MIN, ceili(session.rewind_cap_seconds * float(_driver.get_tick_rate())) + 2)
+
+
+# True if the state store holds this entity's positions as far back as a rewind can go, so it needs no record of its own.
+func _positions_in_store() -> bool:
+	return state != null and state.has_position_history(_hit_ticks.size() if not _hit_ticks.is_empty() else _hit_history_size())
+
+
+# Where it was at the end of a tick, in world space, or null if nothing is kept for that tick: from the store when it holds the
+# positions, else from its own record.
+func _position_at(tick: int) -> Variant:
+	if tick_phases_off & TickDriverSingleton.PHASE_RECORD:
+		return state.get_position_at(tick) if state else null
+	return _hit_position_at(tick)
 
 
 func _hit_position_at(tick: int) -> Variant:

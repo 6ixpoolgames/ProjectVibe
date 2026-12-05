@@ -16,6 +16,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was redone as hit interceptors on 2026-11-17, then in pawn redesign step 4b as a running effect: `ParryAbility` is a plain timed stance whose running effect grants `status.parrying` and holds a `ParryModifier`; the hit ability blocks a parried hit. Nothing parry-specific is left in the manager or the base, and `guard()` is only read by the debug drawing and tests.
 
 
+## 2026-12-05
+
+- **Profiling scopes** (detailed only) in `AbilityManager.tick_abilities`: `pawn.abilities.timers`, `.every_tick` and `.records`. `.records` (building the abilities' rollback records and pushing them to the store, every tick an ability runs timed) is 22.7 µs a pawn run at load step 4, a third of `pawn.abilities`: the next thing to look at there.
+
 ## 2026-12-02
 
 - **Hit cues for impact effects** (the owner wants an impact for every ability; the VFX lead maps the tags): `HitDefinition.hit_cue` is fired on the target as one of its hits lands (`ReceiveHitAbility.resolve`), through `GameplayCues`, keyed by (tick, attacker, ability), with `at` (where it landed, new on `HitInfo`; `land_hit` passes its point), `attacker`, `direction`, `hit` and `started_at`. Fired where hits are decided (offline, the server or a host); clients get them with the snapshot cue section later. Tags: `cue.hit.melee` (swing, second swing and the heroes'), `cue.hit.finisher`, `cue.hit.heavy`, `cue.hit.smash`, `cue.hit.bolt` (the blast's projectile also has its own impact scene). `combat_selftest` checks one fires once, on the target, where it landed.

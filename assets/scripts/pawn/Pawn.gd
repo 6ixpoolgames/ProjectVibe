@@ -181,6 +181,8 @@ const MAX_TICK_STEP := 4
 ## The Godot group every pawn is in while it's in the tree: the one list of "all pawns" (crowd mover, kill floor, team registry,
 ## diagnostics, replay).
 const GROUP := &"pawns"
+# The detailed scopes of an AI run by the ticks it covers (ticks_elapsed), indexed by it.
+const _AI_RUN_SCOPES: Array[StringName] = [&"", &"ai.run_covering.1", &"ai.run_covering.2", &"ai.run_covering.3", &"ai.run_covering.4"]
 var _last_run_tick := -1 # the tick this pawn last simulated; rolls back. -1: not yet
 var _prepared_tick := -1 # the tick _runs_this_tick and ticks_elapsed were worked out for
 var _runs_this_tick := true
@@ -414,7 +416,10 @@ func _notification(what: int) -> void:
 ## A script that writes input itself, such as a test brain, can still do so later in the same phase and win.
 func _tick_input(_dt: float, tick: int) -> void:
 	# A pawn that runs every Nth tick skips the others: no AI, no input (pawn spec 8.21).
+	var prepare_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 	_prepare_run(tick)
+	if prepare_started != 0:
+		PerfScopes.end(&"pawn.bookkeeping.prepare", prepare_started)
 	if not _runs_this_tick:
 		return
 	# The AI first (step 1 of pawn spec section 4), before the controller in charge is asked for input. Its ordered step is in its
@@ -423,6 +428,10 @@ func _tick_input(_dt: float, tick: int) -> void:
 		var ai_started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
 		ai.run_ai(tick)
 		PerfScopes.end(&"ai", ai_started)
+		# In detail, the same time again by how many ticks the run covers, so a stepping pawn's run (which catches up on the sensing
+		# passes and decisions due in the ticks it skipped) compares with an every-tick one.
+		if ai_started != 0 and PerfScopes.detailed:
+			PerfScopes.add(_AI_RUN_SCOPES[clampi(ticks_elapsed, 1, MAX_TICK_STEP)], Time.get_ticks_usec() - ai_started)
 	# The ControllerManager asks the controller in charge and writes the input, where it's decided here.
 	if controller_manager:
 		var input_started := PerfScopes.begin()
@@ -433,8 +442,12 @@ func _tick_input(_dt: float, tick: int) -> void:
 func _tick_simulate(dt: float, tick: int) -> void:
 	# Skipped on ticks it doesn't run; on those it does, a step as long as the ticks since its last (pawn spec 8.21). A rollback
 	# replay calls only this, not _tick_input, so it works out the same thing here.
+	# The pawn's own bookkeeping (when it runs, sleeping, finishing) is timed in detail as pawn.bookkeeping.*.
+	var bookkeeping_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 	_prepare_run(tick)
 	if not _runs_this_tick:
+		if bookkeeping_started != 0:
+			PerfScopes.end(&"pawn.bookkeeping.prepare", bookkeeping_started)
 		return
 	dt *= ticks_elapsed
 	_last_run_tick = tick
@@ -453,7 +466,11 @@ func _tick_simulate(dt: float, tick: int) -> void:
 			due_tick = maxi(due_tick, _sleeps_until(tick)) # the driver skips it until then, unless something wakes it
 		_finish_input()
 		_finish_tick()
+		if bookkeeping_started != 0:
+			PerfScopes.end(&"pawn.bookkeeping.asleep", bookkeeping_started)
 		return
+	if bookkeeping_started != 0:
+		PerfScopes.end(&"pawn.bookkeeping.awake", bookkeeping_started)
 	# Abilities steer, then gravity, then one move_and_slide. Gravity goes by whether it was on the ground when the tick began, so a
 	# jump that starts this tick isn't pulled down in the same tick.
 	var was_grounded := grounded
@@ -467,7 +484,10 @@ func _tick_simulate(dt: float, tick: int) -> void:
 	if ability_manager:
 		ability_manager.tick_abilities(dt)
 	PerfScopes.end(&"pawn.abilities", abilities_started)
+	var finish_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 	_finish_input() # the abilities were the last to read this tick's input
+	if finish_started != 0:
+		PerfScopes.end(&"pawn.bookkeeping.finish_input", finish_started)
 	if not was_grounded:
 		velocity.y -= _gravity_strength() * dt
 	# Standing still with nothing to move it: skip the solve (see skip_move_when_still).

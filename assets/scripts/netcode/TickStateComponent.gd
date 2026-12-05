@@ -68,9 +68,18 @@ enum RollbackMode { RESIMULATE, FOLLOW_SERVER }
 ## With [member follows_during_rollback] on, it only joins a rollback within this distance of something being resimulated; 0 is no limit. A guess to tune.
 @export var follow_server_radius: float = 10.0
 ## Keep input history in FOLLOW_SERVER mode too, for your own pawn with prediction off. NetworkEntity sets it for entities this machine controls.
-var keep_input_history: bool = false
+var keep_input_history: bool = false:
+	set(value):
+		keep_input_history = value
+		_refresh_tick_phases()
 ## Server: don't record each tick's input (it never replays), unless clients predicting this entity need it. Client inputs still queue. NetworkEntity sets it.
-var skip_input_capture: bool = false
+var skip_input_capture: bool = false:
+	set(value):
+		skip_input_capture = value
+		_refresh_tick_phases()
+## The tick phases it leaves out while it has nothing to do in them ([method TickDriverSingleton.phases_changed]): capture while it
+## saves no input, record while it has no custom state to save. Worked out as its settings change; read it, don't set it.
+var tick_phases_off := 0
 ## On: the store copies this entity's last row forward on ticks nothing marked it changed ([method mark_changed]), reading none of its
 ## nodes. For an entity that only changes when it runs: a pawn marks itself on its runs and is marked by what reaches it between them.
 var record_only_when_changed := false:
@@ -209,6 +218,7 @@ func _ready() -> void:
 		_custom_paths.append(path)
 	_custom_nodes.resize(_custom_paths.size())
 	_inputs = _parse_list(input_properties)
+	_refresh_tick_phases() # now that its inputs and custom state are known
 	_syncs = _parse_list(sync_properties)
 	_encodings_cache.clear()
 	_custom_ticks.resize(history_size)
@@ -1125,6 +1135,41 @@ func _bind_in_store() -> void:
 func _refresh_store_active() -> void:
 	if _handle >= 0 and _store:
 		_store.set_active(_handle, is_inside_tree() and _recording and rollback_mode == RollbackMode.RESIMULATE)
+	_refresh_tick_phases() # what changes whether it's recorded (mode, recording, the tree) changes its phases too
+
+
+# Which tick phases it can leave out now (tick_phases_off): the same tests _tick_capture_input and _tick_record make before doing
+# anything, so leaving them out changes nothing but the calls. A pawn on a server or offline needs neither most of the time.
+func _refresh_tick_phases() -> void:
+	var following := rollback_mode == RollbackMode.FOLLOW_SERVER
+	var needs_capture := not (skip_input_capture or _inputs.is_empty() or (following and not keep_input_history))
+	var needs_record := not (_custom_paths.is_empty() or following or not _recording)
+	var off := (0 if needs_capture else TickDriverSingleton.PHASE_CAPTURE) | (0 if needs_record else TickDriverSingleton.PHASE_RECORD)
+	if off != tick_phases_off:
+		tick_phases_off = off
+		if _driver:
+			_driver.phases_changed(self)
+
+
+## True if the store keeps this entity's positions for at least [param ticks] ticks back: it has a position entry, it's recorded, and
+## its history is that deep. Lag compensation then reads them from here ([method get_position_at]).
+func has_position_history(ticks: int) -> bool:
+	return _handle >= 0 and _store != null and _position_index >= 0 and rollback_mode == RollbackMode.RESIMULATE 			and mini(history_size, int(_store.get_depth())) >= ticks
+
+
+## Where the entity was at the end of a tick, in world space, from the store; null if the store has no row for then. The recorded
+## position is the root's own (rounded as recorded), turned into world space through its parent as it is now: a parent that moved
+## since would put it in the wrong place, which doesn't happen to the pawns and projectiles lag compensation rewinds.
+func get_position_at(tick: int) -> Variant:
+	if _handle < 0 or _store == null or _position_index < 0:
+		return null
+	var value: Variant = _store.get_value(_handle, _position_index, tick)
+	if not (value is Vector3):
+		return null
+	if String(_states[_position_index].property) == "global_position":
+		return value
+	var parent := _root.get_parent() as Node3D if _root else null
+	return parent.global_transform * (value as Vector3) if parent else value
 
 
 func _newest_tick() -> int:

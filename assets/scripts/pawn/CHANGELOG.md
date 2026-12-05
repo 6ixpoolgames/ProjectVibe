@@ -15,6 +15,10 @@ None at the moment.
 
 
 
+## 2026-12-05
+
+- **Profiling scopes** (detailed only): `pawn.bookkeeping.prepare`, `.awake`, `.asleep`, `.finish_input` (the pawn's own per-tick work), and `ai.run_covering.<N>`, the AI's run again by how many ticks it covers. They showed (mass battle size 45, ~165 pawns) that an AI run every 4th tick costs 130 µs against 45 every tick: the sensing passes (42 against 13 µs a run) and decisions (54 against 15) that fell due in the skipped ticks are all caught up, so per second they cost the same. New AI interval floor checks in `tick_step_selftest`.
+
 ## 2026-12-03
 
 - **`Pawn._begin_play()` and `play_began`**: play beginning for a pawn (EntityRegistry's begin play) goes to each of its direct children that has `_begin_play()`, in order, then `play_began` is sent. For work that needs the whole world in place, not just the pawn's own parts.

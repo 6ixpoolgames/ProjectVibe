@@ -56,7 +56,7 @@ var _candidates: Array[Pawn] = [] # reused every pass
 # check is two sums rather than function calls.
 var _full_interval := 10
 var _refresh_interval := 5
-var _schedule_rate := -1
+var _schedule_rate := -1 # the tick rate they were worked out at; -1: work them out again
 # Reused for every query, so a pass makes no new query objects.
 var _query := PhysicsShapeQueryParameters3D.new()
 var _sphere := SphereShape3D.new()
@@ -98,6 +98,32 @@ func get_senses() -> Array[AISenseBase]:
 	return _senses.duplicate()
 
 
+## The ticks between full passes now, at the match's tick rate: [member sense_interval_ticks], or the AI's
+## [member AIManager.interval_floor_ticks] if that's longer (a far-off pawn senses less often; SignificanceManager sets it).
+func full_interval_now() -> int:
+	return maxi(TickDriver.ticks_at_rate(sense_interval_ticks), _floor_ticks())
+
+
+## The ticks between refreshes now, at the match's tick rate: [member refresh_interval_ticks], or the AI's interval floor if longer.
+func refresh_interval_now() -> int:
+	return maxi(TickDriver.ticks_at_rate(refresh_interval_ticks), _floor_ticks())
+
+
+## The AI's interval floor changed ([member AIManager.interval_floor_ticks]): the schedule is worked out again at the next tick, and
+## sight hands the new interval to memory's store.
+func intervals_changed() -> void:
+	_schedule_rate = -1
+	for sense in _senses:
+		if sense is SightSense:
+			sense._settings_dirty = true
+
+
+# The AI's interval floor at the match's tick rate, 0 without one.
+func _floor_ticks() -> int:
+	var floor_ticks := pawn.ai.interval_floor_ticks if pawn and pawn.ai else 0
+	return TickDriver.ticks_at_rate(floor_ticks) if floor_ticks > 0 else 0
+
+
 ## [method AIManager.think] calls this each tick the pawn's AI runs.
 ## The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping
 ## pawn wakes for it.
@@ -105,9 +131,7 @@ func next_pass_after(tick: int) -> int:
 	if pawn == null or _senses.is_empty():
 		return tick + 100000000
 	var offset := pawn.entity_number()
-	var full := TickDriver.ticks_at_rate(sense_interval_ticks)
-	var refresh := TickDriver.ticks_at_rate(refresh_interval_ticks)
-	return mini(Pawn.next_fire_after(tick, offset, full), Pawn.next_fire_after(tick, offset, refresh))
+	return mini(Pawn.next_fire_after(tick, offset, full_interval_now()), Pawn.next_fire_after(tick, offset, refresh_interval_now()))
 
 
 func tick_sensing(tick: int) -> void:
@@ -116,8 +140,8 @@ func tick_sensing(tick: int) -> void:
 	var rate := TickDriver.get_tick_rate()
 	if rate != _schedule_rate:
 		_schedule_rate = rate
-		_full_interval = TickDriver.ticks_at_rate(sense_interval_ticks) # written for 60 a second
-		_refresh_interval = TickDriver.ticks_at_rate(refresh_interval_ticks)
+		_full_interval = full_interval_now() # written for 60 a second
+		_refresh_interval = refresh_interval_now()
 	var offset := pawn.entity_number()
 	var interval := _full_interval
 	# Pawn.fires_in_run's rule, written out: a pass fires on this run if one fell due on this tick or the ticks since its last run, so a

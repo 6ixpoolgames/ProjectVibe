@@ -392,6 +392,7 @@ Design: netcode spec 7, 10, 13.
 - `state: TickStateComponent` = `null`: Its TickStateComponent, a sibling found at configure or ready.
 - `last_input_tick: int` = `-1`
 - `missed_inputs: int` = `0`
+- `tick_phases_off: int` = `0`: The tick phases this entity leaves out while it has nothing to do in them (`TickDriverSingleton.phases_changed()`): input unless it hands over a client's input (or runs its own unpredicted pawn's), record unless it keeps its own record of positions. Worked out when its role changes; read it, don't set it.
 
 ### Signals
 
@@ -405,7 +406,7 @@ Design: netcode spec 7, 10, 13.
 - `Role.REMOTE_FOLLOWING = 2`
 - `Role.REMOTE_PREDICTED = 3`
 - `Role.LOCAL_UNPREDICTED = 4`
-- `HIT_HISTORY_MIN = 16`: The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap (`NetworkSessionSingleton.rewind_cap_seconds`) at the tick rate when the entity is ready, and never smaller than this.
+- `HIT_HISTORY_MIN = 16`: The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap (`NetworkSessionSingleton.rewind_cap_seconds`) at the tick rate when the entity is ready, and never smaller than this. An entity whose position is in the state store reads its past positions from there and keeps no record of its own.
 
 ### Functions
 
@@ -421,7 +422,7 @@ Design: netcode spec 7, 10, 13.
   While paused it records nothing, so snapshots leave it out. Only for the machine that decides, such as a far-off server AI pawn.
 - `is_paused() -> bool`: True while `set_paused()` has stopped it.
 - `_tick_input(dt: float, tick: int) -> void`: Server: hands the entity the input its owner sent for this tick. Runs after the parent's own _tick_input.
-- `_tick_record(tick: int) -> void`: Server: remembers where this entity was, so lag compensation can look back.
+- `_tick_record(tick: int) -> void`: Server: remembers where this entity was, so lag compensation can look back. Only for an entity whose position isn't in the state store: the store's history is the record otherwise, and the driver leaves this phase out (tick_phases_off).
 - `follow_server(render_tick: float, allow_extrapolation: bool = true) -> void`: Client: places a snapshot-driven entity between snapshots for this render tick.
 - `clean_input(values: Dictionary) -> Dictionary`: The server's cleaned-up version of a client's input.
 - `tell_corrected(jump: Variant) -> void`: Client: tells the parent a correction moved it by this much, so it can hide the jump on its visible model.
@@ -503,6 +504,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `follow_server_radius: float` = `10.0`: With `follows_during_rollback` on, it only joins a rollback within this distance of something being resimulated; 0 is no limit. A guess to tune.
 - `keep_input_history: bool` = `false`: Keep input history in FOLLOW_SERVER mode too, for your own pawn with prediction off. NetworkEntity sets it for entities this machine controls.
 - `skip_input_capture: bool` = `false`: Server: don't record each tick's input (it never replays), unless clients predicting this entity need it. Client inputs still queue. NetworkEntity sets it.
+- `tick_phases_off: int` = `0`: The tick phases it leaves out while it has nothing to do in them (`TickDriverSingleton.phases_changed()`): capture while it saves no input, record while it has no custom state to save. Worked out as its settings change; read it, don't set it.
 - `record_only_when_changed: bool` = `false`: On: the store copies this entity's last row forward on ticks nothing marked it changed (`mark_changed()`), reading none of its nodes. For an entity that only changes when it runs: a pawn marks itself on its runs and is marked by what reaches it between them.
 
 ### Signals
@@ -606,6 +608,8 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `_join_store() -> void`: Joins the tick driver's store (again, if the list changed): one layout per state list, so entities with the same list share a table. An entity with nothing to record stays out. Entries keep their declared encodings in the layout ("auto" included); each entity's binding gives the settled ones.
 - `_bind_in_store() -> void`: Hands the reading to the store once every entry has a live node and a settled encoding. Quietly does nothing until then.
 - `_refresh_store_active() -> void`: Recorded only in the tree, while recording, and when this machine simulates the entity (not FOLLOW_SERVER).
+- `has_position_history(ticks: int) -> bool`: True if the store keeps this entity's positions for at least `ticks` ticks back: it has a position entry, it's recorded, and its history is that deep. Lag compensation then reads them from here (`get_position_at()`).
+- `get_position_at(tick: int) -> Variant`: Where the entity was at the end of a tick, in world space, from the store; null if the store has no row for then. The recorded position is the root's own (rounded as recorded), turned into world space through its parent as it is now: a parent that moved since would put it in the wrong place, which doesn't happen to the pawns and projectiles lag compensation rewinds.
 - `_bind_custom(i: int) -> Variant`: The custom state node at this index, or null. Looked for again each time, like list entries.
 - `_parse_entry(entry: String) -> TickStateComponent.Prop`: Reads one entry's text. Doesn't look at nodes yet; _bind does that once ticks are running.
 - `_bind(p: TickStateComponent.Prop) -> bool`: Makes sure the entry points at a live node with that property. False if it can't right now.

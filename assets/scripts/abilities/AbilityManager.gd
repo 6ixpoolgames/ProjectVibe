@@ -162,6 +162,9 @@ func next_deadline() -> int:
 func tick_abilities(dt: float) -> void:
 	if pawn == null:
 		return
+	# Timed for diagnostics (PerfScopes), checked here since this runs for every pawn every tick.
+	var timed := PerfScopes.detailed
+	var part_started := PerfScopes.begin_detailed() if timed else 0
 	# Each step only touches what has a reason to run (pawn spec 15.2).
 	if _locks_dirty:
 		_recompute_locks()
@@ -174,11 +177,14 @@ func tick_abilities(dt: float) -> void:
 			ability.apply_charge_deadlines(now)
 		_timers_dirty = true
 		_rebuild_timed()
+	if part_started != 0:
+		PerfScopes.end(&"pawn.abilities.timers", part_started)
+	part_started = PerfScopes.begin_detailed() if timed else 0
 	for ability in _every_tick_abilities:
 		ability.every_tick(dt)
-	# Timed for diagnostics (PerfScopes), checked here since this runs for every pawn every tick.
-	var timed := PerfScopes.detailed
-	var part_started := PerfScopes.begin_detailed() if timed else 0
+	if part_started != 0:
+		PerfScopes.end(&"pawn.abilities.every_tick", part_started)
+	part_started = PerfScopes.begin_detailed() if timed else 0
 	_run_locomotion(dt)
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.locomotion", part_started)
@@ -187,12 +193,15 @@ func tick_abilities(dt: float) -> void:
 		_run_actions(dt)
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.actions", part_started)
+	part_started = PerfScopes.begin_detailed() if timed else 0
 	# Running abilities' steps may change state that isn't pushed (a sweep's anchor), so they're in the section each tick they run.
 	for ability in _abilities:
 		if ability.is_running_timed():
 			_dirty[ability] = true
 	if not _dirty.is_empty():
 		_flush_records() # before the commit, in a rollback's replay too (which has no after_simulate)
+	if part_started != 0:
+		PerfScopes.end(&"pawn.abilities.records", part_started)
 
 
 ## The abilities' timers call this when one is set (pawn spec 15.2).

@@ -27,6 +27,17 @@ enum WhilePossessed {
 @export_range(1, 600, 1, "or_greater") var decision_interval_ticks := 15
 ## Part of every random number this AI uses, with the match seed; entity numbers still make two pawns differ.
 @export var random_seed := 0
+## The fewest ticks (at 60 a second) between this AI's sensing passes, refreshes and regular decisions, whatever their own intervals
+## say: each keeps its own interval when that's longer. 0 (the default): none. The SignificanceManager sets it from how much the pawn
+## matters now (far from every viewer, or the game overloaded), so far-off pawns sense and decide less often (scaling spec 7.1).
+var interval_floor_ticks := 0:
+	set(value):
+		value = maxi(value, 0)
+		if value == interval_floor_ticks:
+			return
+		interval_floor_ticks = value
+		if sensing_manager:
+			sensing_manager.intervals_changed()
 
 ## Where every AI pawn's orders come from, if not from its own AI: called instead of [method think] in each pawn's AI step, as
 ## [code]order_source.call(context, tick)[/code], to start and stop its behaviours and their steps
@@ -466,7 +477,7 @@ func next_deadline(tick: int) -> int:
 	if has_decision_waiting() or not _requests.is_empty():
 		return tick + 1
 	var offset := pawn.entity_number()
-	var soonest := Pawn.next_fire_after(tick, offset, TickDriver.ticks_at_rate(decision_interval_ticks))
+	var soonest := Pawn.next_fire_after(tick, offset, decision_interval_now())
 	if sensing_manager:
 		soonest = mini(soonest, sensing_manager.next_pass_after(tick))
 	if behaviour_manager:
@@ -476,7 +487,14 @@ func next_deadline(tick: int) -> int:
 
 func is_decision_tick(tick: int) -> bool:
 	# Or one it skipped since its last run, for a pawn running every Nth tick (pawn spec 8.21).
-	return pawn.fired_since_last_run(tick, pawn.entity_number(), TickDriver.ticks_at_rate(decision_interval_ticks))
+	return pawn.fired_since_last_run(tick, pawn.entity_number(), decision_interval_now())
+
+
+## The ticks between regular decisions now, at the match's tick rate: [member decision_interval_ticks], or [member interval_floor_ticks]
+## if that's longer.
+func decision_interval_now() -> int:
+	var interval := TickDriver.ticks_at_rate(decision_interval_ticks)
+	return maxi(interval, TickDriver.ticks_at_rate(interval_floor_ticks)) if interval_floor_ticks > 0 else interval
 
 
 ## Asks for a decision this tick. priority is how strong the reason is: 0 for an ordinary decision, a state's priority for a state

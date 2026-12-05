@@ -45,7 +45,7 @@ func full_pass(candidates: Array[Pawn], tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
 	if memory == null:
 		return
-	var from := _heard_until if _heard_until >= 0 else tick - TickDriver.ticks_at_rate(manager.sense_interval_ticks if manager else 10)
+	var from := _heard_until if _heard_until >= 0 else tick - (manager.full_interval_now() if manager else TickDriver.ticks_at_rate(10))
 	_heard_until = tick
 	if memory.writes_natively() and _hear_natively(memory, candidates, from, tick):
 		return

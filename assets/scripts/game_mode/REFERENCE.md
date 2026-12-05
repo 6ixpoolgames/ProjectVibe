@@ -238,7 +238,9 @@ How much each AI pawn matters now, and so how much work it gets (Unreal's signif
 
 A module of GameMode (GameMode.significance_manager), server or offline only. An AI pawn runs only while every chunk within `edge_margin` of it is built; a pawn that keeps the world loaded (`Pawn.is_keeping_world_loaded()`) is always left on, and a possession is checked at once. A pawn that's off stops its NetworkEntity and TickState and is left out of snapshots. Pawns register with `add_pawn()` and `remove_pawn()` (Pawn does both) and need a `set_frozen(frozen)`.
 
-It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_rate_within_chunks` chunks of the nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to `every_4th_tick_beyond_chunks`, every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one chunk share a rate. A pawn a player has always runs every tick. A game can listen to `ai_deactivated` and `ai_activated` to simulate switched-off pawns more cheaply. Design: pawn spec 8.21, scaling spec 7.1.
+It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_rate_within_chunks` chunks of the nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to `every_4th_tick_beyond_chunks`, every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one chunk share a rate. A pawn a player has always runs every tick. A game can listen to `ai_deactivated` and `ai_activated` to simulate switched-off pawns more cheaply.
+
+Its AI can sense and decide less often too (`AIManager.interval_floor_ticks`): at most every `ai_interval_at_step_2_ticks` while it runs every 2nd tick, `ai_interval_at_step_4_ticks` every 4th, and `distant_ai_interval_ticks` beyond `distant_beyond_chunks`. All 0 by default: the AI's own intervals. Design: pawn spec 8.21, scaling spec 7.1.
 
 ### Settings and properties
 
@@ -248,6 +250,10 @@ It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_
 - `steps_by_distance: bool` = `true`: On, AI pawns far from every viewer run every 2nd or 4th tick (pawn spec 8.21). Off, distance changes nothing (the load ladder still applies).
 - `full_rate_within_chunks: float` = `2.0`: Within this many chunks of the nearest viewer, an AI pawn runs every tick. Counted in whole rings of chunks.
 - `every_4th_tick_beyond_chunks: float` = `4.0`: Beyond this many chunks of the nearest viewer, every 4th tick; between the two, every 2nd.
+- `ai_interval_at_step_2_ticks: int` = `0`: While an AI pawn runs every 2nd tick, its sensing passes, refreshes and regular decisions come at most this often, in ticks at 60 a second (each keeps its own interval when that's longer). 0: their own intervals.
+- `ai_interval_at_step_4_ticks: int` = `0`: The same while it runs every 4th tick (far off, or the load ladder at step 4). A run every 4th tick already covers 4 ticks, so an interval under about 8 changes little; 0: their own intervals.
+- `distant_beyond_chunks: float` = `8.0`: Beyond this many chunks of the nearest viewer, an AI pawn is distant, and `distant_ai_interval_ticks` applies. Counted in whole rings of chunks, as the steps are.
+- `distant_ai_interval_ticks: int` = `0`: A distant AI pawn's sensing and regular decisions come at most this often, in ticks at 60 a second (a step's own setting still applies if longer). 0: as for its step.
 - `load_ladder: LoadLadder`: The load ladder's rule: how often every AI pawn may run, from how loaded the ticks are. Empty: the base's numbers.
 - `load_ladder_enabled: bool`: The load ladder on or off: a match option (`LoadLadder.enabled`).
 
@@ -268,6 +274,7 @@ It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_
 - `get_inactive_count() -> int`: How many pawns are off right now.
 - `get_watched_count() -> int`: How many pawns are watched, on or off.
 - `step_for(pawn: Node3D) -> int`: How often this pawn should run now: 1 (every tick), 2 or 4. See the class description.
+- `interval_floor_for(pawn: Node3D) -> int`: The fewest ticks (at 60 a second) between this pawn's AI sensing passes and decisions now, from its step and distance (the "AI intervals" settings): 0 for none. See the class description.
 - `_has_ground_around(at: Vector3) -> bool`: True if some terrain has all the chunks around this position, or if there are no terrains to ask.
 - `_refresh_terrains() -> void`: Finds the terrains again, and listens for chunks going away on any new ones.
 - `_on_chunk_removed(_key: Vector2i) -> void`: A pawn could be standing on it, and can't wait for its turn in the staggered checks. During a tick (chunks unload in before_tick, at most one a tick) everyone is checked at once, before the tick runs; without the tick driver, at the next check.

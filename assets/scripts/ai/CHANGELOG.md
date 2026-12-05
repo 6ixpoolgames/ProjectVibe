@@ -18,6 +18,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Decision records as a replay channel | `ai/debug/AIDecisionRecorder.gd` | A second recording mechanism with its own storage and file format, beside `ReplayRecorder`, the one place that records everything. An "AI decisions" channel (off by default; 31 MB of JSON for 40 s at 150 pawns) would put them in the replay file, and the shadow comparison could read it live or from a file (the owner's call, 2026-11-17: logged, not now) | M |
 
 
+## 2026-12-05
+
+- **`AIManager.interval_floor_ticks`** (0 by default): the fewest ticks between the AI's sensing passes, refreshes and regular decisions; each keeps its own interval when that's longer. The `SignificanceManager` sets it (its AI intervals). `AIManager.decision_interval_now()`, `AISensingManager.full_interval_now()` and `refresh_interval_now()` give the intervals in force; sight's first-sighting ticks and hearing's first window use the full pass's. New checks in `ai_perception_selftest`.
+
 ## 2026-12-02
 
 - **Review fixes** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): `AIFactTableGD` returns a value unfaded once its fade is taken off, even with an alternative picked, as the C++ table does. A behaviour switched off wakes its pawn.

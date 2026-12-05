@@ -638,6 +638,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `while_possessed: int` = `1`: What the AI does while a player has the pawn. MEMORY_ONLY suits possessing an NPC and letting go: the AI already knows what's around.
 - `decision_interval_ticks: int` = `15`: How often the AI decides, in ticks at 60 a second (15: four times a second). Each pawn is offset by its own number, so a crowd doesn't all decide on one tick. Some events wake a decision early (pawn spec 10.9).
 - `random_seed: int` = `0`: Part of every random number this AI uses, with the match seed; entity numbers still make two pawns differ.
+- `interval_floor_ticks: int` = `0`: The fewest ticks (at 60 a second) between this AI's sensing passes, refreshes and regular decisions, whatever their own intervals say: each keeps its own interval when that's longer. 0 (the default): none. The SignificanceManager sets it from how much the pawn matters now (far from every viewer, or the game overloaded), so far-off pawns sense and decide less often (scaling spec 7.1).
 - `order_source: Callable` = `Callable()`: Where every AI pawn's orders come from, if not from its own AI: called instead of `think()` in each pawn's AI step, as `order_source.call(context, tick)`, to start and stop its behaviours and their steps (`AIBehaviourManager.play_behaviour_started()`, `AIBehaviourBase.start_step()`). Empty (the default): the AI thinks. For playing back an order stream (netcode spec 19.3), recorded through `AIBehaviourManager.order_listener`.
 - `pawn: Pawn` = `null`: The pawn this AI belongs to, or null if its parent isn't one.
 - `current_tick: int` = `0`: The tick the AI is running now. Set by `run_ai()` at the start of each AI step.
@@ -688,6 +689,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `waiting_requests() -> int`: How many requests are waiting for the pawn's next AI step.
 - `next_deadline(tick: int) -> int`: True on this pawn's regular decision ticks, every `decision_interval_ticks`, offset by its own number. The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: the soonest of its next sensing pass, its next decision, and the running behaviour's next tick (its tick_interval, its wake_at tick, a modifier's deadline). The next tick while a decision waits, a request is in, or the running behaviour's steps run or an event woke it (they act every tick). -1: no AI runs here.
 - `is_decision_tick(tick: int) -> bool`
+- `decision_interval_now() -> int`: The ticks between regular decisions now, at the match's tick rate: `decision_interval_ticks`, or `interval_floor_ticks` if that's longer.
 - `request_decision(priority: int = 0, normal: bool = true) -> void`: Asks for a decision this tick. priority is how strong the reason is: 0 for an ordinary decision, a state's priority for a state change. normal is true only for an ordinary decision, the one kind a behaviour's min_run_ticks holds off. Several requests in one tick combine into one decision with the strongest reason.
 - `has_decision_waiting() -> bool`: True when a decision is waiting to happen.
 - `waiting_event_priority() -> int`: The strongest reason for the waiting decision. Only meaningful while one is waiting.
@@ -902,6 +904,9 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 ### Functions
 
 - `get_senses() -> AISenseBase[]`: Every sense, in tree order.
+- `full_interval_now() -> int`: The ticks between full passes now, at the match's tick rate: `sense_interval_ticks`, or the AI's `AIManager.interval_floor_ticks` if that's longer (a far-off pawn senses less often; SignificanceManager sets it).
+- `refresh_interval_now() -> int`: The ticks between refreshes now, at the match's tick rate: `refresh_interval_ticks`, or the AI's interval floor if longer.
+- `intervals_changed() -> void`: The AI's interval floor changed (`AIManager.interval_floor_ticks`): the schedule is worked out again at the next tick, and sight hands the new interval to memory's store.
 - `next_pass_after(tick: int) -> int`: `AIManager.think()` calls this each tick the pawn's AI runs. The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping pawn wakes for it.
 - `tick_sensing(tick: int) -> void`
 - `full_pass(tick: int) -> void`: One full pass now. `tick_sensing()` calls it on schedule; tests may call it directly.

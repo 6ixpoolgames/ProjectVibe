@@ -63,6 +63,8 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 | `edge_margin` | `SignificanceManager` | 2 m | How close an AI pawn may get to unbuilt ground before it's frozen |
 | `full_rate_within_chunks` | `SignificanceManager` | 2 | Chunks from a viewer within which AI runs every tick |
 | `every_4th_tick_beyond_chunks` | `SignificanceManager` | 4 | Beyond this, AI runs every 4th tick; between, every 2nd |
+| `ai_interval_at_step_2_ticks`, `ai_interval_at_step_4_ticks` | `SignificanceManager` | 0 (off) | While an AI pawn runs every 2nd (4th) tick, its sensing passes, refreshes and regular decisions come at most this often, in ticks at 60 a second (`AIManager.interval_floor_ticks`); each keeps its own interval when that's longer |
+| `distant_beyond_chunks`, `distant_ai_interval_ticks` | `SignificanceManager` | 8, 0 (off) | Beyond this many chunks of the nearest viewer, a pawn's sensing and decisions come at most every `distant_ai_interval_ticks` |
 | `respawn_players` | `SpawnManager` | on | Players' pawns come back after dying |
 | `player_respawn_ticks` | `SpawnManager` | 180 (3 s) | How long a player's pawn stays dead, in ticks at 60 a second |
 | `max_spawns_per_tick` | `SpawnManager` | 8 | The most pawns spawners may spawn in one tick; the rest wait for the next ticks. 0: no limit |

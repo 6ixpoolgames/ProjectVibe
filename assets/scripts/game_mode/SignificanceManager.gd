@@ -12,7 +12,12 @@
 ## nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to [member every_4th_tick_beyond_chunks],
 ## every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one
 ## chunk share a rate. A pawn a player has always runs every tick. A game can listen to [signal ai_deactivated] and
-## [signal ai_activated] to simulate switched-off pawns more cheaply. Design: pawn spec 8.21, scaling spec 7.1.
+## [signal ai_activated] to simulate switched-off pawns more cheaply.
+## [br]
+## Its AI can sense and decide less often too ([member AIManager.interval_floor_ticks]): at most every
+## [member ai_interval_at_step_2_ticks] while it runs every 2nd tick, [member ai_interval_at_step_4_ticks] every 4th, and
+## [member distant_ai_interval_ticks] beyond [member distant_beyond_chunks]. All 0 by default: the AI's own intervals. Design: pawn
+## spec 8.21, scaling spec 7.1.
 class_name SignificanceManager
 extends GameModeModule
 
@@ -36,6 +41,21 @@ signal ai_activated(pawn: Node3D)
 @export_range(0.25, 64.0, 0.25, "or_greater") var full_rate_within_chunks := 2.0
 ## Beyond this many chunks of the nearest viewer, every 4th tick; between the two, every 2nd.
 @export_range(0.25, 64.0, 0.25, "or_greater") var every_4th_tick_beyond_chunks := 4.0
+
+@export_group("AI intervals")
+## While an AI pawn runs every 2nd tick, its sensing passes, refreshes and regular decisions come at most this often, in ticks at 60 a
+## second (each keeps its own interval when that's longer). 0: their own intervals.
+@export_range(0, 600, 1, "or_greater") var ai_interval_at_step_2_ticks := 0
+## The same while it runs every 4th tick (far off, or the load ladder at step 4). A run every 4th tick already covers 4 ticks, so an
+## interval under about 8 changes little; 0: their own intervals.
+@export_range(0, 600, 1, "or_greater") var ai_interval_at_step_4_ticks := 0
+## Beyond this many chunks of the nearest viewer, an AI pawn is distant, and [member distant_ai_interval_ticks] applies. Counted in
+## whole rings of chunks, as the steps are.
+@export_range(0.25, 256.0, 0.25, "or_greater") var distant_beyond_chunks := 8.0
+## A distant AI pawn's sensing and regular decisions come at most this often, in ticks at 60 a second (a step's own setting still
+## applies if longer). 0: as for its step.
+@export_range(0, 600, 1, "or_greater") var distant_ai_interval_ticks := 0
+@export_group("")
 
 var _pawns: Array[Node3D] = []
 var _inactive: Dictionary = {} # pawn -> true
@@ -105,9 +125,12 @@ func _on_module_removed(game_mode: GameModeSingleton) -> void:
 		if is_instance_valid(pawn):
 			_set_active(pawn, true)
 	_inactive.clear()
-	for pawn: Variant in _pawns: # back to every tick
+	for pawn: Variant in _pawns: # back to every tick, and the AI's own intervals
 		if is_instance_valid(pawn) and &"tick_step" in pawn:
 			pawn.tick_step = 1
+			var ai: Object = pawn.get(&"ai")
+			if ai:
+				ai.interval_floor_ticks = 0
 
 
 ## The settings a start menu may offer (GameModeModule.get_match_options).
@@ -225,30 +248,65 @@ func _check_pawn(pawn: Node3D) -> void:
 		_inactive[pawn] = true
 		_set_active(pawn, false)
 		ai_deactivated.emit(pawn)
-	# How often it runs, while it runs.
+	# How often it runs, while it runs, and how often its AI senses and decides.
 	if has_ground and &"tick_step" in pawn:
-		pawn.tick_step = step_for(pawn)
+		var ring := _nearest_ring(pawn)
+		var step := _step_at(pawn, ring)
+		pawn.tick_step = step
+		var ai: Object = pawn.get(&"ai")
+		if ai:
+			ai.interval_floor_ticks = _interval_floor_at(pawn, step, ring)
 
 
 ## How often this pawn should run now: 1 (every tick), 2 or 4. See the class description.
 func step_for(pawn: Node3D) -> int:
-	var controllers: Node = pawn.get(&"controller_manager")
-	if controllers and controllers.has_player():
+	return _step_at(pawn, _nearest_ring(pawn))
+
+
+## The fewest ticks (at 60 a second) between this pawn's AI sensing passes and decisions now, from its step and distance (the "AI
+## intervals" settings): 0 for none. See the class description.
+func interval_floor_for(pawn: Node3D) -> int:
+	var ring := _nearest_ring(pawn)
+	return _interval_floor_at(pawn, _step_at(pawn, ring), ring)
+
+
+func _step_at(pawn: Node3D, ring: int) -> int:
+	if _has_player(pawn):
 		return 1
 	var step := 1
-	if steps_by_distance and not _viewers.is_empty():
-		# The nearest viewer's ring of chunks, in whole chunks (see the class description). The ring is the larger of the two grid
-		# steps between the chunks, so a ring is a square of chunks round the viewer's.
-		var at := _chunk_of(pawn.global_position)
-		var nearest := 1 << 30
-		for viewer in _viewers:
-			var from := _chunk_of(viewer)
-			nearest = mini(nearest, maxi(absi(at.x - from.x), absi(at.y - from.y)))
-		if nearest >= every_4th_tick_beyond_chunks:
+	if ring >= 0:
+		if ring >= every_4th_tick_beyond_chunks:
 			step = 4
-		elif nearest >= full_rate_within_chunks:
+		elif ring >= full_rate_within_chunks:
 			step = 2
 	return maxi(step, TickDriver.load_step)
+
+
+func _interval_floor_at(pawn: Node3D, step: int, ring: int) -> int:
+	if _has_player(pawn):
+		return 0
+	var floor_ticks := ai_interval_at_step_4_ticks if step >= 4 else (ai_interval_at_step_2_ticks if step >= 2 else 0)
+	if ring >= 0 and ring >= distant_beyond_chunks:
+		floor_ticks = maxi(floor_ticks, distant_ai_interval_ticks)
+	return floor_ticks
+
+
+# The nearest viewer's ring of chunks around this pawn, in whole chunks (see the class description); -1 with distance steps off or no
+# viewers. The ring is the larger of the two grid steps between the chunks, so a ring is a square of chunks round the viewer's.
+func _nearest_ring(pawn: Node3D) -> int:
+	if not steps_by_distance or _viewers.is_empty():
+		return -1
+	var at := _chunk_of(pawn.global_position)
+	var nearest := 1 << 30
+	for viewer in _viewers:
+		var from := _chunk_of(viewer)
+		nearest = mini(nearest, maxi(absi(at.x - from.x), absi(at.y - from.y)))
+	return nearest
+
+
+func _has_player(pawn: Node3D) -> bool:
+	var controllers: Node = pawn.get(&"controller_manager")
+	return controllers != null and controllers.has_player()
 
 
 # The chunk-sized square a position is in, counted from the world origin (x and z). The same squares as the terrain's chunks when it

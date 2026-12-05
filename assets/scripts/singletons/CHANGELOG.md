@@ -16,6 +16,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | The match seed reaches clients | `GameMode.match_seed` | Nothing sends it to clients yet, so a networked game that changes it must set the same value on every machine itself (pawn spec 16.10 step 1 left it for later) | S |
 
 
+## 2026-12-05
+
+- **Participants leave out the phases they have nothing to do in** (simulation profiling, Phase B): a participant with a `tick_phases_off` property isn't called in the phases it lists (`PHASE_INPUT`, `PHASE_CAPTURE`, `PHASE_SIMULATE`, `PHASE_RECORD`), read when the phases are rebuilt; it calls `phases_changed(self)` when it changes. Rollback replays and collision syncs still reach it. `NetworkEntity` and `TickStateComponent` use it, so an AI pawn on a server or offline is no longer called four times a tick for nothing (capture, record and its entity's input and record). Measured, mass battle size 45 (~165 pawns), `--light`: every pawn every tick 22.44 -> 21.76 ms a tick (capture 0.05 -> 0, record 0.23 -> 0, input -0.21); at load step 4 12.07 -> 11.88.
+- **Every participant's call timed while detailed scopes are on** (`PerfScopes.detailed`): `driver.<phase>.<kind>` (a pawn's kind is `pawn_ai` or `pawn_player` on that tick, anything else its class), and `driver.<phase>.not_due` counts the pawns passed over before their next run. A separate copy of the phases runs then, so the plain path pays nothing.
+
 ## 2026-12-03
 
 - **Holds by reason: `hold(reason)`, `release(reason)`, `is_held()`, `get_hold_reasons()`, `holds_changed`** (the owner's overload freeze). No tick runs while any reason holds the game, and the time isn't owed; unlike a loading phase, play has begun, so nothing waits for `_begin_play`. `OverloadGuard` (game_mode/) uses it.

@@ -270,7 +270,7 @@ func _fill_settings() -> void:
 	_settings[7] = pawn.eye_height if pawn else 1.6
 	_settings[8] = target_height
 	_settings[9] = sight_blocking_mask
-	_settings[10] = TickDriver.ticks_at_rate(manager.sense_interval_ticks if manager else 10) # the manager marks a change
+	_settings[10] = manager.full_interval_now() if manager else TickDriver.ticks_at_rate(10) # the manager marks a change
 
 
 # Which way the eyes face, as a yaw: the player's look, else where the AI was told to look, else the body's.
