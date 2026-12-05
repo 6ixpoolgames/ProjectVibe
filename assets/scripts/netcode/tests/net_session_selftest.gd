@@ -34,14 +34,19 @@ func _ready() -> void:
 	await _test_delta_round_trip() # Claude 2026-11-16 (audit double-check)
 	await _test_kept_builder() # Claude 2026-12-04 (C5)
 	await _test_build_modes() # Claude 2026-12-04 (C5 step D)
+	await _test_staggered_snapshots() # Claude 2026-12-05 (N1)
 	_test_cut_into_parts() # Claude 2026-11-16 (audit double-check)
 	_test_unusable_inputs_dont_count()
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
 	_test_redundancy_follows_loss() # Claude 2026-11-30 (netcode GDScript pass)
 	_test_flood_disconnects()
+	_test_packed_limits() # Claude 2026-12-05 (N1 review)
 	await _test_velocity_worked_out_for_followers()
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
+	_test_queued_despawn_forgets_baselines() # Claude 2026-12-05 (N1 review)
+	_test_native_follow_owner_changes() # Claude 2026-12-05 (RemoteFollower)
+	_test_native_follow_lost_node() # Claude 2026-12-05 (N1 review)
 	_test_relevancy() # Claude 2026-11-30 (relevancy)
 	_test_match_start_barrier() # Claude 2026-12-03 (the loading barrier)
 	_test_client_held_by_server() # Claude 2026-12-03
@@ -298,17 +303,26 @@ func _test_delta_round_trip() -> void:
 	_check(delta.size() == 3 + 4 and delta[0] == second - first, "delta: ticks back, two masks, then the four changed values (%s)" % str(delta))
 	_check(delta.size() > 2 and delta[1] == (1 << 2) | (1 << 29) and delta[2] == (1 << 0) | (1 << 2), "delta: entries 2 and 29 in the first mask, 30 and 32 in the second")
 
-	# The client's side: with the baseline it kept, the full list comes back; without it, nothing.
-	_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it")
+	# The client's side: with the baseline it kept, the full list comes back; without it, nothing. Claude 2026-12-05: both with the
+	# C++ decoder (ClientSnapshotDecoder) and without it (GDScript, the backup).
+	var native_before := session.native_snapshot_decoding
+	for native: bool in [true, false]:
+		session.native_snapshot_decoding = native
+		session.snapshot_receiver.clear_baselines()
+		var which := " (C++)" if native else " (GDScript)"
+		_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it" + which)
+		session.snapshot_receiver.keep_baseline(9003, first, state.get_state_values(first))
+		var rebuilt: Variant = session.snapshot_receiver.rebuild_from_delta(entity, second, delta)
+		_check(rebuilt != null and rebuilt == state.get_state_values(second), "delta: with the baseline, the client rebuilds exactly what the server had" + which)
+		var unchanged_made: Array = session.snapshot_sender.entity_bytes(entity, third, second, none)
+		var unchanged: Array = decode.call(unchanged_made[0])
+		session.snapshot_receiver.keep_baseline(9003, second, state.get_state_values(second))
+		_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session.snapshot_receiver.rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
+			"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline" + which)
+		_check(unchanged_made[1] and not session.snapshot_sender.entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
+
+	session.native_snapshot_decoding = native_before
 	session.snapshot_receiver.keep_baseline(9003, first, state.get_state_values(first))
-	var rebuilt: Variant = session.snapshot_receiver.rebuild_from_delta(entity, second, delta)
-	_check(rebuilt != null and rebuilt == state.get_state_values(second), "delta: with the baseline, the client rebuilds exactly what the server had")
-	var unchanged_made: Array = session.snapshot_sender.entity_bytes(entity, third, second, none)
-	var unchanged: Array = decode.call(unchanged_made[0])
-	session.snapshot_receiver.keep_baseline(9003, second, state.get_state_values(second))
-	_check(unchanged.size() > 1 and unchanged[1].size() == 3 and session.snapshot_receiver.rebuild_from_delta(entity, third, unchanged[1]) == state.get_state_values(third),
-		"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline")
-	_check(unchanged_made[1] and not session.snapshot_sender.entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
 
 	# Claude 2026-11-30 (replication conditions): entries a client isn't sent are never a change, and missing in full.
 	var hidden := PackedInt32Array([2, 30])
@@ -358,13 +372,15 @@ func _test_delta_round_trip() -> void:
 	if session._codec != null:
 		var slow_like: Array = session.snapshot_sender._entity_bytes_gd(entity, third, first, none, session.snapshot_sender._side_lists(entity, third), like)
 		_check(slow_like == from_like_made, "like entity: C++ and GDScript give the same bytes")
-	session.snapshot_receiver.baselines.erase(9004)
+	# Kept, then forgotten (Claude 2026-12-05, review: forgetting through the receiver reaches whichever twin holds it).
+	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
+	session.snapshot_receiver.forget_baselines(9004)
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == null, "like entity: without its baseline, refused")
 	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == state.get_state_values(third),
 		"like entity: with its baseline, the client rebuilds exactly what the server had")
-	session.snapshot_receiver.baselines.erase(9003)
-	session.snapshot_receiver.baselines.erase(9004)
+	session.snapshot_receiver.forget_baselines(9003)
+	session.snapshot_receiver.forget_baselines(9004)
 	root.free()
 	like_root.free()
 
@@ -590,13 +606,30 @@ func _test_kept_builder() -> void:
 	_check(a_state.get_store_handle() != handle_before, "(kept builder: a layout change gives the entity a new store handle)")
 	await step.call("after a layout change", 4)
 	var c_id: int = (c.get_node("NetworkEntity") as NetworkEntity).entity_id
+	var c_slot: int = builder.get_entity_slot(c_id)
+	var c_baselined: bool = (builder.get_peer_records(5)["baselines"] as Dictionary).has(c_id)
 	session.despawn(c_id)
 	for info: NetworkSessionSingleton.PeerRecord in clients.values(): # what NetworkSession._forget_entity does for its clients
-		for records: Dictionary in [info.baselines, info.simulates, info.view_since, info.known, info.full_sent]:
+		for records: Dictionary in [info.baselines, info.simulates, info.view_since, info.known, info.full_sent, info.last_sent]:
 			records.erase(c_id)
 	await get_tree().physics_frame
 	var d: Node3D = session.spawn("kept_plain", 0, Vector3(5, 0, 5))
+	# Claude 2026-12-05 (N1, flat records): the new entity takes the gone one's slot, and a client that knew the old one has no record
+	# of the new one (no baseline, not known) until it's told of it; the packets after still match GDScript's.
+	var d_id: int = (d.get_node("NetworkEntity") as NetworkEntity).entity_id
+	sender.register_dirty()
+	var records_after: Dictionary = builder.get_peer_records(5)
+	var fresh := true
+	for key: String in ["known", "baselines", "simulates", "view_since", "full_sent", "last_sent"]:
+		fresh = fresh and not (records_after[key] as Dictionary).has(d_id) and (key == "last_sent" or not (records_after[key] as Dictionary).has(c_id))
+	_check(c_slot >= 0 and builder.get_entity_slot(d_id) == c_slot and c_baselined and fresh,
+		"kept builder: a new entity takes a gone one's slot (%d), and a client that had the old one's baseline has no record of the new one" % c_slot)
 	await step.call("after a despawn and a spawn", 4)
+	# Claude 2026-12-05 (N1): who simulates two like entities changes in one snapshot. a then has no baseline it may use and goes as a
+	# like entity's changes, and its only like entity, d, changed in the same snapshot, so it isn't one: C++ and GDScript must agree.
+	session.set_entity_owner((a.get_node("NetworkEntity") as NetworkEntity).entity_id, 5)
+	session.set_entity_owner(d_id, 5)
+	await step.call("two like entities change who simulates them at once", 2)
 	_check(not sender._builder.is_registered(c_id) and sender._builder.is_registered((d.get_node("NetworkEntity") as NetworkEntity).entity_id),
 		"kept builder: a despawned entity is unregistered, a new one registered")
 	_check_equal(sender._builder.get_registered_count(), session.get_entities().size(), "kept builder: one registration per entity")
@@ -605,10 +638,11 @@ func _test_kept_builder() -> void:
 	_check(not builder.has_peer(6) and builder.has_peer(5), "kept builder: a client that leaves takes its records with it")
 	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = false
 	await step.call("one no longer replicated, one client gone", 2)
-	_check(differing.is_empty() and compared[0] == 10 and compared[1] == 10 and compared[2] > 0,
+	_check(differing.is_empty() and compared[0] == 12 and compared[1] == 12 and compared[2] > 0,
 		"kept builder: kept records give the same packets, records and acknowledged baselines as GDScript's in all %d client snapshots, %d with entities; %d entities the store called unchanged encode as unchanged (differing: %s)" % [compared[0], compared[1], compared[2], str(differing)])
 	(b.get_node("NetworkEntity") as NetworkEntity).is_replicated = true
 	_compare_relevancy(a, d)
+	_compare_introduction_order()
 	session.leave()
 	_check(sender._builder == null, "kept builder: leaving the session drops it")
 	session.world_root = world_before
@@ -795,6 +829,111 @@ func _test_build_modes() -> void:
 	await get_tree().physics_frame
 
 
+
+# Claude 2026-12-05 (N1 review): a client's packed packet counts as what it unpacks to, and one claiming more than an input can be, or
+# far more than its own size, is refused before anything is decoded.
+func _test_packed_limits() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	_check(session.host(_next_port()) == OK, "(hosting, for packed limits)")
+	var peer := 811
+	var info := session._new_peer(true)
+	session._peers[peer] = info
+	var raw := PackedByteArray([NetPackets.Type.INPUT])
+	for i in 300:
+		raw.append(i % 3)
+	var packed := NetPackets.pack_part(raw)
+	var before := int(info.limit_bytes)
+	var ok := not packed.is_empty() and session.connections.within_limits(peer, packed) and int(info.limit_bytes) - before == raw.size()
+	var claims := PackedByteArray([NetPackets.Type.PACKED, 0x00, 0x20, 0x55]) # 8192 bytes from 4
+	var big := PackedByteArray([NetPackets.Type.PACKED, 0x00, 0x10]) # 4096 bytes, over what an input can be
+	big.resize(400)
+	_check(ok and not session.connections.within_limits(peer, claims) and not session.connections.within_limits(peer, big),
+		"packed limits: a packed input counts as its unpacked size; one claiming far more than its size, or more than an input, is refused")
+	session._peers.erase(peer)
+	session.leave()
+
+# Claude 2026-12-05 (N1): staggered snapshot sends. At 30 snapshots a second and 60 ticks (an interval of 2), four clients take turns:
+# each gets exactly one snapshot every 2 ticks, on its slot's tick, carrying the tick it's sent on; each tick serves half of them; and
+# with nothing acknowledged every snapshot is in full, the same entities for a client on either tick. Off, all four share the even ticks.
+func _test_staggered_snapshots() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	if TickDriver.get_tick_rate() != 60:
+		print("  (staggered snapshots: needs 60 ticks a second, skipped)")
+		return
+	var world := Node3D.new()
+	world.name = "StaggerWorld"
+	add_child(world)
+	var world_before: Node = session.world_root
+	session.world_root = world
+	session.register_type("stagger_plain", _plain_entity_scene())
+	var rate_before := session.snapshot_rate
+	var stagger_before := session.stagger_snapshots
+	var filter_before: Object = session.packet_filter
+	session.snapshot_rate = 30
+	var catcher := WholeCatcher.new()
+	session.packet_filter = catcher
+	_check(session.host(_next_port()) == OK, "(hosting, for staggered snapshots)")
+	for i in 5:
+		session.spawn("stagger_plain", 0, Vector3(i * 2.0, 0, 0))
+	var peers := [701, 702, 703, 704]
+	for peer: int in peers:
+		var info := session._new_peer(true)
+		info.welcomed = true
+		info.has_view = true
+		session._peers[peer] = info
+		for entity: NetworkEntity in session.get_entities():
+			info.known[entity.entity_id] = true
+			session.snapshot_sender.peer_knows(peer, entity.entity_id)
+	var run := func(staggered: bool) -> Dictionary: # peer -> [[sent on tick, header tick, entities], ...]
+		session.stagger_snapshots = staggered
+		await get_tree().physics_frame
+		catcher.caught.clear()
+		var got := {}
+		for t in 8:
+			await get_tree().physics_frame
+			var tick: int = TickDriver.tick
+			for c: Array in catcher.caught:
+				var bytes: PackedByteArray = c[1]
+				if bytes[0] == NetPackets.Type.PACKED:
+					bytes = NetPackets.unpack_part(bytes)
+				if bytes[0] != NetPackets.Type.SNAPSHOT:
+					continue
+				var header := NetSnapshotReceiver.read_header(NetPackets.reader(bytes))
+				got.get_or_add(c[0], []).append([tick, int(header.get("tick", -1)), int(header.get("count", -1))])
+			catcher.caught.clear()
+		return got
+	var staggered: Dictionary = await run.call(true)
+	var plain: Dictionary = await run.call(false)
+	var turns_ok := true
+	var per_tick := {}
+	for peer: int in peers:
+		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
+		var list: Array = staggered.get(peer, [])
+		turns_ok = turns_ok and list.size() == 4
+		for entry: Array in list:
+			turns_ok = turns_ok and entry[0] == entry[1] and entry[1] % 2 == info.snapshot_slot % 2
+			per_tick[entry[1]] = int(per_tick.get(entry[1], 0)) + 1
+	var halves := per_tick.values().all(func(n: int) -> bool: return n == 2)
+	var counts := {}
+	for peer: int in peers:
+		for entry: Array in staggered.get(peer, []):
+			counts[entry[2]] = true
+	var shared := true # off: every client on the even ticks
+	for peer: int in peers:
+		var list: Array = plain.get(peer, [])
+		shared = shared and list.size() == 4 and list.all(func(e: Array) -> bool: return e[1] % 2 == 0)
+	_check(turns_ok and halves and counts.size() == 1 and shared,
+		"staggered snapshots: four clients at 30 a second take turns, one snapshot each every 2 ticks on its own tick, half of them a tick, the same entities on either tick; off, all on the even ticks (staggered: %s; each tick: %s)" % [str(staggered), str(per_tick)])
+	for peer: int in peers:
+		session._peers.erase(peer)
+	session.leave()
+	session.packet_filter = filter_before
+	session.snapshot_rate = rate_before
+	session.stagger_snapshots = stagger_before
+	session.world_root = world_before
+	world.queue_free()
+	await get_tree().physics_frame
+
 # Claude 2026-12-04 (C5 step C): relevancy decided in C++ (NetSnapshotBuilder.relevancy_changes, through NetRelevancy.update_peer)
 # against its GDScript twin (update_peer_gd), from a viewer near some entities and then far from all: the same entities wait and are
 # known and culled. And spread passes (update_due): every client has its pass exactly once in each interval of ticks.
@@ -826,6 +965,27 @@ func _compare_relevancy(near: Node3D, far: Node3D) -> void:
 		sizes.append(infos[0].known.size())
 	_check(differing.is_empty() and sizes[0] > 0 and sizes[2] == 0,
 		"relevancy: decided in C++ the same as in GDScript, near, at the leaving distance and far (known after each: %s; differing: %s)" % [str(sizes), str(differing)])
+	# Claude 2026-12-05 (N1): several clients' passes at once on the job workers decide as one at a time does.
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder:
+		var workers_before := TickJobs.get_worker_count_setting()
+		TickJobs.set_worker_count(3)
+		var requests: Array = []
+		var one_at_a_time: Array = []
+		for k in 6:
+			var known := {}
+			var waiting := {}
+			for entity: NetworkEntity in session.get_entities():
+				if (entity.entity_id + k) % 3 == 0:
+					known[entity.entity_id] = true
+				elif (entity.entity_id + k) % 3 == 1:
+					waiting[entity.entity_id] = true
+			var viewer: Variant = Vector3(k * 9.0, 0, k * 4.0) if k != 5 else null
+			requests.append([20 + k, known, waiting, viewer, 20.0, 0.1, k == 5])
+			one_at_a_time.append(builder.relevancy_changes(20 + k, known, waiting, viewer, 20.0, 0.1, k == 5, TickDriver.tick))
+		var together: Array = builder.relevancy_changes_batch(requests, TickDriver.tick)
+		_check(together == one_at_a_time, "relevancy: six clients' passes on the job workers decide as one at a time does")
+		TickJobs.set_worker_count(workers_before)
 	session.relevancy_distance = distance_before
 	var interval := maxi(TickDriver.ticks_at_rate(session.relevancy_interval_ticks), 1)
 	var uneven := []
@@ -838,6 +998,37 @@ func _compare_relevancy(near: Node3D, far: Node3D) -> void:
 		if passes != 1:
 			uneven.append(slot)
 	_check(uneven.is_empty(), "relevancy spread over ticks: each client's pass comes once in every %d ticks, so a change waits at most one interval (uneven: %s)" % [interval, str(uneven)])
+
+
+# Claude 2026-12-05 (N1 step 3): the introduction order ranked in C++ (NetSnapshotBuilder.introduction_order, through
+# NetRelevancy._introduction_order_fast) against its GDScript twin (_introduction_order): the same entities in the same order, for
+# several viewers, facings and limits, with an id that isn't there (gone) among those waiting, and as the owner of every entity.
+func _compare_introduction_order() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var relevancy := session.relevancy
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder == null:
+		return
+	session.snapshot_sender.register_dirty()
+	var waiting := {999999: true} # gone
+	for entity: NetworkEntity in session.get_entities():
+		waiting[entity.entity_id] = true
+	var differing := []
+	var cases := 0
+	for peer: int in [9, 0]: # 0 owns every entity here
+		for setup: Array in [[Vector3(2, 0, 0), true, 0.0], [Vector3(40, 0, 10), true, 2.5], [Vector3(-5, 0, 30), false, 0.0]]:
+			for limit: int in [1, 2, 3, 0]:
+				var info := NetworkSessionSingleton.PeerRecord.new()
+				info.waiting = waiting.duplicate()
+				info.view_position = setup[0]
+				info.has_view = setup[1]
+				info.view_yaw = setup[2]
+				var slow: Array = relevancy._introduction_order(peer, info, limit)
+				var fast: Array = relevancy._introduction_order_fast(builder, peer, info, limit)
+				cases += 1
+				if slow != fast:
+					differing.append("peer %d, %s, limit %d: %s against %s" % [peer, str(setup), limit, str(fast), str(slow)])
+	_check(differing.is_empty(), "introductions: ranked in C++ the same as in GDScript in all %d cases (differing: %s)" % [cases, str(differing)])
 
 
 # A plain networked entity as a scene: a Node3D with its position and yaw rolled back, no sync properties or custom state (most
@@ -1220,6 +1411,32 @@ func _test_introductions() -> void:
 	_check(spawned.call().size() == 4 and spawned.call()[0] == ids[1], "the next tick: four more, the one it now owns first (%s)" % [spawned.call()])
 	session.relevancy.introduce()
 	_check(session.peer_waiting_count(peer) == 0 and session.peer_knows(peer, late_id), "until it knows them all")
+	# Claude 2026-12-05 (N1 step 3): many clients joining share a total a tick (max_introductions_total_per_tick), taking turns.
+	var budget_before := session.max_introductions_total_per_tick
+	session.max_introductions_total_per_tick = 5
+	var joiners := [601, 602, 603]
+	for joiner: int in joiners:
+		var joining := session._new_peer(true)
+		session._peers[joiner] = joining
+		for entity: NetworkEntity in session.get_entities():
+			joining.waiting[entity.entity_id] = true
+	var waiting_total := func() -> int: return joiners.reduce(func(sum: int, j: int) -> int: return sum + session.peer_waiting_count(j), 0)
+	var per_tick := []
+	var first_served := []
+	while waiting_total.call() > 0 and per_tick.size() < 50:
+		var before: Array = joiners.map(func(j: int) -> int: return session.peer_waiting_count(j))
+		var total_before: int = waiting_total.call()
+		session.relevancy.introduce()
+		per_tick.append(total_before - waiting_total.call())
+		for k in joiners.size():
+			if session.peer_waiting_count(joiners[k]) < before[k]:
+				first_served.append(joiners[k])
+				break
+	_check(per_tick.all(func(n: int) -> bool: return n <= 5) and waiting_total.call() == 0 and first_served.slice(0, 3) != [601, 601, 601],
+		"many joining share 5 introductions a tick, in turns, until all know everything (a tick each: %s)" % str(per_tick))
+	for joiner: int in joiners:
+		session._peers.erase(joiner)
+	session.max_introductions_total_per_tick = budget_before
 	session._peers.erase(peer)
 	session.packet_filter = filter_before
 	session.max_introductions_per_tick = cap_before
@@ -1273,6 +1490,195 @@ func _test_client_builds_capped() -> void:
 		if session.get_entity(id):
 			session._remove_entity(id)
 	session.max_builds_per_frame = cap_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-05 (N1 review): a node the C++ follower writes is freed while it places the entity. Its write finds the node gone,
+# follow() returns the entity, the receiver tells its state (note_native_dropped) and places it with GDScript from then on.
+func _test_native_follow_lost_node() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	if receiver._follower == null:
+		return
+	var probe := Node3D.new()
+	var extra := Node3D.new()
+	extra.name = "Extra"
+	probe.add_child(extra)
+	extra.owner = probe
+	var state := TickStateComponent.new()
+	state.name = "TickState"
+	state.state_properties = ["position", "Extra:position"]
+	probe.add_child(state)
+	state.owner = probe
+	var net := NetworkEntity.new()
+	net.name = "NetworkEntity"
+	probe.add_child(net)
+	net.owner = probe
+	var scene := PackedScene.new()
+	scene.pack(probe)
+	probe.free()
+	session.register_type("drop_probe", scene)
+	var mode_before := session._mode
+	var newest_before := receiver.newest_snapshot_tick
+	var render_before := session.render_tick
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	var spawn := NetPackets.new_buffer()
+	spawn.put_u8(NetPackets.Type.SPAWN)
+	spawn.put_u32(9301)
+	spawn.put_u32(0)
+	NetPackets.write_value(spawn, "drop_probe", StateEncoding.RAW)
+	NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	session._on_spawn(1, spawn.data_array)
+	session.spawn_queue.build()
+	var entity := session.get_entity(9301)
+	var root := entity.get_parent() as Node3D
+	var tick: Array[int] = [TickDriver.tick + 200]
+	var step := func() -> void:
+		tick[0] += 1
+		entity.state.receive_authoritative_values(tick[0], [Vector3(tick[0], 0, 0), Vector3(0, tick[0], 0)])
+		receiver.newest_snapshot_tick = tick[0]
+		receiver.move_remote_entities()
+	for i in 12: # past the interpolation delay, so it moves between snapshots and writes every tick
+		step.call()
+	_check(entity.state.is_native_following() and not receiver._gd_followers.has(entity), "lost node: (the follower places it)")
+	root.get_node("Extra").free() # a node it writes, gone
+	step.call()
+	_check(not entity.state.is_native_following() and receiver._gd_followers.has(entity) and receiver.get_native_follower_count() == 0
+			and receiver._follower.get_count() == 0, "lost node: the follower lets go of it, and the receiver places it with GDScript")
+	var before := root.position
+	step.call()
+	_check(root.position != before, "lost node: and GDScript goes on placing it")
+	session._remove_entity(9301)
+	receiver.newest_snapshot_tick = newest_before
+	session.render_tick = render_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-05 (N1 review): a spawn still waiting to be built keeps the baselines snapshots bring for it; despawned while it waits,
+# they're forgotten, in whichever twin keeps them (the C++ ClientSnapshotDecoder or the GDScript rings).
+func _test_queued_despawn_forgets_baselines() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	var mode_before := session._mode
+	var native_before := session.native_snapshot_decoding
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	for native: bool in [true, false]:
+		session.native_snapshot_decoding = native
+		var which := " (C++)" if native else " (GDScript)"
+		var spawn := NetPackets.new_buffer()
+		spawn.put_u8(NetPackets.Type.SPAWN)
+		spawn.put_u32(9201)
+		spawn.put_u32(0)
+		NetPackets.write_value(spawn, "intro_probe", StateEncoding.RAW)
+		NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+		NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+		NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+		session._on_spawn(1, spawn.data_array)
+		receiver.keep_baseline(9201, 500, [Vector3.ONE])
+		var kept: bool = session.get_queued_spawn_count() > 0 and receiver.baseline_at(9201, 500) != null
+		var despawn := NetPackets.new_buffer()
+		despawn.put_u8(NetPackets.Type.DESPAWN)
+		despawn.put_u32(9201)
+		session._on_despawn(1, despawn.data_array)
+		var gone: bool = receiver.baseline_at(9201, 500) == null and not receiver.baselines.has(9201) 				and (receiver._decoder == null or receiver._decoder.baseline_at(9201, 500) == null)
+		_check(kept and gone, "a queued spawn despawned: the baselines kept for it are forgotten%s" % which)
+	session.native_snapshot_decoding = native_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-05 (RemoteFollower, the lead's condition): possession is core to the first game, so the C++ follower lets go of an
+# entity the moment its owner or role changes, and takes it again only once it's remote again; both directions mid-stream, through
+# the session's own owner-change packets. Whoever places it, it stands where follow_server_at would put it.
+func _test_native_follow_owner_changes() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	if receiver._follower == null:
+		_check(false, "the navcore library has RemoteFollower")
+		return
+	var mode_before := session._mode
+	var prediction_before := session.prediction_enabled
+	var newest_before := receiver.newest_snapshot_tick
+	var render_before := session.render_tick
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	var local := session.get_local_peer()
+	var spawn := NetPackets.new_buffer()
+	spawn.put_u8(NetPackets.Type.SPAWN)
+	spawn.put_u32(9101)
+	spawn.put_u32(0)
+	NetPackets.write_value(spawn, "intro_probe", StateEncoding.RAW)
+	NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+	session._on_spawn(1, spawn.data_array)
+	session.spawn_queue.build()
+	var entity := session.get_entity(9101)
+	var root := entity.get_parent() as Node3D
+	var owner_to := func(peer: int) -> void:
+		var packet := NetPackets.new_buffer()
+		packet.put_u8(NetPackets.Type.OWNER_CHANGED)
+		packet.put_u32(9101)
+		packet.put_u32(peer)
+		session._on_owner_changed(1, packet.data_array)
+	# Snapshots every tick, the probe moving 1 m a tick; each tick placed as the session does it.
+	var tick: Array[int] = [TickDriver.tick + 100]
+	var step := func() -> void:
+		tick[0] += 1
+		entity.state.receive_authoritative_values(tick[0], [Vector3(tick[0], 0, 0)])
+		receiver.newest_snapshot_tick = tick[0]
+		receiver.move_remote_entities()
+	# Whether it stands where follow_server_at puts it at this render tick (the GDScript reference, on the same ring).
+	var where_reference := func() -> bool:
+		var drawn := root.position
+		entity.state._forget_follow()
+		entity.state.follow_server_at(session.render_tick, session.extrapolation_enabled)
+		return drawn == root.position
+	for i in 4:
+		step.call()
+	_check(entity.role == NetworkEntity.Role.REMOTE_FOLLOWING and entity.state.is_native_following() and receiver.get_native_follower_count() == 1,
+			"native follow: a remote entity is placed by the C++ follower")
+	_check(where_reference.call(), "native follow: where follow_server_at would put it")
+	owner_to.call(local) # possessed: this client's own now
+	_check(entity.role == NetworkEntity.Role.LOCAL_PREDICTED and not entity.state.is_native_following() and receiver.get_native_follower_count() == 0,
+			"native follow: possessed, the follower lets go at once")
+	root.position = Vector3(-50, 0, 0) # where its own simulation would have it
+	for i in 3:
+		step.call()
+	_check(root.position == Vector3(-50, 0, 0), "native follow: and doesn't place it while it's simulated here")
+	owner_to.call(0) # let go of: an AI drives it again, on the server
+	_check(entity.role == NetworkEntity.Role.REMOTE_FOLLOWING and not entity.state.is_native_following(),
+			"native follow: remote again, it isn't taken until the next placement")
+	step.call()
+	_check(entity.state.is_native_following() and receiver.get_native_follower_count() == 1 and where_reference.call(),
+			"native follow: then taken again, standing where follow_server_at would put it (no jump from the reference)")
+	# Your own pawn without prediction is drawn from snapshots too, but by GDScript.
+	session.prediction_enabled = false
+	owner_to.call(local)
+	step.call()
+	_check(entity.role == NetworkEntity.Role.LOCAL_UNPREDICTED and not entity.state.is_native_following() and where_reference.call(),
+			"native follow: your own unpredicted pawn is placed by follow_server_at")
+	session.prediction_enabled = prediction_before
+	owner_to.call(0)
+	step.call()
+	_check(entity.state.is_native_following(), "native follow: (remote again)")
+	entity.state.clear_authoritative_state() # a respawn
+	root.position = Vector3(7, 0, 0)
+	receiver.move_remote_entities()
+	_check(root.position == Vector3(7, 0, 0), "native follow: a reset forgets what the server said, in both rings")
+	step.call()
+	_check(where_reference.call(), "native follow: and places it from the next snapshot")
+	session.native_remote_follow = false
+	step.call()
+	_check(receiver.get_native_follower_count() == 0 and where_reference.call(), "native follow: switched off, GDScript places it")
+	session.native_remote_follow = true
+	step.call()
+	_check(entity.state.is_native_following(), "native follow: switched on, the follower has it again")
+	session._remove_entity(9101)
+	_check(receiver.get_native_follower_count() == 0 and receiver._follower.get_count() == 0 and receiver._gd_followers.is_empty(),
+			"native follow: despawned, it's followed by neither")
+	receiver.newest_snapshot_tick = newest_before
+	session.render_tick = render_before
 	session._mode = mode_before
 
 

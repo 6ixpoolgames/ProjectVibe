@@ -546,6 +546,12 @@ func get_visual_slot() -> int:
 	return _smoother.slot if _smoother else -1
 
 
+## The [VisualPlacer]'s placement its Visual's slot is in (a C++ VisualPlacement or its twin), or null without a Visual. The C++
+## RemoteFollower tells it the body moved directly, as [method _on_network_interpolated] does.
+func get_visual_placement() -> Object:
+	return _smoother.get_placement() if _smoother and _smoother.slot >= 0 else null
+
+
 ## Its handle in the state store (TickStateComponent.get_store_handle), or -1 without one.
 func get_store_handle() -> int:
 	return _tick_state.get_store_handle() if _tick_state else -1

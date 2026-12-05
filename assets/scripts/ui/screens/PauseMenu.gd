@@ -88,12 +88,24 @@ func _ready() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.follow_focus = true
-	column.add_child(scroll)
+	# A scroll area clips what's drawn past it, which would cut the chosen entry's glow: it reaches out by the glow's reach and its
+	# entries are inset by as much, so they sit where they would and the glow has room.
+	var reach := UIGlow.reach(UIManager.preset.skin_in_use().glow_size)
+	var bleed := MarginContainer.new()
+	bleed.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var inset := MarginContainer.new()
+	inset.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for side in ["left", "top", "right", "bottom"]:
+		bleed.add_theme_constant_override("margin_" + side, -reach)
+		inset.add_theme_constant_override("margin_" + side, reach)
+	bleed.add_child(scroll)
+	column.add_child(bleed)
+	scroll.add_child(inset)
 	menu = MenuList.new()
 	menu.custom_minimum_size = Vector2(380, 0)
 	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu.entries = UIManager.preset.pause_entries_in_use()
-	scroll.add_child(menu)
+	inset.add_child(menu)
 	prompts = KeyPromptBar.new()
 	prompts.add_prompt(&"ui_cancel", "Back")
 	prompts.add_prompt(&"ui_accept", "Select")

@@ -13,6 +13,7 @@ const RATE := 22050.0
 func _ready() -> void:
 	print("--- Dialogue synth self-test ---")
 	_test_render()
+	_test_flow()
 	_test_one_note_at_a_time()
 	_test_fade_out()
 	_test_voice_in_box()
@@ -75,6 +76,32 @@ func _test_render() -> void:
 	hissy.noise_mix = 1.0
 	_check(VoiceSynth.render_events(_events("sister", hissy), hissy) != full, "noise mix changes the hiss")
 	_check(_rms(VoiceSynth.render_events(_events("hmm", profile), profile)) > 0.002, "a word with no vowel hums")
+
+
+# Legato: a word's joined syllables sound as one, with no dip to silence where one note hands over to the next; glides and the
+# wander stay deterministic.
+func _test_flow() -> void:
+	var joined := VoiceProfile.new()
+	joined.consonant_strength = 0.0
+	var events := _events("banana", joined, 10.0)
+	var frames := VoiceSynth.render_events(events, joined)
+	var lowest := 1.0
+	for e in range(1, events.size()):
+		var at := roundi(events[e].start * RATE)
+		lowest = minf(lowest, _peak(frames, at - 40, at + 40))
+	_check(events.size() > 1 and lowest > 0.02, "joined syllables don't dip to silence where they meet (quietest %.3f)" % lowest)
+	var apart := joined.duplicate() as VoiceProfile
+	apart.legato = 0.0
+	apart.stress_length = 1.0
+	var apart_events := _events("banana", apart, 10.0)
+	var apart_frames := VoiceSynth.render_events(apart_events, apart)
+	var at_gap := roundi(apart_events[1].start * RATE)
+	_check_near(_peak(apart_frames, at_gap - 30, at_gap - 1), 0.0, 0.00001, "without legato, the same syllables stand apart")
+	_check_equal(VoiceSynth.render_events(events, joined), frames, "glide, jitter and shimmer render the same frames every time")
+	var steady := joined.duplicate() as VoiceProfile
+	steady.jitter = 0.0
+	steady.shimmer = 0.0
+	_check(VoiceSynth.render_events(events, steady) != frames, "jitter and shimmer change the sound")
 
 
 func _test_one_note_at_a_time() -> void:

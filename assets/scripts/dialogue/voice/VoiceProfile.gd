@@ -75,6 +75,24 @@ static var _warned_sources := {}
 ## Moods by name ([code][mood=angry][/code], or a line's mood) and how each changes the voice. A mood not listed changes nothing.
 @export var moods: Dictionary[StringName, VoiceMood] = {}
 
+@export_group("Flow")
+## How long each syllable takes to slide from the last one's pitch into its own (portamento). 0: the pitch steps. Only between
+## syllables close together; after a pause the pitch starts fresh.
+@export_range(0.0, 0.2, 0.005, "suffix:s") var pitch_glide := 0.05
+## Within a word, how far each syllable stretches across the gap to the next (legato): 1 joins them into one sound, with no fade
+## between; 0 leaves each its own short note. Words stay apart. Not for beeps, which are each played whole.
+@export_range(0.0, 1.0, 0.05) var legato := 1.0
+## How far the pitch falls over each syllable, in semitones, so no note sounds held flat.
+@export_range(0.0, 6.0, 0.1, "suffix:st") var syllable_fall := 0.8
+## How much higher a word's stressed syllable is (taken as the first of a word with two or more), in semitones.
+@export_range(0.0, 6.0, 0.1, "suffix:st") var stress_lift := 1.0
+## How much longer stressed and phrase-final syllables (before a pause or the end) may last than [member syllable_length_max].
+@export_range(1.0, 2.5, 0.05) var stress_length := 1.3
+## A small, ever-changing wander in pitch, in semitones (jitter): a real voice is never perfectly steady.
+@export_range(0.0, 2.0, 0.05, "suffix:st") var jitter := 0.25
+## The same in loudness, as a share of it (shimmer).
+@export_range(0.0, 0.5, 0.01) var shimmer := 0.1
+
 @export_group("Timing")
 ## The longest a syllable sounds, however long the gap to the next.
 @export_range(0.02, 1.0, 0.01, "suffix:s") var syllable_length_max := 0.18

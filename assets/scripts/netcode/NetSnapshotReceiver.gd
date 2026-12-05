@@ -18,7 +18,8 @@ var acks_to_send: Dictionary = {}
 ## The newest tick with any part read, which input packets carry for lag compensation.
 var newest_read_tick := -1
 ## Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against.
-## Separate from the TickStateComponent's history, which a respawn clears.
+## Separate from the TickStateComponent's history, which a respawn clears. Kept here only when the C++ decoder isn't used
+## ([member NetworkSessionSingleton.native_snapshot_decoding]); else the decoder keeps them.
 var baselines: Dictionary = {}
 ## Entity id -> its kind ([member NetworkEntity.kind]), from its spawn: known before it's built.
 var kinds: Dictionary = {}
@@ -33,9 +34,21 @@ var last_snapshot_usec := 0
 var last_snapshot_tick := -1
 var snapshot_jitter_usec := 0.0
 
+# Remote entities placed from snapshots (followers). Those the C++ RemoteFollower places are by its number in _native_followers;
+# the rest, and those waiting to be handed to it, are in _gd_followers and placed one by one (NetworkEntity.follow_server).
+var _follower: Object = null # RemoteFollower, or null without the C++ library
+var _decoder: Object = null # ClientSnapshotDecoder, or null without the C++ library
+var _native_followers: Dictionary = {} # RemoteFollower number -> NetworkEntity
+var _gd_followers: Dictionary = {} # NetworkEntity -> true
+
 
 func _init(owner: NetworkSessionSingleton) -> void:
 	session = owner
+	if ClassDB.class_exists(&"RemoteFollower"):
+		_follower = ClassDB.instantiate(&"RemoteFollower")
+	if ClassDB.class_exists(&"ClientSnapshotDecoder"):
+		_decoder = ClassDB.instantiate(&"ClientSnapshotDecoder")
+		_decoder.setup(NetworkSessionSingleton.BASELINE_RING, NetworkSessionSingleton.DELTA_MASK_BITS)
 
 
 ## Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
@@ -62,6 +75,9 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	if tick < newest_snapshot_tick or part >= part_count:
 		return # arrived out of order; a newer one already replaced it
 	# The header above stays in GDScript, and the entities are read in one call.
+	# REFACTOR: each entity then goes through this GDScript loop (rebuild call, size check, apply), about half of reading a snapshot
+	# now that rebuilds are in C++ (efficient). One C++ call per part could read, rebuild and fill the rings itself. Parked while a
+	# client's frame has room; see CHANGELOG.md.
 	var parsed: Variant = session._codec.read_world(bytes, buffer.get_position(), count) if session._codec != null else NetPackets.read_world(buffer, count)
 	if parsed == null:
 		session.stats["bad_packets"] += 1
@@ -173,6 +189,8 @@ func rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Varia
 
 ## [method rebuild_from_delta] for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
 func rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant:
+	if _decoding_natively():
+		return _decoder.rebuild(entity_id, size, encodings, tick, delta) # the same steps in C++
 	var masks_needed := ceili(size / float(session.DELTA_MASK_BITS))
 	if size == 0 or delta.size() < 1 + masks_needed:
 		return null
@@ -194,6 +212,9 @@ func rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int,
 
 ## Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
 func keep_baseline(entity_id: int, tick: int, values: Array) -> void:
+	if _decoding_natively():
+		_decoder.keep_baseline(entity_id, tick, values)
+		return
 	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null:
 		ring = NetworkSessionSingleton.BaselineRing.new()
@@ -206,11 +227,32 @@ func keep_baseline(entity_id: int, tick: int, values: Array) -> void:
 	ring.lists[slot] = values
 
 
+## What was kept for an entity on a tick ([method keep_baseline]), or null.
 func baseline_at(entity_id: int, tick: int) -> Variant:
+	if _decoding_natively():
+		return _decoder.baseline_at(entity_id, tick)
 	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null or tick < 0 or ring.ticks[tick % session.BASELINE_RING] != tick:
 		return null
 	return ring.lists[tick % session.BASELINE_RING]
+
+
+## Forgets an entity's baselines: it's gone.
+func forget_baselines(entity_id: int) -> void:
+	baselines.erase(entity_id)
+	if _decoder:
+		_decoder.forget(entity_id)
+
+
+## Forgets every baseline: the session ended.
+func clear_baselines() -> void:
+	baselines.clear()
+	if _decoder:
+		_decoder.clear()
+
+
+func _decoding_natively() -> bool:
+	return _decoder != null and session.native_snapshot_decoding
 
 
 # True if a snapshot's lists for this entity have the sizes its TickStateComponent expects (state, sync, input, custom: item[1] to item[4]). An empty
@@ -353,9 +395,86 @@ func move_remote_entities() -> void:
 		session.render_tick += 1.0 + clampf((target - session.render_tick) * 0.1, -0.1, 0.1)
 	if session.interpolation_enabled and session.render_tick > newest_snapshot_tick:
 		session.stats["interpolation_underruns"] += 1
-	for entity: NetworkEntity in session.get_entities():
-		if entity.follows_snapshots():
-			entity.follow_server(session.render_tick, session.extrapolation_enabled)
+	var extrapolating: bool = session.extrapolation_enabled
+	if _follower and session.native_remote_follow:
+		_hand_waiting_to_native()
+		var dropped: PackedInt64Array = _follower.follow(session.render_tick, extrapolating, session._driver.get_tick_dt(), newest_snapshot_tick)
+		for id in dropped: # a node it wrote was freed: placed here from now on
+			var entity: NetworkEntity = _native_followers.get(id)
+			_native_followers.erase(id)
+			if is_instance_valid(entity):
+				entity.state.note_native_dropped()
+				_gd_followers[entity] = true
+	elif not _native_followers.is_empty():
+		for entity: NetworkEntity in _native_followers.values():
+			entity.state.end_native_follow() # the switch went off: back to follow_server
+	# Over a copy: a hook (_on_network_interpolated) can change who follows, through note_follow_role.
+	for entity: Variant in _gd_followers.keys():
+		if is_instance_valid(entity) and _gd_followers.has(entity):
+			(entity as NetworkEntity).follow_server(session.render_tick, extrapolating, newest_snapshot_tick)
+
+
+## An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a
+## reset of its role or its owner taking it back all come here, and the C++ follower lets go of it at once. It's handed to the C++
+## follower again only once it's REMOTE_FOLLOWING and ready (_hand_waiting_to_native).
+func note_follow_role(entity: NetworkEntity) -> void:
+	if entity.state and entity.state.is_native_following():
+		entity.state.end_native_follow() # note_native_follow_ended takes it off the list
+	if entity.follows_snapshots():
+		_gd_followers[entity] = true
+	else:
+		_gd_followers.erase(entity)
+
+
+## The C++ follower let go of this entity (its role changed, its list was rebuilt, it left the tree): placed here until it takes it again.
+func note_native_follow_ended(entity: NetworkEntity, id: int) -> void:
+	if _native_followers.get(id) == entity:
+		_native_followers.erase(id)
+	if entity.follows_snapshots():
+		_gd_followers[entity] = true
+
+
+## The entity is gone (despawned or freed): no longer placed.
+func forget_follower(entity: NetworkEntity) -> void:
+	if is_instance_valid(entity.state) and entity.state.is_native_following():
+		entity.state.end_native_follow()
+	_gd_followers.erase(entity)
+
+
+## Remote entities placed by the C++ follower, for tests and readouts.
+func get_native_follower_count() -> int:
+	return _native_followers.size()
+
+
+# Followers waiting for the C++ follower that can go to it now: drawn from snapshots (REMOTE_FOLLOWING; your own unpredicted pawn
+# stays here), in the tree and ready, and every state entry bound.
+func _hand_waiting_to_native() -> void:
+	var handed: Array[NetworkEntity] = []
+	for key: Variant in _gd_followers.keys():
+		if not is_instance_valid(key):
+			_gd_followers.erase(key)
+			continue
+		var entity := key as NetworkEntity
+		if entity.role != NetworkEntity.Role.REMOTE_FOLLOWING or entity.state == null or not entity.is_inside_tree():
+			continue
+		var root := entity.get_parent()
+		if not root.is_node_ready():
+			continue
+		var hook := 0 # HOOK_NONE
+		var placement: Object = null
+		var slot := -1
+		if root.has_method(&"_on_network_interpolated"):
+			hook = 2 # HOOK_CALL
+			if root.has_method(&"get_visual_placement"):
+				placement = root.get_visual_placement()
+				slot = root.get_visual_slot()
+				if placement and slot >= 0:
+					hook = 1 # HOOK_PLACEMENT: note_moved(slot, global position, yaw), as Pawn._on_network_interpolated does
+		if entity.state.begin_native_follow(_follower, hook, placement, slot, &"yaw"):
+			_native_followers[entity.state._native_follow_id] = entity
+			handed.append(entity)
+	for entity in handed:
+		_gd_followers.erase(entity)
 
 
 ## How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two

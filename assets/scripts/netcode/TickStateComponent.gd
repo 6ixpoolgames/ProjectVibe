@@ -29,6 +29,8 @@ signal recorded_value_pushed
 ## What a snapshot needs of the state list changed: its store handle (joining or leaving the store), its encodings (an auto one
 ## settled) or its hidden entries. NetworkEntity passes it on to the server's snapshot builder, which registers the entity again.
 signal layout_changed
+## The C++ RemoteFollower stopped placing this entity (end_native_follow), with the number it had there.
+signal native_follow_ended(id: int)
 # REFACTOR: two jobs in one class: recording and replaying this machine's own state, and placing an entity it follows from server
 # data (follow_server_at, the follow cache, extrapolation, about 300 lines). A separate follower part would make each easier to read
 # and extend (reusable, extensible). See CHANGELOG.md.
@@ -162,6 +164,7 @@ var _newest_authoritative_tick := -1
 # correction, extrapolating) clears it with _forget_follow(), so the next placement writes everything.
 var _follow_before := -1
 var _follow_after := -1
+var _follow_silent := false # the pair is the newest it has, and newer snapshots came without it (left out as unchanged)
 var _follow_moving := PackedInt32Array()
 var _follow_written: Array = []
 var _follow_refreshed := -1 # the tick of the last write of everything (follow_refresh_seconds); -1 before the first
@@ -175,6 +178,10 @@ var _velocity_index := -1
 var _hidden_from_followers := PackedInt32Array() # state entries not sent to a client that only draws it (owner_only and server_only)
 var _hidden_from_all := PackedInt32Array()       # state entries sent to no client (server_only)
 var _derived_velocity: Variant = null            # following without a sent velocity: from the last pair of positions
+# The C++ RemoteFollower placing this entity instead of follow_server_at, and its number there; null and -1 when it isn't. Its ring
+# mirrors _authoritative_ticks and _authoritative_values (the same lists), and it keeps its own write cache.
+var _native_follower: Object = null
+var _native_follow_id := -1
 
 # The state store this entity is recorded in, and its handle there (-1: not in it). The store reads the nodes itself once every entry
 # is bound (_bind_in_store); until then, and whenever a node goes away, _store_gather writes the row from GDScript.
@@ -198,6 +205,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	end_native_follow()
 	if _driver:
 		_driver.unregister(self)
 	_refresh_store_active()
@@ -273,6 +281,7 @@ func _settle() -> void:
 
 # Builds _states from state_properties, and finds position and velocity among them.
 func _build_state_list() -> void:
+	end_native_follow() # the list it was given is about to change
 	# FOLLOW_SERVER with nothing listed would silently do nothing, so a door can just set the mode. This is
 	# kept out of state_properties, which get_schema() reads, because the handshake compares it across machines and
 	# rollback_mode can differ between them.
@@ -538,18 +547,26 @@ func receive_authoritative_values(tick: int, values: Array) -> void:
 	_authoritative_ticks[slot] = tick
 	_authoritative_values[slot] = values
 	_newest_authoritative_tick = maxi(_newest_authoritative_tick, tick)
+	if _native_follow_id >= 0:
+		_native_follower.push(_native_follow_id, tick, values)
 
 
 ## Forgets all server data, so nothing is estimated from before a teleport or respawn.
 func clear_authoritative_state() -> void:
 	_authoritative_ticks.fill(-1)
 	_newest_authoritative_tick = -1
+	if _native_follow_id >= 0:
+		_native_follower.clear(_native_follow_id)
 	_forget_follow() # a teleport or respawn: the next placement writes everything again
 
 
 ## Places the entity for drawing, part way between the two snapshots around this tick.
 ## [br]With nothing newer it moves on its velocity up to [member extrapolation_cap_seconds], then holds; with no data it stays put.
-func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> void:
+## newest_snapshot_tick is the newest snapshot this client has (-1: unknown): when newer ones came without this entity, the server left
+## it out as unchanged, so it hasn't moved, and it holds instead of moving on.
+## [br]On a client the C++ RemoteFollower does the same for the entities it places ([method begin_native_follow]); this is its
+## backup and the reference its test compares with.
+func follow_server_at(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void:
 	if _authoritative_ticks.is_empty() or _newest_authoritative_tick < 0:
 		return
 	var whole := floori(render_tick)
@@ -570,8 +587,9 @@ func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> v
 		return
 	var older: Array = _authoritative_values[before % history_size]
 	if after < 0:
-		_place_between(before, before, older, older, 0.0)
-		if allow_extrapolation:
+		var silent := newest_snapshot_tick > before
+		_place_between(before, before, older, older, 0.0, silent)
+		if allow_extrapolation and not silent:
 			_replay_base_tick = before
 			_extrapolate(render_tick - before)
 		return
@@ -581,18 +599,19 @@ func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> v
 
 
 ## Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing [method StateEncoding.blend] of every value.
-func _place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void:
+func _place_between(before: int, after: int, older: Array, newer: Array, weight: float, silent := false) -> void:
 	if _follow_written.size() != _states.size():
 		_follow_written.resize(_states.size())
 		_follow_written.fill(UNWRITTEN)
 		_follow_before = -1
-	if before != _follow_before or after != _follow_after:
+	if before != _follow_before or after != _follow_after or silent != _follow_silent:
 		_refresh_follow_if_due(before)
 		# A new pair: write what differs from what was last written, and note what moves.
 		_follow_before = before
 		_follow_after = after
+		_follow_silent = silent
 		_follow_moving.clear()
-		_derive_velocity(before, after, older, newer)
+		_derive_velocity(before, after, older, newer, silent)
 		for i in _states.size():
 			var value: Variant = older[i]
 			if is_same(value, MISSING):
@@ -616,10 +635,17 @@ func _place_between(before: int, after: int, older: Array, newer: Array, weight:
 
 
 ## A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it
-## (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
-func _derive_velocity(before: int, after: int, older: Array, newer: Array) -> void:
+## (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and
+## the snapshot received before it, so it keeps moving at its last velocity; zero with none before it, or when it's silent (newer
+## snapshots came without it, so it's still).
+func _derive_velocity(before: int, after: int, older: Array, newer: Array, silent := false) -> void:
 	if _velocity_index < 0 or _position_index < 0 or not is_same(older[_velocity_index], MISSING):
 		return
+	if before == after and not silent:
+		var previous := _find_authoritative(before - 1, -1)
+		if previous >= 0:
+			before = previous
+			older = _authoritative_values[previous % history_size]
 	var from: Variant = older[_position_index]
 	var to: Variant = newer[_position_index]
 	if typeof(from) != typeof(to) or not (from is Vector3 or from is Vector2) or _driver == null:
@@ -657,6 +683,80 @@ func _forget_follow() -> void:
 	_follow_before = -1
 	_follow_after = -1
 	_follow_written.fill(UNWRITTEN)
+	if _native_follow_id >= 0:
+		_native_follower.forget(_native_follow_id)
+
+
+## Hands placing this entity to the C++ [code]RemoteFollower[/code] (NetSnapshotReceiver does, for entities drawn from snapshots).
+## hook says how the parent hears it moved (RemoteFollower.Hook), with placement, slot and yaw_property for a VisualPlacement slot.
+## [member extrapolation_cap_seconds] and [member extrapolate_vertical] are read now. False if it can't yet: an entry has no node,
+## or the list isn't built.
+func begin_native_follow(follower: Object, hook: int, placement: Object, slot: int, yaw_property: StringName) -> bool:
+	if follower == null or _native_follow_id >= 0 or _settle_waiting or _driver == null or _authoritative_ticks.is_empty():
+		return false
+	var nodes: Array = []
+	var properties: Array = []
+	var flags := PackedInt32Array()
+	for p in _states:
+		if not _bind(p):
+			return false
+		nodes.append(p.node)
+		properties.append(p.property)
+		var entry_flags := 0
+		if p.encoding == StateEncoding.ANGLE_U16 or p.encoding == StateEncoding.ANGLE_BYTE:
+			entry_flags |= 1 # ENTRY_ANGLE
+		if p.node_path == "" and String(p.property) == "position":
+			entry_flags |= 2 # ENTRY_ROOT_POSITION
+		flags.append(entry_flags)
+	var interval := 0
+	var phase := 0
+	if follow_refresh_seconds > 0.0:
+		interval = _driver.seconds_to_ticks(follow_refresh_seconds)
+		if interval > 0:
+			phase = posmod(EntityNumber.of(get_parent()), interval)
+	var id: int = follower.add(_root, nodes, properties, flags, _position_index, _velocity_index, _authoritative_ticks,
+			_authoritative_values, _newest_authoritative_tick, interval, phase, _driver.seconds_to_ticks(extrapolation_cap_seconds),
+			extrapolate_vertical, hook, placement, slot, yaw_property)
+	if id < 0:
+		return false
+	if _derived_velocity != null:
+		follower.set_derived_velocity(id, _derived_velocity) # carries on from what was worked out here
+	_native_follower = follower
+	_native_follow_id = id
+	return true
+
+
+## Takes placing this entity back from the C++ follower, if it has it. The next follow_server_at writes everything.
+func end_native_follow() -> void:
+	if _native_follow_id < 0:
+		return
+	var follower := _native_follower
+	var id := _native_follow_id
+	_native_follower = null
+	_native_follow_id = -1
+	if follower.has(id):
+		_take_derived_velocity(follower, id)
+		follower.remove(id)
+	_forget_follow()
+	native_follow_ended.emit(id)
+
+
+## The C++ follower dropped this entity (a node it writes was freed): follow_server_at places it from now on.
+func note_native_dropped() -> void:
+	_native_follower = null
+	_native_follow_id = -1
+	_forget_follow()
+
+
+## Whether the C++ RemoteFollower places this entity now.
+func is_native_following() -> bool:
+	return _native_follow_id >= 0
+
+
+func _take_derived_velocity(follower: Object, id: int) -> void:
+	var derived: Variant = follower.get_derived_velocity(id)
+	if derived != null:
+		_derived_velocity = derived
 
 
 ## The nearest tick with server data, starting at from_tick and looking one way (step is 1 or -1). -1 if there's none near.

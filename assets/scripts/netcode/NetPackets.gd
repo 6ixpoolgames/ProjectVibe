@@ -11,17 +11,20 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 11
+const PROTOCOL_VERSION := 12
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
 ## MATCH_STATE: the server's match start (loading, countdown, begun) or a hold in play (busy, waiting for players) for its clients;
 ## LOADED: a client, while the server is held, saying how many entities it has built (the loading barrier).
-enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK, VIEW, MATCH_STATE, LOADED }
+## PACKED: a packet packed by the game's own compression ([method pack_part]): snapshot parts from a server, inputs from a client. The
+## receiver unpacks it first; the packet inside keeps its own type byte.
+enum Type { HELLO = 1, WELCOME, REFUSED, PING, PONG, SPAWN, DESPAWN, INPUT, SNAPSHOT, WORLD_MESSAGE, OWNER_CHANGED, CLIENT_MESSAGE, ACK, VIEW, MATCH_STATE, LOADED, PACKED }
 ## MATCH_STATE's states: play has begun or runs again (or there's no loading phase), the world is loading, counting down; held in play
 ## because the server is overloaded, or because players are still building what they were sent ([OverloadGuard]).
 enum MatchStatus { BEGUN = 0, LOADING = 1, COUNTDOWN = 2, BUSY = 3, WAITING_FOR_PLAYERS = 4 }
-## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
-const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW]
+## The types sent unreliably (NetDebugModule reads it too); everything else goes reliably. PACKED is: only snapshot parts and inputs
+## are packed.
+const UNRELIABLE_TYPES: Array[int] = [Type.INPUT, Type.SNAPSHOT, Type.PING, Type.PONG, Type.ACK, Type.VIEW, Type.PACKED]
 
 
 ## True if packets of this type go unreliably ([constant UNRELIABLE_TYPES]).
@@ -57,6 +60,165 @@ enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYT
 static func new_buffer() -> StreamPeerBuffer:
 	var buffer := StreamPeerBuffer.new()
 	return buffer
+
+
+# --- The game's own compression of snapshot parts (twin of native/src/net_pack.cpp) ---------------------------------------------------
+# An adaptive binary range coder (the LZMA kind) over a bit tree of each byte, in 4 contexts by the previous byte's top 2 bits, adapting
+# fast at first. A part is packed on its own (packets are unreliable). Packed: [PACKED][raw length, u16 LE][coded part].
+
+## The longest packet packed or unpacked: a server unpacks what clients send, so a short packet can't make it build a large one.
+const PACK_MAX_RAW := 8192
+const _PACK_MAX_OVERRUN := 4
+const _PACK_PROBABILITY_BITS := 12
+const _PACK_LOWEST := 31
+const _PACK_HIGHEST := 4096 - 31
+const _PACK_TOP := 1 << 24
+const _U32 := 0xFFFFFFFF
+
+
+## A snapshot part packed: the packed packet, or an empty array when packing wouldn't make it smaller (send it raw). The C++ library's
+## NetCodec.pack_part when it's there, else the GDScript twin (slow: a backup).
+static func pack_part(raw: PackedByteArray) -> PackedByteArray:
+	if ClassDB.class_exists(&"NetCodec"):
+		return ClassDB.class_call_static(&"NetCodec", &"pack_part", raw)
+	return pack_part_gd(raw)
+
+
+## A packed part unpacked back to the raw part; an empty array for a packet that isn't a well-formed packed part.
+static func unpack_part(packed: PackedByteArray) -> PackedByteArray:
+	if ClassDB.class_exists(&"NetCodec"):
+		return ClassDB.class_call_static(&"NetCodec", &"unpack_part", packed)
+	return unpack_part_gd(packed)
+
+
+## [method pack_part] in GDScript: the twin of net_pack.cpp's pack.
+static func pack_part_gd(raw: PackedByteArray) -> PackedByteArray:
+	var size := raw.size()
+	if size == 0 or size > PACK_MAX_RAW:
+		return PackedByteArray()
+	var out := PackedByteArray([Type.PACKED, size & 0xFF, size >> 8])
+	var model := _pack_model()
+	var probability: PackedInt32Array = model[0]
+	var seen: PackedByteArray = model[1]
+	var low := 0
+	var range_ := _U32
+	var cache := 0
+	var cache_size := 1
+	var previous := 0
+	for i in size:
+		var context := (previous >> 6) * 256
+		var byte := raw[i]
+		var node := 1
+		for k in range(7, -1, -1):
+			var value := (byte >> k) & 1
+			var bound := (range_ >> _PACK_PROBABILITY_BITS) * probability[context + node]
+			if value == 0:
+				range_ = bound
+			else:
+				low += bound
+				range_ -= bound
+			while range_ < _PACK_TOP:
+				range_ = (range_ << 8) & _U32
+				# shift_low
+				if (low & _U32) < 0xFF000000 or (low >> 32) != 0:
+					var carry := (low >> 32) & 0xFF
+					var temp := cache
+					while true:
+						out.append((temp + carry) & 0xFF)
+						temp = 0xFF
+						cache_size -= 1
+						if cache_size == 0:
+							break
+					cache = ((low & _U32) >> 24) & 0xFF
+				cache_size += 1
+				low = ((low & _U32) << 8) & _U32
+			_pack_learn(probability, seen, context + node, value)
+			node = (node << 1) | value
+		previous = byte
+	for i in 5:
+		if (low & _U32) < 0xFF000000 or (low >> 32) != 0:
+			var carry := (low >> 32) & 0xFF
+			var temp := cache
+			while true:
+				out.append((temp + carry) & 0xFF)
+				temp = 0xFF
+				cache_size -= 1
+				if cache_size == 0:
+					break
+			cache = ((low & _U32) >> 24) & 0xFF
+		cache_size += 1
+		low = ((low & _U32) << 8) & _U32
+	if out.size() >= size:
+		return PackedByteArray()
+	return out
+
+
+## [method unpack_part] in GDScript: the twin of net_pack.cpp's unpack.
+static func unpack_part_gd(packed: PackedByteArray) -> PackedByteArray:
+	if packed.size() < 3 or packed[0] != Type.PACKED:
+		return PackedByteArray()
+	var length := packed[1] | (packed[2] << 8)
+	if length == 0 or length > PACK_MAX_RAW:
+		return PackedByteArray()
+	var model := _pack_model()
+	var probability: PackedInt32Array = model[0]
+	var seen: PackedByteArray = model[1]
+	var at := 3
+	var code := 0
+	var range_ := _U32
+	for i in 5:
+		code = ((code << 8) | (packed[at] if at < packed.size() else 0)) & _U32
+		at += 1
+	# How far it may read past the end before it's refused (net_pack.cpp's MAX_OVERRUN): a well-formed part needs none.
+	var out := PackedByteArray()
+	out.resize(length)
+	var previous := 0
+	for i in length:
+		var context := (previous >> 6) * 256
+		var node := 1
+		for k in 8:
+			var bound := (range_ >> _PACK_PROBABILITY_BITS) * probability[context + node]
+			var value := 0
+			if code < bound:
+				range_ = bound
+			else:
+				code -= bound
+				range_ -= bound
+				value = 1
+			while range_ < _PACK_TOP:
+				range_ = (range_ << 8) & _U32
+				code = ((code << 8) | (packed[at] if at < packed.size() else 0)) & _U32
+				at += 1
+			_pack_learn(probability, seen, context + node, value)
+			node = (node << 1) | value
+		if at - packed.size() > _PACK_MAX_OVERRUN:
+			return PackedByteArray()
+		out[i] = node & 0xFF
+		previous = node & 0xFF
+	return out
+
+
+# A fresh model: [a probability of a 0 bit (of 4096) for each context and node, how often each was updated (to 4)].
+static func _pack_model() -> Array:
+	var probability := PackedInt32Array()
+	probability.resize(4 * 256)
+	probability.fill(1 << (_PACK_PROBABILITY_BITS - 1))
+	var seen := PackedByteArray()
+	seen.resize(4 * 256)
+	return [probability, seen]
+
+
+static func _pack_learn(probability: PackedInt32Array, seen: PackedByteArray, at: int, value: int) -> void:
+	var n := seen[at]
+	var shift := mini(1 + n, 5)
+	if n < 4:
+		seen[at] = n + 1
+	var p := probability[at]
+	if value == 0:
+		p += ((1 << _PACK_PROBABILITY_BITS) - p) >> shift
+	else:
+		p -= p >> shift
+	probability[at] = clampi(p, _PACK_LOWEST, _PACK_HIGHEST)
 
 
 ## A buffer that reads these bytes from the start.

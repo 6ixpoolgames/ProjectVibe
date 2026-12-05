@@ -14,6 +14,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 |---|---|---|---|
 | A range query for relevancy | `update_peer_gd()` in `NetRelevancy`, and its twin `NetSnapshotBuilder::relevancy_changes` | Each client's pass checks every entity: in C++ and spread over the interval's ticks since C5, so 50 clients and ~150 entities cost little, but 1000 entities and 100 players is 100,000 checks an interval. A range query on the pawn grid (C++, `AIPawnGrid`) per client would only visit what's near, once the relevancy distance is smaller than the level (in the mass battle every entity is in range) | M |
 | The last two helpers out of `NetworkSession` | `singletons/NetworkSession.gd` | Split 2026-12-01 from 2704 lines to about 1580: `NetDeltas`, `NetRelevancy`, `NetSpawnQueue`, `NetSnapshotSender`, `NetSnapshotReceiver`, `NetConnections` and `NetChannels` are out, with their state. Left in it besides connecting, the handshake and the entity list: the clock with time dilation, and inputs (sending, reading, timing margins), each a helper the same way | M |
+| One C++ call per snapshot part (parked) | `on_snapshot()` in `NetSnapshotReceiver`, with `ClientSnapshotDecoder` | After stage one of the decoder (baselines and rebuilds in C++), each entity still goes through a GDScript loop: a rebuild call, the size check, sync values, the state ring and the follower's ring. One C++ call per part could read, rebuild and fill the rings directly. Parked by the lead on 2026-12-05: a client at ~150 pawns has a 7.5 ms frame p50. Reading parts on the workers was looked at and dropped: what's left is main-thread work, and Godot's allocations don't scale across threads | M |
 | A separate part for following the server | `TickStateComponent.gd` | Two jobs in one class: recording and replaying this machine's own state, and placing an entity drawn from server data (`follow_server_at`, the follow cache, extrapolation, about 300 lines) | M |
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
@@ -22,6 +23,124 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 - **Lag compensation reads past positions from the state store** (simulation profiling, Phase B): an entity whose position is recorded in the store (`TickStateComponent.has_position_history`, as deep as the rewind cap) no longer keeps its own ring of positions; `rewind_to` reads `TickStateComponent.get_position_at(tick)`, the recorded (1 mm rounded) position turned into world space through the parent. Entities without a recorded position keep the ring as before. Its `_tick_record` (a ring write every tick for every pawn, offline too) is then left out.
 - **`NetworkEntity` and `TickStateComponent` leave out the tick phases they have nothing to do in** (`tick_phases_off`, `TickDriver.phases_changed`): the entity's input unless it hands over a client's input (or runs its own unpredicted pawn's), its record unless it keeps its own positions; the TickState's capture while it saves no input (`skip_input_capture`, no inputs, following without history) and its record while it has no custom state. Worked out from the same tests the calls made before doing anything, again whenever a role, a setting or recording changes. Measured, mass battle size 45, `--light`: about 3 µs a pawn a tick (0.48 ms of 22.4 at every tick).
+- **N1 review fixes.**
+  - **A queued spawn's baselines leaked in the C++ decoder.** `_on_despawn` of an entity still in the spawn queue erased only the GDScript baselines. It uses `forget_baselines` now, and the tests do too (two of their erases did nothing with the decoder on). `net_session_selftest` keeps baselines for a queued spawn, despawns it, and checks both twins forgot them.
+  - **Pawns overshot when they stopped.** A pawn not sent its velocity stops at tick T; the server then leaves it out as unchanged, so its newest snapshot stays T, and e0d5c5f's velocity from the last two snapshots carried it on to the extrapolation cap, snapping back at the refresh. The fix: silence means still. When newer snapshots have come without an entity, it holds at its newest with no derived velocity, and only extrapolates when the client has nothing newer at all (`follow_server_at(render_tick, allow_extrapolation, newest_snapshot_tick)`, `NetworkEntity.follow_server` passes it, and the same in `RemoteFollower.follow`). Chosen over changing what's sent: it needs no protocol change, and a far entity on a slower send rate gets its next snapshot well within the interpolation delay, so holding instead of extrapolating doesn't show. `remote_follower_selftest` checks a stop followed by left-out snapshots holds still, and snapshot loss while moving still carries on, in both twins, exactly.
+  - **Setters during the C++ follower's loop.** Writes run GDScript setters, which can end an entity's following. Removals asked for during `follow()` now wait for its loop to end, adds are refused during it, and each entity's ring lists are held by copies while it's placed. `NetSnapshotReceiver` places its GDScript followers from a copy of the list, as a hook can change it. Tested with a setter that ends its own entity's following mid-placement.
+  - **A root's `rotation:y` set the same way in both twins.** The C++ follower composed it into one transform, which read back differently in the last bits. It's set as GDScript sets it now; only the position is held to one write at the end. The turning test checks position, rotation, scale and transform exactly, on a root that's pitched and rolled.
+  - **A written node freed.** `net_session_selftest` frees a node the follower writes: its write finds it gone, `follow()` returns the entity, its state is told, and the receiver places it with GDScript from then on.
+  - **`last_sent` for gone entities.** Each client's record of when an entity last went to it was kept after a despawn, in both twins, and grew without bound. `_forget_entity` and the builder's `unregister_entity` drop it: entity ids aren't reused, so nothing would read it again.
+  - A doc comment in `net_codec_selftest` back above its function.
+
+- **A broken record patch refused the same by both twins (the lead's call).** `NetDeltas.apply_record_patch` refuses a patch removing an index that holds something other than a record, as `ClientSnapshotDecoder` does, instead of stopping on a script error. `net_codec_selftest` checks both refuse it. The one-call-per-part step for the decoder is parked in the refactor table.
+
+- **Client: baselines and delta rebuilds in C++ (ClientSnapshotDecoder, stage one).**
+  - **Why:** timed on the real client at ~150 pawns, reading snapshots went: `read_world` (already C++) 4%, rebuilding deltas (`NetDeltas.apply_changes`, ~10 µs each) 45%, applying the lists to entities (~8 µs each) 33%, the loop the rest.
+  - **The change:** `NetSnapshotReceiver.keep_baseline`, `baseline_at` and `rebuild_with_layout` go to the C++ `ClientSnapshotDecoder`, which keeps each entity's baselines and rebuilds a delta with its twin of `apply_changes` (vectors in steps, int array patches, record patches). The GDScript baselines and `NetDeltas` stay the backup (`native_snapshot_decoding`, on by default). `forget_baselines` and `clear_baselines` replace the session's direct use of `baselines`.
+  - **Tests:** `net_codec_selftest` runs every delta it builds through both twins (over 10,000, record and int patches included), plus 4,000 broken ones (values dropped or added, masks changed, patches garbled, missing baselines): the same lists, or both refuse. `net_session_selftest`'s delta round trip runs with the decoder and without.
+  - **Measured** on the real client, 100 fake clients, 60 snapshots a second, ~150 pawns: "snapshots in" 3.28 to 2.38 ms a tick (rows 2.0-3.8 ms either way). Not yet the designed step of reading parts on the workers: what's left is mostly applying the lists to entities, on the main thread.
+
+- **A remote entity not sent its velocity keeps moving when it extrapolates (the lead's call).** Its velocity (`owner_only`, so worked out from positions) came from the pair of snapshots it's drawn between; extrapolating, that pair is the newest snapshot alone, which gave zero, so it held still. A one-snapshot pair now uses that snapshot and the one received before it, tick-spaced (`_derive_velocity`, and its twin in `RemoteFollower`). `remote_follower_selftest` checks it keeps moving at its last velocity, in both paths, bit for bit.
+
+- **Client: remote entities placed by the C++ RemoteFollower (N1).**
+  - **Why:** at 60 snapshots a second the pair of snapshots changes every tick, so `follow_server_at` took its full path for every remote entity every tick (about 30 µs each in GDScript): 4-5 ms a tick at ~150 pawns.
+  - **The change:** `NetSnapshotReceiver` places every `REMOTE_FOLLOWING` entity with one `RemoteFollower.follow` call a tick. It does what `follow_server_at` does, value for value, extrapolating included, and writes the root's transform once. `follow_server_at` stays the backup and the reference (`native_remote_follow`, on by default).
+  - **Conditions (the lead's):**
+    - Ownership: `NetworkEntity._apply_role_to_state` tells the receiver (`note_follow_role`), and the follower lets go at once on any role or owner change; a rebuilt state list, leaving the tree, a despawn or a free do too. It takes an entity again only once it's `REMOTE_FOLLOWING` and ready. Tested both ways mid-stream through the session's owner-change packets (`net_session_selftest`).
+    - Hand-offs: whichever side places an entity after the other forgets its write cache, so it writes everything again with the same values; the derived velocity goes across both ways, and the Visual's samples carry on. `remote_follower_selftest` compares a GDScript-placed body with a C++-placed one bit for bit every tick: between snapshots, extrapolating, through one-tick hand-offs to GDScript and back (some while extrapolating), a reset, a longer let-go and take-back, and the Visuals' placing.
+    - Extrapolation in C++ too, a change from the approved design (which handed extrapolating ticks to GDScript). On the real client the server ran 45-50 of its 60 ticks a second, so about a quarter of the remote pawns extrapolated on any tick: each a GDScript placement, then a full rewrite of every entry when C++ took it back. That kept the gain to a quarter (4.7 to 3.4 ms a tick at ~150 pawns). `_extrapolate` is velocity maths, and the `_replay_base_tick` it sets is only read by a rollback, which sets it again itself.
+    - One transform write per root: the position, with a root `rotation:y` entry if there is one. A pawn's body never turns (its yaw is a plain property), so for pawns it's the position alone.
+    - Both rings: `receive_authoritative_values` keeps the list and passes the same list to the follower; GDScript's ring stays the truth (README, "The C++ follower").
+  - **Also:** `Pawn.get_visual_placement` and `VisualSmoother.get_placement`, so the follower tells the Visual's slot directly. `NetworkEntity` tells the receiver when it's freed, so a follower list never holds a freed entity.
+  - **Found on the way, not changed:** an entity not sent its velocity (`owner_only`, so it's derived from positions) holds still when it extrapolates: the extrapolating tick's pair is one snapshot, which derives a zero velocity just before `_extrapolate` reads it. The C++ follower does the same, as its twin. (Fixed the same day: see the entry above.)
+  - **Measured** on the real client, with 100 fake clients and 60 snapshots a second (the client's "remote pawns" part, GDScript then C++):
+    - ~150 pawns: 4.54 to 2.15 ms a tick; frame p50 8.7 to 7.5 ms, p99 21.4 to 18.3 ms.
+    - ~250 pawns: 4.4-5.7 to 1.4-1.8 ms; ~400 pawns: 8.8-9.9 to 3.1-3.6 ms; ~540 pawns: 10.1-14.2 to 4.6 ms.
+    - Tick p99 (the client's own ticks, which don't include this part): 1.1-2.3 ms either way.
+    - A bench of 150 real pawns placed every tick: 3.08 ms in GDScript, 0.67 ms in C++. On the real client more of each pawn's cost is the writes themselves (script setters, the hook) and the refresh.
+
+- **Server: a client's inputs read by the C++ codec (N1).**
+  - **The change:** `_on_input` reads the header from the bytes directly, and the input lists with `NetCodec.read_list`, the tested twin of `NetPackets.read_list`, which stays the backup.
+  - **Measured** at 100 clients, ~150 pawns: reading inputs fell from 0.58 to 0.47 ms a tick.
+  - **What's left** is per input on the main thread: applying its changes (`NetDeltas.apply_changes`), converting it to a Dictionary and handing it to the entity. Moving more would mean keeping inputs in the C++ store.
+
+- **Flat per-client records and an encoding pass (N1).**
+  - **Records:** each client's snapshot records (known, baseline, simulates, view_since, left_out, last_sent, full_sent) are one flat array, indexed by each entity's slot. They were hash maps keyed by entity id.
+    - A slot is given at registration (freed ones reused) and the arrays grow with the registry.
+    - Each record keeps its entity's id, so a reused slot reads as empty and is reset on first use.
+    - Records of ids with no slot (loaded before registration, or a gone entity's last send) are kept apart.
+  - **Encodings without locks:** a snapshot is built in two passes on the workers.
+    - The entity pass decides each client's use of an entity and encodes each distinct baseline once.
+    - The client pass makes each client's packets from those encodings. Like-entity deltas stay per client.
+    - The entity pass's last batch starts the client pass, so `WORKERS_OVERLAPPED` still overlaps.
+  - **Packets are byte-identical**: the C++ against GDScript test, the three-mode comparison and the swarm all pass. A test checks a new entity takes a gone one's slot, with no stale record.
+  - **Measured** (dedicated, 8 cores, 100 clients):
+    - ~150 pawns: the wait for builds 3.5-3.7 -> 1.8-2.7 ms; ticks a second 33.1 -> 40.2; sending 7.1 -> 4.8 ms a tick; worst tick 51 -> 37 ms.
+    - ~540 pawns: wait 6-15 -> 5-10 ms; a client's build 1.4 -> 0.59 ms; sending 11.2 -> 9.7 ms. The simulation still dominates there.
+  - **One difference from before:** a like-entity choice now sees every entity's view_since as this snapshot leaves it. Before, it saw only the entities ahead of it in the snapshot. That only matters when who simulates an entity changes in the same snapshot as a like-entity delta. The GDScript twin (`_build_for_peer_gd`) now notes who simulates every entity first too, and the kept-against-GDScript test has that case: two like entities change who simulates them in one snapshot. The old order fails it.
+
+- **Fewer Godot allocations in the builds (N1, the allocation cut, part 1).**
+  - **The check:** on the job workers, Godot's allocations barely scale: 1.1x faster with 8 workers, against 6.5x for plain C++ allocations and 7.6x for arithmetic.
+  - **The change:**
+    - The shared encodings and each client's parts are now plain C++ bytes; Godot arrays are made only on the main thread (`packets_of`, at send or for GDScript).
+    - Each codec reuses its scratch rows (`NetCodec.encode_entity_into`).
+    - The packets are unchanged (the comparison tests pass).
+  - **Measured** at 100 clients: the wait for builds is about the same (~3.5 ms at ~150 pawns, 6-14 ms at ~540).
+  - **What a build costs:** ~1 ms a client at ~540 pawns, ~2 µs per known entity, almost all of it per-entity work: each client's records are hash maps keyed by id, plus the encoding cache's lookups.
+  - **Next lever:** flat per-client records indexed by entity, a data-layout change. The delta lists `delta_state` makes are still Godot Arrays.
+
+- **N1 review fixes (steps 1-4).**
+  - **Decompression amplification:**
+    - The decoder (both twins) now fails once it reads more than 4 bytes past a packet's end. A short packet claiming a long part used to decode zeros: 65,536 bit decodes on the main thread for 4 bytes.
+    - A server refuses a client's packed packet claiming more than `MAX_UNPACKED_FROM_CLIENT` (2048) bytes, or more than `MAX_PACK_RATIO` (16) times its size, before decoding. That counts like an oversized packet, towards a disconnect.
+    - A packed packet counts as its unpacked size against the connection limits.
+  - **`PACKED` is unreliable** in `NetPackets.UNRELIABLE_TYPES`: the fake network had held packed snapshots and inputs as reliable, so the net tests weren't testing loss on them.
+  - **No packing without the C++ library:** the GDScript coder is a backup for unpacking and tests, too slow to pack every part.
+  - **No packing twice:** parts packed in the build jobs come back with a filter or to an unlinked client (`result_of`'s `packed`) and are sent as packed. `set_pack_parts` follows `pack_packets` at every snapshot.
+  - **Introductions:**
+    - Both rankings read the registered entities' positions now: per tick, or per frame while the server is held.
+    - Turns go by peer id, so a client leaving doesn't skip another's turn.
+  - **Docs and tests:**
+    - Four doc comments moved back onto their members.
+    - The packing test forces carry runs and adds hostile cases.
+    - A session test covers the packed limits.
+
+- **Staggered snapshot sends (N1 step 6).**
+  - **How:** `NetworkSession.stagger_snapshots` (on). With fewer snapshots a second than ticks, each client gets its snapshot on its own tick of the interval (`PeerRecord.snapshot_slot`, given in turn; `snapshot_due`), instead of every client on the same tick. Each still gets one every interval, of the tick it's sent on. Nothing else assumed shared snapshot ticks: baselines, acks, send rates (a client's own last send) and the unacked-full and like-entity levers are all per client.
+  - **Measured** at 30 a second, 60 ticks, 50 clients, ~100 pawns, dedicated, 8 cores:
+    - ticks a second 57.9 -> **59.9**; worst tick 18.2 -> 15.6 ms; p99 13.7 -> 13.3;
+    - the interval's two ticks now even (p50 8.4 and 8.9 ms, where the sending tick was 10.3 against 6.9);
+    - 13.5 KB/s a client. P1's edge point at 30 a second now holds.
+  - **At 80 ticks with 40 snapshots** (same load): 12.1 ms p99 but only ~58 of the 80 ticks a second; the simulation doesn't fit 12.5 ms.
+  - Test: four clients take turns, one snapshot each per interval on their own tick, half a tick; off, all on the even ticks.
+
+- **Relevancy passes on the job workers (N1 step 5).** A tick's due clients are decided together (`NetSnapshotBuilder.relevancy_changes_batch`, from `NetRelevancy.update_due`), then applied in order on the main thread. One due client still goes alone (`update_peer`). At 100 clients and ~540 pawns, relevancy fell from 1.5-1.6 to ~0.56 ms a tick. A test checks the batch decides as one at a time.
+
+- **Packets packed by the game (snapshots on the workers); ENet's compression off (N1 step 4). PROTOCOL 12: clients and servers before it can't talk to these.**
+  - **Why:** ENet's range coder compressed every datagram at its flush on the main thread, ~10 ms a tick at 100 clients and ~540 pawns. ENet's compression can't run on other threads, so the game packs its own parts.
+  - **The coder:** each snapshot part is packed on its own (`NetPackets.pack_part`; C++ `net_pack.cpp` in the build jobs, GDScript twin `pack_part_gd` / `unpack_part_gd`). It's an adaptive binary range coder over a bit tree of each byte, with 4 contexts by the previous byte's top 2 bits, adapting fast at first.
+  - **Chosen by measuring** ~3000 real parts packed one at a time: ENet's range coder saves ~38% of the payload, deflate ~34%, this coder ~33%; contexts over the bit stream did worse (18-24%).
+  - **The new packet:** `PACKED`, sent where packing makes a part smaller; clients unpack before anything else reads it. `packet_compression` now defaults to none, and `pack_packets` (on) is new. GDScript-built snapshots are packed at send time, on the main thread.
+  - **Measured** (dedicated, 8 cores, 100 clients):
+    - ~150 pawns: ENet's flush 3.4-4.2 -> 0.8 ms a tick, the wait for builds +~1 ms, ticks a second 28.8 -> 33.5, p99 32 -> 28 ms.
+    - ~540 pawns: flush ~10 -> 0.9-1.5 ms, ticks a second 8.3 -> 9.5, p99 73 -> 65 ms, upload 1.4 -> 1.0 MB/s.
+    - Bytes per snapshot are about as ENet's coder made them.
+  - **Clients pack their inputs too** (`PACKED` is any packed packet; the one inside keeps its type byte). Without that, a client's inputs (sent again after a freeze) went over the 16 KB/s upload trip wire in net_selftest's hitches. Acks, views and spawns go unpacked.
+  - **A cap:** `PACK_MAX_RAW` (8192 bytes) caps what's packed or unpacked, as a server now unpacks what clients send.
+
+- **Joins spread out (N1 step 3).**
+  - **Why:** at 100 clients joining a ~540-pawn game, introducing them cost 85-100 ms a tick, and only 88 of the 100 were welcomed within 40 s. Nearly all of that was `NetRelevancy._introduction_order` ranking every waiting entity for every client, every tick, in GDScript.
+  - **Ranking in C++:** `NetSnapshotBuilder.introduction_order`, the twin of `_introduction_order` (kept as the backup; a comparison test). It reads the positions the relevancy pass reads once a tick and takes only the first few (`partial_sort`).
+  - **A total budget a tick:** `max_introductions_total_per_tick` (48) across all clients, who take turns, each still up to `max_introductions_per_tick`.
+  - **Sending:** spawn packets go to ENet directly (`NetworkSession.send_reliable_queued`, framed as `send_bytes` frames them, on ENet's reliable channel), with one flush after.
+  - **Measured** at 100 clients and ~540 pawns: join work 85-100 -> 2.2-6.3 ms a tick at a budget of 128 (~40 µs an introduction, hence 48). All 100 welcomed, and 6.3 -> 8.3 ticks a second over the run. A lone client joining is unchanged (4 a tick); 100 joining 540 pawns at once take ~19 s.
+
+- **Snapshots handed to ENet from C++ (N1 step 1).**
+  - **What changed:** `NetSnapshotBuilder.send_kept_builds` hands every linked client's parts straight to its `ENetPacketPeer`, framed exactly as `SceneMultiplayer.send_bytes` frames them (its raw-bytes command byte 3, then the part; ENet channel 1, unsequenced and unreliable-fragment, as `ENetMultiplayerPeer` sends `TRANSFER_MODE_UNRELIABLE`), so the wire is unchanged. `NetworkSession.flush_sends` then flushes once per snapshot.
+  - **Linking:** the server links a client at its welcome (`NetSnapshotSender.link_peer`, `NetworkSession.enet_peer_of`) and unlinks it when it starts being dropped. A `packet_filter` keeps the old path, as it must see each packet.
+  - **Why:** `send_bytes` cost ~6-7 µs a packet against ~0.2 µs for `ENetPacketPeer.send`, because `ENetMultiplayerPeer.put_packet` flushes the host after every packet.
+  - **Measured** (dedicated, 8 cores, 100 clients, ~150 pawns): sending ~7.5-8 -> ~6.5 ms a tick. What's left of the hand-off is ENet's own flush, 3.4-4.2 ms, and that's the range coder: ~0.7 ms with `--compression=none`, but twice the bytes. Next: compressing on the workers (approved).
+  - **Profile:** `send.packets` is now the hand-off and the flush, with `send.flush` apart.
 
 ## 2026-12-04
 

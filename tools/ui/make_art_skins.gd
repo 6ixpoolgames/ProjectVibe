@@ -29,6 +29,7 @@ func _init() -> void:
 		_save(_tavern(), "art_tavern")
 		_save(_parchment(), "art_parchment")
 		_save(_runic(), "art_runic")
+		_save(_meridian(), "art_meridian")
 	quit()
 
 
@@ -183,6 +184,87 @@ func _runic() -> UISkin:
 	skin.divider = load(runic + "divider.png")
 	skin.divider_cap = 40
 	skin.divider_emblem = load(runic + "emblem_divider.png")
+	return skin
+
+
+# Meridian (Codex's restrained sci-fi set, art/ready/ui/meridian, Minimal direction): graphite panels, hairline steel trim, a pale
+# cyan accent for focus, burnt-orange tips on primary buttons. Margins from its BC_MEASURE.md; its 4 px source trim is meant as
+# 1 to 2 px at 1280 x 720, so frames at about a third and plates at about 0.3.
+func _meridian() -> UISkin:
+	var meridian := "res://assets/ui/art/meridian/meridian_"
+	var skin := _base()
+	skin.body_font = UIFonts.font(&"inter")
+	skin.heading_font = UIFonts.font(&"space_grotesk")
+	skin.mono_font = UIFonts.font(&"jetbrains_mono")
+	skin.corner_style = UISkin.CornerStyle.BEVELLED
+	skin.panel_frame = load(meridian + "panel_frame.png")
+	skin.frame_margin = 36
+	skin.frame_scale = 0.35
+	for side in ["left", "top", "right", "bottom"]:
+		skin.set("frame_content_" + side, 34)
+	skin.text_color = Color("#D5DEE8")
+	skin.muted_text_color = Color("#8A96A6")
+	skin.panel_color = Color("#161B22")
+	skin.button_color = Color("#1E2530")
+	skin.accent_color = Color("#6FD3E6")
+	skin.border_color = Color("#3A4350")
+	skin.slot_color = Color("#0E1116")
+	skin.button_frame = load(meridian + "button.png")
+	skin.button_hover_frame = load(meridian + "button_hover.png")
+	skin.button_pressed_frame = load(meridian + "button_pressed.png")
+	skin.button_disabled_frame = load(meridian + "button_disabled.png")
+	skin.button_frame_margin_x = 40
+	skin.button_frame_margin_y = 23
+	skin.button_frame_scale = 0.3
+	skin.button_content_left = 48
+	skin.button_content_right = 48
+	skin.button_content_top = 25
+	skin.button_content_bottom = 25
+	# Primary actions: its own plates, asymmetric ends (56 left, 64 right: the orange tip); sliced at the wider end.
+	skin.primary_button_frame = load(meridian + "primary_button.png")
+	skin.primary_button_hover_frame = load(meridian + "primary_button_hover.png")
+	skin.primary_button_pressed_frame = load(meridian + "primary_button_pressed.png")
+	skin.primary_button_disabled_frame = load(meridian + "primary_button_disabled.png")
+	skin.primary_button_margin_x = 64
+	skin.primary_button_margin_y = 24
+	skin.primary_button_content_left = 60
+	skin.primary_button_content_right = 68
+	skin.tab_frame = load(meridian + "tab.png")
+	skin.tab_hover_frame = load(meridian + "tab_hover.png")
+	skin.tab_selected_frame = load(meridian + "tab_selected.png")
+	skin.tab_frame_margin_x = 32
+	skin.tab_frame_margin_y = 20
+	skin.tab_frame_scale = 0.3
+	skin.tab_content_left = 36
+	skin.tab_content_top = 24
+	skin.tab_content_right = 36
+	skin.tab_content_bottom = 25
+	skin.close_button_frame = load(meridian + "close_button.png")
+	skin.close_button_hover_frame = load(meridian + "close_button_hover.png")
+	skin.slider_handle = load(meridian + "slider_handle.png")
+	skin.scroll_track_frame = load(meridian + "scroll_track.png")
+	skin.scroll_grip_frame = load(meridian + "scroll_grip.png")
+	skin.scroll_frame_margin = 22
+	skin.meter_track = load(meridian + "bar_track.png")
+	skin.meter_fill = load(meridian + "bar_fill_health.png")
+	skin.meter_cap = 32
+	skin.meter_fill_left = 10
+	skin.meter_fill_right = 10
+	skin.meter_tick = load(meridian + "icon_threshold_tick.png")
+	skin.slot_frame = load(meridian + "item_slot.png")
+	skin.slot_hover_frame = load(meridian + "item_slot_hover.png")
+	skin.slot_selected_frame = load(meridian + "item_slot_selected.png")
+	skin.portrait_frame = load(meridian + "portrait_frame.png")
+	skin.portrait_mask = load(meridian + "portrait_mask.png")
+	skin.menu_item_frame = load(meridian + "button_hover.png")
+	skin.divider = load(meridian + "divider.png")
+	skin.divider_cap = 96
+	skin.divider_emblem = load(meridian + "emblem_divider.png")
+	# A soft bloom off the trim and lights (the owner: a bit of glow to spice it up); dark plates stay dark.
+	skin.glow_size = 10.0
+	skin.glow_rest = 0.6
+	skin.glow_lit = 1.8
+	skin.glow_threshold = 0.3
 	return skin
 
 

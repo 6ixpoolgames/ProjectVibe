@@ -15,6 +15,10 @@ signal line_finished(line: DialogueLine)
 signal queue_finished
 ## The text reached an [code][event=name][/code] tag (passed on from the revealer).
 signal event_reached(event_name: StringName)
+## The text reached a [code][face][/code] tag ([signal DialogueTextRevealer.face_cue_reached]).
+signal face_cue_reached(expression: StringName, seconds: float)
+## The mood of the text showing changed ([signal DialogueTextRevealer.mood_changed]).
+signal mood_changed(mood: StringName)
 
 ## The input action that advances. Clicking the box does too, with [member click_to_advance].
 @export var advance_action := &"ui_accept"
@@ -60,6 +64,8 @@ func _ready() -> void:
 	if revealer.label == null:
 		revealer.label = text_label
 	revealer.event_reached.connect(event_reached.emit)
+	revealer.face_cue_reached.connect(face_cue_reached.emit)
+	revealer.mood_changed.connect(mood_changed.emit)
 	revealer.reveal_finished.connect(_on_reveal_finished)
 	continue_marker.visible = false
 	if hide_when_done:

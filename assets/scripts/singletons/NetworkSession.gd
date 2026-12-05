@@ -104,12 +104,27 @@ const MARGIN_LONG_WINDOW := 300
 ## Snapshots send each entity's changes since its baseline for that client: the newest snapshot whose part holding it the client
 ## acknowledged reading (per-part ACKs), instead of everything. Off: every entity in full, to compare.
 @export var delta_snapshots_enabled: bool = true
+## SceneMultiplayer's framing of send_bytes, kept when a packet goes to ENet directly ([method send_reliable_queued],
+## NetSnapshotBuilder.send_kept_builds): its raw-bytes command (NETWORK_COMMAND_RAW) before the bytes, and ENetMultiplayerPeer's
+## reliable channel (unreliable is 1).
+const RAW_BYTES_COMMAND := 3
+const ENET_RELIABLE_CHANNEL := 0
+## Server: the longest a client's packed packet may unpack to (its inputs; [method NetConnections.within_limits]), and how many times its
+## own size it may unpack to: a short packet claiming a long one is refused before anything is decoded.
+const MAX_UNPACKED_FROM_CLIENT := 2048
+const MAX_PACK_RATIO := 16
 ## Where the server builds each client's snapshot (with the C++ library and store; else always here, in GDScript). MAIN_THREAD: one after
 ## another on the main thread. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited for at its end:
 ## the same timing, the main thread freed by the parallel speed-up. WORKERS_OVERLAPPED: started after tick T and sent during T+1, so
 ## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
 enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 @export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
+## Client: remote entities drawn from snapshots are placed by the C++ RemoteFollower, all in one call a tick, with the C++ library.
+## Off, or without it: each by its TickStateComponent.follow_server_at in GDScript. The values written are the same.
+@export var native_remote_follow: bool = true
+## Client: snapshot baselines kept and deltas rebuilt by the C++ ClientSnapshotDecoder, with the C++ library. Off, or without it: in
+## GDScript (NetSnapshotReceiver.baselines, NetDeltas.apply_changes). The lists rebuilt are the same; switching forgets the baselines.
+@export var native_snapshot_decoding: bool = true
 @export_group("Relevancy")
 ## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
 ## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
@@ -184,6 +199,10 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## nearest to them. An entity a client doesn't know of yet is in none of its snapshots, despawns or owner changes. 0: no limit.
 ## Every new entity goes this way, mid-game too. Each client's list of what it knows is what relevancy decides later.
 @export_range(0, 64, 1, "or_greater") var max_introductions_per_tick: int = 4
+## Server: the most introductions a tick across all clients, who take turns: many clients joining a crowded game share it, so joining
+## stays a small part of every tick (about 40 µs an introduction on the main thread, so ~2 ms at the default) and they wait a little
+## longer instead. 0: no limit.
+@export_range(0, 1024, 1, "or_greater") var max_introductions_total_per_tick: int = 48
 ## Client: the most spawns it builds a frame. The server's pace ([member max_introductions_per_tick]) is a tick's; packets arrive in
 ## bursts (a slow server, a late frame), so a frame could still get dozens. The rest wait for the next frames, its own entities first;
 ## until one is built, the parts of snapshots that hold it aren't acknowledged, so the server sends its state again. 0: no limit.
@@ -193,9 +212,19 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## holds sending to what a link carries. The throttle reacts to round-trip spikes, not to loss: a client busy spawning 300 pawns
 ## answered late, and ENet dropped nearly every snapshot packet to it for about 2 s, which arrived only as more full resends.
 @export var enet_throttle: bool = false
-## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). By
-## default the range coder, ENet's own: in the mass battle it took 44% off the bytes on the wire, as zstd did, for less CPU.
-@export var packet_compression: PacketCompression = PacketCompression.RANGE_CODER
+## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). Off by
+## default: snapshots, nearly all the bytes, are packed by the game itself ([member pack_packets]) on the job workers, where ENet's
+## range coder compressed every datagram at its flush on the main thread (~10 ms a tick at 100 clients and ~540 pawns).
+@export var packet_compression: PacketCompression = PacketCompression.NONE
+## Packets packed by the game's own compression ([method NetPackets.pack_part]), sent as [constant NetPackets.Type.PACKED] where that's
+## smaller (~33% fewer bytes): a server's snapshot parts (in the build jobs with the kept builder), a client's inputs. Either end
+## unpacks what it gets, packed or not. Packing needs the C++ library: without it nothing is packed (the GDScript coder is a backup
+## for unpacking and tests, too slow to pack every part).
+@export var pack_packets: bool = true
+## Server: with fewer snapshots a second than ticks (30 at 60 ticks), each client's snapshot goes on its own tick of the interval, the
+## clients in turn, instead of all on the same tick: the same snapshots a second for each, the sending spread evenly over the ticks
+## (measured: the ticks that sent were ~3 ms longer than those that didn't at 50 clients). Each still gets the tick it's sent on.
+@export var stagger_snapshots: bool = true
 ## Server: a client over [member max_packets_per_second] or [member max_bytes_per_second] for this many seconds in a row is
 ## disconnected (0: only its packets are dropped).
 @export var flood_disconnect_seconds: int = 5
@@ -318,6 +347,7 @@ class PeerRecord:
 	var last_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in (send rates by distance)
 	var full_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in full (unacked_full_baseline_ticks)
 	var relevancy_slot := 0           # which tick of relevancy_interval_ticks its relevancy pass falls on (NetRelevancy.update_due)
+	var snapshot_slot := 0            # with stagger_snapshots, which tick of the snapshot interval its snapshot is built and sent on
 	# With the kept snapshot builder (NetSnapshotSender.get_kept_builder), baselines, sent_parts, simulates, view_since, left_out,
 	# last_sent and full_sent live there instead; known and waiting stay here, and it's told of each change.
 
@@ -329,6 +359,8 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 	record.connected_at = Time.get_ticks_usec()
 	record.relevancy_slot = _next_relevancy_slot # clients in turn, so their relevancy passes spread over the interval's ticks
 	_next_relevancy_slot += 1
+	record.snapshot_slot = _next_snapshot_slot # and their snapshots over the snapshot interval's ticks (stagger_snapshots)
+	_next_snapshot_slot += 1
 	return record
 
 ## One part of a snapshot on its way to a client: its encoded entities and their ids, so the client's ACK can say which arrived.
@@ -357,6 +389,7 @@ var _entity_list_dirty := true
 var _next_entity_id := 1
 var _peers: Dictionary = {}          # server: peer -> PeerRecord
 var _next_relevancy_slot := 0        # server: the next client's PeerRecord.relevancy_slot
+var _next_snapshot_slot := 0         # server: the next client's PeerRecord.snapshot_slot
 var _inbox: Array = []               # [peer, bytes] waiting for the next tick
 var _schema_warned := {} # entity types already warned about a schema mismatch, so it's said once each
 var _inbox_counts: Dictionary = {}   # peer -> how many of those are theirs
@@ -616,7 +649,7 @@ func leave() -> void:
 	snapshot_receiver.parts_got.clear()
 	snapshot_receiver.acks_to_send.clear()
 	snapshot_receiver.newest_read_tick = -1
-	snapshot_receiver.baselines.clear()
+	snapshot_receiver.clear_baselines()
 	snapshot_receiver.kinds.clear()
 	snapshot_receiver.layouts.clear()
 	render_tick = -1.0
@@ -1026,8 +1059,11 @@ func refresh_entities() -> void:
 
 
 func _forget_entity(entity_id: int) -> void:
+	var leaving: NetworkEntity = _entities.get(entity_id, null)
+	if is_instance_valid(leaving):
+		snapshot_receiver.forget_follower(leaving)
 	_entities.erase(entity_id)
-	snapshot_receiver.baselines.erase(entity_id)
+	snapshot_receiver.forget_baselines(entity_id)
 	snapshot_receiver.kinds.erase(entity_id)
 	snapshot_sender.forget(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
@@ -1037,6 +1073,7 @@ func _forget_entity(entity_id: int) -> void:
 		info.known.erase(entity_id)
 		info.waiting.erase(entity_id)
 		info.full_sent.erase(entity_id)
+		info.last_sent.erase(entity_id) # ids aren't reused, so it would never be read again
 	_entity_list_dirty = true
 
 
@@ -1077,7 +1114,14 @@ func _send(peer: int, bytes: PackedByteArray, reliable: bool) -> void:
 
 ## Server: one client's snapshot parts, sent unreliably, the counts added up once ([method _send] for each, as it adds them, with a
 ## [member packet_filter]).
-func send_snapshot_parts(peer: int, packets: Array) -> void:
+func send_snapshot_parts(peer: int, packets: Array, packed: Array = []) -> void:
+	if packed.size() == packets.size() and not packed.is_empty(): # packed in the build jobs already (empty where it didn't shrink)
+		var chosen: Array = []
+		for i in packets.size():
+			chosen.append(packed[i] if not (packed[i] as PackedByteArray).is_empty() else packets[i])
+		packets = chosen
+	elif pack_packets:
+		packets = packets.map(_packed_or_raw)
 	if packet_filter:
 		for packet: PackedByteArray in packets:
 			_send(peer, packet, false)
@@ -1095,6 +1139,47 @@ func send_snapshot_parts(peer: int, packets: Array) -> void:
 	var scene_multiplayer := multiplayer as SceneMultiplayer
 	for packet: PackedByteArray in packets:
 		scene_multiplayer.send_bytes(packet, peer, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
+
+
+# A part as it goes: packed when that's on and smaller ([member pack_packets]).
+func _packed_or_raw(packet: PackedByteArray) -> PackedByteArray:
+	if not pack_packets or _codec == null:
+		return packet
+	var packed := NetPackets.pack_part(packet)
+	return packed if not packed.is_empty() else packet
+
+
+## Server: a client's ENet connection (an ENetPacketPeer), or null when the session doesn't run on ENet or the client isn't there.
+func enet_peer_of(peer: int) -> Object:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet == null or _mode != Mode.SERVER or not _peers.has(peer):
+		return null
+	return enet.get_peer(peer)
+
+
+## Server: a reliable packet queued straight to the client's ENet connection, framed as send_bytes frames it (its raw-bytes command
+## byte, ENet's reliable channel), without send_bytes's flush after each: call [method flush_sends] after a batch. Returns false when
+## it went the usual way instead ([method _send]: a [member packet_filter], no ENet) or nowhere (the client is gone or dropping).
+func send_reliable_queued(peer: int, bytes: PackedByteArray) -> bool:
+	var enet_peer: ENetPacketPeer = enet_peer_of(peer) if packet_filter == null else null
+	if enet_peer == null or (_peers[peer] as PeerRecord).dropping:
+		_send(peer, bytes, true)
+		return false
+	stats["bytes_sent"] += bytes.size()
+	stats["packets_sent"] += 1
+	stats["largest_packet_sent"] = maxi(stats["largest_packet_sent"], bytes.size())
+	var framed := PackedByteArray([RAW_BYTES_COMMAND])
+	framed.append_array(bytes)
+	enet_peer.send(ENET_RELIABLE_CHANNEL, framed, ENetPacketPeer.FLAG_RELIABLE)
+	return true
+
+
+## Hands everything queued in ENet to the network now. The kept snapshot builder queues a tick's snapshots without the flush that
+## send_bytes does after every packet ([method NetSnapshotSender.link_peer]), and this sends them once they're all queued.
+func flush_sends() -> void:
+	var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if enet and enet.host:
+		enet.host.flush()
 
 
 ## Sends bytes straight away, past [member packet_filter]. NetDebugModule hands it to its fake network to send what it held back.
@@ -1131,6 +1216,11 @@ func _on_packet(peer: int, bytes: PackedByteArray) -> void:
 
 ## Acts on one arrived packet, after [member packet_filter]. NetDebugModule hands it to its fake network to deliver what it held back.
 func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
+	if bytes[0] == NetPackets.Type.PACKED: # unpacked here, then handled as the packet inside (a snapshot part, an input)
+		bytes = NetPackets.unpack_part(bytes)
+		if bytes.is_empty():
+			stats["bad_packets"] += 1
+			return
 	match int(bytes[0]):
 		NetPackets.Type.HELLO:
 			_on_hello(peer, bytes)
@@ -1263,6 +1353,7 @@ func _on_hello(peer: int, bytes: PackedByteArray) -> void:
 		_send(peer, refusal.data_array, true)
 		return # they leave when they read it; if they don't, _drop_silent_peers removes them
 	_peers[peer].welcomed = true
+	snapshot_sender.link_peer(peer) # its snapshots go to ENet from the kept builder
 	var welcome := NetPackets.new_buffer()
 	welcome.put_u8(NetPackets.Type.WELCOME)
 	welcome.put_u16(_driver.get_tick_rate())
@@ -1440,7 +1531,7 @@ func _on_despawn(peer: int, bytes: PackedByteArray) -> void:
 	buffer.get_u8()
 	var entity_id := buffer.get_u32()
 	if spawn_queue.remove(entity_id):
-		snapshot_receiver.baselines.erase(entity_id) # kept from snapshots while it waited
+		snapshot_receiver.forget_baselines(entity_id) # kept from snapshots while it waited
 		return # never built: nothing to remove
 	_remove_entity(entity_id)
 
@@ -1505,8 +1596,8 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		relevancy.introduce()
 		if profiling:
 			_profile_part(&"send.introduce", part_mark)
-		if tick % _snapshot_interval() == 0:
-			snapshot_sender.send(tick)
+		if tick % _snapshot_interval() == 0 or (stagger_snapshots and _snapshot_interval() > 1):
+			snapshot_sender.send(tick) # staggered: every tick, for the clients whose turn it is (snapshot_due)
 		if profiling:
 			var sending := _profile_part(&"send_snapshots", mark) - mark
 			# The worst tick's sending, as well as the sum: spikes (a relevancy pass, a burst of introductions) matter as much.
@@ -1529,6 +1620,17 @@ func get_snapshot_interval() -> int:
 	return _snapshot_interval() if _driver else 1
 
 
+## Server: true if this client gets a snapshot this tick: every snapshot interval of ticks, on a multiple of it, or with
+## [member stagger_snapshots] on the tick its slot gives, so the clients' snapshots spread over the interval's ticks.
+func snapshot_due(info: PeerRecord, tick: int) -> bool:
+	var interval := get_snapshot_interval()
+	if interval <= 1:
+		return true
+	if stagger_snapshots:
+		return info.snapshot_slot % interval == tick % interval
+	return tick % interval == 0
+
+
 # --- Inputs ------------------------------------------------------------------------------------
 
 ## Client: sends this tick's input for each entity it controls, plus a few past ones in case some were lost.
@@ -1544,7 +1646,7 @@ func _send_inputs(tick: int) -> void:
 			inputs.append(values)
 		# The newest snapshot this client has read any of, for lag compensation (how far back it can be seeing). Delta baselines come
 		# from ACK packets. -1 if none yet.
-		_send(1, input_packet(entity.entity_id, tick, snapshot_receiver.newest_read_tick, inputs, entity.state.get_input_encodings()), false)
+		_send(1, _packed_or_raw(input_packet(entity.entity_id, tick, snapshot_receiver.newest_read_tick, inputs, entity.state.get_input_encodings())), false)
 
 
 ## A client's INPUT for one entity: inputs holds its input lists newest first (tick, tick - 1, ...), at most
@@ -1587,15 +1689,20 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 	if _mode != Mode.SERVER or not _peers[peer].welcomed:
 		stats["bad_packets"] += 1
 		return
-	var buffer := NetPackets.reader(bytes)
-	buffer.get_u8()
-	if not NetPackets.has_bytes(buffer, 13):
+	if bytes.size() < 14: # type, entity id, newest tick, acknowledged snapshot, count
 		stats["bad_packets"] += 1
 		return
-	var entity_id := buffer.get_u32()
-	var newest := buffer.get_u32()
-	var acknowledged := buffer.get_32()
-	var count := buffer.get_u8()
+	var entity_id := bytes.decode_u32(1)
+	var newest := bytes.decode_u32(5)
+	var acknowledged := bytes.decode_s32(9)
+	var count := bytes[13]
+	# The lists after the header: read by the C++ codec when it's there (NetCodec.read_list, the twin of NetPackets.read_list), else here.
+	var buffer: StreamPeerBuffer = null
+	if _codec:
+		_codec.begin_read(bytes.slice(14))
+	else:
+		buffer = NetPackets.reader(bytes)
+		buffer.seek(14)
 	var entity: NetworkEntity = get_entity(entity_id)
 	# An empty packet is rejected too (count 0), and so is one claiming a newest tick further ahead than any history could hold, which
 	# can't be real and would otherwise push this client's timing marker past every honest packet.
@@ -1609,7 +1716,7 @@ func _on_input(peer: int, bytes: PackedByteArray, tick: int) -> void:
 	var encodings := entity.state.get_input_encodings()
 	var field_count: int = encodings.size()
 	for i in count:
-		var values: Variant = NetPackets.read_list(buffer)
+		var values: Variant = _codec.read_list() if _codec else NetPackets.read_list(buffer)
 		# After the first, each is the changes from the one before it in the packet (a newer tick).
 		if i > 0 and values is Array and not (values as Array).is_empty():
 			values = NetDeltas.apply_changes(lists[i - 1], values, encodings, false)

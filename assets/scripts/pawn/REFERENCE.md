@@ -88,6 +88,7 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 - `finish_move(at: Vector3, seconds: float) -> void`: Its mover moved this pawn to at, over seconds: it stands there on the ground, its velocity is what it really moved (as move_and_slide leaves it), and its tick finishes (pawn spec 8.22). The position is rounded as the state store will round it (TickStateComponent.round_position), so the commit changes nothing afterwards and a still pawn is exactly still, and sleeps.
 - `move_by_physics_now() -> void`: Its mover couldn't move this pawn (a wall, an edge, no ground under where it was going), so it moves by physics now, in the same tick, which handles those, and finishes its tick. Its velocity is still this run's.
 - `get_visual_slot() -> int`: Its Visual's slot in the [`VisualPlacer`](#visualplacer) (VisualSmoother.slot), or -1 without a Visual. The crowd mover tells the placer about its pawns' runs by slot, all at once.
+- `get_visual_placement() -> Object`: The [`VisualPlacer`](#visualplacer)'s placement its Visual's slot is in (a C++ VisualPlacement or its twin), or null without a Visual. The C++ RemoteFollower tells it the body moved directly, as `_on_network_interpolated()` does.
 - `get_store_handle() -> int`: Its handle in the state store (TickStateComponent.get_store_handle), or -1 without one.
 - `get_body_radius() -> float`: How wide this pawn's body is: its collision capsule's (or sphere's, or cylinder's) radius, scaled, in metres. 0.4 without one. Found once.
 - `get_body_shape() -> CollisionShape3D`: This pawn's collision shape node (its first CollisionShape3D child with a shape), or null. The CrowdMover sweeps it along a move to find walls. Found once.
@@ -168,4 +169,5 @@ The pawn makes one when it has a child called Visual, and tells it after every r
 - `note_run(span: int, tick: int) -> void`: A run just ended on this tick, covering span ticks: the Visual glides from where the last one left the body to where it is now. Where the pawn isn't simulated here, every glide is one tick long.
 - `snap(clear_correction: bool = false) -> void`: The body was put somewhere without moving there (a rollback, a spawn, a teleport): the Visual goes straight there. A teleport (clear_correction true) also drops what's left of a network correction; a rollback keeps it, since it's still fading.
 - `note_moved() -> void`: On a client, for a pawn someone else controls: it was just moved between snapshots, so the Visual glides after it.
+- `get_placement() -> Object`: The placement its slot is in, or null while it's out of the tree.
 - `add_correction(jump: Vector3) -> void`: On a client: a correction moved the body by this much. The Visual keeps where it was and catches up over about 100 ms.

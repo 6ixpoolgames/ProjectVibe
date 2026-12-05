@@ -1,0 +1,122 @@
+[gd_resource type="Resource" script_class="UISkin" format=3]
+
+[ext_resource type="FontFile" path="res://assets/fonts/inter/Inter-Variable.ttf" id="1_36cof"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_button_disabled.png" id="2_7r8j7"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_button.png" id="3_pot68"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_button_hover.png" id="4_s736i"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_button_pressed.png" id="5_co1pd"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/click.wav" id="6_tsbpp"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_close_button.png" id="7_4ri2u"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_close_button_hover.png" id="8_sc1y6"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/close.wav" id="9_i2rx5"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_divider.png" id="10_2mjy7"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_emblem_divider.png" id="11_sjl8w"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/error.wav" id="12_22dvr"]
+[ext_resource type="FontFile" path="res://assets/fonts/spacegrotesk/SpaceGrotesk-Variable.ttf" id="13_dcq50"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/hover.wav" id="14_54rx1"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_bar_fill_health.png" id="15_13pdb"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_icon_threshold_tick.png" id="16_semop"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_bar_track.png" id="17_iur5g"]
+[ext_resource type="FontFile" path="res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf" id="18_jiqk8"]
+[ext_resource type="AudioStream" path="res://assets/ui/samples/open.wav" id="19_n4gff"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_panel_frame.png" id="20_4rbvd"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_portrait_frame.png" id="21_8i6n2"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_portrait_mask.png" id="22_4y1jm"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_primary_button_disabled.png" id="23_fdiyb"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_primary_button.png" id="24_3qqeu"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_primary_button_hover.png" id="25_qcs7c"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_primary_button_pressed.png" id="26_h7aw5"]
+[ext_resource type="Script" path="res://assets/scripts/ui/UISkin.gd" id="27_n02y4"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_scroll_grip.png" id="28_66aag"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_scroll_track.png" id="29_bmrcd"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_slider_handle.png" id="30_tnaxk"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_item_slot.png" id="31_b5kxu"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_item_slot_hover.png" id="32_skxpb"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_item_slot_selected.png" id="33_wfskt"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_tab.png" id="34_nyrvt"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_tab_hover.png" id="35_g4ps4"]
+[ext_resource type="Texture2D" path="res://assets/ui/art/meridian/meridian_tab_selected.png" id="36_n7r53"]
+
+[resource]
+script = ExtResource("27_n02y4")
+body_font = ExtResource("1_36cof")
+heading_font = ExtResource("13_dcq50")
+mono_font = ExtResource("18_jiqk8")
+body_size = 17
+heading_size = 24
+text_color = Color(0.8352941, 0.87058824, 0.9098039, 1)
+muted_text_color = Color(0.5411765, 0.5882353, 0.6509804, 1)
+panel_color = Color(0.08627451, 0.105882354, 0.13333334, 1)
+button_color = Color(0.11764706, 0.14509805, 0.1882353, 1)
+accent_color = Color(0.43529412, 0.827451, 0.9019608, 1)
+corner_style = 1
+border_color = Color(0.22745098, 0.2627451, 0.3137255, 1)
+rarity_colors = PackedColorArray(0.62, 0.64, 0.68, 1, 0.4, 0.8, 0.4, 1, 0.35, 0.6, 1, 1, 0.7, 0.45, 0.95, 1, 1, 0.6, 0.2, 1)
+slot_color = Color(0.05490196, 0.06666667, 0.08627451, 1)
+meter_track = ExtResource("17_iur5g")
+meter_fill = ExtResource("15_13pdb")
+meter_fill_left = 10
+meter_fill_right = 10
+meter_tick = ExtResource("16_semop")
+panel_frame = ExtResource("20_4rbvd")
+button_frame = ExtResource("3_pot68")
+button_hover_frame = ExtResource("4_s736i")
+button_pressed_frame = ExtResource("5_co1pd")
+button_disabled_frame = ExtResource("2_7r8j7")
+button_frame_margin_x = 40
+button_frame_margin_y = 23
+button_frame_scale = 0.3
+button_content_left = 48
+button_content_top = 25
+button_content_right = 48
+button_content_bottom = 25
+primary_button_frame = ExtResource("24_3qqeu")
+primary_button_hover_frame = ExtResource("25_qcs7c")
+primary_button_pressed_frame = ExtResource("26_h7aw5")
+primary_button_disabled_frame = ExtResource("23_fdiyb")
+primary_button_margin_x = 64
+primary_button_margin_y = 24
+primary_button_content_left = 60
+primary_button_content_right = 68
+frame_margin = 36
+frame_scale = 0.35
+frame_content_left = 34
+frame_content_top = 34
+frame_content_right = 34
+frame_content_bottom = 34
+tab_frame = ExtResource("34_nyrvt")
+tab_selected_frame = ExtResource("36_n7r53")
+tab_hover_frame = ExtResource("35_g4ps4")
+tab_frame_margin_x = 32
+tab_frame_margin_y = 20
+tab_content_left = 36
+tab_content_top = 24
+tab_content_right = 36
+tab_content_bottom = 25
+tab_frame_scale = 0.3
+close_button_frame = ExtResource("7_4ri2u")
+close_button_hover_frame = ExtResource("8_sc1y6")
+slider_handle = ExtResource("30_tnaxk")
+slider_handle_size = 20
+scroll_track_frame = ExtResource("29_bmrcd")
+scroll_grip_frame = ExtResource("28_66aag")
+scroll_frame_margin = 22
+slot_frame = ExtResource("31_b5kxu")
+slot_hover_frame = ExtResource("32_skxpb")
+slot_selected_frame = ExtResource("33_wfskt")
+portrait_frame = ExtResource("21_8i6n2")
+portrait_mask = ExtResource("22_4y1jm")
+menu_item_frame = ExtResource("4_s736i")
+divider = ExtResource("10_2mjy7")
+divider_cap = 96
+divider_emblem = ExtResource("11_sjl8w")
+glow_size = 10.0
+glow_rest = 0.6
+glow_lit = 1.8
+glow_threshold = 0.3
+hover_sound = ExtResource("14_54rx1")
+click_sound = ExtResource("6_tsbpp")
+open_sound = ExtResource("19_n4gff")
+close_sound = ExtResource("9_i2rx5")
+error_sound = ExtResource("12_22dvr")
+transition_strength = 0.4

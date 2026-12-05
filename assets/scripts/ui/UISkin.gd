@@ -51,6 +51,9 @@ const MENU_ITEM_SELECTED := &"MenuItemSelected"
 const KEY_CAP := &"KeyCap"
 const TAB := &"Tab"
 const TAB_SELECTED := &"TabSelected"
+## A screen's main action (Resume, Equip, Confirm): a [Button] with this variation draws the skin's primary button frames, or is a
+## plain button when the skin has none.
+const PRIMARY_BUTTON := &"PrimaryButton"
 ## The readable font players may choose instead of the skin's ([member UIPlayerSettings.font]).
 const READABLE_FONT_PATH := "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"
 ## The skin every game without its own starts from, once one is saved there (the skin editor's "Use as game default").
@@ -196,6 +199,23 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export_range(-1, 512, 1) var button_content_right := -1
 ## The bottom content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
 @export_range(-1, 512, 1) var button_content_bottom := -1
+## A painted frame for primary buttons ([constant PRIMARY_BUTTON]), a screen's main action. Empty: they're plain buttons. Uses the
+## button frame's margins, scale and content margins unless the settings below are set.
+@export var primary_button_frame: Texture2D
+## The primary button under the pointer. Empty: its frame tinted.
+@export var primary_button_hover_frame: Texture2D
+## The primary button while pressed. Empty: its frame tinted in the accent.
+@export var primary_button_pressed_frame: Texture2D
+## The primary button while disabled. Empty: its frame faded.
+@export var primary_button_disabled_frame: Texture2D
+## How far in the primary frame's ends reach, in pixels of the image. -1: the button frame's.
+@export_range(-1, 256, 1) var primary_button_margin_x := -1
+## How far in its top and bottom edges reach. -1: the button frame's.
+@export_range(-1, 256, 1) var primary_button_margin_y := -1
+## Where a primary button's text starts from the left, in pixels of the image. -1: the button's.
+@export_range(-1, 512, 1) var primary_button_content_left := -1
+## Where a primary button's text ends from the right, in pixels of the image. -1: the button's.
+@export_range(-1, 512, 1) var primary_button_content_right := -1
 ## How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
 @export_range(0, 256, 1) var frame_margin := 12
 ## Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
@@ -280,6 +300,19 @@ enum CornerStyle { ROUNDED, BEVELLED }
 ## A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
 @export var window_overlay: PackedScene
 
+@export_group("Glow")
+## How far painted frames glow around them, in pixels on screen at 1280 x 720 (a soft bloom from their bright parts, in their own
+## colours: lit trim, a neon edge). 0: no glow.
+@export_range(0.0, 48.0, 0.5) var glow_size := 0.0
+## How bright the glow is on pieces at rest: panels, buttons, tabs, slots. 1 is about as bright as the art.
+@export_range(0.0, 3.0, 0.05) var glow_rest := 0.4
+## How bright it is on pieces that are lit up: under the pointer, pressed, the chosen tab or slot, the chosen menu entry.
+@export_range(0.0, 3.0, 0.05) var glow_lit := 1.2
+## Only parts of the art brighter than this glow (0 to 1): higher keeps dark plates from glowing, so only trim and lights do.
+@export_range(0.0, 1.0, 0.01) var glow_threshold := 0.35
+## The glow's colour, as far as its alpha says: at 0 the art's own colours, at 1 this colour throughout.
+@export var glow_tint := Color(1, 1, 1, 0)
+
 @export_group("Sounds")
 ## Played when the pointer moves onto a button.
 @export var hover_sound: AudioStream
@@ -312,6 +345,8 @@ var _opacity := 1.0
 # Frames resized to frame_scale, by texture and scale, so a restyle doesn't resize them again. An instance's, not static (see
 # SkinEditor.folder_override).
 var _scaled_frames := {}
+# Glowing frames, by texture, scale and glow settings, kept the same way.
+var _glow_frames := {}
 
 
 ## The theme for this skin. [param use_readable_font] swaps the text font for Atkinson Hyperlegible, and [param panel_opacity]
@@ -476,15 +511,17 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opac
 	theme.set_type_variation(ITEM_SLOT_SELECTED, &"PanelContainer")
 	theme.set_stylebox(&"panel", ITEM_SLOT_SELECTED, slot_chosen)
 	if slot_frame:
-		var whole := func(texture: Texture2D, tint: Color) -> StyleBoxTexture:
+		var whole := func(texture: Texture2D, tint: Color, glow: float) -> StyleBoxTexture:
 			var box := StyleBoxTexture.new()
-			box.texture = texture
+			# At about a usual slot's size (52 px), so the glow is measured as drawn.
+			box.texture = _scaled_frame(texture, 52.0 / maxf(texture.get_width(), 1.0)) if glow_size > 0.0 else texture
 			box.modulate_color = tint
 			box.set_content_margin_all(maxf(2.0, 0.08 * 52.0)) # the icon inside its border, at a usual slot size
+			_glow(box, glow)
 			return box
-		theme.set_stylebox(&"panel", ITEM_SLOT, whole.call(slot_frame, Color.WHITE))
-		theme.set_stylebox(&"panel", ITEM_SLOT_HOVER, whole.call(slot_hover_frame, Color.WHITE) if slot_hover_frame else whole.call(slot_frame, Color(1.25, 1.25, 1.25)))
-		theme.set_stylebox(&"panel", ITEM_SLOT_SELECTED, whole.call(slot_selected_frame, Color.WHITE) if slot_selected_frame else whole.call(slot_frame, Color.WHITE.lerp(accent_color, 0.5)))
+		theme.set_stylebox(&"panel", ITEM_SLOT, whole.call(slot_frame, Color.WHITE, glow_rest))
+		theme.set_stylebox(&"panel", ITEM_SLOT_HOVER, whole.call(slot_hover_frame, Color.WHITE, glow_lit) if slot_hover_frame else whole.call(slot_frame, Color(1.25, 1.25, 1.25), glow_lit))
+		theme.set_stylebox(&"panel", ITEM_SLOT_SELECTED, whole.call(slot_selected_frame, Color.WHITE, glow_lit) if slot_selected_frame else whole.call(slot_frame, Color.WHITE.lerp(accent_color, 0.5), glow_lit))
 	_add_graph_nodes(theme)
 	_add_toggle_icons(theme)
 	if panel_frame:
@@ -492,8 +529,14 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opac
 			theme.set_stylebox(&"panel", type, _frame_box(panel_frame, Color(1, 1, 1, _opacity), panel_margin))
 		# A painted frame's corner says "drag here" itself; the plain grip square would sit over its ornament.
 		theme.set_stylebox(&"panel", WINDOW_GRIP, StyleBoxEmpty.new())
+	theme.set_type_variation(PRIMARY_BUTTON, &"Button")
 	if button_frame:
-		_add_button_frames(theme)
+		_add_button_frames(theme, [&"Button", &"OptionButton", &"MenuButton"],
+			[button_frame, button_hover_frame, button_pressed_frame, button_disabled_frame], -1, -1, -1, -1)
+	if primary_button_frame:
+		_add_button_frames(theme, [PRIMARY_BUTTON],
+			[primary_button_frame, primary_button_hover_frame, primary_button_pressed_frame, primary_button_disabled_frame],
+			primary_button_margin_x, primary_button_margin_y, primary_button_content_left, primary_button_content_right)
 	_add_tab_buttons(theme)
 	if tab_frame:
 		_add_tab_frames(theme)
@@ -531,7 +574,7 @@ func _add_menu_styles(theme: Theme) -> void:
 		var scale_by := button_frame_scale if button_frame_scale > 0.0 else frame_scale
 		var margins := Vector2(button_frame_margin_x if button_frame_margin_x >= 0 else frame_margin,
 			button_frame_margin_y if button_frame_margin_y >= 0 else frame_margin) * scale_by
-		plate = _sliced(plate_art, scale_by, margins, Vector2.ZERO, Color.WHITE)
+		plate = _sliced(plate_art, scale_by, margins, Vector2.ZERO, Color.WHITE, glow_lit)
 	else:
 		var flat := _box(accent_color, 0, 0)
 		flat.bg_color.a = 0.22
@@ -760,27 +803,31 @@ func _add_close_button_art(theme: Theme) -> void:
 		theme.set_color(color_name, WINDOW_CLOSE_BUTTON, Color.TRANSPARENT)
 
 
-# Painted button frames: each state its own frame, or the button frame tinted.
-func _add_button_frames(theme: Theme) -> void:
+# Painted button frames for [param types]: [param frames] is normal, hover, pressed, disabled, each its own frame or the normal one
+# tinted. The margin and content settings override the button frame's where 0 or more (primary buttons).
+func _add_button_frames(theme: Theme, types: Array, frames: Array, margin_x: int, margin_y: int, content_left: int,
+		content_right: int) -> void:
+	var normal: Texture2D = frames[0]
 	var scale_by := button_frame_scale if button_frame_scale > 0.0 else frame_scale
-	var margins := Vector2(button_frame_margin_x if button_frame_margin_x >= 0 else frame_margin,
-		button_frame_margin_y if button_frame_margin_y >= 0 else frame_margin) * scale_by
+	var mx := margin_x if margin_x >= 0 else (button_frame_margin_x if button_frame_margin_x >= 0 else frame_margin)
+	var my := margin_y if margin_y >= 0 else (button_frame_margin_y if button_frame_margin_y >= 0 else frame_margin)
+	var margins := Vector2(mx, my) * scale_by
 	var sides := [
-		_button_side(button_content_left, margins.x / scale_by, scale_by, button_padding),
+		_button_side(content_left if content_left >= 0 else button_content_left, margins.x / scale_by, scale_by, button_padding),
 		_button_side(button_content_top, margins.y * 0.75 / scale_by, scale_by, button_padding / 2.0),
-		_button_side(button_content_right, margins.x / scale_by, scale_by, button_padding),
+		_button_side(content_right if content_right >= 0 else button_content_right, margins.x / scale_by, scale_by, button_padding),
 		_button_side(button_content_bottom, margins.y * 0.75 / scale_by, scale_by, button_padding / 2.0),
 	]
 	var looks := {
-		&"normal": [button_frame, Color.WHITE],
-		&"hover": [button_hover_frame, Color.WHITE] if button_hover_frame else [button_frame, Color.WHITE.lerp(accent_color, 0.35)],
-		&"pressed": [button_pressed_frame, Color.WHITE] if button_pressed_frame else [button_frame, accent_color],
+		&"normal": [normal, Color.WHITE, glow_rest],
+		&"hover": [frames[1], Color.WHITE, glow_lit] if frames[1] else [normal, Color.WHITE.lerp(accent_color, 0.35), glow_lit],
+		&"pressed": [frames[2], Color.WHITE, glow_lit] if frames[2] else [normal, accent_color, glow_lit],
 		# Faded rather than darkened, so it reads as unavailable on light skins too.
-		&"disabled": [button_disabled_frame, Color.WHITE] if button_disabled_frame else [button_frame, Color(1, 1, 1, 0.45)],
+		&"disabled": [frames[3], Color.WHITE, 0.0] if frames[3] else [normal, Color(1, 1, 1, 0.45), 0.0],
 	}
-	for type in [&"Button", &"OptionButton", &"MenuButton"]:
+	for type in types:
 		for state in looks:
-			var box := _sliced(looks[state][0], scale_by, margins, Vector2.ZERO, looks[state][1])
+			var box := _sliced(looks[state][0], scale_by, margins, Vector2.ZERO, looks[state][1], looks[state][2])
 			box.content_margin_left = sides[0]
 			box.content_margin_top = sides[1]
 			box.content_margin_right = sides[2]
@@ -788,7 +835,7 @@ func _add_button_frames(theme: Theme) -> void:
 			theme.set_stylebox(state, type, box)
 		# Focus (keyboard, and gamepad later): the frame again, in the accent, faintly over the button, instead of a flat
 		# rectangle across the art.
-		var focus := _sliced(button_frame, scale_by, margins, Vector2.ZERO, Color(accent_color, 0.4))
+		var focus := _sliced(normal, scale_by, margins, Vector2.ZERO, Color(accent_color, 0.4))
 		theme.set_stylebox(&"focus", type, focus)
 
 
@@ -820,10 +867,10 @@ func _add_tab_frames(theme: Theme) -> void:
 	var padding := Vector2(maxf(button_padding, margins.x), maxf(button_padding / 3.0, margins.y * 0.8))
 	var chosen_texture := tab_selected_frame if tab_selected_frame else tab_frame
 	var chosen_tint := Color.WHITE if tab_selected_frame else Color.WHITE.lerp(accent_color, 0.6)
-	var other := _sliced(tab_frame, scale_by, margins, padding, Color.WHITE)
-	var hovered := _sliced(tab_hover_frame, scale_by, margins, padding, Color.WHITE) if tab_hover_frame \
-		else _sliced(tab_frame, scale_by, margins, padding, Color(1.25, 1.25, 1.25))
-	var chosen := _sliced(chosen_texture, scale_by, margins, padding, chosen_tint)
+	var other := _sliced(tab_frame, scale_by, margins, padding, Color.WHITE, glow_rest)
+	var hovered := _sliced(tab_hover_frame, scale_by, margins, padding, Color.WHITE, glow_lit) if tab_hover_frame \
+		else _sliced(tab_frame, scale_by, margins, padding, Color(1.25, 1.25, 1.25), glow_lit)
+	var chosen := _sliced(chosen_texture, scale_by, margins, padding, chosen_tint, glow_lit)
 	# Each side's own content margin where the skin gives one.
 	var sides := [tab_content_left, tab_content_top, tab_content_right, tab_content_bottom]
 	for box in [other, hovered, chosen]:
@@ -865,7 +912,7 @@ func _add_graph_nodes(theme: Theme) -> void:
 
 
 # A nine-slice of a painted frame at scale_by, keeping margins (on screen, across and down), its content inset by padding.
-func _sliced(texture: Texture2D, scale_by: float, margins: Vector2, padding: Vector2, tint: Color) -> StyleBoxTexture:
+func _sliced(texture: Texture2D, scale_by: float, margins: Vector2, padding: Vector2, tint: Color, glow := 0.0) -> StyleBoxTexture:
 	var box := StyleBoxTexture.new()
 	box.texture = _scaled_frame(texture, scale_by)
 	box.modulate_color = tint
@@ -877,7 +924,23 @@ func _sliced(texture: Texture2D, scale_by: float, margins: Vector2, padding: Vec
 	box.content_margin_right = padding.x
 	box.content_margin_top = padding.y
 	box.content_margin_bottom = padding.y
+	_glow(box, glow)
 	return box
+
+
+# Swaps the box's texture for a glowing one at strength (0: left as it is), grown on every side and drawn out past the box by as
+# much, so the art stays where it was and only the glow spills over.
+func _glow(box: StyleBoxTexture, strength: float) -> void:
+	if glow_size <= 0.0 or strength <= 0.0 or box.texture == null:
+		return
+	var key := [box.texture.get_instance_id(), snappedf(glow_size, 0.5), snappedf(strength, 0.05), snappedf(glow_threshold, 0.01), glow_tint]
+	if not _glow_frames.has(key):
+		_glow_frames[key] = UIGlow.bake(box.texture, glow_size, strength, glow_threshold, glow_tint)
+	var lit: UIGlow = _glow_frames[key]
+	box.texture = lit.texture
+	for side in 4:
+		box.set_texture_margin(side, box.get_texture_margin(side) + lit.pad)
+		box.set_expand_margin(side, box.get_expand_margin(side) + lit.pad)
 
 
 # A nine-slice of a painted frame, tinted, at frame_scale.
@@ -896,6 +959,7 @@ func _frame_box(texture: Texture2D, tint: Color, padding: int) -> StyleBoxTextur
 	box.content_margin_right = maxf(padding, _content_side(frame_content_right) * frame_scale + gap)
 	box.content_margin_top = maxf(padding / 2.0, _content_side(frame_content_top) * frame_scale + gap)
 	box.content_margin_bottom = maxf(padding / 2.0, _content_side(frame_content_bottom) * frame_scale + gap)
+	_glow(box, glow_rest)
 	return box
 
 

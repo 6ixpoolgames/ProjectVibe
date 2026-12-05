@@ -8,6 +8,8 @@
 ## [code][mood=angry]…[/mood][/code] a mood change partway through the line, for the voice.[br]
 ## [code][voice=off]…[/voice][/code] text the voice skips, such as a written-out sound ([code]*crash*[/code]).[br]
 ## [code][event=name][/code] reached when the text gets there, for the game to hook.[br]
+## [code][face=smirk][/code] the speaker's face takes that expression from there on; [code][face=smirk,1.5][/code] shows it for 1.5
+## seconds as a reaction. The face's own system reads it ([signal DialogueTextRevealer.face_cue_reached]).[br]
 ## Godot's own BBCode ([code][b][/code], [code][color][/code], [code][wave][/code]...) is kept for the label. A tag neither knows is
 ## left in, and the label shows it as written, so a typo is seen, not lost. Positions are counted in visible characters, as a
 ## [RichTextLabel]'s [member RichTextLabel.visible_characters] counts them.
@@ -18,7 +20,7 @@ extends RefCounted
 const DEFAULT_PAUSE := 0.5
 
 # The dialogue's own tags, taken out of the BBCode.
-const DIALOGUE_TAGS := [&"pause", &"speed", &"mood", &"voice", &"event"]
+const DIALOGUE_TAGS := [&"pause", &"speed", &"mood", &"voice", &"event", &"face"]
 # Godot's BBCode tags that only style or lay out text: kept, and they add no visible characters.
 const STYLE_TAGS := [&"b", &"i", &"u", &"s", &"code", &"p", &"center", &"left", &"right", &"fill", &"indent", &"url", &"hint",
 	&"font", &"font_size", &"opentype_features", &"otf", &"lang", &"table", &"cell", &"ul", &"ol", &"color", &"bgcolor", &"fgcolor",
@@ -48,6 +50,9 @@ class ParsedLine:
 	## The [code][event][/code] tags in order, each [code]{"index": int, "name": StringName}[/code]: reached when [code]index[/code]
 	## characters are showing.
 	var events: Array[Dictionary] = []
+	## The [code][face][/code] tags in order, each [code]{"index": int, "expression": StringName, "seconds": float}[/code], reached as
+	## events are; seconds 0 holds the expression for the rest of the line.
+	var face_cues: Array[Dictionary] = []
 	## What was wrong with the tags (an unclosed one, a bad value), in words for the designer. The line still shows.
 	var warnings := PackedStringArray()
 
@@ -152,6 +157,15 @@ static func parse(line_text: String, base_mood := &"") -> ParsedLine:
 						parsed.warnings.append("[event] needs a name, as in [event=shake], and has no closing tag")
 					else:
 						parsed.events.append({"index": count, "name": StringName(value)})
+				&"face":
+					var parts := value.split(",")
+					var seconds := parts[1].strip_edges() if parts.size() > 1 else "0"
+					if closing or parts[0].strip_edges().is_empty():
+						parsed.warnings.append("[face] needs an expression, as in [face=smirk] or [face=smirk,1.5], and has no closing tag")
+					elif parts.size() > 2 or not seconds.is_valid_float() or float(seconds) < 0.0:
+						parsed.warnings.append("[face=%s] takes an expression and seconds, as in [face=smirk,1.5]" % value)
+					else:
+						parsed.face_cues.append({"index": count, "expression": StringName(parts[0].strip_edges()), "seconds": float(seconds)})
 			continue
 		bbcode.append(tag)
 		if tag_name in STYLE_TAGS or (closing and tag_name == &"img"):

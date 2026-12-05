@@ -27,12 +27,21 @@ var _sync_encodings: Array = [&"raw"]
 var _input_encodings: Array = [&"vector3_mm", &"raw", &"raw", &"raw", &"vector3_mm", &"float"]
 var _world_bytes: PackedByteArray
 var _entries: Array = []
+# Claude 2026-12-05 (ClientSnapshotDecoder): every delta rebuilt in these checks goes through both twins of apply_changes.
+var _decoder: Object = null
+var _rebuilds_compared := 0
+var _rebuilds_differing: Array[String] = []
 
 
 func _ready() -> void:
 	_rng.seed = 20261105
 	await get_tree().process_frame
 	_make_world()
+	if ClassDB.class_exists(&"ClientSnapshotDecoder"):
+		_decoder = ClassDB.instantiate(&"ClientSnapshotDecoder")
+		_decoder.setup(NetworkSessionSingleton.BASELINE_RING, NetworkSessionSingleton.DELTA_MASK_BITS)
+	else:
+		_check(false, "the navcore library has ClientSnapshotDecoder (rebuild native/ with the editor closed)")
 	_check_random_lists(20000)
 	_check_cut_short_packets(300)
 	_check_garbage(3000)
@@ -42,10 +51,15 @@ func _ready() -> void:
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
 	_check_hostile_records() # Claude 2026-11-30 (code review H11, H12)
+	_check_packing(300) # Claude 2026-12-05 (N1: the game's own compression)
 	_check_int_patches(4000) # Claude 2026-12-03 (bandwidth A1: timelines and effects slot by slot)
 	_check_hostile_int_patches()
 	_check_int_arrays_whole(3000)
 	_check_delta_worlds(2000) # Claude 2026-12-04 (bandwidth A3: the compact entity framing)
+	_check_broken_deltas(4000) # Claude 2026-12-05 (ClientSnapshotDecoder)
+	_check(_rebuilds_compared > 10000 and _rebuilds_differing.is_empty(),
+			"delta rebuilds: NetDeltas.apply_changes and ClientSnapshotDecoder.apply_changes agree on all %d (%d differ%s)" % [
+			_rebuilds_compared, _rebuilds_differing.size(), "" if _rebuilds_differing.is_empty() else "; first: " + _rebuilds_differing[0]])
 	print("")
 	if _failed == 0:
 		_print_timings()
@@ -142,6 +156,65 @@ func _random_list() -> Array:
 		if _rng.randf() < 0.9: # sometimes fewer encodings than values, which means auto
 			encodings.append(_random_encoding())
 	return [values, encodings]
+
+
+## NetDeltas.apply_changes, and the same in C++ (ClientSnapshotDecoder) compared with it: the same result, or both refusing.
+func _apply_both(base: Array, delta: Array, encodings: Array, allow_patches := true) -> Variant:
+	var expected: Variant = NetDeltas.apply_changes(base, delta, encodings, allow_patches)
+	if _decoder:
+		var native: Variant = _decoder.apply_changes(base, delta, encodings, allow_patches)
+		_rebuilds_compared += 1
+		if not _same_lists(expected, native) and _rebuilds_differing.size() < 5:
+			_rebuilds_differing.append("%s against %s: %s vs %s" % [str(delta).left(120), str(base).left(80), str(expected).left(80), str(native).left(80)])
+		elif not _same_lists(expected, native):
+			_rebuilds_differing.append("")
+	return expected
+
+
+## Claude 2026-12-05 (ClientSnapshotDecoder): deltas off the wire can be anything. Real deltas of random lists, then broken: a value
+## dropped or added, a mask changed, a value swapped for another type, a Vector3i where the baseline holds something else, patches
+## cut or garbled. Both twins give the same list or both refuse.
+func _check_broken_deltas(count: int) -> void:
+	var refused := 0
+	for n in count:
+		var now := _random_list()
+		var then := now.duplicate()
+		for i in then.size():
+			if _rng.randf() < 0.4:
+				then[i] = _random_value()
+		var encodings: Array = []
+		for i in now.size():
+			encodings.append(_random_encoding())
+		var lists: Array = NetDeltas.delta_state_lists(now, then, encodings, 1)
+		if lists.is_empty():
+			continue
+		var delta: Array = (lists[0] as Array).duplicate()
+		match n % 8:
+			0: pass
+			1:
+				if delta.size() > 2:
+					delta.remove_at(_rng.randi_range(2, delta.size() - 1))
+			2: delta.append(_random_value())
+			3: delta[1] = _rng.randi_range(-5, 1 << 31)
+			4:
+				if delta.size() > 2:
+					delta[_rng.randi_range(2, delta.size() - 1)] = Vector3i(_rng.randi_range(-9, 9), 0, 3)
+			5:
+				if delta.size() > 2:
+					delta[_rng.randi_range(2, delta.size() - 1)] = [&"~i", _rng.randi_range(0, 1), _rng.randi_range(0, 300), PackedInt64Array([0, _rng.randi_range(-9, 9)])]
+			6:
+				if delta.size() > 2:
+					delta[_rng.randi_range(2, delta.size() - 1)] = [&"~p", [[_rng.randi_range(-1, 3), _rng.randi_range(0, 7), 5]], [], [_rng.randi_range(-1, 2)]]
+			7: delta[0] = "x"
+		var base: Array = then if n % 3 != 0 else then.map(func(v: Variant) -> Variant: return TickStateComponent.MISSING if _rng.randf() < 0.2 else v)
+		if _apply_both(base, delta, encodings, n % 5 != 0) == null:
+			refused += 1
+	_check(refused > 0 and refused < count, "broken deltas: some refused, some rebuilt (%d refused of %d)" % [refused, count])
+	# A record patch removing an index that holds something other than a record: refused by both, not a script error.
+	var section: Array = [["a", 1], 5, []]
+	_check(_apply_both([section], [1, 1, [&"~p", [], [], [1]]], [&"raw"]) == null and _apply_both([section], [1, 1, [&"~p", [], [], [2]]], [&"raw"]) == null
+			and _apply_both([section], [1, 1, [&"~p", [], [], [0]]], [&"raw"]) != null,
+			"broken deltas: a record patch removing a non-record is refused by both twins; removing a record still works")
 
 
 ## Exactly equal: same type, same bits. A plain == would say NaN differs from itself, and 0.0 equals -0.0.
@@ -268,7 +341,7 @@ func _check_vector_deltas(count: int) -> void:
 		if _codec.get_written() != buffer.data_array:
 			bad_bytes += 1
 		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
-		var rebuilt: Variant = NetDeltas.apply_changes(then, read, encodings)
+		var rebuilt: Variant = _apply_both(then, read, encodings)
 		var wanted := now.duplicate()
 		if not hidden.is_empty():
 			wanted[3] = then[3] # never sent, so the client keeps what it had
@@ -294,11 +367,78 @@ func _check_vector_deltas(count: int) -> void:
 		var changes: Array = NetDeltas.delta_state_lists(older, newer, input_encodings, 0)
 		var buffer := NetPackets.new_buffer()
 		NetPackets.write_list(buffer, changes[0], changes[1])
-		var back: Variant = NetDeltas.apply_changes(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
+		var back: Variant = _apply_both(newer, NetPackets.read_list(NetPackets.reader(buffer.data_array)), input_encodings)
 		if back == null or not _same_lists(back, older):
 			input_wrong += 1
 	_check(input_wrong == 0, "redundant inputs: each rebuilt exactly from the newer one and its changes (%d wrong)" % input_wrong)
 
+
+# Claude 2026-12-05 (N1): the game's own compression of snapshot parts (NetPackets.pack_part, net_pack.cpp): C++ and GDScript pack to
+# the same bytes and both unpack them to the part; parts that wouldn't shrink stay unpacked; truncated or foreign packets unpack to
+# nothing or to some bytes, never a crash. Parts: real-shaped ones (a header, then entities written by write_world) and random bytes.
+func _check_packing(count: int) -> void:
+	if not ClassDB.class_exists(&"NetCodec"):
+		print("  (packing: no C++ library, skipped)")
+		return
+	var differing := 0
+	var round_trips := 0
+	var carries := 0 # coded parts with a run of 0xFF bytes: the carry path ran
+	var packed_count := 0
+	var saved := 0
+	var raw_total := 0
+	for n in count:
+		var raw := PackedByteArray()
+		if n % 3 == 2: # biased random bytes (mostly a few values, now and then any): they shrink, and long runs of a likely value
+			# followed by a surprise make the coder carry into bytes it already held back (0xFF runs in its output)
+			raw.resize(1 + _rng.randi_range(0, 1100))
+			for i in raw.size():
+				raw[i] = _rng.randi_range(0, 255) if _rng.randf() < 0.05 else [0, 0, 0, 1, 0xFF][_rng.randi_range(0, 4)]
+		else: # a snapshot-like part: a header and repetitive entity records
+			raw.append_array(PackedByteArray([NetPackets.Type.SNAPSHOT, 9, 0, 0, 1, 0]))
+			for e in _rng.randi_range(1, 40):
+				raw.append_array(PackedByteArray([e & 0xFF, 0x80 | (e % 3), _rng.randi_range(0, 3), _rng.randi_range(0, 255), 0, 0, 1, _rng.randi_range(120, 135)]))
+		var fast: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"pack_part", raw)
+		var slow := NetPackets.pack_part_gd(raw)
+		if fast != slow:
+			differing += 1
+		if fast.is_empty():
+			continue
+		packed_count += 1
+		for i in range(3, fast.size() - 1):
+			if fast[i] == 0xFF and fast[i + 1] == 0xFF:
+				carries += 1
+				break
+		raw_total += raw.size()
+		saved += raw.size() - fast.size()
+		var back: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"unpack_part", fast)
+		if back == raw and NetPackets.unpack_part_gd(fast) == raw:
+			round_trips += 1
+	_check(differing == 0 and round_trips == packed_count and packed_count > count * 9 / 10 and carries > 0,
+		"packing: C++ and GDScript pack the same bytes and both unpack them, %d of %d parts packed (%.0f%% smaller), %d with carries, %d differing" % [packed_count, count, 100.0 * saved / maxi(raw_total, 1), carries, differing])
+	# Claude 2026-12-05 (N1 review): a short packet claiming a long part, and a real part cut short, unpack to nothing in both twins (the
+	# decoder stops once it reads past the end, rather than decoding zeros).
+	var part := PackedByteArray([NetPackets.Type.SNAPSHOT, 1, 2, 3])
+	for i in 600:
+		part.append(i % 7)
+	var whole: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"pack_part", part)
+	var cut := whole.slice(0, whole.size() / 2)
+	var claims := PackedByteArray([NetPackets.Type.PACKED, 0x00, 0x20, 0x55]) # 8192 bytes from 1
+	var started := Time.get_ticks_usec()
+	var nothing: bool = (ClassDB.class_call_static(&"NetCodec", &"unpack_part", cut) as PackedByteArray).is_empty() 		and (ClassDB.class_call_static(&"NetCodec", &"unpack_part", claims) as PackedByteArray).is_empty() 		and NetPackets.unpack_part_gd(cut).is_empty() and NetPackets.unpack_part_gd(claims).is_empty()
+	var usec := Time.get_ticks_usec() - started
+	_check(not whole.is_empty() and nothing and usec < 20000,
+		"packing: a truncated part and a 4-byte packet claiming 8192 bytes unpack to nothing in C++ and GDScript, at once (%d us)" % usec)
+	var bad := 0
+	for n in 200:
+		var junk := PackedByteArray([NetPackets.Type.PACKED])
+		for i in _rng.randi_range(0, 40):
+			junk.append(_rng.randi_range(0, 255))
+		var a: PackedByteArray = ClassDB.class_call_static(&"NetCodec", &"unpack_part", junk)
+		var b := NetPackets.unpack_part_gd(junk)
+		if a != b:
+			bad += 1
+	_check(bad == 0 and (ClassDB.class_call_static(&"NetCodec", &"unpack_part", PackedByteArray([NetPackets.Type.SNAPSHOT, 1, 2])) as PackedByteArray).is_empty(),
+		"packing: hostile packed packets unpack the same in C++ and GDScript (to bytes or nothing), and a raw part isn't unpacked")
 
 ## Claude 2026-11-30 (code review H11, H12): a record section nested in a record's field is refused by both readers (a packet nesting
 ## them over and over would recurse until the stack ran out); a patch in a client's input is refused; a malformed patch is refused.
@@ -322,7 +462,7 @@ func _check_hostile_records() -> void:
 	var patch: Array = [&"~p", [[0, 1, 9]], [], []]
 	var base: Array = [["A", 0, &"", 1]]
 	var delta := NetDeltas.delta_state_lists([patch], [base], [StateEncoding.RAW], 0)
-	_check(NetDeltas.apply_changes([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
+	_check(_apply_both([base], delta[0], [StateEncoding.RAW], false) == null, "a record patch in a client's input is refused")
 	_check(NetDeltas.apply_record_patch(base, [&"~p", "x", [], []]) == null and NetDeltas.apply_record_patch(base, [&"~p", [["no"]], [], []]) == null
 		and NetDeltas.apply_record_patch(base, [&"~p", [], [[7]], []]) == null, "a malformed patch is refused, not trusted")
 
@@ -358,6 +498,7 @@ func _check_record_patches(count: int) -> void:
 			continue
 		var patch: Variant = expected[0][expected[0].size() - 1]
 		var rebuilt: Variant = NetDeltas.apply_record_patch(then, patch)
+		_apply_both([then], [1, 1, patch], [&"raw"]) # and the C++ twin, as a delta of one entry
 		if rebuilt != now:
 			wrong += 1
 		# Claude 2026-11-30: on the wire, the section and the patch in their compact layout, the same bytes from both writers, and
@@ -452,7 +593,7 @@ func _check_int_patches(count: int) -> void:
 			continue
 		if NetDeltas.int_array_patch(now, then) is Array:
 			patched += 1
-		var rebuilt: Variant = NetDeltas.apply_changes(list_then, expected[0], [])
+		var rebuilt: Variant = _apply_both(list_then, expected[0], [])
 		if not _same_lists(rebuilt, list_now):
 			wrong += 1
 		var buffer := NetPackets.new_buffer()
@@ -466,7 +607,7 @@ func _check_int_patches(count: int) -> void:
 		var read: Variant = NetPackets.read_list(NetPackets.reader(buffer.data_array))
 		_codec.begin_read(native_bytes)
 		var native_read: Variant = _codec.read_list()
-		if not (read is Array) or not (native_read is Array) or not _same_lists(read, native_read) 				or not _same_lists(NetDeltas.apply_changes(list_then, read, []), list_now):
+		if not (read is Array) or not (native_read is Array) or not _same_lists(read, native_read) 				or not _same_lists(_apply_both(list_then, read, []), list_now):
 			bad_read += 1
 		var whole := NetPackets.new_buffer()
 		NetPackets.write_value(whole, now, StateEncoding.RAW)

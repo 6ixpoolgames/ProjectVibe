@@ -127,6 +127,14 @@ func _process(delta: float) -> void:
 
 
 ## Fades the voice out and drops the rest of the line. A skip, a stopped box, or a new line does this.
+## How long until [param audio_frame] (a frame of [member synth], as [signal syllable_started] gives) is heard, in seconds: the frames
+## still to render plus those already waiting in the audio buffer. 0 if it's already playing. For keeping something in step with
+## the voice, such as a face's mouth.
+func seconds_until(audio_frame: int) -> float:
+	var buffered := _capacity - _playback.get_frames_available() if _playback else 0
+	return maxf(0.0, float(audio_frame - synth.frame + buffered) / mix_rate)
+
+
 func stop_voice() -> void:
 	synth.fade_out()
 	_next = events.size()

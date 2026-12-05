@@ -14,4 +14,17 @@ The fonts the base ships with, for skins ([UISkin](../scripts/ui/README.md)) and
 | `silkscreen/` | Silkscreen | Pixel art; best at multiples of 8 px |
 | `jetbrains_mono/` | JetBrains Mono | Monospaced: numbers, tables, timers |
 
+More looks, all from `google/fonts` with their licence (variable fonts renamed `<Name>-Variable.ttf`); `UIFonts.CATALOG` says what
+each suits:
+
+| Look | Folders |
+|---|---|
+| Sci-fi / tech | `orbitron/`, `rajdhani/`, `exo_2/`, `oxanium/`, `chakra_petch/`, `michroma/`, `audiowide/`, `share_tech_mono/` |
+| Cyberpunk / neon | `tilt_neon/`, `monoton/`, `bungee/`, `vt323/`, `major_mono_display/` |
+| Fantasy / medieval | `cinzel_decorative/`, `im_fell_english/`, `medieval_sharp/`, `uncial_antiqua/`, `pirata_one/` |
+| Cozy / rounded | `nunito/`, `fredoka/`, `baloo_2/`, `quicksand/` |
+| Readable text | `noto_sans/`, `source_serif_4/`, `lexend/` |
+| Horror, military, handwritten | `creepster/`, `black_ops_one/`, `stardos_stencil/`, `caveat/` |
+| Pixel / mono | `press_start_2p/`, `pixelify_sans/`, `ibm_plex_mono/`, `fira_code/` |
+
 Godot's own default font (Open Sans) needs no file. A game adds its own fonts by setting them on its skin; add a row to `UIFonts.CATALOG` to offer one in the base's lists.

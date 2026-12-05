@@ -13,12 +13,40 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 | What | Where | Why | Size |
 |---|---|---|---|
-| C++ classes with a GDScript twin | `vfx/vfx_strips.h` / `addons/maneki_vfx/runtime/beam.gd`, `vfx/vfx_curves.h` / `values.gd`, `layers.gd` `_place_local`, `light.gd` `apply`, `entity_table.h` / `EntityTableGD.gd`, `ai_fact_table.h` / `AIFactTableGD.gd`, `ai_memory_writer.h` / `AIMemory.apply` with the senses' passes, `net_codec.h` / `NetPackets.gd`, `state_store.h` / `StateStoreGD.gd`, `replay_motion_packer.h` / `ReplayMotionChannel.gd`, `crowd_batch.h` / `CrowdMover._move_batch`, `visual_placement.h` / `VisualPlacementGD.gd`, `ai_decider.*` / `AIBehaviourManager.decide()` | The same rules written twice, so every change is made and tested twice, and a third game system wanting the same speed-up adds a third copy. Kept on purpose while the library might be missing on a platform; once it ships everywhere, the GDScript copies could go. The owner's call | L |
+| C++ classes with a GDScript twin | `vfx/vfx_strips.h` / `addons/maneki_vfx/runtime/beam.gd`, `vfx/vfx_curves.h` / `values.gd`, `layers.gd` `_place_local`, `light.gd` `apply`, `entity_table.h` / `EntityTableGD.gd`, `ai_fact_table.h` / `AIFactTableGD.gd`, `ai_memory_writer.h` / `AIMemory.apply` with the senses' passes, `net_codec.h` / `NetPackets.gd`, `state_store.h` / `StateStoreGD.gd`, `replay_motion_packer.h` / `ReplayMotionChannel.gd`, `crowd_batch.h` / `CrowdMover._move_batch`, `visual_placement.h` / `VisualPlacementGD.gd`, `remote_follower.h` / `TickStateComponent.follow_server_at`, `client_snapshot_decoder.h` / `NetDeltas.apply_changes` and `NetSnapshotReceiver`'s baselines, `ai_decider.*` / `AIBehaviourManager.decide()` | The same rules written twice, so every change is made and tested twice, and a third game system wanting the same speed-up adds a third copy. Kept on purpose while the library might be missing on a platform; once it ships everywhere, the GDScript copies could go. The owner's call | L |
 | One thread pool | `worker_pool.h` (nav's `WorkerPool`) and `JobScheduler` | Two sets of worker threads in one library compete on a 4-core server. Nav's tile builds could be a job kind on `JobScheduler` | M |
 | Rename `SightGeometry` | `sight_geometry.h`, with `ai/senses/SightGeometryFeeder.gd` | It's the library's thread-safe copy of the level's collision, and the crowd mover uses it for the ground; the name says sight. `WorldGeometry`, with its feeder outside `ai/`, says what it does | S |
 | Test hooks in `NavServer` | `debug_fail_tile_commits`, `debug_limit_path_corners`, `debug_log_path_steps` in `nav_server.h` (and `GroundDomain`, `PathQueue`) | Test code bound into the shipping class. A test-only build flag or subclass would keep them out | S |
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
+
+## 2026-12-05
+
+- **N1 review fixes.**
+  - `RemoteFollower`: removals during `follow()` wait for its loop to end (an entity marked `removed` is skipped and never written again), `add` is refused during it, ring lists are held by copies while an entity is placed, and the root is found again before it's written. A root `rotation:y` is set as GDScript sets it (the composed transform and `ENTRY_ROOT_ROTATION_Y` are gone). `follow` takes the newest snapshot tick: an entity left out of newer snapshots holds, with no derived velocity.
+  - `NetSnapshotBuilder::unregister_entity` drops each client's `last_sent` for the entity instead of keeping it in `unslotted`.
+  - `JobScheduler::start` checks the kind under the lock: a worker starts the snapshot builder's client pass while the main thread may add a kind.
+
+- **`ClientSnapshotDecoder` (stage one).** New class (`client_snapshot_decoder.h/.cpp`): a client's baselines, a ring per entity in an `unordered_map`, and `rebuild` / `apply_changes`, the twins of `NetSnapshotReceiver.rebuild_with_layout` and `NetDeltas.apply_changes` with `apply_int_patch` and `apply_record_patch` (a record section re-sorted with Godot's own `Array.sort`, as GDScript sorts it). A record patch removing something that isn't a record is refused (and `NetDeltas` now refuses it too).
+
+- **`RemoteFollower`: the derived velocity of a one-snapshot pair** comes from that snapshot and the one received before it, as `TickStateComponent._derive_velocity` now does, so an entity extrapolating without a sent velocity keeps moving.
+
+- **`RemoteFollower`: a client's snapshot-drawn entities placed in one call a tick (N1).** New class (`remote_follower.h/.cpp`), the twin of `TickStateComponent.follow_server_at`. Per entity: a ring mirroring the component's (the same `Array`s), its write cache, the derived velocity and the refresh turn. `follow(render_tick, allow_extrapolation, tick_dt)` places every entity, extrapolating past the newest snapshot as `_extrapolate` does, and returns the ones it let go of because a node it writes was freed. `set_derived_velocity` carries on from GDScript's when it takes an entity over. Blends use GDScript's types (a vector's weight as `real_t`, floats as double), so values match bit for bit. Root `position` and `rotation:y` go in one transform write; plain properties use `set`, others `set_indexed`. Tells a pawn's `VisualPlacement` slot directly (`HOOK_PLACEMENT`) or calls `_on_network_interpolated` (`HOOK_CALL`).
+
+- **`NetSnapshotBuilder`: flat records, two passes (N1).**
+  - **Records:** `PeerState` is a `std::vector<Slot>` by entity slot, plus `unslotted`, for ids with no slot. Slots are taken at `register_entity`, freed at `unregister_entity` and reused, and records grow with the registry (`grow_slots`).
+  - **Passes:** `decide_entity`, the entity pass (job kind "snapshot entity pass"), writes each client's `Decision` and fills `m_encodings` per entity. `assemble`, the client pass ("snapshot builds"), makes each client's packets. `build_here` runs both on one thread. The sharded encoding cache is gone. The entity pass's last batch starts the client pass (`m_client_job`).
+  - **Diagnostics:** `get_entity_slot` reports an entity's slot.
+
+- **Builds without Godot allocations for bytes (N1).** `NetCodec.encode_entity_into` writes into a `std::vector` and reuses the codec's scratch rows; `encode_entity` wraps it. `NetSnapshotBuilder`'s `Encoded.bytes` and `Built.packets` are `std::vector`s, made into `PackedByteArray`s only on the main thread (`packets_of`).
+
+- **`NetSnapshotBuilder.relevancy_changes_batch` (N1 step 5):** several clients' relevancy passes as one job run (kind "relevancy passes"), with positions read on the calling thread first. `relevancy_pass` is the shared core, into plain lists.
+
+- **`net_pack` and packing in the builds (N1 step 4).** `netpack::pack` / `unpack` (`net_pack.h`): the game's own compression of a snapshot part, an adaptive binary range coder over each byte's bit tree in 4 contexts. `NetCodec.pack_part` / `unpack_part` are static bindings. `NetSnapshotBuilder.set_pack_parts`: each build job packs its client's parts (`Built.packed`), and `send_kept_builds` sends them packed where smaller. `PROTOCOL_VERSION` is 12.
+
+- **`NetSnapshotBuilder.introduction_order` (N1 step 3):** a client's introduction order, ranked as `NetRelevancy._introduction_order` ranks it (own first, then distance weighted by facing, ties by id), with only the first `limit` sorted. It uses the positions the relevancy pass reads once a tick (`refresh_positions`, split out of `relevancy_changes`).
+
+- **`NetSnapshotBuilder` sends to ENet (N1 step 1).** `link_peer` / `unlink_peer` / `is_linked` keep each client's `ENetPacketPeer`. `send_kept_builds` finishes the builds and hands the parts to ENet framed as `SceneMultiplayer.send_bytes` frames them, returning totals plus the unlinked clients' results; `get_last_send_timing` gives the wait and the hand-off, in microseconds. `remove_peer` unlinks at once. The totals are filled before going in the result: a packed array goes in by copy on write, so later writes didn't reach it.
 
 ## 2026-12-04
 
