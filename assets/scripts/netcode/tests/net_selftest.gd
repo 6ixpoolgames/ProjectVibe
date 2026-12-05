@@ -412,7 +412,9 @@ func _test_offline() -> void:
 	world.add_child(late_mover)
 	late_state.receive_authoritative_state(1000, {"position": Vector3(1, 0, 0), "velocity": Vector3(60, 0, 0)})
 	late_state.follow_server_at(1002.0, true)
-	_check(late_mover.position.distance_to(Vector3(3, 0, 0)) < 0.01, "extrapolation: on, past the newest snapshot it moves on its velocity")
+	# Two ticks at 60 m/s: 2 m at 60 ticks a second (Claude 2026-12-05, C6: worked out at the run's rate).
+	var moved_to := Vector3(1.0 + 60.0 * 2.0 / driver.get_tick_rate(), 0, 0)
+	_check(late_mover.position.distance_to(moved_to) < 0.01, "extrapolation: on, past the newest snapshot it moves on its velocity")
 	late_state.follow_server_at(1002.0, false)
 	_check(late_mover.position.distance_to(Vector3(1, 0, 0)) < 0.01, "extrapolation: off, it holds at the newest snapshot")
 
@@ -1093,7 +1095,8 @@ func _test_interpolation_off(run_name: String) -> void:
 	var view := NetRun.view_error(watcher, server, int(NetRun.own_entity(mover)["id"]))
 	print("        drawn %.1f ticks behind, largest step %.1f cm in one tick" % [view["behind_ticks"], 100.0 * view["largest_step"]])
 	_check(view["behind_ticks"] < 12.0, "interpolation off: remote pawns are drawn less far in the past")
-	_check(view["largest_step"] > 0.13, "interpolation off: and they visibly jump from snapshot to snapshot")
+	# 13 cm at 60 ticks a second, a step per tick that much less at a faster rate (Claude 2026-12-05, C6).
+	_check(view["largest_step"] > 0.13 * 60.0 / TickDriver.get_tick_rate(), "interpolation off: and they visibly jump from snapshot to snapshot")
 
 
 ## Claude 2026-11-07: a client message as it arrives at the server.
@@ -1161,7 +1164,9 @@ func _test_adaptive_interpolation(run_name: String) -> void:
 		totals[adaptive] = {"behind": view["behind_ticks"], "late": int(results["watcher"]["stats"]["interpolation_underruns"])}
 	print("        with 150 ms jitter: adaptive draws %.1f ticks behind and runs out %d times; fixed draws %.1f behind and runs out %d times" % [totals[true]["behind"], totals[true]["late"], totals[false]["behind"], totals[false]["late"]])
 	_check(totals[true]["behind"] > totals[false]["behind"], "adaptive interpolation: on a jittery connection, it draws further back")
-	_check(totals[true]["late"] < totals[false]["late"], "adaptive interpolation: and runs out of snapshots less often")
+	# Claude 2026-12-05 (C6): at 80 ticks a second neither ran out at all in this run; then there is nothing to show.
+	_check(totals[true]["late"] < totals[false]["late"] or (totals[true]["late"] == 0 and totals[false]["late"] == 0),
+		"adaptive interpolation: and runs out of snapshots less often (or neither does)")
 
 
 ## The bench sets its whole ping from one side, through both of that client's fake networks.

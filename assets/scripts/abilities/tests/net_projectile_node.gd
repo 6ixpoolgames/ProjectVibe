@@ -4,7 +4,7 @@
 ## bolts hit and some miss. Every machine writes what it saw: bolts spawned and despawned, hits, Health, its pawns' positions each tick
 ## and its rollbacks.
 ##
-## Settings (after --): --role=server|client, --port, --name, --out, --seconds=12, --shooters=3, --fire-every=90 (ticks between one
+## Settings (after --): --role=server|client, --port, --name, --out, --seconds=12, --shooters=3, --fire-every=90 (ticks at 60 a second between one
 ## shooter's shots), --fire-until (seconds), --latency, --jitter, --loss (the fake network, each way), --conditions-seed.
 extends Node
 
@@ -147,7 +147,7 @@ func _on_before_tick(_dt: float, tick: int) -> void:
 		return
 	if Time.get_ticks_msec() - _started_msec > int(float(settings.get("fire-until", 1000)) * 1000.0):
 		return # the clients are about to leave: no hit they won't see
-	var every := int(settings.get("fire-every", 90))
+	var every := TickDriver.ticks_at_rate(int(settings.get("fire-every", 90))) # at 60 a second, as the abilities' cooldowns are (C6)
 	for i in _shooters.size():
 		var shooter := _shooters[i]
 		if not is_instance_valid(shooter) or (tick + i * every / _shooters.size()) % every != 0:

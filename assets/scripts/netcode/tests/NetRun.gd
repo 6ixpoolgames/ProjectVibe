@@ -72,8 +72,9 @@ static func run(owner: Node, run_name: String, machines: Dictionary, port: int, 
 			arguments.append("--build-id=netrun-%d-%s" % [OS.get_process_id(), run_name])
 		# Claude 2026-11-09 (scaling spec step 6): a test run with "-- --tick-rate=30" runs its machines at that rate too. The server
 		# chooses it; clients get it in the handshake anyway.
+		# Claude 2026-12-05 (C6): unless the scenario gives a machine its own rate (a test of a server at another rate): that wins.
 		for user_argument in OS.get_cmdline_user_args():
-			if user_argument.begins_with("--tick-rate="):
+			if user_argument.begins_with("--tick-rate=") and not settings.has("tick-rate"):
 				arguments.append(user_argument)
 		longest = maxf(longest, float(settings.get("seconds", 8)) + float(settings.get("delay", 0)))
 		pids[machine_name] = OS.create_process(OS.get_executable_path(), arguments, false)
