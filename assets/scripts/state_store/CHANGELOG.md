@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 | Typed columns instead of Variants | `Layout::cells` in `state_store.h`, `_Layout.cells` in the twin, `StateStoreGD` | Each cell is a Variant, so any value fits (today's state lists hold arrays and dictionaries). Worker jobs (sensing, snapshot encoding, replay packing) want plain typed lanes they can read without the engine. Comes with the first job that reads the store | M |
 
+## 2026-12-05
+
+- **The readers lock is gone (C6).** Only the snapshot builder's overlapped mode read rows while the main thread committed; that mode is cut, so `clear`, `set_depth`, `define_layout`, `add_entity` and `remove_entity` no longer wait for readers. The store's depth now comes from the tick driver's history window (`TickDriver.get_history_depth`).
+
 ## 2026-12-04
 
 - **A readers lock on the C++ store (netcode C5 step D).** `StateStore.readers_lock()`: snapshot builds on worker threads read rows of this tick and older while the main thread runs the next tick. They hold it shared; clearing, a depth or layout change, adding and removing an entity hold it exclusively and wait for them. The commit isn't locked: it writes only the next frame, which no reader reads (baselines are at most 48 ticks old, the depth 64). C++ only; the GDScript twin has no workers.

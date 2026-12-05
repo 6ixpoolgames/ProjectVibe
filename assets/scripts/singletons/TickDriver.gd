@@ -73,13 +73,14 @@ const REFERENCE_RATE := 60
 @export var physics_follows_tick_rate := true
 ## False pauses ticking.
 @export var active: bool = true
-## Ticks of history [member store] keeps: the deepest any reader needs (rollback, lag compensation, snapshot baselines). Applies while
-## the store is empty, so set it before entities arrive.
-@export_range(8, 1024, 1) var history_depth: int = 64:
+## Ticks of history [member store] keeps: the deepest any reader needs (rollback, lag compensation, snapshot baselines). 0 (the
+## default) sizes it from the history window at this tick rate ([method get_history_ticks]): 64 at 60 a second, 128 at 80. Applies while
+## the store is empty, so set it (and the tick rate) before entities arrive.
+@export_range(0, 1024, 1) var history_depth: int = 0:
 	set(value):
 		history_depth = value
 		if store:
-			store.set_depth(value)
+			store.set_depth(get_history_depth())
 ## On, the start of each tick checks every bound entity's nodes still hold what the last commit recorded, and warns about the ones that
 ## don't: something wrote around the store (state store spec 4). Costs a read of every gathered value; for finding such writes.
 @export var verify_store_each_tick := false
@@ -305,7 +306,7 @@ func register(participant: Object, order: int = 0) -> void:
 func replace_store(new_store: Object) -> void:
 	if new_store == null:
 		new_store = ClassDB.instantiate(&"StateStore") if use_native_store and ClassDB.class_exists(&"StateStore") else StateStoreGD.new()
-	new_store.set_depth(history_depth)
+	new_store.set_depth(get_history_depth())
 	store = new_store
 
 
@@ -469,6 +470,28 @@ func step() -> void:
 ## Ticks per second this match runs at.
 func get_tick_rate() -> int:
 	return _rate
+
+
+## The oldest past tick netcode reaches for, counted in ticks at 60 a second (0.8 s): a snapshot delta's baseline may be this old. The
+## histories (the store, each TickStateComponent's rings, a client's baselines) are sized from it, at this match's rate.
+const BASELINE_WINDOW_TICKS := 48
+## Room past that window, counted at 60 a second, so a ring never wraps onto a baseline still in use.
+const HISTORY_MARGIN_TICKS := 16
+
+
+## The oldest baseline a snapshot delta may use, in ticks at this rate: [constant BASELINE_WINDOW_TICKS] converted once.
+func get_baseline_age() -> int:
+	return ticks_at_rate(BASELINE_WINDOW_TICKS)
+
+
+## Ticks a history ring holds at this rate: the baseline window and its margin, rounded up to a power of two (64 at 60, 128 at 80).
+func get_history_ticks() -> int:
+	return nearest_po2(get_baseline_age() + ticks_at_rate(HISTORY_MARGIN_TICKS))
+
+
+## Ticks of history the store keeps: [member history_depth], or [method get_history_ticks] when that's 0.
+func get_history_depth() -> int:
+	return history_depth if history_depth > 0 else get_history_ticks()
 
 
 ## A setting counted in ticks at the reference rate (60 a second) as ticks at this match's rate, so it lasts the same time: round(ticks
@@ -733,53 +756,10 @@ func _run_tick(dt: float) -> void:
 	before_tick.emit(dt, tick)
 	mark = _profile_phase(&"before_tick", mark)
 	_in_phases = true # rollback is refused from here until the phases end
-	# Profiling (PerfScopes.detailed): the same phases, each participant's call timed by its kind. A separate path, so the plain one
-	# below pays nothing for it.
-	if PerfScopes.detailed and PerfScopes.enabled:
-		_run_phases_timed(dt, mark, tick_started)
-		return
-	# A participant with a due_tick (a pawn on a load step) isn't called before it: pawns grouped by step (state store spec 9).
-	for i in _input.size():
-		var p = _input[i] # untyped: a freed one can't go in an Object variable, and is dropped below
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _input_due[i] == 1 and p.due_tick > tick:
-			continue
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_input(dt, tick)
-	mark = _profile_phase(&"input", mark)
-	# Inputs are saved here, after all of them are written and before simulate can consume them
-	for p in _capture:
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_capture_input(tick)
-	mark = _profile_phase(&"capture", mark)
-	_in_simulate = true
-	for i in _simulate.size():
-		var p = _simulate[i]
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _simulate_due[i] == 1 and p.due_tick > tick:
-			continue
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_simulate(dt, tick)
-	_in_simulate = false
-	var hits_started := PerfScopes.begin() # timed for diagnostics, as pawn.hits
-	if scheduler.run_due(TickScheduler.Point.AFTER_SIMULATE, tick) > 0: # hits booked during simulate, in a fixed order (pawn spec 15.1)
-		PerfScopes.end(&"pawn.hits", hits_started)
-	after_simulate.emit(dt, tick)
-	mark = _profile_phase(&"simulate", mark)
-	for p in _record:
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_record(tick)
-	mark = _profile_phase(&"record", mark)
-	_finish_tick_phases(dt, mark, tick_started)
+	_run_phases(dt, mark, tick_started, PerfScopes.detailed and PerfScopes.enabled)
 
 
-# The tick's end, shared by the plain and the timed phases: the commit, after_tick, the load ladder.
+# The tick's end, after its phases: the commit, after_tick, the load ladder.
 func _finish_tick_phases(dt: float, mark: int, tick_started: int) -> void:
 	_commit(tick)
 	mark = _profile_phase(&"commit", mark)
@@ -794,29 +774,38 @@ func _finish_tick_phases(dt: float, mark: int, tick_started: int) -> void:
 	_note_tick_cost(Time.get_ticks_usec() - tick_started, dt) # the load ladder
 
 
-# _run_tick's phases with every participant's call timed, for profiling (PerfScopes.detailed): each call adds to
-# "driver.<phase>.<kind>", the kind being the participant's class (a pawn's: pawn_ai or pawn_player, as it is on that tick), and each
-# participant passed over before its due_tick counts a call of "driver.<phase>.not_due" with no time. The phases' own timing
-# (profile) and order are as in _run_tick.
-func _run_phases_timed(dt: float, mark: int, tick_started: int) -> void:
+# The tick's phases: input, capture, simulate (then hits and after_simulate), record, then _finish_tick_phases. A participant with a
+# due_tick (a pawn on a load step) isn't called before it: pawns grouped by step (state store spec 9). With timed on, for profiling
+# (PerfScopes.detailed), each call adds to "driver.<phase>.<kind>", the kind being the participant's class (a pawn's: pawn_ai or
+# pawn_player, as it is on that tick), and each participant passed over before its due_tick counts a call of "driver.<phase>.not_due"
+# with no time. One loop for both, so they can't drift apart; the plain path pays a branch per call.
+func _run_phases(dt: float, mark: int, tick_started: int, timed: bool) -> void:
 	for i in _input.size():
-		var p = _input[i]
+		var p = _input[i] # untyped: a freed one can't go in an Object variable, and is dropped below
 		if not is_instance_valid(p):
 			_dirty = true
 		elif _input_due[i] == 1 and p.due_tick > tick:
-			PerfScopes.add(&"driver.input.not_due", 0)
+			if timed:
+				PerfScopes.add(&"driver.input.not_due", 0)
 		elif _removed_now.is_empty() or not _removed_now.has(p):
-			var started := Time.get_ticks_usec()
-			p._tick_input(dt, tick)
-			PerfScopes.end(_timed_name(&"input", p), started)
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_input(dt, tick)
+				PerfScopes.end(_timed_name(&"input", p), started)
+			else:
+				p._tick_input(dt, tick)
 	mark = _profile_phase(&"input", mark)
+	# Inputs are saved here, after all of them are written and before simulate can consume them
 	for p in _capture:
 		if not is_instance_valid(p):
 			_dirty = true
 		elif _removed_now.is_empty() or not _removed_now.has(p):
-			var started := Time.get_ticks_usec()
-			p._tick_capture_input(tick)
-			PerfScopes.end(_timed_name(&"capture", p), started)
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_capture_input(tick)
+				PerfScopes.end(_timed_name(&"capture", p), started)
+			else:
+				p._tick_capture_input(tick)
 	mark = _profile_phase(&"capture", mark)
 	_in_simulate = true
 	for i in _simulate.size():
@@ -824,14 +813,18 @@ func _run_phases_timed(dt: float, mark: int, tick_started: int) -> void:
 		if not is_instance_valid(p):
 			_dirty = true
 		elif _simulate_due[i] == 1 and p.due_tick > tick:
-			PerfScopes.add(&"driver.simulate.not_due", 0)
+			if timed:
+				PerfScopes.add(&"driver.simulate.not_due", 0)
 		elif _removed_now.is_empty() or not _removed_now.has(p):
-			var started := Time.get_ticks_usec()
-			p._tick_simulate(dt, tick)
-			PerfScopes.end(_timed_name(&"simulate", p), started)
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_simulate(dt, tick)
+				PerfScopes.end(_timed_name(&"simulate", p), started)
+			else:
+				p._tick_simulate(dt, tick)
 	_in_simulate = false
-	var hits_started := PerfScopes.begin()
-	if scheduler.run_due(TickScheduler.Point.AFTER_SIMULATE, tick) > 0:
+	var hits_started := PerfScopes.begin() # timed for diagnostics, as pawn.hits
+	if scheduler.run_due(TickScheduler.Point.AFTER_SIMULATE, tick) > 0: # hits booked during simulate, in a fixed order (pawn spec 15.1)
 		PerfScopes.end(&"pawn.hits", hits_started)
 	after_simulate.emit(dt, tick)
 	mark = _profile_phase(&"simulate", mark)
@@ -839,9 +832,12 @@ func _run_phases_timed(dt: float, mark: int, tick_started: int) -> void:
 		if not is_instance_valid(p):
 			_dirty = true
 		elif _removed_now.is_empty() or not _removed_now.has(p):
-			var started := Time.get_ticks_usec()
-			p._tick_record(tick)
-			PerfScopes.end(_timed_name(&"record", p), started)
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_record(tick)
+				PerfScopes.end(_timed_name(&"record", p), started)
+			else:
+				p._tick_record(tick)
 	mark = _profile_phase(&"record", mark)
 	_finish_tick_phases(dt, mark, tick_started)
 
@@ -849,7 +845,7 @@ func _run_phases_timed(dt: float, mark: int, tick_started: int) -> void:
 var _timed_names := {} # "<phase>" -> {kind: the scope's name}, made as kinds turn up
 
 
-# The scope a participant's call is timed under in _run_phases_timed: "driver.<phase>.<kind>". A pawn's kind is pawn_player while a
+# The scope a participant's call is timed under in _run_phases (timed): "driver.<phase>.<kind>". A pawn's kind is pawn_player while a
 # player has it, else pawn_ai with an AI, else pawn; anything else's is its script's class name (or its engine class).
 func _timed_name(phase: StringName, p: Object) -> StringName:
 	var kind: StringName
@@ -972,6 +968,10 @@ func _refresh_rate() -> void:
 		r = Engine.physics_ticks_per_second
 	_rate = maxi(1, r)
 	_apply_physics_rate()
+	# The history follows the rate. Only while the store is empty (set_depth refuses otherwise): a match's rate is set before its
+	# entities arrive (a client's at the server's WELCOME).
+	if store and history_depth <= 0:
+		store.set_depth(get_history_depth())
 
 
 # Sets Godot's physics rate and catch-up limit to the driver's. Only the autoload (not a test's own driver), and only in the tree.

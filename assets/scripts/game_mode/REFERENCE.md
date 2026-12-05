@@ -245,7 +245,7 @@ Its AI can sense and decide less often too (`AIManager.interval_floor_ticks`): a
 ### Settings and properties
 
 - `edge_margin: float` = `2.0`: How close a pawn may get to unbuilt ground, in metres. It has to be further than the pawn moves between its checks, about 0.5 m for a walking pawn at the default of 6 ticks.
-- `spread_over_ticks: int` = `6`: Each pawn is checked once in this many ticks (physics frames without the tick driver), so a big horde isn't all checked at once.
+- `spread_over_ticks: int` = `6`: Each pawn is checked once in this many ticks, at 60 a second (converted to the tick rate), so a big horde isn't all checked at once.
 - `max_checks_per_tick: int` = `500`: The most pawns checked in one tick, however many there are. A very large horde takes longer to get through, so with a lot of fast pawns, raise edge_margin too. A removed chunk is always handled at once, so this only delays walking to an edge.
 - `steps_by_distance: bool` = `true`: On, AI pawns far from every viewer run every 2nd or 4th tick (pawn spec 8.21). Off, distance changes nothing (the load ladder still applies).
 - `full_rate_within_chunks: float` = `2.0`: Within this many chunks of the nearest viewer, an AI pawn runs every tick. Counted in whole rings of chunks.

@@ -29,7 +29,7 @@ signal ai_activated(pawn: Node3D)
 ## How close a pawn may get to unbuilt ground, in metres. It has to be further than the pawn moves between its checks,
 ## about 0.5 m for a walking pawn at the default of 6 ticks.
 @export var edge_margin := 2.0
-## Each pawn is checked once in this many ticks (physics frames without the tick driver), so a big horde isn't all checked at once.
+## Each pawn is checked once in this many ticks, at 60 a second (converted to the tick rate), so a big horde isn't all checked at once.
 @export_range(1, 60, 1) var spread_over_ticks := 6
 ## The most pawns checked in one tick, however many there are. A very large horde takes longer to get through, so with a lot of fast
 ## pawns, raise edge_margin too. A removed chunk is always handled at once, so this only delays walking to an edge.
@@ -219,7 +219,7 @@ func _check_pawns() -> void:
 		for pawn: Variant in _pawns:
 			if is_instance_valid(pawn):
 				_check_pawn(pawn)
-	var count := mini(ceili(float(_pawns.size()) / spread_over_ticks), max_checks_per_tick)
+	var count := mini(ceili(float(_pawns.size()) / TickDriver.ticks_at_rate(spread_over_ticks)), max_checks_per_tick)
 	for i in count:
 		if _pawns.is_empty():
 			return

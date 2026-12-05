@@ -20,9 +20,6 @@ var _builder: Object = null
 var _dirty := {} # entity id -> NetworkEntity: to register (again) at the next snapshot, in the order they were marked
 var _polled := {} # entity id -> NetworkEntity: sync properties, custom state, or predicted (its input goes to other clients)
 var _owned := {} # entity id -> NetworkEntity: owned by a player, whose missed inputs each snapshot reports
-# WORKERS_OVERLAPPED: the snapshot whose builds are still running on workers, collected and sent at the start of the next tick's
-# sending (collect_overlapped): [tick, the peers in build order]; empty with none.
-var _overlapped: Array = []
 var _last_handoff_usec := 0 # the last _finish_and_send's handing to ENet and flushing, for the profile's send.packets
 
 
@@ -56,9 +53,6 @@ func forget(entity_id: int) -> void:
 
 ## Forgets every entity and the kept builder (the session ended).
 func clear() -> void:
-	if _builder and _builder.is_building():
-		_builder.finish_kept_builds() # nothing may still read the store when it goes; the results go nowhere
-	_overlapped = []
 	_builder = null
 	_dirty.clear()
 	_polled.clear()
@@ -89,22 +83,6 @@ func _kept_builder() -> Object:
 			if not info.dropping:
 				link_peer(peer)
 	return _builder
-
-
-## Server, WORKERS_OVERLAPPED: the last snapshot, built on workers while this tick ran, sent now (NetworkSession calls it at the start of
-## a tick's sending, before relevancy and this tick's own snapshot). A client gone meanwhile gets nothing. Nothing when none is pending.
-func collect_overlapped() -> void:
-	if _overlapped.is_empty() or _builder == null:
-		_overlapped = []
-		return
-	var peers: PackedInt64Array = _overlapped[1]
-	_overlapped = []
-	var totals := _finish_and_send(peers)
-	session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + totals[0]
-	session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + totals[1]
-	session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + totals[2]
-	session.stats["snapshots_sent"] += totals[3]
-	session.stats["snapshot_bytes"] += totals[4]
 
 
 # The builds finished and sent: straight to ENet from C++ for every linked client (link_peer), unless a packet_filter must see each
@@ -318,7 +296,7 @@ func send(tick: int) -> void:
 			var sent_parts: Dictionary = info.sent_parts
 			sent_parts[tick] = built["part_ids"]
 			for old_tick: int in sent_parts.keys():
-				if old_tick < tick - session.DELTA_MAX_BASELINE_AGE:
+				if old_tick < tick - session.get_baseline_age():
 					sent_parts.erase(old_tick)
 		if profiling:
 			build_usec += Time.get_ticks_usec() - build_started
@@ -333,19 +311,16 @@ func send(tick: int) -> void:
 	if on_workers and not requests.is_empty():
 		var build_started := Time.get_ticks_usec() if profiling else 0
 		builder.start_kept_builds(requests)
-		if session.snapshot_build_mode == NetworkSessionSingleton.SnapshotBuildMode.WORKERS_OVERLAPPED:
-			_overlapped = [tick, request_peers] # sent at the start of the next tick's sending
-		else:
-			# The main thread runs what's left, waits, then hands the parts to ENet (one profile part: in C++ they're one call).
-			var totals := _finish_and_send(request_peers)
-			if profiling:
-				build_usec += Time.get_ticks_usec() - build_started - _last_handoff_usec
-				packets_usec += _last_handoff_usec
-			skipped += totals[0]
-			not_due += totals[1]
-			without_room += totals[2]
-			sent += totals[3]
-			entity_bytes += totals[4]
+		# The main thread runs what's left, waits, then hands the parts to ENet (one profile part: in C++ they're one call).
+		var totals := _finish_and_send(request_peers)
+		if profiling:
+			build_usec += Time.get_ticks_usec() - build_started - _last_handoff_usec
+			packets_usec += _last_handoff_usec
+		skipped += totals[0]
+		not_due += totals[1]
+		without_room += totals[2]
+		sent += totals[3]
+		entity_bytes += totals[4]
 	session.stats["entities_left_out"] = int(session.stats.get("entities_left_out", 0)) + skipped
 	session.stats["entities_not_due"] = int(session.stats.get("entities_not_due", 0)) + not_due
 	session.stats["entities_without_room"] = int(session.stats.get("entities_without_room", 0)) + without_room
@@ -391,14 +366,14 @@ func _prepare_snapshot(tick: int, builder: Object) -> Array:
 
 # This snapshot on the kept builder: its settings, and its entities from the registry (those replicated with a row this tick).
 func _begin_kept(builder: Object, tick: int) -> void:
-	builder.begin_registered(session._codec, session._driver.store, tick, session.delta_snapshots_enabled, session.DELTA_MAX_BASELINE_AGE,
-		session.skip_unchanged_entities, session.unchanged_refresh_ticks, session.SNAPSHOT_PART_BYTES, session.MAX_SNAPSHOT_PARTS,
+	builder.begin_registered(session._codec, session._driver.store, tick, session.delta_snapshots_enabled, session.get_baseline_age(),
+		session.skip_unchanged_entities, session.get_unchanged_refresh(), session.SNAPSHOT_PART_BYTES, session.MAX_SNAPSHOT_PARTS,
 		session.DELTA_ID_BIT, session.DELTA_MASK_BITS)
-	builder.set_send_rates(session.send_rate_near_distance, session.send_rate_far_distance, session.slowest_send_interval,
+	builder.set_send_rates(session.send_rate_near_distance, session.send_rate_far_distance, session.get_slowest_send_interval(),
 		session.get_snapshot_interval())
-	builder.set_unacked_full_ticks(session.unacked_full_baseline_ticks)
+	builder.set_unacked_full_ticks(session.get_unacked_full_window())
 	builder.set_like_entity_deltas(session.deltas_from_like_entities)
-	builder.set_pack_parts(session.pack_packets and session._codec != null) # packed in the build jobs (send_kept_builds)
+	builder.set_pack_parts(session._codec != null) # packed in the build jobs (send_kept_builds)
 
 
 # An entity's lists beside its state for this snapshot ([method _side_lists]), noting in extras_changed_at the tick its sync and custom
@@ -410,27 +385,6 @@ func _side_lists_noting_changes(entity: NetworkEntity, tick: int) -> Array:
 		extras_sent[entity.entity_id] = extras
 		extras_changed_at[entity.entity_id] = tick
 	return _side_lists(entity, tick, extras[0], extras[1])
-
-
-# A C++ builder for one snapshot of these entities, added one by one, or null when the library or the C++ state store isn't there. The
-# tests compare it with _build_for_peer_gd on cases made by hand (an entity may be added more than once).
-func _native_builder(tick: int, in_snapshot: Array[NetworkEntity], lists_of: Dictionary) -> Object:
-	if session._codec == null or not ClassDB.class_exists(&"NetSnapshotBuilder") or in_snapshot.is_empty() \
-			or not ClassDB.is_parent_class(in_snapshot[0].state.get_store().get_class(), &"StateStore"):
-		return null
-	var builder: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
-	builder.begin(session._codec, in_snapshot[0].state.get_store(), tick, session.delta_snapshots_enabled, session.DELTA_MAX_BASELINE_AGE,
-		session.skip_unchanged_entities, session.unchanged_refresh_ticks, session.SNAPSHOT_PART_BYTES, session.MAX_SNAPSHOT_PARTS,
-		session.DELTA_ID_BIT, session.DELTA_MASK_BITS)
-	builder.set_send_rates(session.send_rate_near_distance, session.send_rate_far_distance, session.slowest_send_interval,
-		session.get_snapshot_interval())
-	builder.set_unacked_full_ticks(session.unacked_full_baseline_ticks)
-	builder.set_like_entity_deltas(session.deltas_from_like_entities)
-	for entity: NetworkEntity in in_snapshot:
-		builder.add_entity(entity.entity_id, entity.state.get_store_handle(), entity.owner_peer, entity.is_predicted or session.default_predicted,
-			entity.state.get_state_encodings(), entity.state.get_hidden_entries(true), entity.state.get_hidden_entries(false),
-			lists_of[entity.entity_id], int(extras_changed_at.get(entity.entity_id, tick)), entity.get_position_or_null(), entity.kind)
-	return builder
 
 
 ## One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each
@@ -468,7 +422,7 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 		var predicted := entity.is_predicted or session.default_predicted
 		var simulates := predicted or entity.owner_peer == peer
 		var baseline: int = baselines.get(entity.entity_id, -1) if session.delta_snapshots_enabled else -1
-		if baseline >= tick or tick - baseline > session.DELTA_MAX_BASELINE_AGE:
+		if baseline >= tick or tick - baseline > session.get_baseline_age():
 			baseline = -1
 		if baseline >= 0 and baseline < int(info.view_since.get(entity.entity_id, -1)):
 			baseline = -1
@@ -476,7 +430,7 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 		var unacked := false
 		if baseline < 0 and session.delta_snapshots_enabled and fulls.has(entity.entity_id):
 			var full_at := int(fulls[entity.entity_id])
-			if full_at < tick and tick - full_at <= session.unacked_full_baseline_ticks \
+			if full_at < tick and tick - full_at <= session.get_unacked_full_window() \
 					and full_at >= int(info.view_since.get(entity.entity_id, -1)):
 				baseline = full_at
 				unacked = true
@@ -490,7 +444,7 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 				continue
 		# Unchanged since its baseline by the store's own record (last_change_tick), the baseline row still held: left out without
 		# encoding it, as it would be below once encoded. Twin of NetSnapshotBuilder's.
-		if baseline >= 0 and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
+		if baseline >= 0 and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.get_unchanged_refresh() \
 				and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
 			var store: Object = entity.state.get_store()
 			var handle := entity.state.get_store_handle()
@@ -507,7 +461,7 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 			made = encoded[key]
 		# Nothing changed since its baseline, which is recent and acknowledged: left out (B). Its baseline isn't refreshed, so it goes
 		# again later. Not against an unacknowledged full: if that was lost, the client has nothing of it.
-		if made[1] and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.unchanged_refresh_ticks \
+		if made[1] and not unacked and session.skip_unchanged_entities and not simulates and tick - baseline < session.get_unchanged_refresh() \
 				and int(extras_changed_at.get(entity.entity_id, tick)) <= baseline:
 			skipped += 1
 			continue
@@ -579,7 +533,7 @@ func like_entity_baseline(entity: NetworkEntity, peer: int, info: NetworkSession
 		if (other.is_predicted or session.default_predicted or other.owner_peer == peer) != simulates:
 			continue
 		var at := int(info.baselines.get(other.entity_id, -1))
-		if at < 0 or at >= tick or tick - at > session.DELTA_MAX_BASELINE_AGE or at < int(info.view_since.get(other.entity_id, -1)):
+		if at < 0 or at >= tick or tick - at > session.get_baseline_age() or at < int(info.view_since.get(other.entity_id, -1)):
 			continue
 		if at > best_tick:
 			best = other
@@ -588,12 +542,12 @@ func like_entity_baseline(entity: NetworkEntity, peer: int, info: NetworkSession
 
 
 ## How many snapshots apart an entity at position goes to a client seeing from viewer (null: every snapshot): every one within
-## [member NetworkSessionSingleton.send_rate_near_distance], growing to [member NetworkSessionSingleton.slowest_send_interval] at
+## [member NetworkSessionSingleton.send_rate_near_distance], growing to [method NetworkSessionSingleton.get_slowest_send_interval] at
 ## [member NetworkSessionSingleton.send_rate_far_distance], the distance weighted by facing when the client has sent its view (in front
 ## as it is, to the side twice, behind three times). Worked out in doubles from the vectors' parts, the same as NetSnapshotBuilder's
 ## send_interval, so the twins agree to the bit. Twin of that.
 func send_interval(position: Variant, viewer: Variant, has_view: bool, view_yaw: float) -> int:
-	var slowest := session.slowest_send_interval
+	var slowest := session.get_slowest_send_interval()
 	if slowest <= 1 or not (position is Vector3) or not (viewer is Vector3):
 		return 1
 	var dx: float = position.x - viewer.x
@@ -769,4 +723,6 @@ func margins_to_report(info: NetworkSessionSingleton.PeerRecord, tick: int) -> P
 	if margins.is_empty():
 		return PackedInt32Array([session.NO_MARGIN, session.NO_MARGIN])
 	# The long check only counts once it covers the whole 5 seconds. A few calm packets prove nothing.
-	return PackedInt32Array([margins.slice(-session.MARGIN_SHORT_WINDOW).min(), margins.min() if margins.size() >= session.MARGIN_LONG_WINDOW else session.NO_MARGIN])
+	var short_window: int = session._driver.ticks_at_rate(session.MARGIN_SHORT_WINDOW)
+	var long_window: int = session._driver.ticks_at_rate(session.MARGIN_LONG_WINDOW)
+	return PackedInt32Array([margins.slice(-short_window).min(), margins.min() if margins.size() >= long_window else session.NO_MARGIN])

@@ -17,6 +17,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **SignificanceManager: `spread_over_ticks` is in ticks at 60 a second (C6)**, converted to the tick rate when the checks are spread.
+
 - **AI intervals on the `SignificanceManager`** (simulation profiling, Phase B): `ai_interval_at_step_2_ticks`, `ai_interval_at_step_4_ticks`, and `distant_beyond_chunks` (8) with `distant_ai_interval_ticks`, in ticks at 60 a second, set each AI's `interval_floor_ticks` as its step is set: its sensing passes, refreshes and regular decisions come at most that often. Why: profiling showed a pawn running every 4th tick still senses and decides as often per second as one running every tick (those are deadlines, caught up on each run), so the load ladder's step 4 saved only about 30% of the AI. All 0 by default (today's behaviour). Measured, mass battle size 45, load step 4 forced, `--light`, `--ai-intervals=10,20`: 11.88 -> 10.24 ms a tick (input 5.68 -> 4.13), deaths in the fight about the same. `step_for` is unchanged; `interval_floor_for(pawn)` is new.
 
 ## 2026-12-03

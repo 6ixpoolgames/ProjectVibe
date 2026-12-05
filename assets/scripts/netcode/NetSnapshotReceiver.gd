@@ -17,9 +17,10 @@ var parts_got: Dictionary = {}
 var acks_to_send: Dictionary = {}
 ## The newest tick with any part read, which input packets carry for lag compensation.
 var newest_read_tick := -1
-## Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against.
+## Entity id -> BaselineRing (a slot a tick of the history window, [method NetworkSessionSingleton.get_baseline_ring_size]): what the
+## server sent for it, to decode deltas against.
 ## Separate from the TickStateComponent's history, which a respawn clears. Kept here only when the C++ decoder isn't used
-## ([member NetworkSessionSingleton.native_snapshot_decoding]); else the decoder keeps them.
+## ([member NetworkSessionSingleton.use_native_encoding]); else the decoder keeps them.
 var baselines: Dictionary = {}
 ## Entity id -> its kind ([member NetworkEntity.kind]), from its spawn: known before it's built.
 var kinds: Dictionary = {}
@@ -38,6 +39,7 @@ var snapshot_jitter_usec := 0.0
 # the rest, and those waiting to be handed to it, are in _gd_followers and placed one by one (NetworkEntity.follow_server).
 var _follower: Object = null # RemoteFollower, or null without the C++ library
 var _decoder: Object = null # ClientSnapshotDecoder, or null without the C++ library
+var _ring_size := 0 # ticks a baseline ring holds (refresh_history_window); 0 until first set
 var _native_followers: Dictionary = {} # RemoteFollower number -> NetworkEntity
 var _gd_followers: Dictionary = {} # NetworkEntity -> true
 
@@ -48,7 +50,19 @@ func _init(owner: NetworkSessionSingleton) -> void:
 		_follower = ClassDB.instantiate(&"RemoteFollower")
 	if ClassDB.class_exists(&"ClientSnapshotDecoder"):
 		_decoder = ClassDB.instantiate(&"ClientSnapshotDecoder")
-		_decoder.setup(NetworkSessionSingleton.BASELINE_RING, NetworkSessionSingleton.DELTA_MASK_BITS)
+	refresh_history_window()
+
+
+## Sizes the baseline rings for the tick rate (the history window, [method NetworkSessionSingleton.get_baseline_ring_size]). The session
+## calls it when a client takes the server's rate; a new size forgets the baselines (none are kept before a match starts).
+func refresh_history_window() -> void:
+	var size: int = session.get_baseline_ring_size()
+	if size == _ring_size:
+		return
+	_ring_size = size
+	baselines.clear()
+	if _decoder:
+		_decoder.setup(size, NetworkSessionSingleton.DELTA_MASK_BITS)
 
 
 ## Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
@@ -218,11 +232,11 @@ func keep_baseline(entity_id: int, tick: int, values: Array) -> void:
 	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
 	if ring == null:
 		ring = NetworkSessionSingleton.BaselineRing.new()
-		ring.ticks.resize(session.BASELINE_RING)
+		ring.ticks.resize(_ring_size)
 		ring.ticks.fill(-1)
-		ring.lists.resize(session.BASELINE_RING)
+		ring.lists.resize(_ring_size)
 		baselines[entity_id] = ring
-	var slot := tick % session.BASELINE_RING
+	var slot := tick % _ring_size
 	ring.ticks[slot] = tick
 	ring.lists[slot] = values
 
@@ -232,9 +246,9 @@ func baseline_at(entity_id: int, tick: int) -> Variant:
 	if _decoding_natively():
 		return _decoder.baseline_at(entity_id, tick)
 	var ring: NetworkSessionSingleton.BaselineRing = baselines.get(entity_id)
-	if ring == null or tick < 0 or ring.ticks[tick % session.BASELINE_RING] != tick:
+	if ring == null or tick < 0 or ring.ticks[tick % _ring_size] != tick:
 		return null
-	return ring.lists[tick % session.BASELINE_RING]
+	return ring.lists[tick % _ring_size]
 
 
 ## Forgets an entity's baselines: it's gone.
@@ -252,7 +266,7 @@ func clear_baselines() -> void:
 
 
 func _decoding_natively() -> bool:
-	return _decoder != null and session.native_snapshot_decoding
+	return _decoder != null and session.use_native_encoding
 
 
 # True if a snapshot's lists for this entity have the sizes its TickStateComponent expects (state, sync, input, custom: item[1] to item[4]). An empty
@@ -389,14 +403,16 @@ func move_remote_entities() -> void:
 	var target: float = newest_snapshot_tick - interpolation_ticks()
 	if not session.interpolation_enabled:
 		session.render_tick = float(newest_snapshot_tick)
-	elif session.render_tick < 0.0 or absf(session.render_tick - target) > 30.0:
-		session.render_tick = target
+	elif session.render_tick < 0.0 or absf(session.render_tick - target) > session._driver.ticks_at_rate(30):
+		session.render_tick = target # half a second off: a jump, not a catch-up
 	else:
-		session.render_tick += 1.0 + clampf((target - session.render_tick) * 0.1, -0.1, 0.1)
+		# A tenth of the gap a tick at 60 a second, as much a second at any rate; at most 10% faster or slower than the ticks.
+		var gain: float = 0.1 * TickDriverSingleton.REFERENCE_RATE / session._driver.get_tick_rate()
+		session.render_tick += 1.0 + clampf((target - session.render_tick) * gain, -0.1, 0.1)
 	if session.interpolation_enabled and session.render_tick > newest_snapshot_tick:
 		session.stats["interpolation_underruns"] += 1
 	var extrapolating: bool = session.extrapolation_enabled
-	if _follower and session.native_remote_follow:
+	if _follower and session.use_native_encoding:
 		_hand_waiting_to_native()
 		var dropped: PackedInt64Array = _follower.follow(session.render_tick, extrapolating, session._driver.get_tick_dt(), newest_snapshot_tick)
 		for id in dropped: # a node it wrote was freed: placed here from now on

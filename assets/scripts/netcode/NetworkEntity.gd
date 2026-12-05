@@ -81,6 +81,10 @@ const HIT_HISTORY_MIN := 16
 ## unless it hands over a client's input (or runs its own unpredicted pawn's), record unless it keeps its own record of positions.
 ## Worked out when its role changes; read it, don't set it.
 var tick_phases_off := 0
+# Where _position_at reads past positions: the state store when it holds them, else this entity's own record (_tick_record). Set with
+# the phases (_refresh_tick_phases), from what the store holds, rather than read back off the record phase's bit: that bit is also
+# off on a client, where nothing is recorded, and it flipping says nothing about which record holds this tick.
+var _positions_from_store := false
 var _driver: Node = null
 var _root: Node = null
 var _hit_ticks := PackedInt64Array()
@@ -247,7 +251,8 @@ func _refresh_tick_phases() -> void:
 	if _root == null:
 		return
 	var needs_input := (role == Role.LOCAL_UNPREDICTED and _root.has_method(&"_tick_input")) 			or (role == Role.AUTHORITY and not is_local and owner_peer != 0 and state != null)
-	var needs_record := role == Role.AUTHORITY and _root is Node3D and not _positions_in_store()
+	_positions_from_store = _positions_in_store()
+	var needs_record := role == Role.AUTHORITY and _root is Node3D and not _positions_from_store
 	var off := (0 if needs_input else TickDriverSingleton.PHASE_INPUT) | (0 if needs_record else TickDriverSingleton.PHASE_RECORD)
 	if off != tick_phases_off:
 		tick_phases_off = off
@@ -363,7 +368,7 @@ func _positions_in_store() -> bool:
 # Where it was at the end of a tick, in world space, or null if nothing is kept for that tick: from the store when it holds the
 # positions, else from its own record.
 func _position_at(tick: int) -> Variant:
-	if tick_phases_off & TickDriverSingleton.PHASE_RECORD:
+	if _positions_from_store:
 		return state.get_position_at(tick) if state else null
 	return _hit_position_at(tick)
 

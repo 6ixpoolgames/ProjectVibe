@@ -18,6 +18,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **TickDriver: one phase loop, and the history window (C6).**
+  - `_run_phases_timed` copied the phase loop in `_run_tick`; there is one loop now (`_run_phases`), with a `timed` flag for profiling (PerfScopes.detailed).
+  - `BASELINE_WINDOW_TICKS` (48 at 60 a second) and `HISTORY_MARGIN_TICKS` (16): `get_baseline_age` and `get_history_ticks` (the window and margin at this rate, rounded up to a power of two: 64 at 60, 128 at 80) size netcode's histories. `history_depth` is 0 by default, meaning that; the store follows the rate while it's empty.
+- **NetworkSession: settings work at any tick rate (C6).** See the netcode changelog: `snapshot_interval_ticks`, `slowest_send_seconds`, `dilation_gain_per_second`, converted thresholds and margins, `require_native_library`; `stagger_snapshots`, `pack_packets`, `native_remote_follow` and `native_snapshot_decoding` are gone.
+
 - **Participants leave out the phases they have nothing to do in** (simulation profiling, Phase B): a participant with a `tick_phases_off` property isn't called in the phases it lists (`PHASE_INPUT`, `PHASE_CAPTURE`, `PHASE_SIMULATE`, `PHASE_RECORD`), read when the phases are rebuilt; it calls `phases_changed(self)` when it changes. Rollback replays and collision syncs still reach it. `NetworkEntity` and `TickStateComponent` use it, so an AI pawn on a server or offline is no longer called four times a tick for nothing (capture, record and its entity's input and record). Measured, mass battle size 45 (~165 pawns), `--light`: every pawn every tick 22.44 -> 21.76 ms a tick (capture 0.05 -> 0, record 0.23 -> 0, input -0.21); at load step 4 12.07 -> 11.88.
 - **Every participant's call timed while detailed scopes are on** (`PerfScopes.detailed`): `driver.<phase>.<kind>` (a pawn's kind is `pawn_ai` or `pawn_player` on that tick, anything else its class), and `driver.<phase>.not_due` counts the pawns passed over before their next run. A separate copy of the phases runs then, so the plain path pays nothing.
 

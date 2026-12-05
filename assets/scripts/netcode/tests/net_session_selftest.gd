@@ -45,6 +45,7 @@ func _ready() -> void:
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
 	_test_queued_despawn_forgets_baselines() # Claude 2026-12-05 (N1 review)
+	_test_server_needs_library() # Claude 2026-12-05 (C6)
 	_test_native_follow_owner_changes() # Claude 2026-12-05 (RemoteFollower)
 	_test_native_follow_lost_node() # Claude 2026-12-05 (N1 review)
 	_test_relevancy() # Claude 2026-11-30 (relevancy)
@@ -305,9 +306,9 @@ func _test_delta_round_trip() -> void:
 
 	# The client's side: with the baseline it kept, the full list comes back; without it, nothing. Claude 2026-12-05: both with the
 	# C++ decoder (ClientSnapshotDecoder) and without it (GDScript, the backup).
-	var native_before := session.native_snapshot_decoding
+	var native_before := session.use_native_encoding
 	for native: bool in [true, false]:
-		session.native_snapshot_decoding = native
+		session.use_native_encoding = native
 		session.snapshot_receiver.clear_baselines()
 		var which := " (C++)" if native else " (GDScript)"
 		_check(session.snapshot_receiver.rebuild_from_delta(entity, second, delta) == null, "delta: a client without the baseline can't rebuild it" + which)
@@ -321,7 +322,7 @@ func _test_delta_round_trip() -> void:
 			"delta: nothing changed is ticks back and two empty masks, and rebuilds as the baseline" + which)
 		_check(unchanged_made[1] and not session.snapshot_sender.entity_bytes(entity, second, first, none)[1], "and is marked unchanged, so a snapshot can leave it out; a real change isn't")
 
-	session.native_snapshot_decoding = native_before
+	session.use_native_encoding = native_before
 	session.snapshot_receiver.keep_baseline(9003, first, state.get_state_values(first))
 
 	# Claude 2026-11-30 (replication conditions): entries a client isn't sent are never a change, and missing in full.
@@ -386,13 +387,14 @@ func _test_delta_round_trip() -> void:
 
 
 # Claude 2026-12-03: a client's whole snapshot built by NetSnapshotBuilder (C++) and by NetSnapshotSender._build_for_peer_gd, its twin:
-# the same packets, parts, left-out entities, counts and record updates. The one entity three times over (ids repeat, which both
-# treat alike), so a tiny byte budget leaves some out and the next snapshot sends those first; a client that draws it, one that owns
-# it, one whose baseline is from before a change of owner, and one whose baseline hasn't changed (left out as unchanged).
+# the same packets, parts, left-out entities, counts and record updates. A tiny byte budget leaves it out and the next snapshot sends
+# it first; a client that draws it, one that owns it, one whose baseline is from before a change of owner, and one whose baseline hasn't
+# changed (left out as unchanged). Claude 2026-12-05 (C6): the C++ side is a kept builder holding the entities and the client's records
+# (_kept_builder_for), as the game builds; the per-snapshot C++ interface the tests used is gone.
 func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: int, second: int, third: int, like: NetworkEntity) -> void:
 	var session: NetworkSessionSingleton = NetworkSession
 	var sender := session.snapshot_sender
-	var in_snapshot: Array[NetworkEntity] = [entity, entity, entity]
+	var in_snapshot: Array[NetworkEntity] = [entity]
 	var lists_of := {entity.entity_id: sender._side_lists(entity, third)}
 	sender.extras_changed_at[entity.entity_id] = first
 	var header := PackedByteArray([NetPackets.Type.SNAPSHOT, 1, 2, 3])
@@ -437,9 +439,9 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 				info.full_sent = {entity.entity_id: c[8]}
 			records.append(info)
 		var view: Variant = c[6] if c.size() > 6 else null
-		var builder: Object = sender._native_builder(third, in_snapshot, lists_of)
-		var fast: Dictionary = builder.build_for_peer(c[0], records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
-			records[0].left_out, c[5], header, view, records[0].has_view, records[0].view_yaw, records[0].last_sent, records[0].full_sent)
+		var builder: Object = _kept_builder_for(third, in_snapshot, lists_of, c[0], records[0])
+		var fast: Dictionary = builder.build_for_kept_peer(c[0], c[5], header, view, records[0].has_view, records[0].view_yaw, true)
+		var kept: Dictionary = builder.get_peer_records(c[0])
 		var slow: Dictionary = sender._build_for_peer_gd(c[0], records[1], third, in_snapshot, lists_of, {}, c[5], header, view)
 		if c.size() > 7 and int(slow["not_due"]) > 0:
 			not_due_cases += 1
@@ -447,10 +449,10 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 			full_bytes = int(slow["entity_bytes"]) # the plain full case, to compare the unacknowledged ones with
 		if c.size() > 8 and c[1] < 0 and full_bytes > 0 and int(slow["entity_bytes"]) < full_bytes:
 			unacked_used += 1
-		var same: bool = Array(fast["packets"]) == Array(slow["packets"]) and Array(fast["part_ids"]) == Array(slow["part_ids"]) \
-			and fast["left_out"] == slow["left_out"] and fast["skipped_unchanged"] == slow["skipped_unchanged"] \
-			and fast["not_due"] == slow["not_due"] and records[0].last_sent == records[1].last_sent and records[0].full_sent == records[1].full_sent \
-			and fast["entity_bytes"] == slow["entity_bytes"] and records[0].simulates == records[1].simulates and records[0].view_since == records[1].view_since
+		var same: bool = Array(fast["packets"]) == Array(slow["packets"]) and Array((kept["sent_parts"] as Dictionary).get(third, [])) == Array(slow["part_ids"]) \
+			and kept["left_out"] == slow["left_out"] and fast["skipped_unchanged"] == slow["skipped_unchanged"] \
+			and fast["not_due"] == slow["not_due"] and kept["last_sent"] == records[1].last_sent and kept["full_sent"] == records[1].full_sent \
+			and fast["entity_bytes"] == slow["entity_bytes"] and kept["simulates"] == records[1].simulates and kept["view_since"] == records[1].view_since
 		if not same:
 			differing.append(c)
 	_check(differing.is_empty(), "C++ snapshot builder: the same packets, parts, left-out entities and record updates as GDScript in all %d cases (differing: %s)" % [cases.size(), str(differing)])
@@ -459,16 +461,16 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 	_check(unacked_used == 1, "a full sent lately, unacknowledged, is a baseline only within the window and the client's view (%d of 1)" % unacked_used)
 	var near := sender.send_interval(at + Vector3(1, 0, 0), at, true, 0.0)
 	var far := sender.send_interval(at + Vector3(0, 0, 200), at, true, 0.0)
-	var native_far: int = sender._native_builder(third, in_snapshot, lists_of).send_interval(at + Vector3(0, 0, 200), at, true, 0.0)
-	_check(near == 1 and far == session.slowest_send_interval and native_far == far,
-		"send rates: near goes every snapshot (%d), far every %d (%d, C++ %d)" % [near, session.slowest_send_interval, far, native_far])
+	var native_far: int = _kept_builder_for(third, in_snapshot, lists_of, -1, null).send_interval(at + Vector3(0, 0, 200), at, true, 0.0)
+	_check(near == 1 and far == session.get_slowest_send_interval() and native_far == far,
+		"send rates: near goes every snapshot (%d), far every %d (%d, C++ %d)" % [near, session.get_slowest_send_interval(), far, native_far])
 	# Claude 2026-12-04 (deltas from a like entity): the entity with no baseline beside a like one this client acknowledged at first
 	# (used), whose view began after that (not used), acknowledged too long ago (not used), not known to the client (not used); and
 	# with the setting off (not used).
 	var pair: Array[NetworkEntity] = [entity, like]
 	var pair_lists := {entity.entity_id: sender._side_lists(entity, third), like.entity_id: sender._side_lists(like, third)}
 	sender.extras_changed_at[like.entity_id] = first
-	var like_cases := [[first, -1, true, true], [first, third - 1, true, true], [third - session.DELTA_MAX_BASELINE_AGE - 2, -1, true, true],
+	var like_cases := [[first, -1, true, true], [first, third - 1, true, true], [third - session.get_baseline_age() - 2, -1, true, true],
 		[first, -1, false, true], [first, -1, true, false]] # [the like one's baseline, its view since, known, setting on]
 	var like_used := 0
 	var like_differing := []
@@ -483,11 +485,11 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 			if c[1] >= 0:
 				info.view_since = {like.entity_id: c[1]}
 			records.append(info)
-		var builder: Object = sender._native_builder(third, pair, pair_lists)
-		var fast: Dictionary = builder.build_for_peer(5, records[0].known, records[0].baselines, records[0].simulates, records[0].view_since,
-			records[0].left_out, 0, header, null, false, 0.0, records[0].last_sent, records[0].full_sent)
+		var builder: Object = _kept_builder_for(third, pair, pair_lists, 5, records[0])
+		var fast: Dictionary = builder.build_for_kept_peer(5, 0, header, null, false, 0.0, true)
+		var kept: Dictionary = builder.get_peer_records(5)
 		var slow: Dictionary = sender._build_for_peer_gd(5, records[1], third, pair, pair_lists, {}, 0, header, null)
-		if Array(fast["packets"]) != Array(slow["packets"]) or fast["entity_bytes"] != slow["entity_bytes"] or records[0].full_sent != records[1].full_sent:
+		if Array(fast["packets"]) != Array(slow["packets"]) or fast["entity_bytes"] != slow["entity_bytes"] or kept["full_sent"] != records[1].full_sent:
 			like_differing.append(c)
 		# Used: the snapshot is smaller than the same one built with the setting off.
 		session.deltas_from_like_entities = false
@@ -504,6 +506,23 @@ func _compare_builders(entity: NetworkEntity, state: TickStateComponent, first: 
 	_check(like_used == 1, "like entity: used only when known, acknowledged recently, after the client's view of it began, and switched on (%d of 1)" % like_used)
 	sender.extras_changed_at.erase(entity.entity_id)
 	sender.extras_changed_at.erase(like.entity_id)
+
+
+# A kept C++ builder holding just these entities, registered as NetSnapshotSender registers them, and one client (peer) with the
+# records in info (none with info null), begun on tick with the session's settings: the C++ side of _compare_builders. Claude 2026-12-05.
+func _kept_builder_for(tick: int, entities: Array[NetworkEntity], lists_of: Dictionary, peer: int, info: NetworkSessionSingleton.PeerRecord) -> Object:
+	var session: NetworkSessionSingleton = NetworkSession
+	var builder: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
+	for entity: NetworkEntity in entities:
+		var state := entity.state
+		builder.register_entity(entity.entity_id, state.get_store_handle(), entity.owner_peer, entity.is_predicted or session.default_predicted, true,
+			state.get_state_encodings(), state.get_hidden_entries(true), state.get_hidden_entries(false), lists_of[entity.entity_id], entity.kind,
+			entity.get_parent(), false)
+		builder.set_side(entity.entity_id, lists_of[entity.entity_id], int(session.snapshot_sender.extras_changed_at.get(entity.entity_id, tick)))
+	if info:
+		builder.load_peer(peer, info.known, info.baselines, info.simulates, info.view_since, info.left_out, info.last_sent, info.full_sent)
+	session.snapshot_sender._begin_kept(builder, tick)
+	return builder
 
 
 # Claude 2026-12-04 (C5): the kept C++ builder (NetSnapshotSender's registry: each entity registered once, again when it changes) against
@@ -650,12 +669,10 @@ func _test_kept_builder() -> void:
 	await get_tree().physics_frame
 
 
-# Claude 2026-12-04 (C5 step D): the three snapshot build modes give the same packets. Three kept builders get the same registrations,
-# clients and acknowledgements: one builds on the main thread (build_for_kept_peer), one on workers waited for at once (WORKERS), one on
-# workers collected at the next step while the game ticks on (WORKERS_OVERLAPPED). While the overlapped builds run, the main thread
-# changes things under them: acknowledgements, introductions, a spawn and a despawn, a layout change and a client leaving. The builder
-# defers its own changes until the builds are collected, and the store's spawns and frees wait for them, so the packets and records still
-# match; the client that left gets no result.
+# Claude 2026-12-04 (C5 step D): the snapshot build modes give the same packets. Two kept builders get the same registrations,
+# clients and acknowledgements: one builds on the main thread (build_for_kept_peer), one on workers waited for at once (WORKERS).
+# Between snapshots things change: acknowledgements, introductions, a spawn and a despawn, a layout change and a client leaving.
+# Claude 2026-12-05 (C6): WORKERS_OVERLAPPED, and the deferred changes it needed, are gone.
 func _test_build_modes() -> void:
 	var session: NetworkSessionSingleton = NetworkSession
 	var sender := session.snapshot_sender
@@ -678,28 +695,24 @@ func _test_build_modes() -> void:
 		world.queue_free()
 		return
 	var workers_before := TickJobs.get_worker_count_setting()
-	TickJobs.set_worker_count(3) # fixed, so the builds really run beside the main thread on any machine
+	TickJobs.set_worker_count(3) # fixed, so the builds really run on workers on any machine
 	var scheduler: Object = TickJobs.get_scheduler()
 	if scheduler:
 		scheduler.reset_stats()
 	var workers: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
-	var overlapped: Object = ClassDB.instantiate(&"NetSnapshotBuilder")
-	for x: Object in [workers, overlapped]:
-		if scheduler:
-			x.set_scheduler(scheduler)
-	var builders: Array = [main_builder, workers, overlapped]
+	if scheduler:
+		workers.set_scheduler(scheduler)
+	var builders: Array = [main_builder, workers]
 	var roots: Array = []
 	for i in 12: # enough entities that the builds take a while and run on several workers
 		roots.append(session.spawn("modes_synced" if i % 4 == 0 else "modes_plain", 0, Vector3(i * 7.0, 0, (i % 3) * 11.0)))
 	var entity_of := func(root: Node3D) -> NetworkEntity: return root.get_node("NetworkEntity")
 	var peers: Array = [5, 6, 7]
-	var acked := {} # peer -> acknowledged a snapshot yet (the same for all three builders)
+	var acked := {} # peer -> acknowledged a snapshot yet (the same for both builders)
 	var pending := {} # peer -> [tick, part count]: its last snapshot, acknowledged at the next step
 	var known := {} # peer -> {entity id: true}: what it has been told of
-	var in_flight: Array = [] # the overlapped builder's last builds: [tick, peers, the main thread's results for them]
 	var differing := []
-	var counts := [0, 0, 0, 0] # client snapshots compared, with entities, overlapped builds that saw changes deferred, results dropped for a client gone
-	var gone := [] # clients removed while the overlapped builder was building
+	var counts := [0, 0] # client snapshots compared, with entities
 	var viewer := Vector3(10, 0, 5)
 	# Every builder registers every entity again and begins this tick's snapshot, as NetSnapshotSender.send does for its own.
 	var prepare := func(x: Object, tick: int) -> void:
@@ -713,7 +726,7 @@ func _test_build_modes() -> void:
 		if Array(a["packets"]) != Array(b["packets"]) or a["not_due"] != b["not_due"] or a["skipped_unchanged"] != b["skipped_unchanged"] \
 				or a["entity_bytes"] != b["entity_bytes"] or a["left_out"] != b["left_out"]:
 			differing.append(what)
-	# The changes between snapshots: acknowledgements and introductions, to every builder; the overlapped one may still be building.
+	# The changes between snapshots: acknowledgements and introductions, to every builder.
 	var tell := func() -> void:
 		for peer: int in peers:
 			if not known.has(peer):
@@ -732,35 +745,13 @@ func _test_build_modes() -> void:
 					x.peer_ack(peer, pending[peer][0], count, mask)
 				acked[peer] = true
 				pending.erase(peer)
-	# The overlapped builder's last builds collected and checked against the main thread's, and its records against the others'.
-	var collect := func() -> void:
-		if in_flight.is_empty():
-			return
-		var results: Array = overlapped.finish_kept_builds()
-		var flight_peers: Array = in_flight[1]
-		for i in flight_peers.size():
-			var peer: int = flight_peers[i]
-			if gone.has(peer):
-				counts[3] += 1 if (results[i] as Dictionary).is_empty() else 0
-				continue
-			same.call("overlapped, tick %d, client %d" % [in_flight[0], peer], results[i], in_flight[2][i])
-		in_flight.clear()
-		gone.clear()
-		for peer: int in peers:
-			var main_records: Dictionary = main_builder.get_peer_records(peer)
-			for x: Object in [workers, overlapped]:
-				if x.get_peer_records(peer) != main_records:
-					differing.append("records of client %d after collecting" % peer)
-	var step := func(what: String, ticks: int, during_build: Callable) -> void:
+	var step := func(what: String, ticks: int, between: Callable) -> void:
 		for i in ticks:
 			(roots[0] as Node3D).position.x += 0.25
 			(roots[1] as Node3D).rotation.y += 0.05
 			await get_tree().physics_frame
-		var building: bool = overlapped.is_building()
 		tell.call()
-		during_build.call() # while the overlapped builder still builds the last snapshot
-		counts[2] += 1 if building else 0
-		collect.call()
+		between.call() # what changes between this snapshot and the last
 		var tick: int = TickDriver.tick
 		var header := PackedByteArray([NetPackets.Type.SNAPSHOT, 9])
 		for x: Object in builders:
@@ -772,33 +763,33 @@ func _test_build_modes() -> void:
 			requests.append([peer, 0, header, viewer, true, 0.3, acked.has(peer)])
 		workers.start_kept_builds(requests)
 		var worker_results: Array = workers.finish_kept_builds()
-		overlapped.start_kept_builds(requests)
-		in_flight.append_array([tick, peers.duplicate(), main_results])
 		for i in peers.size():
 			var built: Dictionary = main_results[i]
 			counts[0] += 1
 			counts[1] += 1 if int(built["entity_bytes"]) > 0 else 0
 			same.call("%s, workers, client %d" % [what, peers[i]], worker_results[i], built)
 			pending[peers[i]] = [tick, (built["packets"] as Array).size()]
+		for peer: int in peers:
+			if workers.get_peer_records(peer) != main_builder.get_peer_records(peer):
+				differing.append("%s: records of client %d" % [what, peer])
 	var nothing := func() -> void: pass
 	await step.call("first snapshots", 3, nothing)
 	await step.call("acknowledged", 1, nothing)
 	await step.call("a sync property changed", 2, func() -> void: (roots[0] as Node3D).set("health", 37))
 	peers.append(8)
 	await step.call("a client joins", 2, nothing)
-	await step.call("a spawn during a build", 2, func() -> void: roots.append(session.spawn("modes_plain", 0, Vector3(3, 0, 3))))
+	await step.call("a spawn", 2, func() -> void: roots.append(session.spawn("modes_plain", 0, Vector3(3, 0, 3))))
 	var a_state: TickStateComponent = (entity_of.call(roots[2]) as NetworkEntity).state
 	var handle_before := a_state.get_store_handle()
-	await step.call("a layout change during a build", 2, func() -> void: a_state._settle())
+	await step.call("a layout change", 2, func() -> void: a_state._settle())
 	_check(a_state.get_store_handle() != handle_before, "(build modes: the layout change gave a new store handle)")
 	var despawned: int = (entity_of.call(roots[5]) as NetworkEntity).entity_id
 	var despawn := func() -> void:
-		session.despawn(despawned) # the main builder unregisters it (NetworkSession._forget_entity); the others are told here
-		for x: Object in [workers, overlapped]:
-			x.unregister_entity(despawned)
+		session.despawn(despawned) # the main builder unregisters it (NetworkSession._forget_entity); the other is told here
+		workers.unregister_entity(despawned)
 		for peer: int in known:
 			known[peer].erase(despawned)
-	await step.call("a despawn during a build", 2, despawn)
+	await step.call("a despawn", 2, despawn)
 	var leave := func() -> void:
 		for x: Object in builders:
 			x.remove_peer(6)
@@ -806,22 +797,18 @@ func _test_build_modes() -> void:
 		known.erase(6)
 		pending.erase(6)
 		acked.erase(6)
-		gone.append(6)
-	await step.call("a client leaves during a build", 2, leave)
+	await step.call("a client leaves", 2, leave)
 	await step.call("after it all", 3, nothing)
-	await get_tree().physics_frame
-	collect.call()
-	_check(differing.is_empty() and counts[0] >= 30 and counts[1] == counts[0] and counts[3] == 1,
-		"build modes: main thread, workers and overlapped workers give the same packets and records in all %d client snapshots (%d with entities), %d overlapped builds collected after the main thread changed things under them, the client that left mid-build got no result (%d); workers: %d (differing: %s)" \
-			% [counts[0], counts[1], counts[2], counts[3], scheduler.get_worker_count() if scheduler else 0, str(differing)])
-	_check(counts[2] >= 8, "build modes: the overlapped builds were still running when the changes came (%d of the steps)" % counts[2])
+	_check(differing.is_empty() and counts[0] >= 30 and counts[1] == counts[0],
+		"build modes: the main thread and the workers give the same packets and records in all %d client snapshots (%d with entities); workers: %d (differing: %s)" \
+			% [counts[0], counts[1], scheduler.get_worker_count() if scheduler else 0, str(differing)])
 	if scheduler: # the builds were handed to the workers, not run on the main thread at collection (the threads start on the first run)
 		var stats: Dictionary = (scheduler.get_stats()["kinds"] as Dictionary).get("snapshot builds", {})
-		_check(scheduler.get_worker_count() == 3 and int(stats.get("runs", 0)) >= 16 and int(stats.get("batches", 0)) > int(stats.get("batches_on_main", 0)),
+		_check(scheduler.get_worker_count() == 3 and int(stats.get("runs", 0)) >= 8 and int(stats.get("batches", 0)) > int(stats.get("batches_on_main", 0)),
 			"build modes: the builds ran on the job system's workers (%d workers; snapshot builds: %s)" % [scheduler.get_worker_count(), str(stats)])
-	_check(not main_builder.is_registered(despawned) and not overlapped.is_registered(despawned)
-		and overlapped.get_registered_count() == session.get_entities().size() and not overlapped.has_peer(6),
-		"build modes: the overlapped builder applied the despawn and the client leaving once its builds were collected")
+	_check(not main_builder.is_registered(despawned) and not workers.is_registered(despawned)
+		and workers.get_registered_count() == session.get_entities().size() and not workers.has_peer(6),
+		"build modes: both applied the despawn and the client leaving")
 	TickJobs.set_worker_count(workers_before)
 	session.leave()
 	session.world_root = world_before
@@ -852,24 +839,21 @@ func _test_packed_limits() -> void:
 	session._peers.erase(peer)
 	session.leave()
 
-# Claude 2026-12-05 (N1): staggered snapshot sends. At 30 snapshots a second and 60 ticks (an interval of 2), four clients take turns:
-# each gets exactly one snapshot every 2 ticks, on its slot's tick, carrying the tick it's sent on; each tick serves half of them; and
-# with nothing acknowledged every snapshot is in full, the same entities for a client on either tick. Off, all four share the even ticks.
+# Claude 2026-12-05 (N1): staggered snapshot sends. With a snapshot every 2 ticks, four clients take turns: each gets exactly one
+# snapshot every 2 ticks, on its slot's tick, carrying the tick it's sent on; each tick serves half of them; and with nothing
+# acknowledged every snapshot is in full, the same entities for a client on either tick. Claude 2026-12-05 (C6): always staggered now,
+# at any tick rate; the switch is gone.
 func _test_staggered_snapshots() -> void:
 	var session: NetworkSessionSingleton = NetworkSession
-	if TickDriver.get_tick_rate() != 60:
-		print("  (staggered snapshots: needs 60 ticks a second, skipped)")
-		return
 	var world := Node3D.new()
 	world.name = "StaggerWorld"
 	add_child(world)
 	var world_before: Node = session.world_root
 	session.world_root = world
 	session.register_type("stagger_plain", _plain_entity_scene())
-	var rate_before := session.snapshot_rate
-	var stagger_before := session.stagger_snapshots
+	var interval_before := session.snapshot_interval_ticks
 	var filter_before: Object = session.packet_filter
-	session.snapshot_rate = 30
+	session.snapshot_interval_ticks = 2
 	var catcher := WholeCatcher.new()
 	session.packet_filter = catcher
 	_check(session.host(_next_port()) == OK, "(hosting, for staggered snapshots)")
@@ -884,8 +868,7 @@ func _test_staggered_snapshots() -> void:
 		for entity: NetworkEntity in session.get_entities():
 			info.known[entity.entity_id] = true
 			session.snapshot_sender.peer_knows(peer, entity.entity_id)
-	var run := func(staggered: bool) -> Dictionary: # peer -> [[sent on tick, header tick, entities], ...]
-		session.stagger_snapshots = staggered
+	var run := func() -> Dictionary: # peer -> [[sent on tick, header tick, entities], ...]
 		await get_tree().physics_frame
 		catcher.caught.clear()
 		var got := {}
@@ -902,8 +885,7 @@ func _test_staggered_snapshots() -> void:
 				got.get_or_add(c[0], []).append([tick, int(header.get("tick", -1)), int(header.get("count", -1))])
 			catcher.caught.clear()
 		return got
-	var staggered: Dictionary = await run.call(true)
-	var plain: Dictionary = await run.call(false)
+	var staggered: Dictionary = await run.call()
 	var turns_ok := true
 	var per_tick := {}
 	for peer: int in peers:
@@ -918,18 +900,13 @@ func _test_staggered_snapshots() -> void:
 	for peer: int in peers:
 		for entry: Array in staggered.get(peer, []):
 			counts[entry[2]] = true
-	var shared := true # off: every client on the even ticks
-	for peer: int in peers:
-		var list: Array = plain.get(peer, [])
-		shared = shared and list.size() == 4 and list.all(func(e: Array) -> bool: return e[1] % 2 == 0)
-	_check(turns_ok and halves and counts.size() == 1 and shared,
-		"staggered snapshots: four clients at 30 a second take turns, one snapshot each every 2 ticks on its own tick, half of them a tick, the same entities on either tick; off, all on the even ticks (staggered: %s; each tick: %s)" % [str(staggered), str(per_tick)])
+	_check(turns_ok and halves and counts.size() == 1,
+		"staggered snapshots: four clients with a snapshot every 2 ticks take turns, one each every 2 ticks on its own tick, half of them a tick, the same entities on either tick (staggered: %s; each tick: %s)" % [str(staggered), str(per_tick)])
 	for peer: int in peers:
 		session._peers.erase(peer)
 	session.leave()
 	session.packet_filter = filter_before
-	session.snapshot_rate = rate_before
-	session.stagger_snapshots = stagger_before
+	session.snapshot_interval_ticks = interval_before
 	session.world_root = world_before
 	world.queue_free()
 	await get_tree().physics_frame
@@ -1556,16 +1533,35 @@ func _test_native_follow_lost_node() -> void:
 	session._mode = mode_before
 
 
+# Claude 2026-12-05 (C6): a server set to need the C++ library refuses to host without a usable one (none, or built for another packet
+# format: the codec null), with a message that says so; with one, or with the GDScript paths asked for, or not required, it may.
+func _test_server_needs_library() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var required_before := session.require_native_library
+	var native_before := session.use_native_encoding
+	session.require_native_library = true
+	var refused := session.host_refusal(null)
+	var with_codec := session.host_refusal(ClassDB.instantiate(&"NetCodec") if ClassDB.class_exists(&"NetCodec") else RefCounted.new())
+	session.use_native_encoding = false
+	var gdscript_on_purpose := session.host_refusal(null)
+	session.use_native_encoding = native_before
+	session.require_native_library = false
+	var not_required := session.host_refusal(null) if not OS.has_feature("dedicated_server") else ""
+	session.require_native_library = required_before
+	_check(refused.contains("can't host") and with_codec == "" and gdscript_on_purpose == "" and not_required == "",
+		"a server needing the C++ library refuses to host without it (%s), and hosts with it, with the GDScript paths asked for, or when it isn't needed" % refused)
+
+
 # Claude 2026-12-05 (N1 review): a spawn still waiting to be built keeps the baselines snapshots bring for it; despawned while it waits,
 # they're forgotten, in whichever twin keeps them (the C++ ClientSnapshotDecoder or the GDScript rings).
 func _test_queued_despawn_forgets_baselines() -> void:
 	var session: NetworkSessionSingleton = NetworkSession
 	var receiver := session.snapshot_receiver
 	var mode_before := session._mode
-	var native_before := session.native_snapshot_decoding
+	var native_before := session.use_native_encoding
 	session._mode = NetworkSessionSingleton.Mode.CLIENT
 	for native: bool in [true, false]:
-		session.native_snapshot_decoding = native
+		session.use_native_encoding = native
 		var which := " (C++)" if native else " (GDScript)"
 		var spawn := NetPackets.new_buffer()
 		spawn.put_u8(NetPackets.Type.SPAWN)
@@ -1584,7 +1580,7 @@ func _test_queued_despawn_forgets_baselines() -> void:
 		session._on_despawn(1, despawn.data_array)
 		var gone: bool = receiver.baseline_at(9201, 500) == null and not receiver.baselines.has(9201) 				and (receiver._decoder == null or receiver._decoder.baseline_at(9201, 500) == null)
 		_check(kept and gone, "a queued spawn despawned: the baselines kept for it are forgotten%s" % which)
-	session.native_snapshot_decoding = native_before
+	session.use_native_encoding = native_before
 	session._mode = mode_before
 
 
@@ -1668,10 +1664,10 @@ func _test_native_follow_owner_changes() -> void:
 	_check(root.position == Vector3(7, 0, 0), "native follow: a reset forgets what the server said, in both rings")
 	step.call()
 	_check(where_reference.call(), "native follow: and places it from the next snapshot")
-	session.native_remote_follow = false
+	session.use_native_encoding = false
 	step.call()
 	_check(receiver.get_native_follower_count() == 0 and where_reference.call(), "native follow: switched off, GDScript places it")
-	session.native_remote_follow = true
+	session.use_native_encoding = true
 	step.call()
 	_check(entity.state.is_native_following(), "native follow: switched on, the follower has it again")
 	session._remove_entity(9101)

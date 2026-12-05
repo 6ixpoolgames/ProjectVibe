@@ -39,7 +39,7 @@ func _ready() -> void:
 	_make_world()
 	if ClassDB.class_exists(&"ClientSnapshotDecoder"):
 		_decoder = ClassDB.instantiate(&"ClientSnapshotDecoder")
-		_decoder.setup(NetworkSessionSingleton.BASELINE_RING, NetworkSessionSingleton.DELTA_MASK_BITS)
+		_decoder.setup(NetworkSession.get_baseline_ring_size(), NetworkSessionSingleton.DELTA_MASK_BITS)
 	else:
 		_check(false, "the navcore library has ClientSnapshotDecoder (rebuild native/ with the editor closed)")
 	_check_random_lists(20000)

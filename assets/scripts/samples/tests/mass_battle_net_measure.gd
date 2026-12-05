@@ -27,8 +27,8 @@
 ##                   each machine's totals then add the bytes ENet really sent and received, after compressing
 ##                   (Claude 2026-11-30) after each row, an ENet row: what the game handed ENet against what it sent, and each
 ##                   connection's packet throttle, loss and round trip; and any packet over 10 KB is named
-##   --snapshot-rate=N  Claude 2026-12-04: snapshots a second on every machine (by default the game's own, NetworkSession.snapshot_rate, 30);
-##                   60 sends one every tick at 60 ticks a second
+##   --snapshot-rate=N  Claude 2026-12-04: snapshots a second on every machine (by default the game's own: one a tick); it sets
+##                   NetworkSession.snapshot_interval_ticks to the nearest whole number of ticks (Claude 2026-12-05, C6)
 ##   --snapshot-breakdown  Claude 2026-12-04: each client's totals add what its snapshots held, before compression: entities in full
 ##                   (by kind, and their values by entry) and as deltas (framing apart from values, values by entry), position
 ##                   changes by size, and how many ticks back the baselines were
@@ -39,14 +39,13 @@
 ##                   to the swarm (see net_swarm.gd). Use --dedicated, so the server is only a server
 ##   --real-clients=N  Claude 2026-12-04: the same as --clients=N
 ##   --send-rates=NEAR,FAR,SLOWEST  Claude 2026-12-04: NetworkSession's send rates by distance (send_rate_near_distance,
-##                   send_rate_far_distance, slowest_send_interval) on every machine; the server's rows then add the fight's spread
+##                   send_rate_far_distance, and SLOWEST snapshots as slowest_send_seconds) on every machine; the server's rows then add the fight's spread
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
-##   --build-mode=main|workers|overlapped  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD,
-##                   WORKERS, WORKERS_OVERLAPPED); the server's split row names it and adds collecting the overlapped builds
-##   --gd-follow      Claude 2026-12-05 (RemoteFollower): clients place remote pawns with GDScript (follow_server_at), not the C++
-##                   RemoteFollower (NetworkSession.native_remote_follow off), to compare
-##   --gd-decode      Claude 2026-12-05 (ClientSnapshotDecoder): clients keep baselines and rebuild deltas in GDScript, not the C++
-##                   ClientSnapshotDecoder (NetworkSession.native_snapshot_decoding off), to compare
+##   --build-mode=main|workers  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD, WORKERS);
+##                   the server's split row names it
+##   --gd-path        Claude 2026-12-05 (C6): every machine runs the GDScript twins instead of the C++ library
+##                   (NetworkSession.use_native_encoding off: encoding, the server's builder, a client's decoding and placing), for a
+##                   small run that shows what C++ saves. A dedicated server otherwise refuses to start without the library
 ##   --no-packet-log  Claude 2026-12-04 (N1): no packet filter (the big-packet log), so the server sends as a game does: a filter puts
 ##                   every packet through NetworkSession._send on its own, which the sending cost would include
 ##   --server-cores=N  Claude 2026-12-04 (P1, the hardware profiles): the server (or host) runs on N logical cores only (Windows process
@@ -346,24 +345,23 @@ func _play() -> void:
 		(NetworkSession.packet_filter as _BigPacketLog).breakdown_on = true
 	var modes := {"none": 0, "range": 1, "fastlz": 2, "zlib": 3, "zstd": 4}
 	if _snapshot_rate > 0:
-		NetworkSession.snapshot_rate = _snapshot_rate
+		NetworkSession.snapshot_interval_ticks = maxi(1, roundi(float(TickDriver.get_tick_rate()) / _snapshot_rate))
 	if _compression != "":
 		NetworkSession.packet_compression = modes.get(_compression, 0)
 	if not _send_rates.is_empty(): # Claude 2026-12-04: only the server's count, set everywhere for one rule
 		NetworkSession.send_rate_near_distance = _send_rates[0]
 		NetworkSession.send_rate_far_distance = _send_rates[1]
-		NetworkSession.slowest_send_interval = _send_rates[2]
+		NetworkSession.slowest_send_seconds = _send_rates[2] / NetworkSession.get_snapshot_rate() # snapshots, as time
 	for argument in _pass_on: # Claude 2026-12-04 (C1): the sample reads it only from its own command line, which this skips
 		if argument.begins_with("--max-clients="):
 			arena._max_clients = maxi(int(argument.trim_prefix("--max-clients=")), 1)
 		elif argument.begins_with("--build-mode="): # Claude 2026-12-04 (C5 step D)
-			var build_modes := {"main": NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD, "workers": NetworkSessionSingleton.SnapshotBuildMode.WORKERS,
-				"overlapped": NetworkSessionSingleton.SnapshotBuildMode.WORKERS_OVERLAPPED}
+			var build_modes := {"main": NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD, "workers": NetworkSessionSingleton.SnapshotBuildMode.WORKERS}
 			NetworkSession.snapshot_build_mode = build_modes.get(argument.trim_prefix("--build-mode="), NetworkSession.snapshot_build_mode)
-		elif argument == "--gd-follow": # Claude 2026-12-05 (RemoteFollower)
-			NetworkSession.native_remote_follow = false
-		elif argument == "--gd-decode": # Claude 2026-12-05 (ClientSnapshotDecoder)
-			NetworkSession.native_snapshot_decoding = false
+		elif argument == "--gd-path": # Claude 2026-12-05 (C6)
+			NetworkSession.use_native_encoding = false
+	# Claude 2026-12-05 (C6): a dedicated server stops without the C++ library, as a real one does, unless the GDScript path is asked for.
+	NetworkSession.require_native_library = _role == "server" and NetworkSession.use_native_encoding
 	if _role == "host":
 		arena._host()
 	elif _role == "server": # Claude 2026-11-17: a dedicated server
@@ -371,7 +369,7 @@ func _play() -> void:
 	else:
 		arena._join("127.0.0.1")
 	# Claude 2026-11-16: and the spawn distance (the sample's --spawn-distance=)
-	_row("%s, %d a faction, spawns %.0f m out, %d ticks a second, %d snapshots a second, %s" % [_role, _size, arena.spawn_distance, TickDriver.get_tick_rate(), NetworkSession.snapshot_rate, " ".join(_pass_on) if not _pass_on.is_empty() else "no extra settings"])
+	_row("%s, %d a faction, spawns %.0f m out, %d ticks a second, %d snapshots a second, %s" % [_role, _size, arena.spawn_distance, TickDriver.get_tick_rate(), roundi(NetworkSession.get_snapshot_rate()), " ".join(_pass_on) if not _pass_on.is_empty() else "no extra settings"])
 	var started := Time.get_ticks_msec()
 	var next_row := started + _every * 1000
 	var spectate_at := started + 3000 if _role == "client" and _pass_on.has("--spectate") else -1 # Claude 2026-11-16
@@ -429,10 +427,10 @@ func _print_row(at_second: int, s: Dictionary) -> void:
 				welcomed, part.call("send_snapshots"), part.call("send_snapshots") / welcomed, part.call("flush")])
 			# Claude 2026-12-04 (C5 step 0): that sending, split: once a tick (relevancy, introductions), once a snapshot (gathering every
 			# entity's lists, filling the C++ builder) and per client (building, handing packets to ENet, the rest of the loop).
-			# Claude 2026-12-04 (C5 step D): with the build mode, and collect (the overlapped builds handed to ENet a tick later). On workers,
-			# "build per client" is the main thread's share: starting the builds, the batches it runs itself, and waiting.
-			_row("         split, ms a tick (%s): collect %.3f, relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f (ENet's flush %.3f), rest of the loop %.3f" % [
-				NetworkSessionSingleton.SnapshotBuildMode.keys()[NetworkSession.snapshot_build_mode], part.call("send.collect"), part.call("send.relevancy"), part.call("send.introduce"), part.call("send.gather"), part.call("send.builder"),
+			# Claude 2026-12-04 (C5 step D): with the build mode. On workers, "build per client" is the main thread's share: starting the
+			# builds, the batches it runs itself, and waiting.
+			_row("         split, ms a tick (%s): relevancy %.3f, introduce %.3f | gather %.3f, builder %.3f | build per client %.3f (%.3f each), packets %.3f (ENet's flush %.3f), rest of the loop %.3f" % [
+				NetworkSessionSingleton.SnapshotBuildMode.keys()[NetworkSession.snapshot_build_mode], part.call("send.relevancy"), part.call("send.introduce"), part.call("send.gather"), part.call("send.builder"),
 				part.call("send.build_peers"), part.call("send.build_peers") / welcomed, part.call("send.packets"), part.call("send.flush"), part.call("send.peer_other")])
 			var scheduler: Object = TickJobs.get_scheduler() # Claude 2026-12-04 (C5 step D): what a client's build costs on the workers
 			if scheduler and NetworkSession.snapshot_build_mode != NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD:

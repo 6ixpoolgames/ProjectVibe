@@ -45,8 +45,9 @@ signal native_follow_ended(id: int)
 @export var custom_state_nodes: Array[NodePath] = []
 ## Round values to their encodings every tick. Turn off only to compare behaviour; online it must stay on.
 @export var quantize_each_tick: bool = true
-## Ticks of history kept, at most the tick driver's [member TickDriverSingleton.history_depth].
-@export var history_size: int = 64
+## Ticks of history kept, at most the tick driver's [method TickDriverSingleton.get_history_depth]. 0 (the default): the tick driver's
+## history window at the match's rate ([method TickDriverSingleton.get_history_ticks]: 64 at 60 a second, 128 at 80), taken when it's ready.
+@export var history_size: int = 0
 
 ## What a rollback does with this entity: RESIMULATE puts it back and runs its [code]_tick_simulate[/code] again (what this machine predicts);
 ## FOLLOW_SERVER draws it from server data (what it doesn't; netcode spec 6.5).
@@ -218,6 +219,8 @@ func _notification(what: int) -> void:
 
 func _ready() -> void:
 	_root = get_parent()
+	if history_size <= 0: # the history window at the match's rate (a client's is the server's, set before its entities arrive)
+		history_size = _driver.get_history_ticks() if _driver and _driver.has_method(&"get_history_ticks") else 64
 	history_size = maxi(1, history_size)
 	_custom_paths.clear()
 	if _root.has_method(&"save_state") and _root.has_method(&"load_state"):

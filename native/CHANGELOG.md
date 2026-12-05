@@ -22,6 +22,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-05
 
+- **C6 cuts.** `NetSnapshotBuilder`: the overlapped mode's deferred changes (`defer`, `run_deferred`, `Request.removed`; a build is waited for at once, so nothing changes the builder meanwhile), and the per-snapshot interface only tests used (`begin` is private, `add_entity`, `build_for_peer` and `get_encoding_count` are gone). `StateStore`: the readers lock the overlapped builds held (`readers_lock`, `m_readers`). `JobScheduler::start` checks the kind under the lock (from the N1 review).
+
 - **N1 review fixes.**
   - `RemoteFollower`: removals during `follow()` wait for its loop to end (an entity marked `removed` is skipped and never written again), `add` is refused during it, ring lists are held by copies while an entity is placed, and the root is found again before it's written. A root `rotation:y` is set as GDScript sets it (the composed transform and `ENTRY_ROOT_ROTATION_Y` are gone). `follow` takes the newest snapshot tick: an entity left out of newer snapshots holds, with no derived velocity.
   - `NetSnapshotBuilder::unregister_entity` drops each client's `last_sent` for the entity instead of keeping it in `unslotted`.

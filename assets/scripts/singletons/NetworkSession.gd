@@ -53,18 +53,21 @@ enum Mode { OFFLINE, SERVER, CLIENT }
 const SERVER_FEATURES: Array[String] = ["lag_compensation_enabled", "default_predicted"]
 ## What snapshots say when a client has sent no input lately.
 const NO_MARGIN := 32767
-## How many recent input packets count for the quick check that speeds up: half a second at 60 a second.
+## The window of recent input timings the quick check that speeds up looks at, in ticks at 60 a second (half a second). A client sends
+## one input packet a tick, so it's as many packets: both are converted to this match's rate ([method TickDriverSingleton.ticks_at_rate]).
 const MARGIN_SHORT_WINDOW := 30
-## How many recent input packets count for the slow check that slows down: 5 seconds at 60 a second.
+## The window the slow check that slows down looks at, in ticks at 60 a second (5 seconds).
 const MARGIN_LONG_WINDOW := 300
 
-## Snapshots per second.
-@export var snapshot_rate: int = 30
+## Ticks between a client's snapshots: 1 sends every tick (60 a second at 60 ticks, 80 at 80), 2 every other tick, 4 every fourth.
+## Counted in ticks and not converted, so a rate of 80 ticks gives 80, 40 or 20 snapshots a second exactly.
+@export_range(1, 8, 1) var snapshot_interval_ticks: int = 1
 ## How far in the past remote entities are drawn. Enough to always have two snapshots to blend between.
 @export var interpolation_seconds: float = 0.1
 ## The most the adaptive version may draw in the past. Also limits how far back a client may claim to see.
 @export var max_interpolation_seconds: float = 0.2
-## Extra ticks of lead beyond half the round trip, so input still arrives on time when the connection wobbles.
+## Extra ticks of lead beyond half the round trip, so input still arrives on time when the connection wobbles. In ticks at 60 a second,
+## as are the thresholds and margins below; each is converted to the match's rate ([method TickDriverSingleton.ticks_at_rate]).
 @export var lead_margin_ticks: int = 3
 ## How far from its lead a client can drift before it jumps back, with dilation off.
 @export var resync_threshold_ticks: int = 4
@@ -78,8 +81,10 @@ const MARGIN_LONG_WINDOW := 300
 @export var dilation_margin_low_ticks: int = 1
 ## If even the worst of the last 5 seconds is above this, the client is further ahead than it needs to be, and slows down.
 @export var dilation_margin_high_ticks: int = 2
-## How much to change speed per tick outside that range. Low enough not to overshoot on a late answer.
-@export var dilation_gain: float = 0.02
+## How fast a margin outside that range is closed, a second: the client runs faster or slower by this fraction for each second its
+## inputs arrive too late or too early (1.2: a margin a tick off at 60 a second, 17 ms, changes its speed by 2%). Low enough not to
+## overshoot on a late answer. In seconds, so it's the same at any tick rate.
+@export var dilation_gain_per_second: float = 1.2
 ## The fastest a client will run, as a fraction above normal speed. A few percent isn't noticeable.
 @export var dilation_max_speedup: float = 0.05
 ## The slowest a client will run, as a fraction below normal speed.
@@ -114,17 +119,10 @@ const ENET_RELIABLE_CHANNEL := 0
 const MAX_UNPACKED_FROM_CLIENT := 2048
 const MAX_PACK_RATIO := 16
 ## Where the server builds each client's snapshot (with the C++ library and store; else always here, in GDScript). MAIN_THREAD: one after
-## another on the main thread. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited for at its end:
-## the same timing, the main thread freed by the parallel speed-up. WORKERS_OVERLAPPED: started after tick T and sent during T+1, so
-## the main thread only hands the packets over, and snapshots go out up to one tick later. The packets are the same in all three.
-enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
+## another on the main thread, for debugging. WORKERS: on the job system's worker threads (TickJobs), started after the tick and waited
+## for at its end: the same timing, the main thread freed by the parallel speed-up. The packets are the same in both.
+enum SnapshotBuildMode { MAIN_THREAD, WORKERS }
 @export var snapshot_build_mode: SnapshotBuildMode = SnapshotBuildMode.WORKERS
-## Client: remote entities drawn from snapshots are placed by the C++ RemoteFollower, all in one call a tick, with the C++ library.
-## Off, or without it: each by its TickStateComponent.follow_server_at in GDScript. The values written are the same.
-@export var native_remote_follow: bool = true
-## Client: snapshot baselines kept and deltas rebuilt by the C++ ClientSnapshotDecoder, with the C++ library. Off, or without it: in
-## GDScript (NetSnapshotReceiver.baselines, NetDeltas.apply_changes). The lists rebuilt are the same; switching forgets the baselines.
-@export var native_snapshot_decoding: bool = true
 @export_group("Relevancy")
 ## How far from a client's viewer (its camera, or its own pawn until its camera's view arrives) an entity is relevant to it, in metres:
 ## only relevant entities are spawned on its machine and in its snapshots, and one that stops being relevant is removed there.
@@ -144,17 +142,18 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 @export_group("Send rates")
 ## Server: entities far from a client's viewer are sent to it less often, as Unreal's net update frequency by distance (its
 ## replication graph buckets by distance the same way). Within [member send_rate_near_distance] every snapshot; from there to
-## [member send_rate_far_distance] the interval grows to [member slowest_send_interval] snapshots. The distance is weighted by facing as
+## [member send_rate_far_distance] the interval grows to [member slowest_send_seconds]. The distance is weighted by facing as
 ## introductions are (in front as it is, to the side twice, behind three times). A client's own entities and ones it predicts go every
 ## snapshot. The client draws each entity between its own updates, so keep the slowest interval within its interpolation delay
-## ([member interpolation_seconds]; past that it extrapolates). The defaults are tuned for 60 snapshots a second: a far entity every
-## 4th (15 a second, 67 ms apart, inside the 0.1 s delay; one lost update extrapolates it briefly).
+## ([member interpolation_seconds]; past that it extrapolates). The defaults: a far entity every 67 ms (every 4th snapshot at 60 a
+## second, 15 a second), inside the 0.1 s delay; one lost update extrapolates it briefly.
 @export var send_rate_near_distance := 15.0
 ## Where the slowest interval is reached, in metres (facing-weighted).
 @export var send_rate_far_distance := 40.0
-## The most snapshots between an entity's updates to a client, at [member send_rate_far_distance] and beyond. 1: every entity every
-## snapshot, as before. Counts snapshots, so a lower [member snapshot_rate] stretches it: at 30 a second, 2 keeps the same gap.
-@export_range(1, 8, 1) var slowest_send_interval := 4
+## The longest between an entity's updates to a client, at [member send_rate_far_distance] and beyond, in seconds: as many snapshots as
+## fit in it, never more ([method get_slowest_send_interval]: 4 at 60 snapshots a second, 5 at 80, 2 at 30). Below one snapshot's time:
+## every entity every snapshot.
+@export_range(0.0, 0.25, 0.001, "suffix:s") var slowest_send_seconds := 0.067
 @export_group("")
 ## How far back lag compensation may go. At 200 ms ping a shooter sees others about 350 ms behind its own tick (round trip,
 ## margin and interpolation), so this covers that and not much more. Past it, players have to lead their shots.
@@ -175,14 +174,15 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## gets it, and its server-only values), as Quake 3 does. It's sent again at least every [member unchanged_refresh_ticks], so its
 ## baseline stays fresh. Never for the client's own entities or ones others predict (they carry input).
 @export var skip_unchanged_entities: bool = true
-## The longest an unchanged entity is left out of a client's snapshots, in ticks. Below [constant DELTA_MAX_BASELINE_AGE], or it
-## would come back in full.
+## The longest an unchanged entity is left out of a client's snapshots, in ticks at 60 a second (converted to the match's rate). Below
+## the oldest baseline a delta may use ([constant TickDriverSingleton.BASELINE_WINDOW_TICKS]), or it would come back in full.
 @export_range(2, 47, 1) var unchanged_refresh_ticks: int = 24
 ## After an entity goes to a client in full, its next snapshots send only what changed since that full, without waiting for the
 ## client to acknowledge it, for up to this many ticks. A new pawn otherwise goes in full (hundreds of bytes) every snapshot until the
 ## acknowledgement comes back, 2 or 3 times on a good connection. If the full was lost the client can't rebuild those changes, doesn't
 ## acknowledge them, and once this runs out the entity goes in full again. Set it above the round trip plus a snapshot or two (written
-## for 60 ticks a second: 20 is a third of a second). 0: wait for the acknowledgement, as before. Below [constant DELTA_MAX_BASELINE_AGE].
+## for 60 ticks a second and converted: 20 is a third of a second). 0: wait for the acknowledgement, as before. Below the baseline window
+## ([constant TickDriverSingleton.BASELINE_WINDOW_TICKS]).
 @export_range(0, 47, 1) var unacked_full_baseline_ticks: int = 20
 ## An entity new to a client goes as its changes from another entity of the same kind (type, a unit's definition and faction) whose
 ## state that client has acknowledged, instead of in full: a new pawn is mostly the same as any idle one of its kind (its abilities'
@@ -213,18 +213,12 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS, WORKERS_OVERLAPPED }
 ## answered late, and ENet dropped nearly every snapshot packet to it for about 2 s, which arrived only as more full resends.
 @export var enet_throttle: bool = false
 ## How ENet compresses every packet, on both ends (set before hosting or joining; a server and client that differ can't talk). Off by
-## default: snapshots, nearly all the bytes, are packed by the game itself ([member pack_packets]) on the job workers, where ENet's
-## range coder compressed every datagram at its flush on the main thread (~10 ms a tick at 100 clients and ~540 pawns).
+## default: snapshots, nearly all the bytes, are packed by the game itself ([method NetPackets.pack_part]) on the job workers, where
+## ENet's range coder compressed every datagram at its flush on the main thread (~10 ms a tick at 100 clients and ~540 pawns).
+## Packets are packed whenever the C++ library is here, sent as [constant NetPackets.Type.PACKED] where that's smaller (~33% fewer
+## bytes): a server's snapshot parts (in the build jobs), a client's inputs. Either end unpacks what it gets, packed or not; without
+## the library nothing is packed (the GDScript coder is a backup for unpacking and tests, too slow to pack every part).
 @export var packet_compression: PacketCompression = PacketCompression.NONE
-## Packets packed by the game's own compression ([method NetPackets.pack_part]), sent as [constant NetPackets.Type.PACKED] where that's
-## smaller (~33% fewer bytes): a server's snapshot parts (in the build jobs with the kept builder), a client's inputs. Either end
-## unpacks what it gets, packed or not. Packing needs the C++ library: without it nothing is packed (the GDScript coder is a backup
-## for unpacking and tests, too slow to pack every part).
-@export var pack_packets: bool = true
-## Server: with fewer snapshots a second than ticks (30 at 60 ticks), each client's snapshot goes on its own tick of the interval, the
-## clients in turn, instead of all on the same tick: the same snapshots a second for each, the sending spread evenly over the ticks
-## (measured: the ticks that sent were ~3 ms longer than those that didn't at 50 clients). Each still gets the tick it's sent on.
-@export var stagger_snapshots: bool = true
 ## Server: a client over [member max_packets_per_second] or [member max_bytes_per_second] for this many seconds in a row is
 ## disconnected (0: only its packets are dropped).
 @export var flood_disconnect_seconds: int = 5
@@ -237,9 +231,16 @@ enum PacketCompression { NONE, RANGE_CODER, FASTLZ, ZLIB, ZSTD }
 ## Then its direction fades to nothing over this many ticks, so a pawn whose player lost connection doesn't walk on forever. A
 ## pawn's ControllerManager can override it with missing_input_fade_ticks.
 @export var missing_input_fade_ticks: int = ControllerManager.MISSING_INPUT_FADE_TICKS
-## Snapshots go through NetCodec in C++ when that library is here. Off, or with no library for this platform, they go through
-## NetPackets instead. The bytes are the same, so machines of either kind can play together. Takes effect at host or join.
+## The C++ paths when the library is here: snapshots encoded and built (NetCodec, NetSnapshotBuilder), a client's baselines and delta
+## rebuilds (ClientSnapshotDecoder) and remote entities placed (RemoteFollower). Off, or with no library for this platform, the GDScript
+## twins do it all (NetPackets, NetSnapshotSender's builder, NetDeltas, TickStateComponent.follow_server_at). The bytes and values are
+## the same, so machines of either kind can play together. Takes effect at host or join.
 @export var use_native_encoding: bool = true
+## Server: hosting refuses to start without the C++ library, or with one built for another packet format, instead of falling back to
+## GDScript: a dedicated server would run slowly without saying why. Always on in a dedicated-server export (Godot's
+## [code]dedicated_server[/code] feature); clients and the editor keep the fallback, with a warning. Not with
+## [member use_native_encoding] off, which asks for GDScript on purpose.
+@export var require_native_library: bool = false
 ## The type name a unit spawned from a [PawnDefinition] carries (its entity's [member NetworkEntity.type_name]).
 const UNIT_TYPE := "unit"
 
@@ -310,11 +311,6 @@ const DELTA_ID_BIT := NetPackets.DELTA_ID_BIT
 ## How many state entries each change mask covers. 30 keeps a mask an int of at most 5 bytes, and 1 or 2 when only the first few
 ## entries changed.
 const DELTA_MASK_BITS := NetDeltas.MASK_BITS
-## The oldest baseline a delta may use, in ticks. Both sides keep 64 ticks, so this leaves room. A client that hasn't acknowledged
-## anything this recent gets everything in full.
-const DELTA_MAX_BASELINE_AGE := 48
-## How many ticks of received state a client keeps per entity, for decoding deltas.
-const BASELINE_RING := 64
 ## The most ticks one ACK packet may name. A client sends at most this many, and the server refuses a packet claiming more, so one
 ## packet can't make it walk through a long made-up list.
 const MAX_ACK_ENTRIES := 8
@@ -347,7 +343,7 @@ class PeerRecord:
 	var last_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in (send rates by distance)
 	var full_sent: Dictionary = {}    # entity id -> the snapshot tick it last went to this client in full (unacked_full_baseline_ticks)
 	var relevancy_slot := 0           # which tick of relevancy_interval_ticks its relevancy pass falls on (NetRelevancy.update_due)
-	var snapshot_slot := 0            # with stagger_snapshots, which tick of the snapshot interval its snapshot is built and sent on
+	var snapshot_slot := 0            # which tick of the snapshot interval its snapshot is built and sent on (snapshot_due)
 	# With the kept snapshot builder (NetSnapshotSender.get_kept_builder), baselines, sent_parts, simulates, view_since, left_out,
 	# last_sent and full_sent live there instead; known and waiting stay here, and it's told of each change.
 
@@ -359,7 +355,7 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 	record.connected_at = Time.get_ticks_usec()
 	record.relevancy_slot = _next_relevancy_slot # clients in turn, so their relevancy passes spread over the interval's ticks
 	_next_relevancy_slot += 1
-	record.snapshot_slot = _next_snapshot_slot # and their snapshots over the snapshot interval's ticks (stagger_snapshots)
+	record.snapshot_slot = _next_snapshot_slot # and their snapshots over the snapshot interval's ticks (snapshot_due)
 	_next_snapshot_slot += 1
 	return record
 
@@ -373,7 +369,8 @@ class PartsRead:
 	var part_count := 0
 	var bits := PackedByteArray()
 
-## Client: what the server sent for one entity over the last BASELINE_RING ticks: the tick in each slot and its state list.
+## Client: what the server sent for one entity over the history window's ticks ([method get_baseline_ring_size]): the tick in each slot
+## and its state list.
 class BaselineRing:
 	var ticks := PackedInt64Array()
 	var lists: Array = []
@@ -556,6 +553,16 @@ func get_type_scene(type_name: String) -> PackedScene:
 	return _types.get(type_name)
 
 
+## Why a server would refuse to host with this codec (null: none usable), or "" if it may: with [member require_native_library] on
+## (or in a dedicated-server export), the C++ library must be here and built for this packet format, unless
+## [member use_native_encoding] is off on purpose.
+func host_refusal(codec: Object) -> String:
+	if codec != null or not use_native_encoding or not (require_native_library or OS.has_feature("dedicated_server")):
+		return ""
+	var why: String = "built for another packet format" if ClassDB.class_exists(&"NetCodec") else "missing"
+	return "[NetworkSession] can't host: this server needs the C++ library (native/), and it's %s. Build it for this platform and protocol, or turn off use_native_encoding to run the GDScript paths on purpose." % why
+
+
 ## Starts a server for up to max_clients players (64 by default: room for the 40-50 a match is planned for). Returns OK or an
 ## error. ENet turns away a client past the limit before the session hears of it.
 func host(port: int, max_clients: int = 64) -> Error:
@@ -564,6 +571,10 @@ func host(port: int, max_clients: int = 64) -> Error:
 	leave()
 	content_hash() # it reads files, so now rather than as a hitch when the first client arrives
 	_codec = _make_codec(NetPackets.PROTOCOL_VERSION)
+	var refusal := host_refusal(_codec)
+	if refusal != "":
+		push_error(refusal)
+		return ERR_UNAVAILABLE
 	var peer := ENetMultiplayerPeer.new()
 	peer.set_bind_ip(bind_address)
 	var error := peer.create_server(port, max_clients)
@@ -687,7 +698,7 @@ func is_server() -> bool:
 ## The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): the snapshots. The host's decide for
 ## everyone.
 func get_match_options() -> PackedStringArray:
-	return PackedStringArray(["snapshot_rate", "delta_snapshots_enabled"])
+	return PackedStringArray(["snapshot_interval_ticks", "delta_snapshots_enabled"])
 
 
 ## Client: the tick of the newest snapshot that has arrived, -1 before any. How fast it climbs is how fast the server is really
@@ -1120,7 +1131,7 @@ func send_snapshot_parts(peer: int, packets: Array, packed: Array = []) -> void:
 		for i in packets.size():
 			chosen.append(packed[i] if not (packed[i] as PackedByteArray).is_empty() else packets[i])
 		packets = chosen
-	elif pack_packets:
+	elif _codec != null:
 		packets = packets.map(_packed_or_raw)
 	if packet_filter:
 		for packet: PackedByteArray in packets:
@@ -1141,9 +1152,9 @@ func send_snapshot_parts(peer: int, packets: Array, packed: Array = []) -> void:
 		scene_multiplayer.send_bytes(packet, peer, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE)
 
 
-# A part as it goes: packed when that's on and smaller ([member pack_packets]).
+# A part as it goes: packed when the C++ library is here and that's smaller.
 func _packed_or_raw(packet: PackedByteArray) -> PackedByteArray:
-	if not pack_packets or _codec == null:
+	if _codec == null:
 		return packet
 	var packed := NetPackets.pack_part(packet)
 	return packed if not packed.is_empty() else packet
@@ -1374,7 +1385,8 @@ func _on_welcome(peer: int, bytes: PackedByteArray) -> void:
 	buffer.get_u8()
 	if _tick_rate_before_join < 0:
 		_tick_rate_before_join = _driver.tick_rate
-	_driver.tick_rate = buffer.get_u16()
+	_driver.tick_rate = buffer.get_u16() # the store's history follows it (TickDriver)
+	snapshot_receiver.refresh_history_window() # and the baseline rings
 	_clock.reset()
 	_server_pace = 1.0 # a new connection starts at the server's tick rate
 	_dilation_factor = 1.0
@@ -1465,9 +1477,9 @@ func _follow_server_pace() -> void:
 func _jump_back_if_drifted() -> void:
 	var target := _target_tick(Time.get_ticks_usec())
 	var behind: int = target - _driver.tick
-	var too_far := absi(behind) > resync_threshold_ticks
+	var too_far: bool = absi(behind) > _driver.ticks_at_rate(resync_threshold_ticks)
 	if time_dilation_enabled:
-		too_far = behind > resync_behind_with_dilation_ticks or behind < -resync_threshold_with_dilation_ticks
+		too_far = behind > _driver.ticks_at_rate(resync_behind_with_dilation_ticks) or behind < -_driver.ticks_at_rate(resync_threshold_with_dilation_ticks)
 	if too_far:
 		stats["resyncs"] += 1
 		_driver.set_tick(target)
@@ -1476,7 +1488,7 @@ func _jump_back_if_drifted() -> void:
 func _target_tick(now_usec: int) -> int:
 	# With dilation on, from the fastest recent ping, so a jump during a spike doesn't land on an inflated lead
 	# that takes a long time to give back. If that's too little, dilation adds more.
-	return roundi(_clock.estimate_server_tick(now_usec, _tick_usec())) + _clock.get_lead_ticks(_tick_usec(), lead_margin_ticks, time_dilation_enabled)
+	return roundi(_clock.estimate_server_tick(now_usec, _tick_usec())) + _clock.get_lead_ticks(_tick_usec(), _driver.ticks_at_rate(lead_margin_ticks), time_dilation_enabled)
 
 
 # --- Spawning, on a client ---------------------------------------------------------------------
@@ -1587,17 +1599,13 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	elif _mode == Mode.SERVER:
 		# send_snapshots is the whole of it; the send.* parts split it (NetSnapshotSender.send adds its own).
 		var part_mark := mark
-		snapshot_sender.collect_overlapped() # the last tick's snapshot, if it was built on workers meanwhile (WORKERS_OVERLAPPED)
-		if profiling:
-			part_mark = _profile_part(&"send.collect", part_mark)
 		relevancy.update_due(tick) # each client every relevancy_interval_ticks, a slice of them each tick
 		if profiling:
 			part_mark = _profile_part(&"send.relevancy", part_mark)
 		relevancy.introduce()
 		if profiling:
 			_profile_part(&"send.introduce", part_mark)
-		if tick % _snapshot_interval() == 0 or (stagger_snapshots and _snapshot_interval() > 1):
-			snapshot_sender.send(tick) # staggered: every tick, for the clients whose turn it is (snapshot_due)
+		snapshot_sender.send(tick) # every tick, for the clients whose turn it is (snapshot_due)
 		if profiling:
 			var sending := _profile_part(&"send_snapshots", mark) - mark
 			# The worst tick's sending, as well as the sum: spikes (a relevancy pass, a burst of introductions) matter as much.
@@ -1611,24 +1619,50 @@ func _profile_part(part: StringName, mark: int) -> int:
 	return now
 
 
-func _snapshot_interval() -> int:
-	return maxi(1, roundi(float(_driver.get_tick_rate()) / maxi(1, snapshot_rate)))
-
-
-## Ticks between snapshots: a server sends one when the tick is a multiple of this. 1 without a tick driver.
+## Ticks between a client's snapshots ([member snapshot_interval_ticks]).
 func get_snapshot_interval() -> int:
-	return _snapshot_interval() if _driver else 1
+	return maxi(1, snapshot_interval_ticks)
 
 
-## Server: true if this client gets a snapshot this tick: every snapshot interval of ticks, on a multiple of it, or with
-## [member stagger_snapshots] on the tick its slot gives, so the clients' snapshots spread over the interval's ticks.
+## Snapshots a second to each client, at this tick rate.
+func get_snapshot_rate() -> float:
+	return float(_driver.get_tick_rate() if _driver else TickDriverSingleton.REFERENCE_RATE) / get_snapshot_interval()
+
+
+## The most snapshots between an entity's updates to a client ([member slowest_send_seconds]): as many as fit in that time, at least 1.
+func get_slowest_send_interval() -> int:
+	return maxi(1, floori(slowest_send_seconds * get_snapshot_rate() + 0.0001))
+
+
+## The oldest baseline a delta may use, in ticks at this rate ([method TickDriverSingleton.get_baseline_age]). A client that hasn't
+## acknowledged anything this recent gets everything in full.
+func get_baseline_age() -> int:
+	return _driver.get_baseline_age() if _driver else TickDriverSingleton.BASELINE_WINDOW_TICKS
+
+
+## How many ticks of received state a client keeps per entity, for decoding deltas: the history window at this rate.
+func get_baseline_ring_size() -> int:
+	return _driver.get_history_ticks() if _driver else nearest_po2(TickDriverSingleton.BASELINE_WINDOW_TICKS + TickDriverSingleton.HISTORY_MARGIN_TICKS)
+
+
+## [member unchanged_refresh_ticks] at this tick rate.
+func get_unchanged_refresh() -> int:
+	return _driver.ticks_at_rate(unchanged_refresh_ticks) if _driver else unchanged_refresh_ticks
+
+
+## [member unacked_full_baseline_ticks] at this tick rate.
+func get_unacked_full_window() -> int:
+	return _driver.ticks_at_rate(unacked_full_baseline_ticks) if _driver else unacked_full_baseline_ticks
+
+
+## Server: true if this client gets a snapshot this tick: every snapshot interval of ticks, on the tick of the interval its slot gives,
+## so the clients' snapshots spread evenly over the interval's ticks (staggered: with fewer snapshots than ticks, the ticks that sent
+## all of them were ~3 ms longer than those that didn't at 50 clients). Each still gets the tick it's sent on.
 func snapshot_due(info: PeerRecord, tick: int) -> bool:
 	var interval := get_snapshot_interval()
 	if interval <= 1:
 		return true
-	if stagger_snapshots:
-		return info.snapshot_slot % interval == tick % interval
-	return tick % interval == 0
+	return info.snapshot_slot % interval == tick % interval
 
 
 # --- Inputs ------------------------------------------------------------------------------------
@@ -1745,7 +1779,7 @@ func _note_input_timing(peer: int, newest: int, acknowledged: int, tick: int) ->
 		info.newest_input = newest
 		var margins: Array = info.margins
 		margins.append(clampi(newest - tick, -30000, 30000))
-		if margins.size() > MARGIN_LONG_WINDOW:
+		if margins.size() > _driver.ticks_at_rate(MARGIN_LONG_WINDOW):
 			margins.pop_front()
 	if acknowledged <= tick:
 		info.acknowledged_snapshot = maxi(int(info.acknowledged_snapshot), acknowledged)
@@ -1915,11 +1949,15 @@ func _update_dilation(margin: int, margin_long: int) -> void:
 	if not time_dilation_enabled:
 		return
 	var error := 0
-	if margin < dilation_margin_low_ticks:
-		error = margin - dilation_margin_low_ticks
-	elif margin_long != NO_MARGIN and margin_long > dilation_margin_high_ticks:
-		error = margin_long - dilation_margin_high_ticks
-	set_tick_factor(1.0 - clampf(error * dilation_gain, -dilation_max_speedup, dilation_max_slowdown))
+	var low: int = _driver.ticks_at_rate(dilation_margin_low_ticks)
+	var high: int = _driver.ticks_at_rate(dilation_margin_high_ticks)
+	if margin < low:
+		error = margin - low
+	elif margin_long != NO_MARGIN and margin_long > high:
+		error = margin_long - high
+	# The error in seconds times the gain a second: the same correction at any tick rate.
+	var error_seconds: float = float(error) / _driver.get_tick_rate()
+	set_tick_factor(1.0 - clampf(error_seconds * dilation_gain_per_second, -dilation_max_speedup, dilation_max_slowdown))
 
 
 ## Client: sets how fast its ticks run compared to normal (time dilation), and notes the extremes in stats. NetDebugModule calls it

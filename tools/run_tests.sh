@@ -20,6 +20,8 @@
 # which also checks real frame pacing (dropped ticks, worker threads finishing between frames); worth doing now and then.
 # Godot is looked for beside the project folder. To use another one:  GODOT="/path/to/godot" bash tools/run_tests.sh full
 # Extra arguments for every Godot it starts: TEST_GODOT_ARGS="...".
+# Claude 2026-12-05 (C6): another tick rate for every suite: TEST_TICK_RATE=80 bash tools/run_tests.sh net_pawn (passed after the scene
+# as "-- --tick-rate=80", which TickDriver reads; a client takes its server's rate).
 # Legacy tests (assets/legacy/) are never run.
 # Claude 2026-11-30: every run takes the run lock first (tools/test_lock.py; see tools/README.md), so two people or Claude instances
 # in one checkout never clash. Only what measures (measure, profile, stress) runs alone, and an import; every other run, network and
@@ -119,7 +121,9 @@ run_suite() {
   fi
   local started=$(date +%s) out code pace="--fixed-fps 60"
   if [ "$REAL_TIME_ALL" = "1" ] || echo "$name" | grep -qE "^($REAL_TIME)$"; then pace=""; fi
-  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --starter "$starter_pid" --stop-file "$stop_file" --stop-key "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" 2>&1)
+  local rate_args=()
+  if [ -n "$TEST_TICK_RATE" ]; then rate_args=(-- "--tick-rate=$TEST_TICK_RATE"); fi
+  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --starter "$starter_pid" --stop-file "$stop_file" --stop-key "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" "${rate_args[@]}" 2>&1)
   code=$?
   local passed=$(echo "$out" | grep -cE "^ *(ok|PASS) ")
   local failed=$(echo "$out" | grep -cE "^ *FAIL")
