@@ -1,0 +1,49 @@
+[gd_resource type="Resource" script_class="FaceSet" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/face/FaceSet.gd" id="1"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/placeholder/eye_white.png" id="2"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/placeholder/eye_line.png" id="3"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/placeholder/brow.png" id="4"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/placeholder/mouth.png" id="5"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/placeholder/iris.png" id="6"]
+[ext_resource type="CompressedTexture2DArray" path="res://assets/face/sets/placeholder/catchlight.png" id="7"]
+
+[resource]
+script = ExtResource("1")
+set_name = &"placeholder"
+eye_white = ExtResource("2")
+eye_line = ExtResource("3")
+brow = ExtResource("4")
+mouth = ExtResource("5")
+iris = ExtResource("6")
+catchlight = ExtResource("7")
+eye_shapes = PackedStringArray("open", "half", "closed", "narrow", "wide", "happy_closed", "squeeze")
+brow_shapes = PackedStringArray("neutral", "raised", "lowered", "pinched_up")
+mouth_shapes = PackedStringArray("closed", "smirk", "smile", "laugh", "small_o", "clench", "shout", "hurt")
+shut_eye_shapes = PackedStringArray("closed", "happy_closed", "squeeze")
+blink_shapes = PackedStringArray("half", "closed", "half")
+talk_shapes = PackedStringArray("closed", "small_o", "shout", "small_o")
+eye_l_box = Rect2(0.114258, 0.150391, 0.312500, 0.250000)
+eye_r_box = Rect2(0.573242, 0.150391, 0.312500, 0.250000)
+brow_l_box = Rect2(0.114258, 0.073242, 0.312500, 0.187500)
+brow_r_box = Rect2(0.573242, 0.073242, 0.312500, 0.187500)
+mouth_box = Rect2(0.312500, 0.513672, 0.375000, 0.250000)
+iris_l_centre = Vector2(0.270508, 0.275391)
+iris_r_centre = Vector2(0.729492, 0.275391)
+iris_size = 0.250000
+iris_radius = 0.057617
+skin_colour = Color(0.9686, 0.8824, 0.8471, 1)
+skin_shadow_colour = Color(0.8510, 0.6902, 0.6588, 1)
+line_colour = Color(0.1647, 0.0784, 0.0784, 1)
+expressions = {
+&"neutral": {&"eye_l": &"open", &"eye_r": &"open", &"brow_l": &"neutral", &"brow_r": &"neutral", &"mouth": &"closed"},
+&"aim_focus": {&"eye_l": &"narrow", &"eye_r": &"narrow", &"brow_l": &"lowered", &"brow_r": &"lowered", &"mouth": &"closed"},
+&"smirk": {&"eye_l": &"open", &"eye_r": &"open", &"brow_l": &"neutral", &"brow_r": &"raised", &"mouth": &"smirk"},
+&"smile": {&"eye_l": &"open", &"eye_r": &"open", &"brow_l": &"neutral", &"brow_r": &"neutral", &"mouth": &"smile"},
+&"laugh": {&"eye_l": &"happy_closed", &"eye_r": &"happy_closed", &"brow_l": &"raised", &"brow_r": &"raised", &"mouth": &"laugh"},
+&"surprise": {&"eye_l": &"wide", &"eye_r": &"wide", &"brow_l": &"raised", &"brow_r": &"raised", &"mouth": &"small_o"},
+&"effort": {&"eye_l": &"narrow", &"eye_r": &"narrow", &"brow_l": &"lowered", &"brow_r": &"lowered", &"mouth": &"clench"},
+&"callout": {&"eye_l": &"open", &"eye_r": &"open", &"brow_l": &"lowered", &"brow_r": &"lowered", &"mouth": &"shout"},
+&"hurt": {&"eye_l": &"squeeze", &"eye_r": &"half", &"brow_l": &"pinched_up", &"brow_r": &"pinched_up", &"mouth": &"hurt"},
+&"wink": {&"eye_l": &"open", &"eye_r": &"happy_closed", &"brow_l": &"neutral", &"brow_r": &"raised", &"mouth": &"smile"}
+}

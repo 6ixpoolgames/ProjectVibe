@@ -1,0 +1,32 @@
+{
+ "scaled_by": "nose",
+ "tilt_degrees": 8.0,
+ "concept_px_per_metre": 1293.4,
+ "layout_per_metre": 6.685,
+ "eye_scale": 1.226,
+ "eye_offset": [
+  0.0,
+  0.0
+ ],
+ "mouth_scale": 1.57,
+ "mouth_offset": [
+  0.0,
+  0.0318
+ ],
+ "nose_tip": [
+  0.5,
+  0.499
+ ],
+ "iris_apart_m": 0.0687,
+ "eyes_above_chin_m": 0.1031,
+ "mouth_below_eyes_m": 0.0591,
+ "nose_below_eyes_m": 0.0334,
+ "blend_shapes": [
+  "jaw_open",
+  "jaw_squash",
+  "brow_up_l",
+  "brow_up_r",
+  "brow_down_l",
+  "brow_down_r"
+ ]
+}

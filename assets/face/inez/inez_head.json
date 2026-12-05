@@ -1,0 +1,23 @@
+{
+ "tilt_degrees": 8.0,
+ "concept_px_per_metre": 1031.0,
+ "layout_per_metre": 5.3292,
+ "eye_scale": 1.226,
+ "eye_offset": [
+  0.0,
+  0.0
+ ],
+ "mouth_scale": 1.57,
+ "mouth_offset": [
+  0.0,
+  0.0198
+ ],
+ "nose_tip": [
+  0.5,
+  0.477
+ ],
+ "iris_apart_m": 0.0861,
+ "eyes_above_chin_m": 0.1275,
+ "mouth_below_eyes_m": 0.0719,
+ "nose_below_eyes_m": 0.0378
+}
