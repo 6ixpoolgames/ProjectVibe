@@ -136,12 +136,14 @@ func _on_module_removed(_game_mode: GameModeSingleton) -> void:
 ## Plays a cue for [param source] from [param start_tick] (-1: now). [param at] puts an effect that doesn't follow its source
 ## somewhere else in the world (an impact point). [param salt] tells apart two cues of one definition, one pawn and one tick (two
 ## hits in one tick). Returns the playing cue, the one already playing for the same key, or null if it isn't played: while ticks
-## are re-run, when its budget is full or it's too far away, or when a one-shot would already be over.
+## are re-run, when its budget is full or it's too far away, or when a one-shot would already be over. Times count on the
+## source's own clock ([method tick_for]): a pawn this client only draws is behind the client's predicted tick.
 func play(cue: VfxCueDefinition, source: Node3D, start_tick := -1, at = null, salt := 0) -> VfxInstance:
 	if cue == null or cue.effect == "":
 		return null
+	var now := tick_for(source)
 	if start_tick < 0:
-		start_tick = TickDriver.tick
+		start_tick = now
 	var key := _key(cue, source, start_tick, salt)
 	var playing: VfxInstance = _live.get(key)
 	if playing != null:
@@ -158,7 +160,7 @@ func play(cue: VfxCueDefinition, source: Node3D, start_tick := -1, at = null, sa
 	var length: Array = _duration(cue.effect)
 	if not cue.held and not length[1]:
 		ends_at = start_tick + ceili(length[0] / TickDriver.get_tick_dt())
-		if TickDriver.tick > ends_at:
+		if now > ends_at:
 			return null # a one-shot that arrived after it would have ended
 	var budget: VfxBudget = _budgets.get(cue.budget, _budgets.get(&"combat"))
 	if cue.budget == &"combat" and _is_local_player(source) and _budgets.has(&"hero"):
@@ -240,7 +242,7 @@ func _process(_delta: float) -> void:
 		var instance: VfxInstance = _live[key]
 		if instance.ended or (instance.player != null and not is_instance_valid(instance.player)):
 			_forget(instance)
-		elif instance.player == null and instance.ends_at >= 0 and TickDriver.tick > instance.ends_at:
+		elif instance.player == null and instance.ends_at >= 0 and _source_tick(instance) > instance.ends_at:
 			_forget(instance) # nothing draws it: it ends on its tick
 	var oldest := TickDriver.tick - KEY_MEMORY_TICKS
 	if _started.size() > 256 and TickDriver.tick >= _next_prune_tick:
@@ -351,7 +353,7 @@ func _on_cue_fired(tag: StringName, pawn: Pawn, data: Dictionary) -> void:
 
 func _spawn(instance: VfxInstance, at) -> bool:
 	var cue := instance.cue
-	var elapsed := _seconds_since(instance.start_tick, TickDriver.tick)
+	var elapsed := _seconds_since(instance.start_tick, tick_for(instance.source))
 	var phase := float(instance.seed % 997) / 997.0
 	var with_lights: bool = quality == null or quality.lights_for(instance.budget.name if instance.budget else &"")
 	var pool_key := cue.effect if with_lights else cue.effect + "|no lights"
@@ -623,6 +625,22 @@ func _duration(effect: String) -> Array:
 
 func _seed(key: String) -> int:
 	return DeterministicRandom.int_range(1, 0x7ffffffe, hash(key), 0)
+
+
+## The tick [param source] is drawn at: for a pawn this client only draws (one that follows snapshots), the tick the client
+## draws others at ([member NetworkSession.render_tick]), behind its own predicted tick by its lead and the interpolation delay;
+## for anything else, the driver's tick. A cue's elapsed time and its end are measured on this clock, as
+## [method PawnAnimator.drawn_tick] measures clips.
+func tick_for(source: Node) -> int:
+	if source != null and is_instance_valid(source) and NetworkSession.render_tick >= 0.0 and source.has_method(&"get_network_entity"):
+		var entity: Variant = source.get_network_entity()
+		if entity != null and entity.follows_snapshots():
+			return floori(NetworkSession.render_tick)
+	return TickDriver.tick
+
+
+func _source_tick(instance: VfxInstance) -> int:
+	return tick_for(instance.source if is_instance_valid(instance.source) else null)
 
 
 func _seconds_since(start_tick: int, tick: int) -> float:

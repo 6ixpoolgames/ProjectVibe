@@ -11,6 +11,15 @@ a day, L more.
 |---|---|---|---|
 | Projectile effects outside the manager | `VfxEffectComponent` | Not in VfxManager's budgets or keyed for replays. Projectiles should go through the manager once it plays effects for entities other than pawns | M |
 
+## 2026-12-06: one-shots on drawn pawns timed on the drawn tick
+
+- On a client, a pawn it only draws (one that follows snapshots) is shown at `NetworkSession.render_tick`, behind the client's
+  predicted tick by its lead and the interpolation delay. VfxManager measured one-shots against the predicted tick, so short ones
+  on such pawns were skipped as already over or started part way through (found by the net-coder's survey for bandwidth R2).
+- New `VfxManager.tick_for(source)`: the drawn tick for such a pawn, else the driver's. A cue's default start, the "already
+  over" check, the elapsed time an effect starts at and the end of an undrawn one now use it, as PawnAnimator's clips do.
+- Test: `vfx_selftest` plays a one-shot on a drawn pawn that is over on the predicted tick but not on the drawn one.
+
 ## 2026-12-02: graphics quality presets
 
 - **`VfxQuality`:** the effects' graphics quality, with presets Ultra, High, Medium and Low set from the measurements (`docs/vfx/VFX_QUALITY_PROPOSAL.md`).

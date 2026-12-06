@@ -158,7 +158,7 @@ A GameMode module: `GameMode.get_module(VfxManager)`. It plays effects only wher
 
 ### Functions
 
-- `play(cue: VfxCueDefinition, source: Node3D, start_tick: int = -1, at: Variant = null, salt: int = 0) -> VfxInstance`: Plays a cue for `source` from `start_tick` (-1: now). `at` puts an effect that doesn't follow its source somewhere else in the world (an impact point). `salt` tells apart two cues of one definition, one pawn and one tick (two hits in one tick). Returns the playing cue, the one already playing for the same key, or null if it isn't played: while ticks are re-run, when its budget is full or it's too far away, or when a one-shot would already be over.
+- `play(cue: VfxCueDefinition, source: Node3D, start_tick: int = -1, at: Variant = null, salt: int = 0) -> VfxInstance`: Plays a cue for `source` from `start_tick` (-1: now). `at` puts an effect that doesn't follow its source somewhere else in the world (an impact point). `salt` tells apart two cues of one definition, one pawn and one tick (two hits in one tick). Returns the playing cue, the one already playing for the same key, or null if it isn't played: while ticks are re-run, when its budget is full or it's too far away, or when a one-shot would already be over. Times count on the source's own clock (`tick_for()`): a pawn this client only draws is behind the client's predicted tick.
 - `release(instance: VfxInstance) -> void`: Lets a held cue go: it plays its outro and ends. Does nothing to a one-shot.
 - `stop(instance: VfxInstance, fade: bool = true) -> void`: Ends a cue now: faded out over `fade_seconds`, or cut at once.
 - `get_playing() -> VfxInstance[]`: The cues playing now.
@@ -166,6 +166,7 @@ A GameMode module: `GameMode.get_module(VfxManager)`. It plays effects only wher
 - `entity_joined(entity: Node) -> void`: Called by EntityRegistry: a pawn whose abilities may play cues.
 - `entity_left(entity: Node) -> void`: Called by EntityRegistry: held cues of a pawn that's gone end.
 - `set_quality(new_quality: VfxQuality) -> void`: Sets the graphics quality. Effects built from now on use it; the ones playing finish as they are. The runtime's cache and the pool are emptied, since what's cached was built at the old quality.
+- `tick_for(source: Node) -> int`: The tick `source` is drawn at: for a pawn this client only draws (one that follows snapshots), the tick the client draws others at (`NetworkSession.render_tick`), behind its own predicted tick by its lead and the interpolation delay; for anything else, the driver's tick. A cue's elapsed time and its end are measured on this clock, as `PawnAnimator.drawn_tick()` measures clips.
 
 ## VfxQuality
 
