@@ -2,6 +2,8 @@
 
 [ext_resource type="Script" uid="uid://cldd0pasunljo" path="res://assets/scripts/samples/NetSampleGame.gd" id="1_game"]
 
+[ext_resource type="PackedScene" path="res://assets/scenes/rendering/rendering_rig.tscn" id="rig_1"]
+
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
 size = Vector3(40, 1, 40)
 
@@ -19,10 +21,6 @@ size = Vector3(8, 2, 1)
 
 [node name="NetSample" type="Node3D"]
 script = ExtResource("1_game")
-
-[node name="Sun" type="DirectionalLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.5, 0.866, 0, -0.866, 0.5, 0, 10, 0)
-shadow_enabled = true
 
 [node name="Camera3D" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.5, 0.866, 0, -0.866, 0.5, 0, 30, 21)
@@ -57,3 +55,5 @@ shape = SubResource("BoxShape3D_wall")
 mesh = SubResource("BoxMesh_wall")
 
 [node name="Entities" type="Node3D" parent="."]
+
+[node name="RenderingRig" parent="." instance=ExtResource("rig_1")]
