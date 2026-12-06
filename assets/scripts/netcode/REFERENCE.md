@@ -282,6 +282,14 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `last_snapshot_usec: int` = `0`: When and for which tick the last snapshot arrived, and how unevenly they arrive (a slow average, microseconds).
 - `last_snapshot_tick: int` = `-1`
 - `snapshot_jitter_usec: float` = `0.0`
+- `delta_failures: Dictionary` = `{}`: Why deltas couldn't be rebuilt (stats.deltas_without_baseline), reason -> count, for diagnostics: their baseline's snapshot never came ("tick_unseen"), came without the part that held it ("part_missed": a full lost on the way, or late), the baseline is older than the ring ("too_old"), was forgotten since that tick ("forgotten", or "like_forgotten" for the like entity it was from), is another size ("size"), or none of these ("other", "like_other").
+- `late_parts: int` = `0`: Snapshot parts that came after a newer snapshot's first part, and were dropped unread.
+- `snapshot_pace: float` = `1.0`: How far the newest snapshot tick moves on per tick here, averaged over about half a second: 1 while the server keeps this machine's pace, less while it runs slower (an overloaded server). The drawing clock moves on by it (`move_remote_entities()`).
+
+### Constants
+
+- `PACE_SLOWEST = 0.1`: The slowest and fastest `snapshot_pace` believed: below, the server is all but stopped (the drawing clock waits at the newest snapshot); above, snapshots are catching up after a stall, which the drawing clock's own catch-up handles.
+- `PACE_FASTEST = 2.0`
 
 ### Functions
 
@@ -293,7 +301,8 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant`: `rebuild_from_delta()` for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
 - `keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
 - `baseline_at(entity_id: int, tick: int) -> Variant`: What was kept for an entity on a tick (`keep_baseline()`), or null.
-- `forget_baselines(entity_id: int) -> void`: Forgets an entity's baselines: it's gone.
+- `forget_baselines(entity_id: int) -> void`: Forgets an entity's baselines and kind: it's gone (despawned, or culled for this client). Not at once: a snapshot the server built just before it went can come after the despawn (that goes reliably, on another channel) with another entity's changes from this one's baseline (NetworkSession.deltas_from_like_entities), so they're kept for the history window (Claude 2026-12-06, C7: those were the 1-2 deltas a client couldn't rebuild in the 50-client runs). An entity back by then (a cull, then relevant again) keeps them. Its slots hold their ticks, so a stale one is never read as a newer tick.
+- `forget_due_baselines(tick: int) -> void`: Forgets the baselines and kinds of entities gone a history window ago (`forget_baselines()`), at a new snapshot tick, unless they're back.
 - `clear_baselines() -> void`: Forgets every baseline: the session ended.
 - `lists_fit(entity: NetworkEntity, item: Array) -> bool`
 - `reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
@@ -302,7 +311,7 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `note_part_read(tick: int, part: int, part_count: int) -> void`: Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
 - `mark_part_read(reads: Dictionary, tick: int, part: int, part_count: int) -> void` *(static)*: Notes in reads (tick -> [NetworkSessionSingleton.PartsRead]) that this part of that tick's snapshot was read, for `ack_packet()`.
 - `apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
-- `move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
+- `move_remote_entities() -> void`: Client: moves the drawing clock on by the snapshots' pace (`snapshot_pace`), keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
 - `note_follow_role(entity: NetworkEntity) -> void`: An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a reset of its role or its owner taking it back all come here, and the C++ follower lets go of it at once. It's handed to the C++ follower again only once it's REMOTE_FOLLOWING and ready (_hand_waiting_to_native).
 - `note_native_follow_ended(entity: NetworkEntity, id: int) -> void`: The C++ follower let go of this entity (its role changed, its list was rebuilt, it left the tree): placed here until it takes it again.
 - `forget_follower(entity: NetworkEntity) -> void`: The entity is gone (despawned or freed): no longer placed.

@@ -43,6 +43,8 @@
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
 ##   --build-mode=main|workers  Claude 2026-12-04 (C5 step D): NetworkSession.snapshot_build_mode on the server (MAIN_THREAD, WORKERS);
 ##                   the server's split row names it
+##   --hold-at=S      Claude 2026-12-06 (C7): the server (or host) holds play for a second at S seconds, as an OverloadGuard does when
+##                   it can't keep up (busy, then begun), to see how clients come back from a hold
 ##   --gd-path        Claude 2026-12-05 (C6): every machine runs the GDScript twins instead of the C++ library
 ##                   (NetworkSession.use_native_encoding off: encoding, the server's builder, a client's decoding and placing), for a
 ##                   small run that shows what C++ saves. A dedicated server otherwise refuses to start without the library
@@ -373,11 +375,26 @@ func _play() -> void:
 	var started := Time.get_ticks_msec()
 	var next_row := started + _every * 1000
 	var spectate_at := started + 3000 if _role == "client" and _pass_on.has("--spectate") else -1 # Claude 2026-11-16
+	var hold_at := -1 # Claude 2026-12-06 (C7): --hold-at
+	var release_at := -1
+	for argument: String in _pass_on:
+		if argument.begins_with("--hold-at=") and _role != "client":
+			hold_at = started + int(float(argument.trim_prefix("--hold-at=")) * 1000.0)
 	var frame_started := Time.get_ticks_usec()
 	while Time.get_ticks_msec() - started < _seconds * 1000 and not _ended:
 		await get_tree().process_frame
 		_frame_usecs.append(Time.get_ticks_usec() - frame_started) # Claude 2026-12-04 (P1)
 		frame_started = Time.get_ticks_usec()
+		if hold_at > 0 and Time.get_ticks_msec() >= hold_at: # Claude 2026-12-06 (C7)
+			hold_at = -1
+			release_at = Time.get_ticks_msec() + 1000
+			TickDriver.hold(&"measure")
+			NetworkSession.send_match_state(NetPackets.MatchStatus.BUSY)
+			_row("held play for a second (--hold-at)")
+		if release_at > 0 and Time.get_ticks_msec() >= release_at:
+			release_at = -1
+			TickDriver.release(&"measure")
+			NetworkSession.send_match_state(NetPackets.MatchStatus.BEGUN)
 		if spectate_at > 0 and Time.get_ticks_msec() >= spectate_at:
 			spectate_at = -1
 			arena._go_to_overview()
@@ -389,6 +406,11 @@ func _play() -> void:
 			_print_enet_row()
 			if _role != "client":
 				_print_spread()
+			else: # Claude 2026-12-06 (C7): the drawing clock, to see why a client runs out of snapshots
+				var receiver := NetworkSession.snapshot_receiver
+				_row("      drawing: delay %.1f ticks (jitter %.1f ms), drawn %.1f ticks behind the newest snapshot, snapshot pace %.2f, server pace %.2f, tick factor %.2f" % [
+					receiver.interpolation_ticks(), receiver.snapshot_jitter_usec / 1000.0, receiver.newest_snapshot_tick - NetworkSession.render_tick,
+					receiver.snapshot_pace, NetworkSession._server_pace, TickDriver.tick_factor])
 	_count_wire_bytes()
 	_print_totals()
 	NetworkSession.leave()
@@ -578,6 +600,9 @@ func _print_totals() -> void:
 	_row("        on the wire (ENet, compression %s): %.1f MB sent, %.1f MB received" % [NetworkSession.PacketCompression.keys()[NetworkSession.packet_compression].to_lower(), _wire_sent / 1048576.0, _wire_received / 1048576.0])
 	if _role == "client":
 		_row("        corrections %d (worst %.2f m), resyncs %d, interpolation underruns %d" % [stats.corrections, stats.correction_worst, stats.resyncs, stats.interpolation_underruns])
+		# Claude 2026-12-06 (C7): deltas that couldn't be rebuilt, and why (NetSnapshotReceiver.delta_failures), and parts that came late.
+		_row("        deltas the client couldn't rebuild %d %s, snapshot parts that came late %d" % [stats.deltas_without_baseline,
+			NetworkSession.snapshot_receiver.delta_failures, NetworkSession.snapshot_receiver.late_parts])
 	if NetworkSession.packet_filter is _BigPacketLog and (NetworkSession.packet_filter as _BigPacketLog).breakdown_on: # Claude 2026-12-04
 		var b: Dictionary = (NetworkSession.packet_filter as _BigPacketLog).breakdown
 		var all := maxi(int(b.header) + int(b.full_bytes) + int(b.delta_bytes), 1)

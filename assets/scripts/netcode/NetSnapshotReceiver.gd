@@ -5,6 +5,11 @@
 class_name NetSnapshotReceiver
 extends RefCounted
 
+## The slowest and fastest [member snapshot_pace] believed: below, the server is all but stopped (the drawing clock waits at
+## the newest snapshot); above, snapshots are catching up after a stall, which the drawing clock's own catch-up handles.
+const PACE_SLOWEST := 0.1
+const PACE_FASTEST := 2.0
+
 ## The session it works for.
 var session: NetworkSessionSingleton = null
 
@@ -34,6 +39,24 @@ var reconcile_tick := -1
 var last_snapshot_usec := 0
 var last_snapshot_tick := -1
 var snapshot_jitter_usec := 0.0
+## Why deltas couldn't be rebuilt (stats.deltas_without_baseline), reason -> count, for diagnostics: their baseline's snapshot never
+## came ("tick_unseen"), came without the part that held it ("part_missed": a full lost on the way, or late), the baseline is
+## older than the ring ("too_old"), was forgotten since that tick ("forgotten", or "like_forgotten" for the like entity it was from), is
+## another size ("size"), or none of these ("other", "like_other").
+var delta_failures: Dictionary = {}
+## Snapshot parts that came after a newer snapshot's first part, and were dropped unread.
+var late_parts := 0
+## How far the newest snapshot tick moves on per tick here, averaged over about half a second: 1 while the server keeps this
+## machine's pace, less while it runs slower (an overloaded server). The drawing clock moves on by it ([method move_remote_entities]).
+var snapshot_pace := 1.0
+
+# Tick -> [parts read, part count] for the recent snapshots, and entity id -> the tick it was forgotten: only to tell why a delta
+# couldn't be rebuilt (delta_failures). Pruned to the history window.
+var _parts_seen: Dictionary = {}
+var _forgotten_at: Dictionary = {}
+# Entity id -> the snapshot tick from which its baselines and kind go, once it's despawned or culled ([method forget_baselines]).
+var _forget_due: Dictionary = {}
+var _paced_newest := -1 # the newest snapshot tick at the last move_remote_entities, for snapshot_pace
 
 # Remote entities placed from snapshots (followers). Those the C++ RemoteFollower places are by its number in _native_followers;
 # the rest, and those waiting to be handed to it, are in _gd_followers and placed one by one (NetworkEntity.follow_server).
@@ -87,6 +110,8 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	var count: int = header.count
 	# A snapshot comes in parts with the same tick, so only an older tick is out of date.
 	if tick < newest_snapshot_tick or part >= part_count:
+		if part < part_count:
+			late_parts += 1
 		return # arrived out of order; a newer one already replaced it
 	# The header above stays in GDScript, and the entities are read in one call.
 	# REFACTOR: each entity then goes through this GDScript loop (rebuild call, size check, apply), about half of reading a snapshot
@@ -110,9 +135,12 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		session.server_load_step = load_step
 		reconcile_values.clear()
 		parts_got.clear()
+		if not _forget_due.is_empty():
+			forget_due_baselines(tick)
 	if parts_got.has(part):
 		return # a duplicate
 	parts_got[part] = true
+	_note_part_seen(tick, part_count)
 	session.stats["snapshot_parts_received"] += 1
 	session.stats["snapshot_bytes_received"] += bytes.size() # snapshots only, for their average size
 	reconcile_tick = tick # per part, so a part that comes after this tick's reconcile is still checked
@@ -156,6 +184,8 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 			if rebuilt == null:
 				all_read = false
 				session.stats["deltas_without_baseline"] += 1
+				var reason := _why_not_rebuilt(entity, tick, item[1])
+				delta_failures[reason] = delta_failures.get(reason, 0) + 1
 				continue
 			item[1] = rebuilt
 		# Lists of the wrong size are refused and reported, rather than read as empty, which would silently stop the entity updating.
@@ -251,9 +281,34 @@ func baseline_at(entity_id: int, tick: int) -> Variant:
 	return ring.lists[tick % _ring_size]
 
 
-## Forgets an entity's baselines: it's gone.
+## Forgets an entity's baselines and kind: it's gone (despawned, or culled for this client). Not at once: a snapshot the server built
+## just before it went can come after the despawn (that goes reliably, on another channel) with another entity's changes from this
+## one's baseline (NetworkSession.deltas_from_like_entities), so they're kept for the history window (Claude 2026-12-06, C7: those
+## were the 1-2 deltas a client couldn't rebuild in the 50-client runs). An entity back by then (a cull, then relevant again) keeps them.
+## Its slots hold their ticks, so a stale one is never read as a newer tick.
 func forget_baselines(entity_id: int) -> void:
+	if session._mode != NetworkSessionSingleton.Mode.CLIENT:
+		_forget_now(entity_id) # nothing comes later on a server or offline (and the queue would only grow: no snapshots arrive)
+		return
+	_forgotten_at[entity_id] = newest_snapshot_tick
+	_forget_due[entity_id] = newest_snapshot_tick + _ring_size
+
+
+## Forgets the baselines and kinds of entities gone a history window ago ([method forget_baselines]), at a new snapshot tick, unless
+## they're back.
+func forget_due_baselines(tick: int) -> void:
+	for entity_id: int in _forget_due.keys():
+		if tick < _forget_due[entity_id]:
+			continue
+		_forget_due.erase(entity_id)
+		if session.get_entity(entity_id) != null or session.spawn_queue.has(entity_id):
+			continue # back: its rings are in use again
+		_forget_now(entity_id)
+
+
+func _forget_now(entity_id: int) -> void:
 	baselines.erase(entity_id)
+	kinds.erase(entity_id)
 	if _decoder:
 		_decoder.forget(entity_id)
 
@@ -261,8 +316,53 @@ func forget_baselines(entity_id: int) -> void:
 ## Forgets every baseline: the session ended.
 func clear_baselines() -> void:
 	baselines.clear()
+	_parts_seen.clear()
+	_forgotten_at.clear()
+	_forget_due.clear()
 	if _decoder:
 		_decoder.clear()
+
+
+# Counts a part of a snapshot as read for delta_failures, and forgets what's older than the history window.
+func _note_part_seen(tick: int, part_count: int) -> void:
+	var seen: Array = _parts_seen.get(tick, [0, part_count])
+	seen[0] += 1
+	_parts_seen[tick] = seen
+	if _parts_seen.size() > _ring_size * 2:
+		for old: int in _parts_seen.keys():
+			if old <= tick - _ring_size:
+				_parts_seen.erase(old)
+		for id: int in _forgotten_at.keys():
+			if _forgotten_at[id] <= tick - _ring_size:
+				_forgotten_at.erase(id)
+
+
+# Why a delta for a built entity couldn't be rebuilt (delta_failures); only runs when one can't, so its cost doesn't matter.
+func _why_not_rebuilt(entity: NetworkEntity, tick: int, delta: Array) -> String:
+	if delta.is_empty():
+		return "other"
+	var from_id := entity.entity_id
+	var back := 0
+	if delta[0] is Vector2i:
+		back = delta[0].x
+		from_id = delta[0].y
+	elif typeof(delta[0]) == TYPE_INT:
+		back = delta[0]
+	var base_tick := tick - back
+	var base: Variant = baseline_at(from_id, base_tick)
+	if base != null:
+		return "size" if (base as Array).size() != entity.state.get_list_sizes()[0] else "other"
+	if back >= _ring_size:
+		return "too_old"
+	# Forgotten since that tick (a despawn or a cull): a cull and a return in between leave older baselines out.
+	if int(_forgotten_at.get(from_id, -1)) >= base_tick:
+		return "forgotten" if from_id == entity.entity_id else "like_forgotten"
+	var seen: Variant = _parts_seen.get(base_tick)
+	if seen == null:
+		return "tick_unseen"
+	if seen[0] < seen[1]:
+		return "part_missed"
+	return "other" if from_id == entity.entity_id else "like_other"
 
 
 func _decoding_natively() -> bool:
@@ -395,20 +495,24 @@ func apply_server_features(mask: int) -> void:
 		session.refresh_entities()
 
 
-## Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every
-## remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
+## Client: moves the drawing clock on by the snapshots' pace ([member snapshot_pace]), keeping it a fixed distance behind the newest
+## snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
 func move_remote_entities() -> void:
 	if newest_snapshot_tick < 0:
 		return
+	_note_snapshot_pace()
 	var target: float = newest_snapshot_tick - interpolation_ticks()
 	if not session.interpolation_enabled:
 		session.render_tick = float(newest_snapshot_tick)
 	elif session.render_tick < 0.0 or absf(session.render_tick - target) > session._driver.ticks_at_rate(30):
 		session.render_tick = target # half a second off: a jump, not a catch-up
 	else:
-		# A tenth of the gap a tick at 60 a second, as much a second at any rate; at most 10% faster or slower than the ticks.
+		# The snapshots' pace, not one tick: an overloaded server makes fewer ticks than this machine runs (its pace from pongs,
+		# NetClock.get_pace, is often stale then, its round trips too slow to count), and a clock a tick a tick, correcting by 10%
+		# at most, ran past the newest snapshot and stayed there: 40-60 underruns a second while a 50-client server was overloaded.
+		# Then a tenth of the gap a tick at 60 a second, as much a second at any rate; at most 10% faster or slower than that pace.
 		var gain: float = 0.1 * TickDriverSingleton.REFERENCE_RATE / session._driver.get_tick_rate()
-		session.render_tick += 1.0 + clampf((target - session.render_tick) * gain, -0.1, 0.1)
+		session.render_tick += snapshot_pace + clampf((target - session.render_tick) * gain, -0.1, 0.1)
 	if session.interpolation_enabled and session.render_tick > newest_snapshot_tick:
 		session.stats["interpolation_underruns"] += 1
 	var extrapolating: bool = session.extrapolation_enabled
@@ -428,6 +532,17 @@ func move_remote_entities() -> void:
 	for entity: Variant in _gd_followers.keys():
 		if is_instance_valid(entity) and _gd_followers.has(entity):
 			(entity as NetworkEntity).follow_server(session.render_tick, extrapolating, newest_snapshot_tick)
+
+
+# A slow average of how far the newest snapshot tick moved on since the last tick (snapshot_pace), over about half a second, so
+# snapshots arriving in bunches (a server running two ticks a frame) average out. Starts at 1 with each drawing clock.
+func _note_snapshot_pace() -> void:
+	if session.render_tick < 0.0 or _paced_newest < 0 or newest_snapshot_tick < _paced_newest:
+		snapshot_pace = 1.0
+	else:
+		var moved := float(newest_snapshot_tick - _paced_newest)
+		snapshot_pace = clampf(lerpf(snapshot_pace, moved, 1.0 / session._driver.ticks_at_rate(30)), PACE_SLOWEST, PACE_FASTEST)
+	_paced_newest = newest_snapshot_tick
 
 
 ## An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a

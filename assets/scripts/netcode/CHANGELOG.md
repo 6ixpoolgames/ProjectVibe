@@ -19,6 +19,14 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-06
+
+- **C7: the deltas a client couldn't rebuild, and the start-of-match underruns.**
+  - **A like entity's baselines outlive its despawn.** The 1-2 failed rebuilds a client logged in the 50-client runs were deltas from a like entity (`deltas_from_like_entities`) whose despawn had come first: the server built the snapshot, then removed the entity and sent the despawn reliably, on another channel. `NetSnapshotReceiver.forget_baselines` now forgets an entity's baselines (and its kind) a history window later (`forget_due_baselines`, at each new snapshot tick), unless it's back by then; a server or offline still forgets at once.
+  - **Snapshots kept while a client settles after a hold.** After a hold (`OverloadGuard`'s busy, a loading phase), a client settles its clock from fresh pings before ticking, and dropped the snapshot parts that came meanwhile; its server, which had its ACKs, sent changes from fulls among them (`unacked_full_baseline_ticks`). A client that has joined keeps up to `MAX_SETTLING_PARTS` (512) for its first tick: 10 deltas without a baseline after a forced one-second hold (--hold-at), now 0; 313 a client in a run where the overload guard held. One that hasn't joined still drops them (the server sends nothing from an unacknowledged full until its first ACK).
+  - **The drawing clock follows the snapshots' pace.** Clients ran out of snapshots (40-60 underruns a second) while a 50-client server was overloaded: 30-50 ticks a second for the first half minute, its pace from pongs often stale (round trips too slow to count), so the client ran near 60 and the drawing clock, a tick a tick and correcting by 10% at most, ran past the newest snapshot and stayed there. It wasn't the join burst (10 clients with the same spawns had none) or the adaptive delay (7-8 ticks; no delay covers a rate difference). `move_remote_entities` now moves it by `snapshot_pace` (a slow average of how far the newest snapshot tick moves on per tick, 0.1 to 2): 77-609 underruns a client in 25-40-second 50-client runs, 18-50 now, nearly all in the second after joining.
+  - **Diagnostics.** `NetSnapshotReceiver.delta_failures` (why each delta couldn't be rebuilt) and `late_parts`; `mass_battle_net_measure` prints them, a client's drawing clock each row, and `--hold-at=S` holds play for a second.
+
 ## 2026-12-05
 
 - **C6: netcode at any tick rate, 60 snapshots by default, and cuts (the audit cleanup).**
