@@ -62,8 +62,7 @@ func update_target(tick: int) -> void:
 		return
 	var current := EntityNumber.of(_current) if is_instance_valid(_current) else EntityNumber.NONE
 	var score := (func(row: int) -> float: return target_priority(memory, row, tick)) if _custom_priority else Callable()
-	var row := query.run(context, tick, current, score)
-	query.write_result(context, row, tick)
+	var row := query.run_and_write(context, tick, current, score)
 	var table := query.table_for(context)
 	_set_target(table.node_at(row) as Node3D if table and row >= 0 else null, "priority")
 

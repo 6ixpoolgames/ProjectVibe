@@ -792,11 +792,10 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 
 Picks the best row of a fact table by a weighted score: the AI's target, a cover point, a flank (an AI query, as Unreal's EQS).
 
-A designer resource. Each row of `source` that passes every one of its `filters` (and whose entity is still there) scores the sum of its `terms`. The best wins; ties go to the nearer, then the lower entity number. The row chosen last time (passed to `run()`) keeps winning unless a challenger beats it by `switch_margin`, so the AI doesn't flick between two near-equal rows. `run()` returns the row; `write_result()` puts its entity number in the blackboard's `writes` column. The target selector runs the target query (`make_target_query()`); other queries run from a step (step 8i). On a C++ table the loop runs in C++ (`AIFactTable.run_query`, the same rules), unless a score Callable is given. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+A designer resource. Each row of `source` that passes every one of its `filters` (and whose entity is still there) scores the sum of its `terms`. The best wins; ties go to the nearer, then the lower entity number. The row chosen last time (passed to `run()`) keeps winning unless a challenger beats it by `switch_margin`, so the AI doesn't flick between two near-equal rows. `run()` returns the row; `write_result()` puts its entity number in the blackboard's `writes` column; `run_and_write()` does both. The target selector runs the target query (`make_target_query()`); other queries run from a step (step 8i). On a C++ table the loop runs in C++ (`AIFactTable.run_query`, the same rules), unless a score Callable is given; `run_and_write()` on a C++ table and blackboard is one C++ call, columns looked up and the result written there (`AIFactTable.run_query_and_write`). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ```gdscript
-var row := query.run(pawn.ai, tick, current_entity_number)
-query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's entity number, -1 for none
+var row := query.run_and_write(pawn.ai, tick, current_entity_number)   # self/<writes> is the winner's entity number, -1 for none
 ```
 
 ### Settings and properties
@@ -813,6 +812,7 @@ query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's 
 - `make_target_query() -> AIQuery` *(static)*: The target query with the base's numbers: rows at awareness 0.3 or more and, at 0.3 or more, hostility or disposition (suspicious at least, by what it did or by its faction), scored by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes `self/target`.
 - `table_for(context: AIManager) -> Object`: The table this query reads for this AI, or null.
 - `run(context: AIManager, tick: int, current: int, score: Callable = Callable()) -> int`: The winning row, or -1. current: the entity number chosen last time (-1 for none), which keeps winning unless beaten by the switch margin. score: optional, a game's own score for a row, `func(row: int) -> float`, used instead of the terms.
+- `run_and_write(context: AIManager, tick: int, current: int, score: Callable = Callable()) -> int`: `run()`, then `write_result()`: the winning row, or -1, with the winner written to the blackboard. On a C++ table and blackboard with no score Callable, one C++ call (`AIFactTable.run_query_and_write`); otherwise the two GDScript functions, its twin (ai_query_selftest compares them).
 - `write_result(context: AIManager, row: int, _tick: int) -> void`: Writes the winner's entity number (-1 for none) to the blackboard's `writes` column, and its last known position to `<writes>_position` (for a step's goal: `self/cover_position`); the position stays as it was with no winner.
 
 ## AIQueryFilter
@@ -821,7 +821,7 @@ query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's 
 
 One filter of an [`AIQuery`](#aiquery): a row is considered only if this column is at least a value.
 
-A designer resource. The column is read the way selectors read it (faded numbers, ticks since at 60 a second, flags as 1 or 0, worked-out columns such as hostility). A filter on a column the table hasn't got never passes. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+A designer resource. The column is read the way selectors read it (faded numbers, ticks since at 60 a second, flags as 1 or 0, worked-out columns such as hostility). A filter on a column the table hasn't got never passes. Each setting sends `Resource.changed` when set, so a query using it reads it again. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ### Settings and properties
 
@@ -839,7 +839,7 @@ A designer resource. The column is read the way selectors read it (faded numbers
 
 One weighted term of an [`AIQuery`](#aiquery)'s score: a column's value, or how near the row's entity is, times a weight.
 
-A designer resource. The term reads `column` of each row the way selectors do (faded numbers, ticks since at 60 a second, flags as 1 or 0); two names are worked out instead: `distance` (flat metres to the row's last known position) and `nearness` (1 at the pawn, falling to 0 at `nearness_range` metres). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+A designer resource. The term reads `column` of each row the way selectors do (faded numbers, ticks since at 60 a second, flags as 1 or 0); two names are worked out instead: `distance` (flat metres to the row's last known position) and `nearness` (1 at the pawn, falling to 0 at `nearness_range` metres). Each setting sends `Resource.changed` when set, so a query using it reads it again. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ```gdscript
 AIQueryTerm.make(&"awareness", 1.0)

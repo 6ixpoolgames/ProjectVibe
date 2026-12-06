@@ -5,12 +5,12 @@
 ## scores the sum of its [member terms]. The best wins; ties go to the nearer, then the lower entity number. The row
 ## chosen last time (passed to [method run]) keeps winning unless a challenger beats it by [member switch_margin], so the AI doesn't
 ## flick between two near-equal rows. [method run] returns the row; [method write_result] puts its entity number in the blackboard's
-## [member writes] column. The target selector runs the target query ([method make_target_query]); other queries run from a step
-## (step 8i). On a C++ table the loop runs in C++ ([code]AIFactTable.run_query[/code], the same rules), unless a score Callable is
-## given. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+## [member writes] column; [method run_and_write] does both. The target selector runs the target query ([method make_target_query]);
+## other queries run from a step (step 8i). On a C++ table the loop runs in C++ ([code]AIFactTable.run_query[/code], the same rules),
+## unless a score Callable is given; [method run_and_write] on a C++ table and blackboard is one C++ call, columns looked up and the
+## result written there ([code]AIFactTable.run_query_and_write[/code]). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 ## [codeblock]
-## var row := query.run(pawn.ai, tick, current_entity_number)
-## query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's entity number, -1 for none
+## var row := query.run_and_write(pawn.ai, tick, current_entity_number)   # self/<writes> is the winner's entity number, -1 for none
 ## [/codeblock]
 class_name AIQuery
 extends Resource
@@ -18,9 +18,15 @@ extends Resource
 ## The table it looks through: empty for the AI's own memory, else a shared table's name ([method AIFactTables.register_shared]).
 @export var source: StringName = &""
 ## Rows need every one of these to be considered. Empty: every row.
-@export var filters: Array[AIQueryFilter] = []
+@export var filters: Array[AIQueryFilter] = []:
+	set(value):
+		filters = value
+		_settings_stale = true
 ## The score is the sum of these.
-@export var terms: Array[AIQueryTerm] = []
+@export var terms: Array[AIQueryTerm] = []:
+	set(value):
+		terms = value
+		_settings_stale = true
 ## The row chosen last time stays chosen unless another scores more than this above it.
 @export var switch_margin := 0.3
 ## The blackboard column [method write_result] writes the winner's entity number to.
@@ -93,6 +99,23 @@ func run(context: AIManager, tick: int, current: int, score := Callable()) -> in
 	return best
 
 
+## [method run], then [method write_result]: the winning row, or -1, with the winner written to the blackboard. On a C++ table and
+## blackboard with no score Callable, one C++ call ([code]AIFactTable.run_query_and_write[/code]); otherwise the two GDScript functions,
+## its twin (ai_query_selftest compares them).
+func run_and_write(context: AIManager, tick: int, current: int, score := Callable()) -> int:
+	var table := table_for(context)
+	if (use_native and not score.is_valid() and table != null and context.pawn != null and AIFactTables.is_native(table)
+			and (context.blackboard == null or AIFactTables.is_native(context.blackboard))):
+		if _settings_stale or filters != _settings_filters or terms != _settings_terms or writes != _settings_writes:
+			_refresh_settings()
+		return table.run_query_and_write(_filter_names, _filter_at_least, _filter_or_names, _term_names, _term_kinds, _term_weights,
+				_term_ranges, AIMemory.LAST_KNOWN, context.pawn.global_position, current, switch_margin, tick, context.blackboard,
+				AIManager.BLACKBOARD_ROW, writes, _writes_position)
+	var row := run(context, tick, current, score)
+	write_result(context, row, tick)
+	return row
+
+
 ## Writes the winner's entity number (-1 for none) to the blackboard's [member writes] column, and its last known position to
 ## [code]<writes>_position[/code] (for a step's goal: [code]self/cover_position[/code]); the position stays as it was with no winner.
 func write_result(context: AIManager, row: int, _tick: int) -> void:
@@ -120,6 +143,62 @@ var _at_least := PackedFloat64Array()
 var _kinds := PackedInt32Array()
 var _weights := PackedFloat64Array()
 var _ranges := PackedFloat64Array()
+
+# run_and_write's settings for C++, by column name: made again when the filters or terms arrays (by content), one of their resources
+# (its changed signal) or writes change. Names, not column numbers, because each AI's memory numbers its columns its own way; C++
+# looks them up. Empty filters and terms are left out (both twins skip them).
+var _settings_stale := true
+var _settings_filters: Array = []
+var _settings_terms: Array = []
+var _settings_writes: StringName = &""
+var _writes_position: StringName = &""
+var _filter_names: Array[StringName] = []
+var _filter_or_names: Array[StringName] = []
+var _filter_at_least := PackedFloat64Array()
+var _term_names: Array[StringName] = []
+var _term_kinds := PackedInt32Array()
+var _term_weights := PackedFloat64Array()
+var _term_ranges := PackedFloat64Array()
+
+
+func _refresh_settings() -> void:
+	_settings_filters = filters.duplicate()
+	_settings_terms = terms.duplicate()
+	_settings_writes = writes
+	_writes_position = StringName(String(writes) + "_position")
+	_filter_names.clear()
+	_filter_or_names.clear()
+	_filter_at_least.clear()
+	for each in filters:
+		if each == null:
+			continue
+		_watch(each)
+		_filter_names.append(each.column)
+		_filter_or_names.append(each.or_column)
+		_filter_at_least.append(each.at_least)
+	_term_names.clear()
+	_term_kinds.clear()
+	_term_weights.clear()
+	_term_ranges.clear()
+	for term in terms:
+		if term == null:
+			continue
+		_watch(term)
+		_term_names.append(term.column)
+		_term_kinds.append(0 if term.column != AIQueryTerm.DISTANCE and term.column != AIQueryTerm.NEARNESS else (1 if term.column == AIQueryTerm.DISTANCE else 2))
+		_term_weights.append(term.weight)
+		_term_ranges.append(term.nearness_range)
+	_settings_stale = false
+
+
+# A filter's or term's setting changed (their setters send changed): make the settings again at the next run.
+func _watch(part: Resource) -> void:
+	if not part.changed.is_connected(_on_part_changed):
+		part.changed.connect(_on_part_changed)
+
+
+func _on_part_changed() -> void:
+	_settings_stale = true
 
 
 # The same loop in C++: the filters' and terms' settings as arrays (an empty filter as column -2, skipped).
