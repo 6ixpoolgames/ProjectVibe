@@ -13,13 +13,14 @@
 ## "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
 ## "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 ## "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
+## "ability_cues followers_only"      # sent only to clients that only draw it (a cosmetic summary of an owner_only entry)
 ## "_debug_counter server_only"       # rolled back and recorded, never sent
 ## "_path_cache unsaved"              # rolled back, but not written to save files (derived; a load works it out again)
 ## [/codeblock]
 ## Every state entry is saved by default ([method save_values], [SaveGame]); [code]unsaved[/code] leaves one out.
-## Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an
-## entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it
-## isn't sent is worked out from the positions it draws between.
+## Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly, COND_SimulatedOnly): by default everyone. A client that
+## only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets nothing for a
+## followers_only one. A velocity it isn't sent is worked out from the positions it draws between.
 ## Design: state store spec 6, netcode spec 5, 6.
 extends Node
 class_name TickStateComponent
@@ -103,8 +104,9 @@ var record_only_when_changed := false:
 const MISSING := &"__tick_state_missing__"
 
 ## Which clients a state entry goes to in snapshots: everyone; only those that simulate the entity (its owner and any predicting it,
-## the entry word [code]owner_only[/code]); or none ([code]server_only[/code]). The server and the history keep it either way.
-enum SendTo { EVERYONE, OWNER_ONLY, SERVER_ONLY }
+## the entry word [code]owner_only[/code]); only those that just draw it ([code]followers_only[/code]: a cosmetic summary, as the
+## ability cues are of the ability section); or none ([code]server_only[/code]). The server and the history keep it either way.
+enum SendTo { EVERYONE, OWNER_ONLY, SERVER_ONLY, FOLLOWERS_ONLY }
 ## In the follow cache, a value this component hasn't written, or can't be sure of any more.
 const UNWRITTEN := &"__tick_state_unwritten__"
 
@@ -184,7 +186,7 @@ var _replay_base_tick := -1      # following: the server tick the replay is curr
 var _position_index := -1        # following: where "position" and "velocity" are in the state list; -1 is not listed
 var _velocity_index := -1
 var _hidden_from_followers := PackedInt32Array() # state entries not sent to a client that only draws it (owner_only and server_only)
-var _hidden_from_all := PackedInt32Array()       # state entries sent to no client (server_only)
+var _hidden_from_simulators := PackedInt32Array() # not sent to one that simulates it (server_only and followers_only)
 var _derived_velocity: Variant = null            # following without a sent velocity: from the last pair of positions
 # The C++ RemoteFollower placing this entity instead of follow_server_at, and its number there; null and -1 when it isn't. Its ring
 # mirrors _authoritative_ticks and _authoritative_values (the same lists), and it keeps its own write cache.
@@ -308,12 +310,12 @@ func _build_state_list() -> void:
 		_any_recorded_gathered = _any_recorded_gathered or (p.recorded and not p.pushed)
 	_encodings_cache.clear()
 	_hidden_from_followers = PackedInt32Array()
-	_hidden_from_all = PackedInt32Array()
+	_hidden_from_simulators = PackedInt32Array()
 	for i in _states.size():
-		if _states[i].send_to != SendTo.EVERYONE:
+		if _states[i].send_to == SendTo.OWNER_ONLY or _states[i].send_to == SendTo.SERVER_ONLY:
 			_hidden_from_followers.append(i)
-		if _states[i].send_to == SendTo.SERVER_ONLY:
-			_hidden_from_all.append(i)
+		if _states[i].send_to == SendTo.SERVER_ONLY or _states[i].send_to == SendTo.FOLLOWERS_ONLY:
+			_hidden_from_simulators.append(i)
 	_position_index = -1
 	_velocity_index = -1
 	_state_index.clear()
@@ -794,7 +796,7 @@ func has_side_values() -> bool:
 ## The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the
 ## server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
 func get_hidden_entries(simulates: bool) -> PackedInt32Array:
-	return _hidden_from_all if simulates else _hidden_from_followers
+	return _hidden_from_simulators if simulates else _hidden_from_followers
 
 
 ## The saved state for a tick as a plain list (a copy), or empty if it's gone.
@@ -1361,7 +1363,7 @@ func _parse_entry(entry: String) -> Prop:
 
 func _parse_entry_text(entry: String) -> Prop:
 	var text := entry.strip_edges()
-	# Trailing words, in any order: "pushed", "recorded", "unsaved", and who it's sent to ("owner_only", "server_only").
+	# Trailing words, in any order: "pushed", "recorded", "unsaved", and who it's sent to ("owner_only", "server_only", "followers_only").
 	var pushed := false
 	var recorded := false
 	var saved := true
@@ -1382,6 +1384,9 @@ func _parse_entry_text(entry: String) -> Prop:
 		elif text.ends_with(" server_only"):
 			send_to = SendTo.SERVER_ONLY
 			text = text.trim_suffix(" server_only").strip_edges()
+		elif text.ends_with(" followers_only"):
+			send_to = SendTo.FOLLOWERS_ONLY
+			text = text.trim_suffix(" followers_only").strip_edges()
 		else:
 			break
 	var parts := text.split("@", false, 1)

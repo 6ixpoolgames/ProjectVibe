@@ -79,8 +79,17 @@ func progress() -> float:
 	var total := length()
 	if total <= 0:
 		return 0.0
-	var frac: float = TickDriver.get_interpolation_fraction() if counts_this_tick() else 0.0
-	return clampf((float(step_ticks) + frac) / float(total), 0.0, 1.0)
+	return clampf(drawn_ticks() / float(total), 0.0, 1.0)
+
+
+## Ticks since it started as drawn now: [member step_ticks] and how far toward the next tick, for smooth visuals. On a pawn this
+## machine only draws, both count from its drawn tick ([method Pawn.drawn_tick]), a little in the past, as its whole-ability clips do;
+## counting from the driver's own tick ran its step clips, marker cues and a sword's swing ahead by the lead and the interpolation delay.
+func drawn_ticks() -> float:
+	if pawn and pawn.is_drawn_only():
+		var drawn := pawn.drawn_tick()
+		return float(step_ticks) + (drawn - floorf(drawn))
+	return float(step_ticks) + (TickDriver.get_interpolation_fraction() if counts_this_tick() else 0.0)
 
 
 # --- Override these ---

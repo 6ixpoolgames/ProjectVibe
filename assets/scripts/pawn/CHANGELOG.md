@@ -15,6 +15,10 @@ None at the moment.
 
 
 
+## 2026-12-06
+
+- **`Pawn.drawn_tick` and `is_drawn_only`** (moved from PawnAnimator.drawn_tick, R2 review): the tick a pawn is drawn at, a little in the past for one this machine only draws; step timing and animation count from it.
+
 ## 2026-12-05
 
 - **Profiling scopes** (detailed only): `pawn.bookkeeping.prepare`, `.awake`, `.asleep`, `.finish_input` (the pawn's own per-tick work), and `ai.run_covering.<N>`, the AI's run again by how many ticks it covers. They showed (mass battle size 45, ~165 pawns) that an AI run every 4th tick costs 130 µs against 45 every tick: the sensing passes (42 against 13 µs a run) and decisions (54 against 15) that fell due in the skipped ticks are all caught up, so per second they cost the same. New AI interval floor checks in `tick_step_selftest`.

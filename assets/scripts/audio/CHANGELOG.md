@@ -8,6 +8,10 @@ Audio is the project's bus layout (`res://default_bus_layout.tres`) and `AudioBu
 
 None.
 
+## 2026-12-06
+
+- **PawnAudio: ability sounds on drawn pawns (R2 review).** A pawn this machine only draws doesn't run its abilities, so `ability_started` never came and they were silent; PawnAudio now also listens to `AbilityManager.ability_started_drawn`, sent when a loaded cue moves an ability's start on. A start already heard (the same ability and tick) still plays once.
+
 ## 2026-12-02
 
 - `PawnAudio` forgets a pawn through a bound method by id, not a lambda holding the pawn (which can be half freed as a game quits).

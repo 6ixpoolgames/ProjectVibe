@@ -295,11 +295,14 @@ func running_entry_of(step: Step) -> int:
 
 
 ## Ticks a running step has counted: since it started, less the ticks that didn't count ([method Step.counts_this_tick]). Inside its
-## own [method Step.tick], the ticks before this one. 0 when not running.
+## own [method Step.tick], the ticks before this one. 0 when not running. On a pawn this machine only draws (whose steps don't run
+## here), since it started as drawn now ([method Pawn.drawn_tick]).
 func step_ticks_of(step: Step) -> int:
 	var e := running_entry_of(step)
 	if e < 0:
 		return 0
+	if step.pawn and step.pawn.is_drawn_only():
+		return maxi(floori(step.pawn.drawn_tick()) - state[e * _SLOTS + _ORIGIN], 0)
 	var counted: int = TickDriver.tick - state[e * _SLOTS + _ORIGIN]
 	if step == _step_before_count:
 		counted -= _elapsed # this tick isn't counted yet

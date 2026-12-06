@@ -45,6 +45,7 @@
 ##                   the server's split row names it
 ##   --hold-at=S      Claude 2026-12-06 (C7): the server (or host) holds play for a second at S seconds, as an OverloadGuard does when
 ##                   it can't keep up (busy, then begun), to see how clients come back from a hold
+##   --full-ability-records  Claude 2026-12-06 (R2): clients that only draw a pawn get its full ability section, not its cues, to compare
 ##   --gd-path        Claude 2026-12-05 (C6): every machine runs the GDScript twins instead of the C++ library
 ##                   (NetworkSession.use_native_encoding off: encoding, the server's builder, a client's decoding and placing), for a
 ##                   small run that shows what C++ saves. A dedicated server otherwise refuses to start without the library
@@ -362,6 +363,8 @@ func _play() -> void:
 		elif argument.begins_with("--build-mode="): # Claude 2026-12-04 (C5 step D)
 			var build_modes := {"main": NetworkSessionSingleton.SnapshotBuildMode.MAIN_THREAD, "workers": NetworkSessionSingleton.SnapshotBuildMode.WORKERS}
 			NetworkSession.snapshot_build_mode = build_modes.get(argument.trim_prefix("--build-mode="), NetworkSession.snapshot_build_mode)
+		elif argument == "--full-ability-records": # Claude 2026-12-06 (R2): every machine, before pawns are made
+			NetworkSession.ability_cues_for_followers = false
 		elif argument == "--gd-path": # Claude 2026-12-05 (C6)
 			NetworkSession.use_native_encoding = false
 	# Claude 2026-12-05 (C6): a dedicated server stops without the C++ library, as a real one does, unless the GDScript path is asked for.
@@ -377,6 +380,7 @@ func _play() -> void:
 	var started := Time.get_ticks_msec()
 	var next_row := started + _every * 1000
 	var spectate_at := started + 3000 if _role == "client" and _pass_on.has("--spectate") else -1 # Claude 2026-11-16
+	var polls := 0 # Claude 2026-12-06 (R2): ability runs and steps seen, every few frames (_note_ability_runs)
 	var hold_at := -1 # Claude 2026-12-06 (C7): --hold-at
 	var release_at := -1
 	for argument: String in _pass_on:
@@ -387,6 +391,9 @@ func _play() -> void:
 		await get_tree().process_frame
 		_frame_usecs.append(Time.get_ticks_usec() - frame_started) # Claude 2026-12-04 (P1)
 		frame_started = Time.get_ticks_usec()
+		polls += 1
+		if polls % 6 == 0:
+			_note_ability_runs()
 		if hold_at > 0 and Time.get_ticks_msec() >= hold_at: # Claude 2026-12-06 (C7)
 			hold_at = -1
 			release_at = Time.get_ticks_msec() + 1000
@@ -588,6 +595,27 @@ func _print_enet_row() -> void:
 	_row("      " + text)
 
 
+# Claude 2026-12-06 (R2): every ability run (ability, started_at) and step seen running on a pawn this machine draws (a client) or runs
+# (the server), so a client's count can be put beside the server's: drawn pawns still play their abilities with cue records alone.
+var _ability_runs := {}
+var _ability_steps := {}
+func _note_ability_runs() -> void:
+	var client := _role == "client"
+	for entity: NetworkEntity in NetworkSession._entities.values():
+		if not is_instance_valid(entity) or (client and not entity.follows_snapshots()):
+			continue
+		var pawn := entity.get_parent() as Pawn
+		if pawn == null or pawn.ability_manager == null:
+			continue
+		for ability: AbilityBase in pawn.ability_manager.get_abilities():
+			if ability.started_at < 0:
+				continue
+			var run := "%d:%s:%d" % [entity.entity_id, ability.name, ability.started_at]
+			_ability_runs[run] = true
+			for step_name in ability.get_running_step_names():
+				_ability_steps[run + ":" + step_name] = true
+
+
 func _print_totals() -> void:
 	var stats: Dictionary = NetworkSession.stats
 	# Claude 2026-11-16 (audit): the average as diagnostics works it out (DiagnosticsManager.average_snapshot_kb): a client's average
@@ -600,8 +628,12 @@ func _print_totals() -> void:
 		stats.largest_packet_sent / 1024.0, stats.largest_packet_received / 1024.0])
 	# Claude 2026-12-03: names the mode in use (it read "none" whenever --compression= was left out, though the game's default applied).
 	_row("        on the wire (ENet, compression %s): %.1f MB sent, %.1f MB received" % [NetworkSession.PacketCompression.keys()[NetworkSession.packet_compression].to_lower(), _wire_sent / 1048576.0, _wire_received / 1048576.0])
+	if _role != "client": # Claude 2026-12-06 (R2): the count a client's is compared with
+		_row("        ability runs on the pawns it runs: %d (%d steps)" % [_ability_runs.size(), _ability_steps.size()])
 	if _role == "client":
 		_row("        corrections %d (worst %.2f m), resyncs %d, interpolation underruns %d" % [stats.corrections, stats.correction_worst, stats.resyncs, stats.interpolation_underruns])
+		# Claude 2026-12-06 (R2): what the pawns it only draws were seen doing, to compare with the server's own count.
+		_row("        ability runs seen on pawns it draws: %d (%d steps)" % [_ability_runs.size(), _ability_steps.size()])
 		# Claude 2026-12-06 (C7): deltas that couldn't be rebuilt, and why (NetSnapshotReceiver.delta_failures), and parts that came late.
 		_row("        deltas the client couldn't rebuild %d %s, snapshot parts that came late %d" % [stats.deltas_without_baseline,
 			NetworkSession.snapshot_receiver.delta_failures, NetworkSession.snapshot_receiver.late_parts])

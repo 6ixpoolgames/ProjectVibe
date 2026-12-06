@@ -85,6 +85,7 @@ func _ready() -> void:
 	await _test_cancel_windows()
 	await _test_invulnerable_step()
 	await _test_rollback()
+	await _test_drawn_step_time() # Claude 2026-12-06 (R2 review)
 	await _test_loop_in_one_tick()
 	await _test_going_along()
 	await _test_released()
@@ -263,6 +264,32 @@ func _test_rollback() -> void:
 	var went_back: bool = TickDriver.rollback(TickDriver.tick - 8) # back to while A was running
 	var after := [a.running, b.running, a.step_ticks, b.step_ticks, attack.ticks_left()]
 	_check(went_back and after == real, "a replay from inside A ends in the same steps on the same tick (%s, was %s)" % [str(after), str(real)])
+	pawn.free()
+
+
+# Claude 2026-12-06 (R2 review): on a pawn this machine only draws, a step's time counts from the pawn's drawn tick, a little in the
+# past, as whole-ability clips do; counting from the driver's own tick ran step clips, marker cues and a sword's swing ahead.
+func _test_drawn_step_time() -> void:
+	var attack := StepAttack.new()
+	attack.name = "StepAttack"
+	var a := _step(attack, "A", [])
+	a.length_ticks = 100
+	var pawn := _make_pawn([attack])
+	await _ticks(5)
+	_ai(pawn).press(&"primary")
+	await _ticks(20)
+	var own := a.step_ticks
+	var entity := pawn.get_network_entity()
+	var render_before := NetworkSession.render_tick
+	var role_before := entity.role
+	entity.role = NetworkEntity.Role.REMOTE_FOLLOWING
+	NetworkSession.render_tick = float(TickDriver.tick - 10)
+	var drawn := a.step_ticks
+	var drawn_progress := a.progress()
+	NetworkSession.render_tick = render_before
+	entity.role = role_before
+	_check(a.running and own >= 15 and absi(drawn - (own - 10)) <= 1, "a pawn it only draws: a step's time counts from its drawn tick (%d drawn 10 ticks behind, %d on its own tick)" % [drawn, own])
+	_check(absf(drawn_progress - (float(own - 10) / 100.0)) < 0.02, "and so does its progress (%.3f)" % drawn_progress)
 	pawn.free()
 
 

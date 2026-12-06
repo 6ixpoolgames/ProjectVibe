@@ -85,6 +85,10 @@ const MARGIN_LONG_WINDOW := 300
 ## inputs arrive too late or too early (1.2: a margin a tick off at 60 a second, 17 ms, changes its speed by 2%). Low enough not to
 ## overshoot on a late answer. In seconds, so it's the same at any tick rate.
 @export var dilation_gain_per_second: float = 1.2
+## A client that only draws a pawn gets its ability cues (when each ability started and ends, which step runs) instead of its full
+## ability section (cooldowns, charges, buffers, hit lists, which only the owner and predicting clients need): bandwidth R2. Every
+## machine must agree (it changes the pawns' state entries, which the handshake compares). Set before pawns are made.
+@export var ability_cues_for_followers: bool = true
 ## The fastest a client will run, as a fraction above normal speed. A few percent isn't noticeable.
 @export var dilation_max_speedup: float = 0.05
 ## The slowest a client will run, as a fraction below normal speed.
