@@ -137,7 +137,7 @@ game_mode/modules.release=["res://assets/scripts/game_mode/PawnInitializer.gd", 
 
 [rendering]
 
-renderer/rendering_method="mobile"
+renderer/rendering_method="forward_plus"
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality.mobile=4
 lights_and_shadows/positional_shadow/soft_shadow_filter_quality=4
