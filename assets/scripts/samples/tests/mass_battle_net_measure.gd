@@ -341,7 +341,9 @@ func _play() -> void:
 	# the large packet a joining client sees.
 	# Claude 2026-12-04 (N1): --no-packet-log leaves it out: a filter sends every packet on its own (NetworkSession._send), which a
 	# server's sending cost then includes.
-	if NetworkSession.packet_filter == null and not _pass_on.has("--no-packet-log"):
+	# Claude 2026-12-06 (R3): a client asked for the breakdown gets the filter even with --no-packet-log (the server's sending stays as a game's).
+	var breakdown_here := _role == "client" and _pass_on.has("--snapshot-breakdown")
+	if NetworkSession.packet_filter == null and (not _pass_on.has("--no-packet-log") or breakdown_here):
 		NetworkSession.packet_filter = _BigPacketLog.new(_row)
 	if NetworkSession.packet_filter is _BigPacketLog and _role == "client" and _pass_on.has("--snapshot-breakdown"): # Claude 2026-12-04
 		(NetworkSession.packet_filter as _BigPacketLog).breakdown_on = true
@@ -624,6 +626,10 @@ func _print_totals() -> void:
 			full_parts.append("%s %.0f bytes" % [name, float(in_full[name]) / maxi(b.full, 1)])
 		_row("        a full entity's values, on average: %s; full entities by kind: %s; deltas the client couldn't rebuild: %d; bad packets %d" % [
 			", ".join(full_parts), b.get("full_kinds", {}), NetworkSession.stats.get("deltas_without_baseline", 0), NetworkSession.stats.get("bad_packets", 0)])
+		# Claude 2026-12-06 (R3): the framing priced on this stream, the same parts written both ways.
+		_row("        framing (R3): parts %d bytes, %d before R3 (%.1f%%); packed %d, %d before (%.1f%%)" % [b.get("framed_raw", 0), b.get("before_raw", 0),
+			100.0 * (float(b.get("framed_raw", 0)) / maxf(b.get("before_raw", 1), 1.0) - 1.0), b.get("framed_packed", 0), b.get("before_packed", 0),
+			100.0 * (float(b.get("framed_packed", 0)) / maxf(b.get("before_packed", 1), 1.0) - 1.0)])
 		_row("        a custom list, for example: %s" % b.get("custom_example", "none"))
 		_row("        position changes by their biggest axis, in steps: %s; ticks back to the baseline: %s" % [b.positions, b.ticks_back])
 
@@ -658,24 +664,71 @@ class _BigPacketLog:
 			_note("received from %d" % peer, bytes, not NetPackets.is_unreliable(bytes[0]))
 		if breakdown_on and bytes.size() > 20 and bytes[0] == NetPackets.Type.SNAPSHOT:
 			tally_snapshot(bytes)
+		elif breakdown_on and not bytes.is_empty() and bytes[0] == NetPackets.Type.PACKED:
+			# Claude 2026-12-06 (R3): most parts come packed (N1); only the few left unpacked were tallied.
+			var raw := NetPackets.unpack_part(bytes)
+			if raw.size() > 20 and raw[0] == NetPackets.Type.SNAPSHOT:
+				tally_snapshot(raw)
 		return false
+
+	## Claude 2026-12-06 (R3): one entity of a part as it was before R3's framing: its id whole rather than a gap from the one before,
+	## and a delta's ticks back written out where the part's common one stood in. The new bit costs nothing, so the size is the old one's.
+	static func _unframe(entity: PackedByteArray, previous: int, common_back: int) -> PackedByteArray:
+		var reader := NetPackets.reader(entity)
+		var head := NetPackets.get_varint(reader)
+		var out := NetPackets.new_buffer()
+		NetPackets.put_varint(out, ((previous + (head >> 4)) << 4) | (head & 15))
+		if head & 1 and reader.get_available_bytes() > 0: # a delta
+			var count_byte := reader.get_u8()
+			if count_byte != 0 and not (count_byte & (NetPackets._FROM_OTHER | NetPackets._OWN_BACK)):
+				out.put_u8(count_byte | NetPackets._OWN_BACK)
+				NetPackets.put_varint(out, common_back)
+			else:
+				out.put_u8(count_byte)
+		out.put_data(entity.slice(reader.get_position()))
+		return out.data_array
+
+	## A part's size as sent: packed by the game's own coder where that's smaller (NetworkSession, PACKED), with its type byte.
+	static func _packed_size(part: PackedByteArray) -> int:
+		var packed := NetPackets.pack_part(part)
+		return mini(part.size(), packed.size()) if not packed.is_empty() else part.size()
 
 	## Claude 2026-12-04: what the real stream holds, before compression, to price the bandwidth work (A3) on it rather than on the
 	## offline model: entities in full or as deltas, and for a delta its framing (id, flags, ticks back, masks) apart from its values,
 	## the values by entry, a position's change by size, and how far back the baseline is.
 	func tally_snapshot(bytes: PackedByteArray) -> void:
 		var reader := NetPackets.reader(bytes)
-		reader.seek(20)
-		var count := bytes.decode_u16(18)
+		var header := NetSnapshotReceiver.read_header(reader) # Claude 2026-12-06 (R3): its size varies (the common ticks back)
+		if header.is_empty():
+			return
+		var count: int = header.count
 		breakdown.snapshots += 1
-		breakdown.header += 20
+		breakdown.header += reader.get_position()
+		var previous := 0 # ids are gaps from the one before (R3)
+		var as_before := bytes.slice(0, 20) # Claude 2026-12-06 (R3): this part as it was before R3, to price the framing exactly
 		for e in count:
 			var start := reader.get_position()
-			var parsed: Variant = NetPackets.read_world(reader, 1)
+			var parsed: Variant = NetPackets.read_world(reader, 1, header.common_back, previous)
+			if not parsed is Array:
+				return
+			var item: Array = parsed[0]
+			as_before.append_array(_unframe(bytes.slice(start, reader.get_position()), previous, header.common_back))
+			previous = item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT
+		if reader.get_position() == bytes.size():
+			breakdown["framed_raw"] = int(breakdown.get("framed_raw", 0)) + bytes.size()
+			breakdown["before_raw"] = int(breakdown.get("before_raw", 0)) + as_before.size()
+			breakdown["framed_packed"] = int(breakdown.get("framed_packed", 0)) + _packed_size(bytes)
+			breakdown["before_packed"] = int(breakdown.get("before_packed", 0)) + _packed_size(as_before)
+		reader.seek(20 + NetPackets.varint_size(header.common_back))
+		previous = 0
+		for e in count:
+			var start := reader.get_position()
+			var parsed: Variant = NetPackets.read_world(reader, 1, header.common_back, previous)
 			if not parsed is Array:
 				return
 			var size := reader.get_position() - start
 			var item: Array = parsed[0]
+			previous = item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT
 			if not item[0] & NetworkSessionSingleton.DELTA_ID_BIT:
 				breakdown.full += 1
 				breakdown.full_bytes += size
@@ -758,9 +811,8 @@ class _BigPacketLog:
 			# What's in it: each entity, and its biggest values by their encoded size (said once per packet size).
 			_named[bytes.size()] = true
 			var reader := NetPackets.reader(bytes)
-			reader.seek(20)
-			var count := bytes.decode_u16(18)
-			var parsed: Variant = NetPackets.read_world(reader, count)
+			var header := NetSnapshotReceiver.read_header(reader) # Claude 2026-12-06 (R3)
+			var parsed: Variant = NetPackets.read_world(reader, header.count, header.common_back) if not header.is_empty() else null
 			if parsed is Array:
 				for item: Array in parsed:
 					var entity: NetworkEntity = NetworkSession.get_entity(item[0] & ~NetworkSessionSingleton.DELTA_ID_BIT)

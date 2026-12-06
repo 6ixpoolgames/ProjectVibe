@@ -153,7 +153,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 12`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 13`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`
@@ -220,10 +220,12 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `read_value(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads one value, or returns BAD. Vectors and angles come back exactly as StateEncoding.quantize would round them.
 - `write_list(buffer: StreamPeerBuffer, values: Array, encodings: Array) -> void` *(static)*: Writes a count, then each value with its encoding. values and encodings must be the same size.
 - `read_list(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads a list. Returns null if the packet is broken.
-- `write_world(entries: Array) -> PackedByteArray` *(static)*: A snapshot's entities as bytes, from a flat list of `WORLD_ENTRY_SIZE` items per entity. Twin: NetCodec does the same in C++, same bytes.
+- `write_world(entries: Array, common_back: int = 0) -> PackedByteArray` *(static)*: A snapshot's entities as bytes, from a flat list of `WORLD_ENTRY_SIZE` items per entity, in ascending id order (empty if not). Twin: NetCodec does the same in C++, same bytes.
   
-  Each entity: a varint of its id shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state (a delta's in `_write_delta_state()`'s layout, a full one as a list), then each side list that isn't empty. Most entities change a value or two and have no side lists, so this framing is 5 or 6 bytes where a 4-byte id, four list counts and a tagged tick and mask were 12.
-- `read_world(buffer: StreamPeerBuffer, count: int) -> Variant` *(static)*: Reads count entities written by `write_world()`: [id, state, sync, input, custom] each. Null if the packet is broken.
+  Each entity: a varint of its id's gap from the entity before it (from 0 for the first) shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state (a delta's in `_write_delta_state()`'s layout, a full one as a list), then each side list that isn't empty. A delta whose ticks back is `common_back` leaves it out: the part's header says it once (Quake 3's and Tribes' snapshot headers). Most entities change a value or two and have no side lists, so this framing is 3 or 4 bytes where a 4-byte id, four list counts and a tagged tick and mask were 12.
+- `read_world(buffer: StreamPeerBuffer, count: int, common_back: int = 0, previous_id: int = 0) -> Variant` *(static)*: Reads count entities written by `write_world()` with `common_back`: [id, state, sync, input, custom] each. Null if the packet is broken. `previous_id`: the id before the first, for reading a part one entity at a time.
+- `common_ticks_back(chunks: PackedByteArray[]) -> int` *(static)*: The ticks back most of a snapshot's deltas share, for its parts' headers (`frame_part()`): chunks are its entities, each written alone by `write_world()`; deltas from a like entity don't count. The smaller on a tie; 0 with no delta. Twin of NetCodec.common_ticks_back.
+- `frame_part(chunks: PackedByteArray[], ids: PackedInt32Array, common_back: int) -> Array` *(static)*: A snapshot part's entities from chunks (each written alone by `write_world()`) with their ids: sorted by id, each id as its gap from the one before, and a delta's ticks back left out when it's `common_back`. Returns [bytes, ids in their order]. Twin of NetCodec.frame_part (the snapshot builder frames its parts with it).
 - `zigzag(value: int) -> int` *(static)*: A change as a positive number for `put_varint()`: 0, -1, 1, -2, 2... as 0, 1, 2, 3, 4. Its size must be under 2^62.
 - `unzigzag(value: int) -> int` *(static)*
 - `varint_size(value: int) -> int` *(static)*: How many bytes `put_varint()` takes for a number 0 or more.
@@ -295,7 +297,7 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 
 - `refresh_history_window() -> void`: Sizes the baseline rings for the tick rate (the history window, `NetworkSessionSingleton.get_baseline_ring_size()`). The session calls it when a client takes the server's rate; a new size forgets the baselines (none are kept before a match starts).
 - `on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
-- `read_header(buffer: StreamPeerBuffer) -> Dictionary` *(static)*: A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin, margin_long, missed, features, load_percent, load_step, part, part_count, count}. Empty if it's too short to hold one.
+- `read_header(buffer: StreamPeerBuffer) -> Dictionary` *(static)*: A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin, margin_long, missed, features, load_percent, load_step, part, part_count, count, common_back}. Empty if it's too short to hold one.
 - `apply_kept_entry(entity: NetworkEntity, tick: int, item: Array) -> void`: Client: what a snapshot said of an entity before it was built (`NetSpawnQueue.keep_entry()`), applied once it is: its sync values and its state on that tick, so it starts where the server has it even if nothing about it changes again.
 - `rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
 - `rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant`: `rebuild_from_delta()` for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.

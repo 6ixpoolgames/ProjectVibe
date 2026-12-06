@@ -20,6 +20,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-06
+
+- **R3: leaner snapshot framing (protocol 13).** `NetCodec.write_world` and `read_world` write and read ids as gaps from the one before and take a part's common ticks back (`OWN_BACK` marks a delta's own); `common_ticks_back_of`, `chunk_id` and `frame_chunk` frame a part from the per-entity encodings, which `NetSnapshotBuilder::assemble` now does for each part it cuts (sorted by id, the common ticks back after the entity count). `common_ticks_back` and `frame_part` are bound for the comparison tests with `NetPackets`.
+
 ## 2026-12-05
 
 - **C6 cuts.** `NetSnapshotBuilder`: the overlapped mode's deferred changes (`defer`, `run_deferred`, `Request.removed`; a build is waited for at once, so nothing changes the builder meanwhile), and the per-snapshot interface only tests used (`begin` is private, `add_entity`, `build_for_peer` and `get_encoding_count` are gone). `StateStore`: the readers lock the overlapped builds held (`readers_lock`, `m_readers`). `JobScheduler::start` checks the kind under the lock (from the N1 review).

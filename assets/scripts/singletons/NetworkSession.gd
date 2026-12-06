@@ -366,6 +366,7 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 class SnapshotPart:
 	var bytes := PackedByteArray()
 	var ids := PackedInt32Array()
+	var chunks: Array[PackedByteArray] = [] # each entity's bytes, for NetPackets.frame_part
 
 ## Client: the parts of one snapshot read since the last ACK: how many parts it has, and a bit for each read.
 class PartsRead:

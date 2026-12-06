@@ -108,6 +108,7 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	var part: int = header.part
 	var part_count: int = header.part_count
 	var count: int = header.count
+	var common_back: int = header.common_back
 	# A snapshot comes in parts with the same tick, so only an older tick is out of date.
 	if tick < newest_snapshot_tick or part >= part_count:
 		if part < part_count:
@@ -117,7 +118,7 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 	# REFACTOR: each entity then goes through this GDScript loop (rebuild call, size check, apply), about half of reading a snapshot
 	# now that rebuilds are in C++ (efficient). One C++ call per part could read, rebuild and fill the rings itself. Parked while a
 	# client's frame has room; see CHANGELOG.md.
-	var parsed: Variant = session._codec.read_world(bytes, buffer.get_position(), count) if session._codec != null else NetPackets.read_world(buffer, count)
+	var parsed: Variant = session._codec.read_world(bytes, buffer.get_position(), count, common_back) if session._codec != null else NetPackets.read_world(buffer, count, common_back)
 	if parsed == null:
 		session.stats["bad_packets"] += 1
 		return
@@ -206,14 +207,19 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 
 
 ## A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin,
-## margin_long, missed, features, load_percent, load_step, part, part_count, count}. Empty if it's too short to hold one.
+## margin_long, missed, features, load_percent, load_step, part, part_count, count, common_back}. Empty if it's too short to hold one.
 static func read_header(buffer: StreamPeerBuffer) -> Dictionary:
 	buffer.get_u8()
-	if not NetPackets.has_bytes(buffer, 19): # tick, margins, missed, features, load, step, part, part count, count
+	if not NetPackets.has_bytes(buffer, 20): # tick, margins, missed, features, load, step, part, part count, count, common back
 		return {}
-	return {"tick": buffer.get_u32(), "margin": buffer.get_16(), "margin_long": buffer.get_16(), "missed": buffer.get_u32(),
+	var header := {"tick": buffer.get_u32(), "margin": buffer.get_16(), "margin_long": buffer.get_16(), "missed": buffer.get_u32(),
 		"features": buffer.get_u8(), "load_percent": buffer.get_u8(), "load_step": buffer.get_u8(), "part": buffer.get_u8(),
 		"part_count": buffer.get_u8(), "count": buffer.get_u16()}
+	var common_back := NetPackets.get_varint(buffer) # the ticks back its deltas share (NetPackets.frame_part)
+	if common_back < 0 or common_back > 0x7FFFFFFF:
+		return {}
+	header["common_back"] = common_back
+	return header
 
 
 ## Client: what a snapshot said of an entity before it was built ([method NetSpawnQueue.keep_entry]), applied once it is: its sync

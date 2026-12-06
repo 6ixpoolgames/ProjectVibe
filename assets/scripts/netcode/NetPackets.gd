@@ -11,7 +11,7 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 12
+const PROTOCOL_VERSION := 13
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
 ## MATCH_STATE: the server's match start (loading, countdown, begun) or a hold in play (busy, waiting for players) for its clients;
@@ -46,6 +46,8 @@ const DELTA_ID_BIT := 1 << 31
 const MAX_DELTA_MASKS := 9
 # In a delta's mask-count byte: its baseline is another entity's (a Vector2i ticks back), whose id follows the ticks back.
 const _FROM_OTHER := 128
+# In a delta's mask-count byte: its own ticks back follows. Without it (and without _FROM_OTHER), it's the part's common ticks back.
+const _OWN_BACK := 64
 # An entity's flags, the low 4 bits of its first varint: a delta, and which of its side lists follow (an empty one isn't written).
 const _HAS_DELTA := 1
 const _HAS_SYNC := 2
@@ -382,13 +384,16 @@ static func read_list(buffer: StreamPeerBuffer) -> Variant:
 
 # --- A snapshot's entities -------------------------------------------------------------------------
 
-## A snapshot's entities as bytes, from a flat list of [constant WORLD_ENTRY_SIZE] items per entity. Twin: NetCodec does the same in C++, same bytes.
-## [br]Each entity: a varint of its id shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state
-## (a delta's in [method _write_delta_state]'s layout, a full one as a list), then each side list that isn't empty. Most entities
-## change a value or two and have no side lists, so this framing is 5 or 6 bytes where a 4-byte id, four list counts and a tagged
-## tick and mask were 12.
-static func write_world(entries: Array) -> PackedByteArray:
+## A snapshot's entities as bytes, from a flat list of [constant WORLD_ENTRY_SIZE] items per entity, in ascending id order (empty if
+## not). Twin: NetCodec does the same in C++, same bytes.
+## [br]Each entity: a varint of its id's gap from the entity before it (from 0 for the first) shifted left 4 with its flags (a delta;
+## a sync, input or custom list follows), then its state (a delta's in [method _write_delta_state]'s layout, a full one as a list),
+## then each side list that isn't empty. A delta whose ticks back is [param common_back] leaves it out: the part's header says it once
+## (Quake 3's and Tribes' snapshot headers). Most entities change a value or two and have no side lists, so this framing is 3 or 4
+## bytes where a 4-byte id, four list counts and a tagged tick and mask were 12.
+static func write_world(entries: Array, common_back := 0) -> PackedByteArray:
 	var world := new_buffer()
+	var previous := 0
 	for at in range(0, entries.size() - WORLD_ENTRY_SIZE + 1, WORLD_ENTRY_SIZE):
 		var id: int = entries[at]
 		var sync: Array = entries[at + 3]
@@ -397,9 +402,13 @@ static func write_world(entries: Array) -> PackedByteArray:
 		var delta := (id & DELTA_ID_BIT) != 0
 		var flags := (_HAS_DELTA if delta else 0) | (_HAS_SYNC if not sync.is_empty() else 0) \
 			| (_HAS_INPUT if not input.is_empty() else 0) | (_HAS_CUSTOM if not custom.is_empty() else 0)
-		put_varint(world, ((id & 0x7FFFFFFF) << 4) | flags)
+		var raw := id & 0x7FFFFFFF
+		if raw < previous:
+			return PackedByteArray()
+		put_varint(world, ((raw - previous) << 4) | flags)
+		previous = raw
 		if delta:
-			_write_delta_state(world, entries[at + 1], entries[at + 2])
+			_write_delta_state(world, entries[at + 1], entries[at + 2], common_back)
 		else:
 			write_list(world, entries[at + 1], entries[at + 2])
 		if not sync.is_empty():
@@ -412,20 +421,22 @@ static func write_world(entries: Array) -> PackedByteArray:
 
 
 # A delta's state ([ticks back, masks..., changed values], NetDeltas.delta_state_lists): how many masks (a byte), the ticks back
-# and each mask as varints (untagged: the reader knows they're ints), then the values. A mask count of 0 means a plain list follows,
-# for a list that isn't that shape. Ticks back as a Vector2i (ticks back, entity id) is a delta from another entity's baseline
-# (NetworkSession.deltas_from_like_entities): the count's top bit set, and the entity's id after the ticks back.
-static func _write_delta_state(buffer: StreamPeerBuffer, values: Array, encodings: Array) -> void:
+# unless it's common_back (the count's _OWN_BACK bit), each mask as a varint (untagged: the reader knows they're ints), then the
+# values. A mask count of 0 means a plain list follows, for a list that isn't that shape. Ticks back as a Vector2i (ticks back,
+# entity id) is a delta from another entity's baseline (NetworkSession.deltas_from_like_entities): the count's top bit set, and the
+# ticks back and the entity's id follow.
+static func _write_delta_state(buffer: StreamPeerBuffer, values: Array, encodings: Array, common_back := 0) -> void:
 	var masks := _delta_mask_count(values)
 	var from_other := masks > 0 and values[0] is Vector2i
-	buffer.put_u8(masks | (_FROM_OTHER if from_other else 0))
+	var own_back: bool = masks > 0 and not from_other and (common_back <= 0 or values[0] != common_back) # 0: no common one
+	buffer.put_u8(masks | (_FROM_OTHER if from_other else 0) | (_OWN_BACK if own_back else 0))
 	if masks == 0:
 		write_list(buffer, values, encodings)
 		return
 	if from_other:
 		put_varint(buffer, values[0].x)
 		put_varint(buffer, values[0].y)
-	else:
+	elif own_back:
 		put_varint(buffer, values[0])
 	for m in masks:
 		put_varint(buffer, values[1 + m])
@@ -452,16 +463,20 @@ static func _delta_mask_count(values: Array) -> int:
 	return 0
 
 
-static func _read_delta_state(buffer: StreamPeerBuffer) -> Variant:
+static func _read_delta_state(buffer: StreamPeerBuffer, common_back := 0) -> Variant:
 	if not has_bytes(buffer, 1):
 		return null
 	var count_byte := buffer.get_u8()
 	if count_byte == 0:
 		return read_list(buffer)
-	var masks := count_byte & ~_FROM_OTHER
-	if masks == 0 or masks > MAX_DELTA_MASKS:
+	var masks := count_byte & ~(_FROM_OTHER | _OWN_BACK)
+	if masks == 0 or masks > MAX_DELTA_MASKS or (count_byte & _FROM_OTHER and count_byte & _OWN_BACK):
 		return null
-	var ticks_back := get_varint(buffer)
+	var ticks_back := common_back
+	if count_byte & (_FROM_OTHER | _OWN_BACK):
+		ticks_back = get_varint(buffer)
+	elif common_back < 1:
+		return null # no common ticks back in this part: a delta carries its own
 	if ticks_back < 0 or ticks_back > 0x7FFFFFFF:
 		return null
 	var values: Array = [ticks_back]
@@ -495,19 +510,22 @@ static func _bit_count(value: int) -> int:
 	return count
 
 
-## Reads count entities written by [method write_world]: [id, state, sync, input, custom] each. Null if the packet is broken.
-static func read_world(buffer: StreamPeerBuffer, count: int) -> Variant:
+## Reads count entities written by [method write_world] with [param common_back]: [id, state, sync, input, custom] each. Null if
+## the packet is broken. [param previous_id]: the id before the first, for reading a part one entity at a time.
+static func read_world(buffer: StreamPeerBuffer, count: int, common_back := 0, previous_id := 0) -> Variant:
 	var parsed: Array = []
+	var previous := previous_id
 	for i in count:
 		var head := get_varint(buffer)
-		if head < 0 or (head >> 4) > 0x7FFFFFFF:
+		if head < 0 or previous + (head >> 4) > 0x7FFFFFFF:
 			return null
 		var flags := head & 15
-		var entity_id := head >> 4
+		var entity_id := previous + (head >> 4)
+		previous = entity_id
 		var state_values: Variant
 		if flags & _HAS_DELTA:
 			entity_id |= DELTA_ID_BIT
-			state_values = _read_delta_state(buffer)
+			state_values = _read_delta_state(buffer, common_back)
 		else:
 			state_values = read_list(buffer)
 		var sync_values: Variant = read_list(buffer) if flags & _HAS_SYNC else []
@@ -517,6 +535,65 @@ static func read_world(buffer: StreamPeerBuffer, count: int) -> Variant:
 			return null
 		parsed.append([entity_id, state_values, sync_values, input_values, custom_values])
 	return parsed
+
+
+## The ticks back most of a snapshot's deltas share, for its parts' headers ([method frame_part]): chunks are its entities, each
+## written alone by [method write_world]; deltas from a like entity don't count. The smaller on a tie; 0 with no delta. Twin of
+## NetCodec.common_ticks_back.
+static func common_ticks_back(chunks: Array[PackedByteArray]) -> int:
+	var counts := {}
+	for chunk in chunks:
+		var back := _chunk_ticks_back(chunk)
+		if back > 0:
+			counts[back] = int(counts.get(back, 0)) + 1
+	var best := 0
+	var best_count := 0
+	for back: int in counts:
+		if counts[back] > best_count or (counts[back] == best_count and back < best):
+			best = back
+			best_count = counts[back]
+	return best
+
+
+## A snapshot part's entities from chunks (each written alone by [method write_world]) with their ids: sorted by id, each id as its
+## gap from the one before, and a delta's ticks back left out when it's [param common_back]. Returns [bytes, ids in their order].
+## Twin of NetCodec.frame_part (the snapshot builder frames its parts with it).
+static func frame_part(chunks: Array[PackedByteArray], ids: PackedInt32Array, common_back: int) -> Array:
+	var order: Array = range(chunks.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return ids[a] < ids[b])
+	var out := new_buffer()
+	var sorted_ids := PackedInt32Array()
+	var previous := 0
+	for i: int in order:
+		var chunk := chunks[i]
+		var chunk_reader := reader(chunk)
+		var head := get_varint(chunk_reader)
+		var id := head >> 4
+		put_varint(out, ((id - previous) << 4) | (head & 15))
+		previous = id
+		sorted_ids.append(ids[i])
+		if head & _HAS_DELTA:
+			var count_byte := chunk_reader.get_u8()
+			if count_byte & _OWN_BACK:
+				var back := get_varint(chunk_reader)
+				if back == common_back and common_back > 0:
+					out.put_u8(count_byte & ~_OWN_BACK)
+				else:
+					out.put_u8(count_byte)
+					put_varint(out, back)
+			else:
+				out.put_u8(count_byte)
+		out.put_data(chunk.slice(chunk_reader.get_position()))
+	return [out.data_array, sorted_ids]
+
+
+# A chunk's own ticks back (an entity written alone: a delta from its own baseline), else 0.
+static func _chunk_ticks_back(chunk: PackedByteArray) -> int:
+	var chunk_reader := reader(chunk)
+	var head := get_varint(chunk_reader)
+	if head < 0 or not (head & _HAS_DELTA) or not has_bytes(chunk_reader, 1):
+		return 0
+	return get_varint(chunk_reader) if chunk_reader.get_u8() & _OWN_BACK else 0
 
 
 # --- Internals -------------------------------------------------------------------------------------

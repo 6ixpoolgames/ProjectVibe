@@ -495,23 +495,28 @@ func _build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tic
 	own_ids.append_array(waited_ids)
 	own_ids.append_array(rest_ids)
 	var left_out := {}
+	var common_back := NetPackets.common_ticks_back(own) # the ticks back most deltas share, in every part's header
 	var parts := cut_into_parts(own, own_ids, left_out, budget)
 	var part_ids: Array[PackedInt32Array] = []
 	var packets: Array[PackedByteArray] = []
 	var entity_byte_count := 0
 	for i in parts.size():
-		part_ids.append(parts[i].ids)
-		for id in parts[i].ids:
+		var framed: Array = NetPackets.frame_part(parts[i].chunks, parts[i].ids, common_back) # sorted by id, ids as gaps
+		var framed_ids: PackedInt32Array = framed[1]
+		part_ids.append(framed_ids)
+		for id in framed_ids:
 			info.last_sent[id] = tick
 			if in_full.has(id):
 				fulls[id] = tick
+		var bytes: PackedByteArray = framed[0]
 		var packet := NetPackets.new_buffer()
 		packet.put_data(header_bytes)
 		packet.put_u8(i) # which part this is, and how many there are
 		packet.put_u8(parts.size())
-		packet.put_u16(parts[i].ids.size())
-		packet.put_data(parts[i].bytes)
-		entity_byte_count += parts[i].bytes.size()
+		packet.put_u16(framed_ids.size())
+		NetPackets.put_varint(packet, common_back)
+		packet.put_data(bytes)
+		entity_byte_count += bytes.size()
 		packets.append(packet.data_array)
 	return {"packets": packets, "part_ids": part_ids, "left_out": left_out, "skipped_unchanged": skipped, "not_due": not_due,
 		"entity_bytes": entity_byte_count}
@@ -653,6 +658,7 @@ func cut_into_parts(chunks: Array[PackedByteArray], ids: PackedInt32Array, left_
 			parts.append(part)
 			part = NetworkSessionSingleton.SnapshotPart.new()
 		part.bytes.append_array(chunk)
+		part.chunks.append(chunk)
 		part.ids.append(ids[i])
 	parts.append(part)
 	return parts
