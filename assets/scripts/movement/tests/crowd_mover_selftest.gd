@@ -252,7 +252,7 @@ func _test_walks_along_nav_mesh() -> void:
 	await _ticks(20)
 	var fell_back := 0
 	var walked := 0
-	for i in 120:
+	for i in TickDriver.ticks_at_rate(120): # Claude 2026-12-06 (C10): two seconds at any tick rate
 		_drive(pawn, Vector3(1, 0, 0.5)) # into the wall, at an angle
 		await _ticks(1)
 		fell_back += _mover.fallbacks_last_tick

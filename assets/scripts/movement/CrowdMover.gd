@@ -60,6 +60,10 @@ var _motions := PackedVector3Array()
 var _seconds := PackedFloat32Array()
 var _ray := PhysicsRayQueryParameters3D.new()
 var _sweep := PhysicsShapeQueryParameters3D.new() # the wall check
+# How far behind the pawn the wall sweep starts, more than Jolt's penetration slop (0.04 m in project.godot): physics leaves a pawn it
+# stopped at a wall resting up to that far into it, and a cast that starts touching a shape doesn't report it, so the pawn's next
+# small moves (accelerating from rest) would walk it through the wall.
+const SWEEP_BACK_OFF := 0.05
 var _cpp_batch: Object = null # the C++ batch, made on first use (_get_cpp_batch)
 # Every pawn in the tree, in parallel arrays (a pawn's index is the same in each), with what the batch needs of it. A leaving pawn's
 # slot takes the last one's (remove_pawn). Its store handle: -1 until known, NO_STORE_ROW when its store position isn't a world
@@ -487,9 +491,11 @@ func _walls_and_ground(from: Vector3, to: Vector3, slope: float, floor_normal: f
 		if flat > 0.00001:
 			# A wall along the way: its own shape swept along the move, lifted by that much, against the level. A fraction under 1 from
 			# cast_motion means something is in the way.
+			var move := Vector3(to.x - from.x, 0.0, to.z - from.z)
+			var back := move / flat * SWEEP_BACK_OFF
 			_sweep.shape = shape
-			_sweep.transform = Transform3D(Basis.IDENTITY, from + shape_offset + Vector3(0.0, allowed, 0.0))
-			_sweep.motion = Vector3(to.x - from.x, 0.0, to.z - from.z)
+			_sweep.transform = Transform3D(Basis.IDENTITY, from - back + shape_offset + Vector3(0.0, allowed, 0.0))
+			_sweep.motion = move + back
 			var fractions := space.cast_motion(_sweep)
 			if fractions.is_empty() or fractions[0] < 1.0:
 				return null # a wall: physics instead

@@ -32,6 +32,7 @@ A GameMode module (GameMode.crowd_mover), pawn spec 8.22. It's the `Pawn.mover` 
 ### Constants
 
 - `TICK_ORDER = 1000000`: Runs after every pawn in TickDriver's simulate phase (pawns register at 0).
+- `SWEEP_BACK_OFF = 0.05`
 - `NO_STORE_ROW = -2`
 - `BATCH_BY_PHYSICS = 0`
 - `BATCH_MOVED = 1`

@@ -13,6 +13,10 @@ The GDScript batch (`_move_batch`) repeats what `CrowdBatch` does on purpose, as
 |---|---|---|---|
 | The nav tier on the body | `CrowdMover._move_batch_cpp` | The tier comes from the path the controller in charge follows (`PathFollower.nav_tier`), so a pawn with no path gets tier 0; a tier is the body's, by its radius. Fine while t0 builds only tier 0 | S |
 
+## 2026-12-06
+
+- **The wall sweep starts behind the pawn** (`CrowdMover.SWEEP_BACK_OFF`, 0.05 m; found running the tests at 80 ticks a second, C10). Physics leaves a pawn it stopped at a wall resting up to Jolt's penetration slop (0.04 m) into it, and a shape cast that starts touching a shape doesn't report it. At 80 a second the pawn's next moves from rest (a few millimetres a tick) then passed the sweep and walked it into the wall (crowd mover suite: 4.84 m against a face at 4.5). Starting the sweep 0.05 m back along the move finds the wall it rests on. Only the physics sweep changes (the GDScript batch, and the C++ batch's pawns off the nav mesh); the nav-mesh walls are as they were. A pawn moving away from a wall it touches isn't affected (the back-off is behind it, inside that wall, which a cast ignores).
+
 ## 2026-11-29
 
 - **`CrowdMover` hears of pawns through `EntityRegistry`** (9a, step 9 of docs/pawn/ENTITIES_PROPOSAL.md), including those already there when it starts, instead of each pawn adding itself and the module scanning the tree.

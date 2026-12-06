@@ -35,7 +35,8 @@ func _ready() -> void:
 	var state: TickStateComponent = player.get_node("TickState")
 	var rec := state.get_state(nt.tick)
 	_check(not rec.is_empty() and rec["position"].is_equal_approx(player.position), "TickState stored this tick's state")
-	_check(state.get_state(nt.tick - 100).is_empty(), "history only keeps the last 64 ticks")
+	# Claude 2026-12-06 (C10): its window is the match's (64 ticks at 60 a second, 128 at 80).
+	_check(state.get_state(nt.tick - state.history_size - 4).is_empty(), "history only keeps the last %d ticks" % state.history_size)
 
 	# Hold forward for one second at the physics rate, then at 20 ticks/s: same distance either way.
 	var d60 := await _walk_one_second(nt, player, 0)
