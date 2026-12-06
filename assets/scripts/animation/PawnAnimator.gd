@@ -289,7 +289,7 @@ func _build_character() -> void:
 	if current_look.head_look:
 		head_look = HeadLook.add_to(skeleton, character)
 	if current_look.spring_bones and not CharacterSpringBones.chains_of(skeleton).is_empty():
-		springs = CharacterSpringBones.add_to(skeleton)
+		springs = CharacterSpringBones.add_to(skeleton, current_look.spring_kinds)
 	if hides_toys:
 		_hide_toys()
 

@@ -13,9 +13,11 @@
 # writes the numbers and the rig's facts (contacts and heel pitch, sockets, spring-bone chains, triangles); --each <folder> <fraction>
 # shoots every clip at that fraction of its length, as <folder>/<clip>.png.
 # --record <folder> <fps> plays every clip once, frame by frame, and writes <folder>/<clip>.rgb (raw frames) and <clip>.json, which
-# tools/vfx/make_previews.py turns into an MP4, a GIF and a contact sheet; a clip that doesn't loop holds its last pose a moment.
+# tools/animation/frames_to_mp4.py turns into an MP4; a clip that doesn't loop holds its last pose a moment.
 # --ik-compare shows the first model twice, foot IK off on the left and on on the right.
 extends SceneTree
+
+const ViewLights := preload("res://tools/animation/view_lights.gd")
 
 var _models: Array[Node3D] = []
 var _players: Array[AnimationPlayer] = []
@@ -320,16 +322,15 @@ func _build_stage() -> void:
 		camera.look_at_from_position(Vector3(1.0, 1.05, 2.6), Vector3(0, 0.82, 0)) # one character recorded: framed close, for phones
 	else:
 		camera.look_at_from_position(Vector3(1.6, 1.1, 4.2), Vector3(0, 0.8, 0))
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	sun.shadow_enabled = true
-	root.add_child(sun)
+	var lights := ViewLights.new()
+	root.add_child(lights)
+	lights.aim(camera)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color(0.2, 0.21, 0.24)
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.6, 0.6, 0.65)
+	env.environment.ambient_light_color = ViewLights.AMBIENT
 	root.add_child(env)
 	var floor := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
