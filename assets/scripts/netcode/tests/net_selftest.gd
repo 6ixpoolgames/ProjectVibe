@@ -901,7 +901,10 @@ func _test_interpolation(run_name: String) -> void:
 	_check(view["ticks"] > 200, "interpolation: enough ticks to compare")
 	_check(view["average"] < 0.05, "interpolation: a remote pawn is drawn where it really was")
 	# Half of 80 ms is about 3 ticks ahead, snapshots arrive about 3 ticks old, plus 3 margin and 6 of interpolation.
-	_check(view["behind_ticks"] > 10.0 and view["behind_ticks"] < 20.0, "interpolation: it's drawn about a round trip plus 100 ms behind")
+	# Claude 2026-12-06: 10 to 20 ticks at 60 a second, the same time at the run's rate (20.0 ticks at 80 failed the raw bounds).
+	var rate_scale: float = TickDriver.get_tick_rate() / 60.0
+	_check(view["behind_ticks"] > 10.0 * rate_scale and view["behind_ticks"] < 20.0 * rate_scale,
+		"interpolation: it's drawn about a round trip plus 100 ms behind")
 	# 5 m/s is 8.3 cm per tick. A big step would look like a stutter.
 	_check(view["largest_step"] < 0.25, "interpolation: it moves smoothly, without jumps")
 	var watcher_bytes := NetRun.bandwidth(watcher)

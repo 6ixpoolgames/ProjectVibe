@@ -125,6 +125,11 @@ static func bandwidth_targets() -> Array:
 	var down := BANDWIDTH_DOWN_TARGET
 	var up := BANDWIDTH_UP_TARGET
 	var host := BANDWIDTH_HOST_TARGET
+	# Claude 2026-12-06: the upload target is written for 60 ticks. A client sends one input packet a tick, so above 60 it grows
+	# with the rate (sending every other tick instead would add a tick of input delay); below 60 it stays.
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--tick-rate="):
+			up = int(up * maxf(1.0, float(argument.trim_prefix("--tick-rate=")) / TickDriverSingleton.REFERENCE_RATE))
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--bandwidth-down-kb="):
 			down = int(argument.trim_prefix("--bandwidth-down-kb=")) * 1024
