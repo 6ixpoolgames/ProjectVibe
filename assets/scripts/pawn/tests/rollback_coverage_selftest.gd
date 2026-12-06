@@ -83,6 +83,8 @@ const NOT_ROLLED_BACK := {
 	# Who this swing has already hit, so each pawn is hit once. Hits are decided on the authority only and never in a replay, and the
 	# server never rolls back, so this is never needed on a machine that does. Hidden before 2026-11-10 by the shared keys.
 	"MeleeAttackAbility:_hit_this_swing": "on the server only, which never rolls back",
+	"MeleeAttackAbility:_warn_query": "the target warning's reused query and sphere, made on first use; set again before every query",
+	"MeleeAttackAbility:_warn_excluded": "the body the reused warning query leaves out, its own pawn's; checked before every query",
 	# Claude 2026-11-22 (ability spec 8): AbilityBase.pawns_hit_this_run rolls back now, as entity ids, so it's no longer excused.
 	# Claude 2026-11-16 (pawn spec 8.21): worked out at the start of each tick from _last_run_tick and tick_step, which roll back, and
 	# cleared when a rollback loads state (_on_state_loaded), so a replay works them out again.

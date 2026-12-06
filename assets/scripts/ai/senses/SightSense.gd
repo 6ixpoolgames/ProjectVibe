@@ -136,7 +136,7 @@ func refresh(tick: int) -> void:
 ## 0 when it's out of range or outside the periphery. Public so tests and debug readouts can show it.
 func visibility_of(target: Pawn) -> float:
 	_begin_checks()
-	return _visibility(target)
+	return _visibility(target, target.global_position + Vector3(0.0, target_height, 0.0))
 
 
 ## True if nothing in sight_blocking_mask is between the eyes and the target.
@@ -163,12 +163,13 @@ func _begin_checks() -> void:
 	_eye = pawn.global_position + Vector3(0.0, pawn.eye_height, 0.0)
 	var yaw := _eye_yaw()
 	_facing = Vector2(-sin(yaw), -cos(yaw)) # Godot's forward is -Z, so yaw 0 faces -Z
-	_cos_central = cos(deg_to_rad(central_cone_degrees * 0.5))
-	_cos_periphery = cos(deg_to_rad(periphery_degrees * 0.5))
+	var settings := _settings_now() # the cones' cosines, worked out only when a setting changes
+	_cos_central = settings[3]
+	_cos_periphery = settings[4]
 
 
-func _visibility(target: Pawn) -> float:
-	var aim := target.global_position + Vector3(0.0, target_height, 0.0)
+# aim: the point on the target the ray aims at (its feet plus target_height).
+func _visibility(target: Pawn, aim: Vector3) -> float:
 	var distance := _eye.distance_to(aim)
 	if distance > sight_range:
 		return 0.0
@@ -202,8 +203,9 @@ func _check_all(targets: Array, tick: int) -> void:
 		var target := candidate as Node3D
 		if target == null or not target.is_inside_tree() or _is_dead(target) or not is_foe(target) or not AIStimulusSource.can_be_seen(target):
 			continue
-		var aim := target.global_position + Vector3(0.0, target_height, 0.0)
-		_sense_one(memory, target, _eye, aim, target.global_position, _visibility(target), -1, tick)
+		var position := target.global_position # read once: each read works the transform out again
+		var aim := position + Vector3(0.0, target_height, 0.0)
+		_sense_one(memory, target, _eye, aim, position, _visibility(target, aim), -1, tick)
 	memory.apply(_batch, tick)
 
 
@@ -244,6 +246,9 @@ func _clear_line(from: Vector3, to: Vector3, target: Node3D) -> bool:
 
 # Dead pawns aren't seen, and are forgotten.
 static func _is_dead(entity: Object) -> bool:
+	var other := entity as Pawn
+	if other:
+		return other.is_dead() # a pawn, as sight's targets nearly always are: no need to ask for the method by name
 	return entity.has_method(&"is_dead") and entity.is_dead()
 
 

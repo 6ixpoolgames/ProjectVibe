@@ -88,6 +88,7 @@ var _record_of := {} # ability name -> its last record
 var _records_pushed := false # the store has the section (the pawn's tick state took the entry)
 static var _waiting_managers: Array[AbilityManager] = [] # managers with a change since the last flush, flushed after simulate
 var _waiting_for_flush := false # in _waiting_managers
+var _flush_hooked := false # while waiting, the after_simulate flush was checked to be connected
 var _granted_changed := true # an ability was granted, revoked or freed since the last flush: the section's names are worked out again
 var _sorted_names: Array = [] # the section's ability names, sorted, as of the last time they were worked out
 ## Goes up by one whenever what [method can_start] answers may change (a run or step starting or ending, a deadline passing, effects
@@ -1024,11 +1025,14 @@ func revoke_set(source: StringName) -> void:
 ## An ability's rolled-back state changed ([method AbilityBase.push_state]): its record is built again before the commit.
 func ability_state_changed(ability: AbilityBase) -> void:
 	_dirty[ability] = true
+	if _waiting_for_flush and _flush_hooked:
+		return # already waiting, and the signal was checked then: this runs for every timeline write, so it stays this cheap
 	if not _waiting_for_flush:
 		_waiting_for_flush = true
 		_waiting_managers.append(self)
 	if _driver and not _driver.after_simulate.is_connected(AbilityManager._flush_waiting):
 		_driver.after_simulate.connect(AbilityManager._flush_waiting)
+	_flush_hooked = _driver != null
 
 
 # After simulate, every manager with a change pushes its section: hits delivered after simulate change abilities too. Each manager also

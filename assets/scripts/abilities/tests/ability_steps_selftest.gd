@@ -380,6 +380,32 @@ func _test_start_rules() -> void:
 	_check(_tick_of(log, "OnCondition", "enter") == start + 4, "a condition: the first tick it holds (+%d)" % (_tick_of(log, "OnCondition", "enter") - start))
 	_check(_count(log, "Late", "exit:done") == 1 and attack.stops == 1, "nothing ran between ticks 5 and 8, yet the ability waited for the entry still due")
 	pawn.free()
+	# Claude 2026-12-06: the same times and delay with no condition entry, so the rule pass is skipped on ticks where nothing changed
+	# and must still wake on the right tick: at_tick, a delay after an end, and a delay after a start.
+	log.clear()
+	var quiet := StepAttack.new()
+	quiet.name = "StepAttack"
+	var qa := _step(quiet, "A", log)
+	qa.length_ticks = 2
+	_step(quiet, "Late", log).length_ticks = 1
+	_step(quiet, "Delayed", log).length_ticks = 1
+	_step(quiet, "AfterStart", log).length_ticks = 1
+	var quiet_delay := TimelineEntry.after_end_of(&"Delayed", &"A")
+	quiet_delay.delay_ticks = 3
+	var after_start := TimelineEntry.after_end_of(&"AfterStart", &"A")
+	after_start.after_event = TimelineEntry.After.STARTS
+	after_start.delay_ticks = 5
+	quiet.step_timeline = [TimelineEntry.at(&"A"), TimelineEntry.at(&"Late", 8), quiet_delay, after_start]
+	pawn = _make_pawn([quiet])
+	await _ticks(10)
+	_ai(pawn).press(&"primary")
+	await _ticks(14)
+	start = _tick_of(log, "A", "enter")
+	_check(_tick_of(log, "Late", "enter") == start + 8, "with no condition, at_tick 8 still starts on time (+%d)" % (_tick_of(log, "Late", "enter") - start))
+	_check(_tick_of(log, "Delayed", "enter") == _tick_of(log, "A", "exit:done") + 3, "with no condition, a delay after an end still starts on time")
+	_check(_tick_of(log, "AfterStart", "enter") == start + 5, "with no condition, a delay after a start still starts on time (+%d)" % (_tick_of(log, "AfterStart", "enter") - start))
+	_check(_count(log, "Late", "exit:done") == 1 and quiet.stops == 1, "and the ability waited for every entry still due")
+	pawn.free()
 	# Cut, A ends "cancelled": what follows its end (done or released) doesn't start, so a cancelled windup doesn't swing.
 	log.clear()
 	var cut_attack := StepAttack.new()

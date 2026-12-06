@@ -358,6 +358,8 @@ func think(tick: int) -> void:
 	if ai_sensing_manager:
 		var sensing_started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
 		ai_sensing_manager.tick_sensing(tick)
+		# Sensing can forget rows, which moves the target's: anything read before it this tick (a request) is worked out again.
+		refresh_shared_inputs()
 		PerfScopes.end(&"ai.sensing", sensing_started)
 	if has_player and while_possessed == WhilePossessed.MEMORY_ONLY:
 		return

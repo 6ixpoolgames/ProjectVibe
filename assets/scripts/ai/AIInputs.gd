@@ -109,6 +109,9 @@ var _kept_tags_version := -1 # the owned tags' version then
 var _group_point := {} # group -> the nearest node found
 var _group_looked_tick := {} # group -> the tick it was last looked for
 var _ready_version := {} # action -> the AbilityManager's readiness_version when last asked
+var _slot_table := PackedInt64Array() # per selector slot, the table (instance id) its column was found in; 0: not yet
+var _slot_column := PackedInt32Array() # per selector slot, its column in that table
+var _slot_nothing := PackedFloat64Array() # per selector slot, the value when there's nothing to read (FAR or 0)
 
 
 func _init(context: AIManager = null) -> void:
@@ -340,16 +343,35 @@ static func _parse_selector(text: String) -> Array:
 
 func _selector_value(slot: int, tick: int) -> float:
 	var selects := _selects[slot]
-	var column_name := _columns[slot]
-	var table := _table_for(selects, _sources[slot])
-	var distance := column_name == DISTANCE
-	var column: int = table.column_index(AIMemory.LAST_KNOWN if distance else column_name) if table else -1
-	if column < 0:
+	var source := _sources[slot]
+	var table := _table_for(selects, source)
+	var distance := _columns[slot] == DISTANCE
+	if table == null:
 		return FAR if distance else 0.0
-	var nothing := FAR if distance or table.get_column(column).type == AIFactColumn.Type.TICKS else 0.0
+	# The column and the "nothing to read" value, found once per table: a table's columns are only ever added, so an index found stays
+	# right. One not there yet isn't kept, as a later write can add it. These were most of a selector's cost (two calls into the C++
+	# table, one of them making a column resource to read its type), asked tens of times a tick.
+	var table_id := table.get_instance_id()
+	var column: int
+	var nothing: float
+	if _slot_table[slot] == table_id:
+		column = _slot_column[slot]
+		nothing = _slot_nothing[slot]
+	else:
+		column = table.column_index(AIMemory.LAST_KNOWN if distance else _columns[slot])
+		if column < 0:
+			return FAR if distance else 0.0
+		nothing = FAR if distance or table.get_column(column).type == AIFactColumn.Type.TICKS else 0.0
+		_slot_table[slot] = table_id
+		_slot_column[slot] = column
+		_slot_nothing[slot] = nothing
 	if selects == Selects.COUNT:
 		return float(_count_rows(table, column, distance, tick))
-	var row := _pick_row(selects, table, column, distance, tick)
+	var row: int
+	if selects == Selects.TARGET and source == &"":
+		row = _context.current_target_index() # the target's row in the AI's own memory, found once a tick and shared by every input
+	else:
+		row = _pick_row(selects, table, column, distance, tick)
 	return _read(table, row, column, distance, tick) if row >= 0 else nothing
 
 
@@ -454,6 +476,9 @@ func _grow(count: int) -> void:
 	if values.size() < count:
 		values.resize(count)
 		_stamps.resize(count)
+		_slot_table.resize(count)
+		_slot_column.resize(count)
+		_slot_nothing.resize(count)
 
 
 ## The group's nearest node (null if none), kept for 2 seconds while it exists. Go To Point walks to it.
