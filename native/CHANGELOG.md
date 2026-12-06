@@ -20,6 +20,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-06
+
+- **`AIMemoryWriter.refresh_sight`**: sight's refresh of one target, the same checks and rule as `apply_sight` without the sensing job (visibility from `ai_sight_rules.h`, the ray here, then `apply_stimuli`). `apply_sight`'s per-candidate code moved into `may_see` and `sense_one`, which both use, so the two can't drift. GDScript twin: `SightSense._check_all` with `AIMemory.apply`; compared in `ai_perception_selftest`. A refresh 33.0 to 15.4 µs at size 45, load step 4.
+
 ## 2026-12-05
 
 - **C6 cuts.** `NetSnapshotBuilder`: the overlapped mode's deferred changes (`defer`, `run_deferred`, `Request.removed`; a build is waited for at once, so nothing changes the builder meanwhile), and the per-snapshot interface only tests used (`begin` is private, `add_entity`, `build_for_peer` and `get_encoding_count` are gone). `StateStore`: the readers lock the overlapped builds held (`readers_lock`, `m_readers`). `JobScheduler::start` checks the kind under the lock (from the N1 review).

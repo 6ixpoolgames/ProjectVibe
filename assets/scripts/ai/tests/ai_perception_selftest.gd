@@ -25,6 +25,7 @@ func _ready() -> void:
 	await _test_memory()
 	await _test_held_in_view()
 	await _test_sight()
+	await _test_refresh_twins()
 	await _test_eyes()
 	await _test_scheduled_sensing()
 	await _test_target_selection()
@@ -316,6 +317,75 @@ func _remember(memory: AIMemory, first: Pawn, first_awareness: float, second: Pa
 
 
 ## A pawn with the default parts, on a team, that never senses or decides on its own unless a test changes that.
+## Claude 2026-12-06: sight's refresh writes into memory through its C++ half (AIMemoryWriter.refresh_sight); SightSense._check_all is
+## its GDScript twin. The same refreshes, run once each way from the same memory, leave every entry exactly the same: in front, to the
+## side, far, half detectable, behind a wall, out of view, on its own team, beyond sight range, and again ticks later.
+func _test_refresh_twins() -> void:
+	if not ClassDB.class_exists(&"AIMemoryWriter"):
+		_check(true, "skipped: no C++ library, so no refresh twin to compare")
+		return
+	var observer := await _make_pawn(1, Vector3.ZERO) # faces -Z
+	var sight: SightSense = observer.ai.sensing_manager.get_node("Sight")
+	var memory := observer.ai.memory
+	_check(memory.writes_natively(), "memory writes through its C++ half here")
+	var target := await _make_pawn(0, Vector3(0, 0, -5))
+	var wall := _make_box(Vector3(60, 1, 0), Vector3(4, 2, 0.5)) # out of the way until the step that puts it between them
+	await _ticks(2)
+	# Each step: where the target is, its detectability and team, the ticks it's refreshed at, and where the wall is.
+	var away := Vector3(60, 1, 0)
+	var steps := [
+		[Vector3(0, 0, -5), 1.0, 0, [7000, 7004, 7010], away],
+		[Vector3(5.0 * sin(deg_to_rad(60.0)), 0, -5.0 * cos(deg_to_rad(60.0))), 1.0, 0, [7020, 7023], away], # the periphery
+		[Vector3(0, 0, -20), 0.5, 0, [7040, 7041, 7080], away], # far and half detectable, then a long gap (max_gain_ticks)
+		[Vector3(0, 0, -6), 1.0, 0, [7100, 7110], Vector3(0, 1, -2.5)], # behind the wall: misses
+		[Vector3(0, 0, 6), 1.0, 0, [7120], away], # behind the observer: out of view
+		[Vector3(0, 0, -5), 1.0, 1, [7130], away], # on its own team: not a foe
+		[Vector3(0, 0, -30), 1.0, 0, [7140], away], # beyond sight_range
+	]
+	var differ := 0
+	var compared := 0
+	var runs := []
+	for native in [true, false]:
+		AIMemory.use_native_writer = native
+		memory.clear()
+		var snapshots := []
+		for step: Array in steps:
+			target.teleport(step[0])
+			SelfTest.set_detectability(target, step[1])
+			target.team = step[2]
+			wall.global_position = step[4]
+			await _ticks(2) # bodies move in the physics world
+			observer.ai.current_target = target
+			for tick: int in step[3]:
+				sight.refresh(tick)
+				snapshots.append(_memory_snapshot(memory, tick))
+		runs.append(snapshots)
+	AIMemory.use_native_writer = true
+	for i in runs[0].size():
+		compared += 1
+		if runs[0][i] != runs[1][i]:
+			differ += 1
+			print("        differ at %d: C++ %s, GDScript %s" % [i, str(runs[0][i]), str(runs[1][i])])
+	var seen_any: bool = runs[0].any(func(entries: Array) -> bool: return not entries.is_empty())
+	_check(seen_any and differ == 0, "a refresh through memory's C++ half remembers exactly what the GDScript twin does (%d of %d differ)" % [differ, compared])
+	observer.ai.current_target = null
+	target.free()
+	observer.free()
+	wall.free()
+	await _ticks(2)
+
+
+# Every entry in memory now, exactly: who, awareness, certainty, last known position, last seen, last checked, in view.
+func _memory_snapshot(memory: AIMemory, tick: int) -> Array:
+	var entries := []
+	var table := memory.table
+	for e in memory.entry_count():
+		entries.append([memory.entity_at(e).name, memory.awareness_at(e, tick), memory.is_certain_at(e, tick), memory.last_known_position_at(e),
+			memory.ticks_since_seen_at(e, tick), table.ticks_at(e, table.column_index(AIMemory.LAST_CHECKED)),
+			table.ticks_at(e, table.column_index(AIMemory.IN_VIEW_UNTIL))])
+	return entries
+
+
 func _make_pawn(team: int, at: Vector3, schedule := false) -> Pawn:
 	var pawn: Pawn = load(PAWN_SCENE).instantiate()
 	pawn.team = team

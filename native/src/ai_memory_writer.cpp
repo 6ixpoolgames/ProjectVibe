@@ -146,10 +146,6 @@ Array AIMemoryWriter::apply(Object *batch, int64_t tick, int64_t continuous_tick
 
 Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &settings, int64_t notices, Object *geometry, int64_t tick,
 		int64_t continuous_ticks, int64_t observer_team) {
-	const StringName &team_name = _names.team;
-	const StringName &entity_number_name = _names.entity_number;
-	const StringName &seen_name = _names.seen;
-	const NodePath &source_path = _names.source_path;
 	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
 	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
 	sight_rules::Settings sight;
@@ -167,49 +163,89 @@ Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &
 	PhysicsDirectSpaceState3D *space = nullptr;
 	for (int64_t c = 0; c < count; ++c) {
 		const AISensingJob::Candidate &candidate = candidates[c];
-		// The checks SightSense makes before visibility: the job only knew the table, not whether a pawn has died or left.
 		Node3D *target = Object::cast_to<Node3D>(ObjectDB::get_instance(candidate.id));
-		if (target == nullptr || target == observer || !target->is_inside_tree() || is_dead(target, _names.dead)) {
+		int64_t team = 0;
+		// The checks SightSense makes before visibility: the job only knew the table, not whether a pawn has died or left.
+		if (!may_see(observer, target, notices, observer_team, team)) {
 			continue;
 		}
-		const int64_t team = int64_t(target->get(team_name));
-		// AISenseBase.is_foe: hostile from the start, or (NOT_FRIENDLY) anyone it isn't friendly with.
-		const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
-		if (!foe) {
-			continue;
-		}
-		Node *source = target->get_node_or_null(source_path); // AIStimulusSource.can_be_seen
-		if (source != nullptr && !bool(source->get(seen_name))) {
-			continue;
-		}
-		// SightSense._sense_one. The entity number is the table's key, the same as EntityNumber.of, without a call into GDScript.
-		const int64_t entity = candidate.key;
-		const int64_t row = _table->row_of(entity);
-		const int64_t checked = row >= 0 ? _table->ticks_at(row, _last_checked) : 0;
-		const int64_t since = row >= 0 ? tick - checked : sight.sense_interval;
-		const int64_t ticks = std::clamp<int64_t>(since, 0, sight.max_gain_ticks);
-		bool seen = false;
-		// The ray is the expensive part, so it's only cast when the target could be seen at all.
-		if (candidate.visibility > 0.0 && ticks > 0) {
-			seen = candidate.ray >= 0 ? candidate.ray == 0 : clear_line(observer, target, eye, candidate.aim, sight.blocking_mask, geometry, space);
-		}
-		if (seen) {
-			Stimulus stimulus;
-			stimulus.entity = entity;
-			stimulus.instance_id = int64_t(candidate.id);
-			// As the batch's PackedFloat32Array rounds it.
-			stimulus.awareness = float(sight.fill_rate * double(ticks) * candidate.visibility);
-			stimulus.certainty = stimulus.awareness;
-			stimulus.position = candidate.position;
-			stimulus.seen = true;
-			stimulus.has_team = true;
-			stimulus.team = team;
-			_stimuli.push_back(stimulus);
-		} else {
-			_missed.push_back(entity);
-		}
+		// The entity number is the table's key, the same as EntityNumber.of, without a call into GDScript.
+		sense_one(observer, target, candidate.key, team, sight, eye, candidate.aim, candidate.position, candidate.visibility, candidate.ray,
+				geometry, space, tick);
 	}
 	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+}
+
+Array AIMemoryWriter::refresh_sight(Object *target_object, int64_t entity, double eye_yaw, const PackedFloat64Array &settings,
+		int64_t notices, double detectability, Object *geometry, int64_t tick, int64_t continuous_ticks, int64_t observer_team) {
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	sight_rules::Settings sight;
+	if (observer == nullptr || !observer->is_inside_tree() || _table.is_null() || !sight.read(settings)) {
+		return Array();
+	}
+	_stimuli.clear();
+	_missed.clear();
+	if (SightGeometry *lines = Object::cast_to<SightGeometry>(geometry)) {
+		lines->sync(tick); // bodies added or moved since the last pass; nothing to do most ticks
+	}
+	Node3D *target = Object::cast_to<Node3D>(target_object);
+	int64_t team = 0;
+	if (may_see(observer, target, notices, observer_team, team)) {
+		// SightSense._check_all for one target: its eyes and aim as the full pass works them out, then visibility (sight_rules).
+		const Vector3 eye = observer->get_global_position() + Vector3(0.0, sight.eye_height, 0.0);
+		const Vector3 position = target->get_global_position();
+		const Vector3 aim = position + Vector3(0.0, sight.target_height, 0.0);
+		const double visibility = sight_rules::visibility(sight, eye, sight_rules::facing_from_yaw(eye_yaw), aim, detectability);
+		PhysicsDirectSpaceState3D *space = nullptr;
+		sense_one(observer, target, entity, team, sight, eye, aim, position, visibility, -1, geometry, space, tick);
+	}
+	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+}
+
+// The checks SightSense._check_all makes before looking: alive, in the tree, a foe by `notices` (AISenseBase.is_foe: hostile from the
+// start, or, NOT_FRIENDLY, anyone it isn't friendly with), and AIStimulusSource.can_be_seen. team: the target's, when it passes.
+bool AIMemoryWriter::may_see(Node3D *observer, Node3D *target, int64_t notices, int64_t observer_team, int64_t &team) {
+	if (target == nullptr || target == observer || !target->is_inside_tree() || is_dead(target, _names.dead)) {
+		return false;
+	}
+	team = int64_t(target->get(_names.team));
+	const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
+	if (!foe) {
+		return false;
+	}
+	Node *source = target->get_node_or_null(_names.source_path);
+	return source == nullptr || bool(source->get(_names.seen));
+}
+
+// SightSense._sense_one: seen if it's visible at all, some ticks have passed since its last check, and the line is clear (ray: the
+// job's answer, 0 clear, 1 blocked; -1 tests it here). Seen, a stimulus of fill rate × ticks × visibility; not, a miss.
+void AIMemoryWriter::sense_one(Node3D *observer, Node3D *target, int64_t entity, int64_t team, const sight_rules::Settings &sight,
+		const Vector3 &eye, const Vector3 &aim, const Vector3 &position, double visibility, int64_t ray, Object *geometry,
+		PhysicsDirectSpaceState3D *&space, int64_t tick) {
+	const int64_t row = _table->row_of(entity);
+	const int64_t checked = row >= 0 ? _table->ticks_at(row, _last_checked) : 0;
+	const int64_t since = row >= 0 ? tick - checked : sight.sense_interval;
+	const int64_t ticks = std::clamp<int64_t>(since, 0, sight.max_gain_ticks);
+	bool seen = false;
+	// The ray is the expensive part, so it's only cast when the target could be seen at all.
+	if (visibility > 0.0 && ticks > 0) {
+		seen = ray >= 0 ? ray == 0 : clear_line(observer, target, eye, aim, sight.blocking_mask, geometry, space);
+	}
+	if (!seen) {
+		_missed.push_back(entity);
+		return;
+	}
+	Stimulus stimulus;
+	stimulus.entity = entity;
+	stimulus.instance_id = int64_t(target->get_instance_id());
+	// As the batch's PackedFloat32Array rounds it.
+	stimulus.awareness = float(sight.fill_rate * double(ticks) * visibility);
+	stimulus.certainty = stimulus.awareness;
+	stimulus.position = position;
+	stimulus.seen = true;
+	stimulus.has_team = true;
+	stimulus.team = team;
+	_stimuli.push_back(stimulus);
 }
 
 Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
@@ -438,6 +474,9 @@ void AIMemoryWriter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("apply", "batch", "tick", "continuous_ticks", "observer_team", "has_team"), &AIMemoryWriter::apply);
 	ClassDB::bind_method(D_METHOD("apply_sight", "job", "sight_settings", "notices", "geometry", "tick", "continuous_ticks", "observer_team"),
 			&AIMemoryWriter::apply_sight);
+	ClassDB::bind_method(D_METHOD("refresh_sight", "target", "entity", "eye_yaw", "sight_settings", "notices", "detectability", "geometry",
+								 "tick", "continuous_ticks", "observer_team"),
+			&AIMemoryWriter::refresh_sight);
 	ClassDB::bind_method(D_METHOD("apply_hearing", "candidates", "noise_ids", "noise_positions", "noise_loudness", "noise_numbers",
 			"noise_teams", "noise_team_known", "hearing", "notices",
 			"from_tick", "tick", "salt", "seed", "observer_entity", "rate", "continuous_ticks", "observer_team"), &AIMemoryWriter::apply_hearing);

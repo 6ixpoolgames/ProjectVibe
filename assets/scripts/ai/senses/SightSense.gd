@@ -128,6 +128,10 @@ func refresh(tick: int) -> void:
 	# script error.
 	var target := context.current_target as Pawn if context and context.has_target() else null
 	if target and target.is_inside_tree():
+		# Memory's C++ half checks the one target and writes what it saw (no batch, no per-check calls into GDScript); _check_all is
+		# its twin, and runs when that half isn't there. Most of a refresh's cost was those calls, for a single stimulus.
+		if context.memory and context.memory.refresh_sight(target, _eye_yaw(), _settings_now(), notices, StatusManager.detectability_of(target), tick):
+			return
 		_one_target[0] = target
 		_check_all(_one_target, tick)
 

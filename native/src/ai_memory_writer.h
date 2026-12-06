@@ -1,10 +1,12 @@
 // Written by Claude (claude-opus-5-5), 2026-11-29. History: native/CHANGELOG.md.
-// AIMemoryWriter: writes what an AI's senses noticed into its memory's fact table (a C++ AIFactTable), in C++: a stimulus batch, or
-// sight's whole full pass straight from the sensing job's results (docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli"; step 8j).
+// AIMemoryWriter: writes what an AI's senses noticed into its memory's fact table (a C++ AIFactTable), in C++: a stimulus batch,
+// sight's whole full pass straight from the sensing job's results, or sight's refresh of the one current target
+// (docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli"; step 8j).
 //
 // GDScript: AIMemory makes one when its table is the C++ one, and calls it instead of its own apply(), which is the twin: the same
 // rules, in the same order, so a pawn remembers the same things either way (ai_perception_selftest and the determinism check compare
-// them). SightSense hands it the sensing job for a full pass, so no GDScript runs per candidate.
+// them). SightSense hands it the sensing job for a full pass, so no GDScript runs per candidate, and the target for a refresh
+// (SightSense._check_all is that one's twin).
 //
 // The rules (AIMemory.apply): stimuli in entity-number order, then misses. A stimulus adds certainty, then awareness (full if the
 // entry is now certain), moves the last known position (a rough one only once a sighting is out of view), and, seen, the last seen and
@@ -60,6 +62,13 @@ public:
 	Array apply_sight(Object *job, const PackedFloat64Array &sight_settings, int64_t notices, Object *geometry, int64_t tick,
 			int64_t continuous_ticks, int64_t observer_team);
 
+	// Sight's refresh (SightSense.refresh): the same checks and rule as a full pass, for one target, without the sensing job: its
+	// visibility from the observer's eyes facing eye_yaw, the target's detectability as given, the ray here. entity: the target's
+	// entity number. Returns what apply() returns, or an empty Array if the observer or the table isn't there (the refresh then runs in
+	// GDScript). SightSense._check_all is its GDScript twin.
+	Array refresh_sight(Object *target, int64_t entity, double eye_yaw, const PackedFloat64Array &sight_settings, int64_t notices,
+			double detectability, Object *geometry, int64_t tick, int64_t continuous_ticks, int64_t observer_team);
+
 	// Hearing's full pass (HearingSense.full_pass): each candidate pawn's footsteps since from_tick, on its schedule, then each noise
 	// (already checked in GDScript: a foe that can be heard), heard within hearing_range × loudness, gains scaled by nearness, the
 	// position blurred by precision with the AI's deterministic random numbers. hearing: [hearing_range, awareness_gain, certainty_gain,
@@ -107,6 +116,10 @@ private:
 	};
 
 	Array apply_stimuli(int64_t tick, int64_t continuous_ticks, int64_t observer_team, bool has_observer_team);
+	bool may_see(Node3D *observer, Node3D *target, int64_t notices, int64_t observer_team, int64_t &team);
+	void sense_one(Node3D *observer, Node3D *target, int64_t entity, int64_t team, const sight_rules::Settings &sight, const Vector3 &eye,
+			const Vector3 &aim, const Vector3 &position, double visibility, int64_t ray, Object *geometry, PhysicsDirectSpaceState3D *&space,
+			int64_t tick);
 	int64_t label_column(const StringName &label);
 	// HearingSense._hear: one sound at `at`, from this source, into _stimuli if it reaches.
 	void hear(Node3D *observer, Object *source, int64_t entity, bool has_team, int64_t team, const Vector3 &at, double loudness, const PackedFloat64Array &hearing,
