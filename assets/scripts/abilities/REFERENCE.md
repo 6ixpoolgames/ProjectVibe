@@ -132,6 +132,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `prepare_record() -> void`: Works out the fields of its record: `get_pushed_properties()`, `get_rollback_properties()` and its steps' rolled-back properties, each with the encoding written after it ("dash_direction @vec3_mm"). The manager calls it as it gathers the abilities.
 - `make_record() -> Array`: Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its encoding says (and the rounded value written back, so what runs is what rolls back).
 - `make_cue_record(record: Array) -> Array`: Its cue record, from its record (a `make_record()`): `[name, origin uid, source, started_at, ends_at, timeline_state]`, with -1 and an empty timeline_state where it has no such field. What a client that only draws the pawn is sent instead of the record (bandwidth R2): all its animation, effects and death read (when it started and ends, which step runs since when), and no cooldowns, charges, buffers or hit lists.
+- `cue_differs(record: Array, last: Variant) -> bool`: True if `record`'s cue fields (started_at, ends_at, timeline_state) differ from `last`'s, another of its records (null: none yet). Compared in place, so a record whose cue is the same (a cooldown or a charge changed) costs no new cue record.
 - `apply_cue_record(cue: Array) -> void`: Puts a loaded cue record's values back (`make_cue_record()`), through the same setters as `apply_record()`.
 - `apply_record(record: Array) -> void`: Puts a loaded record's values back (a rollback, a snapshot). Its setters run, so timers and tags follow, without marking it changed.
 - `run_length_ticks() -> int`: How many ticks a timed run lasts at the match's rate: duration_ticks, or max_steps_ticks when stepped. Dash and Knockback override it.
@@ -222,6 +223,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 
 - `hit_blocked(hit: HitInfo, reason: StringName)`: A hit arrived but was blocked, on the server: reason is dead, invulnerable or parried ([`ReceiveHitAbility`](#receivehitability); a parry's reply has been booked). Sent after `hit_arrived`; none of its effects land.
 - `ability_started(ability: AbilityBase)`: An ability started.
+- `ability_started_drawn(ability: AbilityBase)`: An ability started on a pawn this machine only draws, seen as a loaded cue (or record) moving its started_at on: for sounds and other cosmetic things, since nothing simulates it here. Not a gameplay event: `ability_started` is.
 - `ability_finished(ability: AbilityBase)`: An ability stopped, finished or cancelled.
 - `ability_cancelled(ability: AbilityBase, by: AbilityBase)`: An ability was cancelled by another starting, sent after `ability_finished` for it.
 - `step_started(ability: AbilityBase, step: AbilityStep)`: A step of a stepped ability started (pawn spec 8.20). Sent by `AbilityBase.start_step()`.

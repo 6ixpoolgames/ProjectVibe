@@ -5,6 +5,7 @@
 extends SelfTest
 
 const PAWN_SOUNDS := "res://assets/audio/placeholder/pawn_sounds.tres"
+const PAWN_SCENE := "res://assets/scenes/pawn/pawn.tscn" # Claude 2026-12-06 (R2 review): a drawn pawn's ability sounds
 
 var manager: SoundManager
 var camera: Camera3D
@@ -27,7 +28,7 @@ func _ready() -> void:
 	_test_concurrency()
 	_test_repeat_guard()
 	await _test_following_and_pool()
-	_test_pawn_audio()
+	await _test_pawn_audio()
 	manager.stop_all()
 	GameMode.remove_module(manager)
 	# Under --fixed-fps the audio thread needs real time to drop the stopped playbacks, or they're reported leaked at exit.
@@ -193,6 +194,22 @@ func _test_pawn_audio() -> void:
 			steps += 1
 	_check_equal(steps, int(4.0 / sounds.stride), "a footstep every stride walked")
 	_check(not audio.step(entry, 0.0, true, 1.0 / 60.0) and not audio.step(entry, 1.0, false, 1.0 / 60.0), "none standing or airborne")
+	# Claude 2026-12-06 (R2 review): a pawn this machine only draws doesn't run its abilities; their starts come from its loaded cues
+	# (AbilityManager.ability_started_drawn), and play their sound once.
+	var pawn: Pawn = load(PAWN_SCENE).instantiate()
+	add_child(pawn)
+	await get_tree().physics_frame
+	var drawn_swing := pawn.ability_manager.get_node_or_null("MeleeAttack") as AbilityBase if pawn.ability_manager else null
+	if drawn_swing:
+		played.clear()
+		drawn_swing.started_at = TickDriver.tick
+		drawn_swing.ends_at = TickDriver.tick + 30
+		pawn.ability_manager.ability_started_drawn.emit(drawn_swing)
+		pawn.ability_manager.ability_started_drawn.emit(drawn_swing)
+		_check(played == [sounds.for_ability(&"MeleeAttack")], "a drawn pawn's ability start plays its sound, once (%d)" % played.size())
+	else:
+		_check(false, "(the pawn has a MeleeAttack to start)")
+	pawn.queue_free()
 	for node in [swing, silent]:
 		node.free()
 	body.queue_free()

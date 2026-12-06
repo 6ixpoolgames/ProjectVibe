@@ -12,6 +12,8 @@ This folder holds the step core (pawn spec 16.7). Overview: [README.md](README.m
 
 ## 2026-12-06
 
+- **Step time on a drawn pawn counts from its drawn tick (R2 review).** `StepTimeline.step_ticks_of`, and `Step.progress` through the new `Step.drawn_ticks`, count from `Pawn.drawn_tick` on a pawn this machine only draws (whose steps don't run here), as whole-ability clips did. Counting from the driver's own tick ran step clips, marker cues and a sword's swing ahead by the client's lead plus the interpolation delay.
+
 - **`RunQueryStep` runs its query with `AIQuery.run_and_write`** (simulation round 5): one C++ call on a C++ memory and blackboard, the same row and writes as before.
 
 ## 2026-11-30

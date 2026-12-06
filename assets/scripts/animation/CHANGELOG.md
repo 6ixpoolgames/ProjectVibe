@@ -15,6 +15,8 @@ a day, L more.
 
 ## 2026-12-06
 
+- **PawnAnimator: step clips on drawn pawns follow the drawn tick (R2 review).** `drawn_tick` now asks the pawn (`Pawn.drawn_tick`), and step clip times come from `Step.drawn_ticks`, so a pawn this machine only draws plays its step clips and marker cues where it's drawn, not ahead by the lead and the interpolation delay.
+
 - **Recordings at the art hub's preview settings:** `tools/animation/frames_to_mp4.py` writes 720p at most, CRF 26 with the slow
   preset (about 0.5 MB a second), so its MP4s go into hub drops as they are.
 

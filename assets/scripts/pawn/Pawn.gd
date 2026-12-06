@@ -380,6 +380,20 @@ func get_network_entity() -> NetworkEntity:
 	return _entity
 
 
+## True if this machine only draws this pawn (it follows snapshots, drawn a little in the past): its abilities' steps don't run here,
+## so what reads their timing counts from [method drawn_tick].
+func is_drawn_only() -> bool:
+	return _entity != null and _entity.follows_snapshots() and NetworkSession.render_tick >= 0.0
+
+
+## The tick this pawn is drawn at now, with how far toward the next: for one this machine only draws, where it draws others
+## ([member NetworkSessionSingleton.render_tick]); else the tick driver's own tick. Animation and step timing count from it.
+func drawn_tick() -> float:
+	if is_drawn_only():
+		return NetworkSession.render_tick + TickDriver.get_interpolation_fraction()
+	return float(TickDriver.tick) + TickDriver.get_interpolation_fraction()
+
+
 ## Sends a gameplay event to this pawn (pawn spec 16.9; Unreal's "send gameplay event to actor"): [param tag] is an event tag
 ## ([code]Tags.EVENT[/code]), [param data] what goes with it. Listeners connect to [signal gameplay_event_received]; the ability manager
 ## starts Death on [code]event.health.depleted[/code], and the AI notes threat from [code]event.damage.taken[/code].

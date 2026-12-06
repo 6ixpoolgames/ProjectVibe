@@ -498,6 +498,18 @@ func make_cue_record(record: Array) -> Array:
 	return cue
 
 
+## True if [param record]'s cue fields (started_at, ends_at, timeline_state) differ from [param last]'s, another of its records (null:
+## none yet). Compared in place, so a record whose cue is the same (a cooldown or a charge changed) costs no new cue record.
+func cue_differs(record: Array, last: Variant) -> bool:
+	if not (last is Array) or (last as Array).size() != record.size():
+		return true
+	for k in 3:
+		var at := _cue_fields[k] + 3
+		if at >= 3 and at < record.size() and record[at] != last[at]:
+			return true
+	return false
+
+
 ## Puts a loaded cue record's values back ([method make_cue_record]), through the same setters as [method apply_record].
 func apply_cue_record(cue: Array) -> void:
 	_loading_record = true

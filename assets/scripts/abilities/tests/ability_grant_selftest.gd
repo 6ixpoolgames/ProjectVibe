@@ -99,12 +99,25 @@ func _test_cue_section_for_followers() -> void:
 			cue[4] = now + 1000
 		elif cue[0] == "HeavySmash":
 			cue[3] = now - 5
+	var drawn_starts: Array = []
+	other.ability_manager.ability_started_drawn.connect(func(ability: AbilityBase) -> void: drawn_starts.append([String(ability.name), ability.started_at]))
 	other.ability_manager.ability_cues = cues
 	var built := other.ability_manager.get_node_or_null("HeavySmash") as AbilityBase
 	_check(built != null and built.granted and built.definition == load(SMASH) and other.ability_manager.get_abilities().has(built),
 		"a pawn it only draws, given the cues, builds the ability from its origin")
 	_check(built != null and built.started_at == now - 5, "and takes its cue fields (started_at %d)" % (built.started_at if built else -1))
 	_check(other.is_dead(), "and Death's ends_at makes it dead, as the full section did")
+	# Claude 2026-12-06 (R2 review): a start on a drawn pawn is told for its sound (ability_started_drawn), once, and again when the
+	# same ability starts anew.
+	_check(drawn_starts.has(["HeavySmash", now - 5]) and drawn_starts.has(["Death", now]), "the starts are told for their sounds (%s)" % str(drawn_starts))
+	drawn_starts.clear()
+	other.ability_manager.ability_cues = cues
+	_check(drawn_starts.is_empty(), "loading the same cues again tells nothing (%s)" % str(drawn_starts))
+	for cue: Array in cues:
+		if cue[0] == "HeavySmash":
+			cue[3] = now + 3
+	other.ability_manager.ability_cues = cues
+	_check(drawn_starts == [["HeavySmash", now + 3]], "a new start of it is told (%s)" % str(drawn_starts))
 	# On a pawn this machine simulates, the cues are only made from the section: loading them changes nothing.
 	var before := manager.ability_records.duplicate(true)
 	manager.ability_cues = cues

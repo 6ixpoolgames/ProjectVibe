@@ -2,8 +2,8 @@
 ## Plays each pawn's sounds ([PawnSounds]) through the [SoundManager]: its abilities as they start, being hit, dying, and footsteps.
 ## A module of GameMode; it needs a SoundManager too.
 ## [br][br]
-## It only listens and watches. Abilities: [signal AbilityManager.ability_started] on every pawn, which every machine sees (a client
-## for its own pawn's prediction and others' from snapshots); starts re-run while the tick driver re-simulates after a rollback are
+## It only listens and watches. Abilities: [signal AbilityManager.ability_started] on the pawns this machine runs (a client for its own
+## pawn's prediction), [signal AbilityManager.ability_started_drawn] on those it only draws (from their snapshots); starts re-run while the tick driver re-simulates after a rollback are
 ## skipped, and so is a start already heard (the same ability and tick), so a corrected prediction doesn't play twice. Hits and
 ## deaths: from the pawn's state, which every machine has, since a hit is decided on the server only: Health going down is a hit,
 ## becoming dead a death. Footsteps: how far a pawn's visual moves on the ground. State and footsteps are watched only for pawns
@@ -45,6 +45,8 @@ func _watch(pawn: Pawn) -> void:
 		"dead": pawn.is_dead(), "heard": {}, "away": false}
 	if pawn.ability_manager:
 		pawn.ability_manager.ability_started.connect(_on_ability_started.bind(pawn))
+		# A pawn this machine only draws doesn't run its abilities: their starts come from its loaded cues.
+		pawn.ability_manager.ability_started_drawn.connect(_on_ability_started.bind(pawn))
 	# By id through a bound method, not a lambda holding the pawn: as a game quits, a pawn can say it's leaving while it's being
 	# freed, and a lambda's hold on it is gone by then (an error at quit).
 	pawn.tree_exiting.connect(_forget.bind(pawn.get_instance_id()))

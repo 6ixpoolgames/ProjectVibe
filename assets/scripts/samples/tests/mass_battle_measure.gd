@@ -101,6 +101,8 @@ func _ready() -> void:
 				_ai_intervals.append(int(part))
 		elif argument == "--light": # Claude 2026-12-05: with --json, the detailed scopes stay off, so tick times carry no timing cost
 			PerfScopes.detailed = false
+		elif argument == "--full-ability-records": # Claude 2026-12-06 (R2): no cue section, to price building it
+			NetworkSession.ability_cues_for_followers = false
 	if _json_path != "":
 		_json = FileAccess.open(_json_path, FileAccess.WRITE)
 		if _json == null:
