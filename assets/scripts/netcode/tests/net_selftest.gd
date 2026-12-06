@@ -45,6 +45,7 @@ func _ready() -> void:
 	await _scenario("custom_state", _test_custom_state)
 	await _scenario("mixed_encoding", _test_mixed_encoding)
 	await _scenario("interpolation", _test_interpolation)
+	await _scenario("interpolation, coarser for followers", _test_interpolation_coarser) # Claude 2026-12-06 (R4)
 	await _scenario("lag_compensation", _test_lag_compensation)
 	await _scenario("predicted_others", _test_predicted_others)
 	await _scenario("dilation", _test_dilation)
@@ -884,9 +885,18 @@ func _test_mixed_encoding(run_name: String) -> void:
 		_check(int(a["stats"]["corrections"]) <= 3, "%s: predictions still match (%d corrections)" % [label, int(a["stats"]["corrections"])])
 
 
-func _test_interpolation(run_name: String) -> void:
+# Claude 2026-12-06 (R4): the same with the pawns sent to the watcher in centimetres and byte yaw. Same bounds: drawn as smoothly and
+# as close (the printed numbers compare the two runs).
+func _test_interpolation_coarser(run_name: String) -> void:
+	await _test_interpolation(run_name, true)
+
+
+func _test_interpolation(run_name: String, coarser := false) -> void:
+	var server_settings := {"role": "server", "seconds": 11, "latency": 40, "jitter": 10, "loss": 0.03}
+	if coarser:
+		server_settings["coarse-for-followers"] = 1
 	var results := await NetRun.run(self, run_name, {
-		"server": {"role": "server", "seconds": 11, "latency": 40, "jitter": 10, "loss": 0.03},
+		"server": server_settings,
 		"mover": {"role": "client", "seconds": 10, "latency": 40, "jitter": 10, "loss": 0.03, "mode": "strafe"},
 		"watcher": {"role": "client", "seconds": 10, "latency": 40, "jitter": 10, "loss": 0.03, "mode": "idle"},
 	}, _port)

@@ -48,6 +48,7 @@ func _ready() -> void:
 	_check_oversized_list()
 	_check_world()
 	_check_delta_state(5000) # Claude 2026-11-17 (C++ bundle stage 3)
+	_check_coarser_for_followers(3000) # Claude 2026-12-06 (bandwidth R4)
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
 	_check_hostile_records() # Claude 2026-11-30 (code review H11, H12)
@@ -269,6 +270,55 @@ func _check_random_lists(count: int) -> void:
 ## Claude 2026-11-17 (C++ bundle stage 3): the delta snapshots' change check. NetCodec.delta_state must give exactly the lists
 ## NetDeltas.delta_state_lists gives: a list of random values, a copy with some of them changed (some only in type,
 ## 1 against 1.0), and lists too long for one packet list, which both refuse.
+## Claude 2026-12-06 (bandwidth R4): a follower's coarser encodings (drawn_cm for a millimetre position, angle_byte for an angle_u16
+## yaw). The twins make the same lists and bytes; a client that got the old value at that precision, reading the change and
+## rebuilding it with the entries' own encodings (as it does, not knowing it was sent coarser), holds what a full send would give it.
+func _check_coarser_for_followers(count: int) -> void:
+	var declared: Array = [StateEncoding.AUTO, StateEncoding.ANGLE_U16]
+	var coarser: Array = [StateEncoding.DRAWN_CM, StateEncoding.ANGLE_BYTE]
+	var list_differences := 0
+	var byte_differences := 0
+	var wrong := 0
+	var unsent := 0
+	var sent_steps := 0
+	for n in count:
+		var then: Array = [StateEncoding.quantize(Vector3(_rng.randf_range(-500, 500), _rng.randf_range(-5, 50), _rng.randf_range(-500, 500)), StateEncoding.VECTOR3_MM),
+			StateEncoding.quantize(_rng.randf_range(-PI, PI), StateEncoding.ANGLE_U16)]
+		var move := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.05, 0.05), _rng.randf_range(-1, 1)) * (0.004 if _rng.randf() < 0.3 else _rng.randf_range(0.0, 3.0))
+		var now: Array = [StateEncoding.quantize(then[0] + move, StateEncoding.VECTOR3_MM),
+			StateEncoding.quantize(then[1] + _rng.randf_range(-0.03, 0.03), StateEncoding.ANGLE_U16)]
+		var expected: Array = NetDeltas.delta_state_lists(now, then, coarser, 3)
+		var native: Array = _codec.delta_state(now, then, coarser, 3, NetworkSessionSingleton.DELTA_MASK_BITS)
+		if not _same_lists(expected, native):
+			list_differences += 1
+			continue
+		var entry := [9 | NetPackets.DELTA_ID_BIT, expected[0], expected[1], [], [], [], [], []]
+		var script_bytes := NetPackets.write_world(entry)
+		if script_bytes != _codec.write_world(entry):
+			byte_differences += 1
+			continue
+		# The client's side: what it holds of then (sent earlier at this precision), and what a full send of now would give it.
+		var held: Array = NetPackets.read_world(NetPackets.reader(NetPackets.write_world([9, then, coarser, [], [], [], [], []])), 1)[0][1]
+		var full_now: Array = NetPackets.read_world(NetPackets.reader(NetPackets.write_world([9, now, coarser, [], [], [], [], []])), 1)[0][1]
+		var read_script: Variant = NetPackets.read_world(NetPackets.reader(script_bytes), 1)
+		var read_native: Variant = _codec.read_world(script_bytes, 0, 1)
+		if not _same_worlds(read_script, read_native):
+			byte_differences += 1
+			continue
+		var delta: Array = read_script[0][1]
+		if (delta[1] as int) == 0:
+			unsent += 1
+		elif delta.size() > 2 and delta[2] is Vector3i:
+			sent_steps += 1
+		var rebuilt: Variant = _apply_both(held, delta, declared)
+		if not rebuilt is Array or (rebuilt[0] as Vector3).distance_to(full_now[0]) > 0.0015 or absf(angle_difference(rebuilt[1], full_now[1])) > StateEncoding.U16_STEP * 1.5:
+			wrong += 1
+	_check(list_differences == 0, "coarser for followers: the twins make the same lists (%d of %d differ)" % [list_differences, count])
+	_check(byte_differences == 0, "coarser for followers: the same bytes, read back alike (%d of %d differ)" % [byte_differences, count])
+	_check(wrong == 0, "coarser for followers: a client rebuilds what a full send gives it (%d of %d wrong)" % [wrong, count])
+	_check(unsent > 0 and sent_steps > 0, "coarser for followers: changes under a centimetre and a byte of yaw aren't sent (%d), larger ones go as steps (%d)" % [unsent, sent_steps])
+
+
 func _check_delta_state(count: int) -> void:
 	var bad := 0
 	var refused := 0

@@ -50,6 +50,9 @@ enum Tag : uint8_t {
 	TAG_INT_ARRAY_PATCH,
 	// An int array whole, each number a zigzagged variable-length int.
 	TAG_INT_ARRAY,
+	// A millimetre vector's change in centimetre steps (ENC_DRAWN_CM), read back as millimetre steps (ten times).
+	TAG_VECTOR3I_CM_8,
+	TAG_VECTOR3I_CM_16,
 };
 
 bool fits_section(const Array &value);
@@ -381,6 +384,38 @@ void NetCodec::write_value(const Variant &value, int encoding) {
 		case ENC_VECTOR3_CM:
 			if (type == Variant::VECTOR3) {
 				put_vector3(TAG_VECTOR3_CM, value, CM);
+				return;
+			}
+			break;
+		case ENC_DRAWN_CM:
+			if (type == Variant::VECTOR3) {
+				const Vector3 v = value;
+				if (in_step_range(v, CM)) {
+					// Rounded as its changes are (steps_of: halves up), not as vector3_cm's own (halves away from zero): a millimetre
+					// value is often an exact half centimetre, and the two would leave the client a centimetre off.
+					put_u8(TAG_VECTOR3_CM);
+					put_int24(steps_of(v.x, CM));
+					put_int24(steps_of(v.y, CM));
+					put_int24(steps_of(v.z, CM));
+				} else {
+					put_vector3(TAG_VECTOR3_CM, v, CM);
+				}
+				return;
+			}
+			if (type == Variant::VECTOR3I) { // a change in centimetre steps (delta_state keeps it within 16 bits an axis)
+				const Vector3i v = value;
+				const int64_t biggest = std::max(std::max(std::llabs(int64_t(v.x)), std::llabs(int64_t(v.y))), std::llabs(int64_t(v.z)));
+				if (biggest <= 127) {
+					put_u8(TAG_VECTOR3I_CM_8);
+					put_u8((uint8_t)(int8_t)v.x);
+					put_u8((uint8_t)(int8_t)v.y);
+					put_u8((uint8_t)(int8_t)v.z);
+				} else {
+					put_u8(TAG_VECTOR3I_CM_16);
+					put_u16((uint16_t)(int16_t)v.x);
+					put_u16((uint16_t)(int16_t)v.y);
+					put_u16((uint16_t)(int16_t)v.z);
+				}
 				return;
 			}
 			break;
@@ -849,6 +884,24 @@ bool NetCodec::read_value(Variant &out) {
 			std::memcpy(axes, m_read + m_read_at, 6);
 			m_read_at += 6;
 			out = Vector3i(axes[0], axes[1], axes[2]);
+			return true;
+		}
+		case TAG_VECTOR3I_CM_8: { // centimetre steps, read as millimetre steps
+			if (get_available_bytes() < 3) {
+				return false;
+			}
+			out = Vector3i((int8_t)m_read[m_read_at], (int8_t)m_read[m_read_at + 1], (int8_t)m_read[m_read_at + 2]) * 10;
+			m_read_at += 3;
+			return true;
+		}
+		case TAG_VECTOR3I_CM_16: {
+			if (get_available_bytes() < 6) {
+				return false;
+			}
+			int16_t axes[3];
+			std::memcpy(axes, m_read + m_read_at, 6);
+			m_read_at += 6;
+			out = Vector3i(axes[0], axes[1], axes[2]) * 10;
 			return true;
 		}
 		case TAG_INT_ARRAY_PATCH:
@@ -1394,6 +1447,25 @@ Array record_patch(const Array &now, const Array &then) {
 
 // See the header. The same as NetworkSession.delta_state_lists in GDScript, which costs the host about 0.4 ms a tick more at
 // 154 pawns.
+// True if a and b go over the wire as the same value: centimetre vectors with the same steps, byte angles with the same step. Such a
+// change isn't sent; the server works out every change from its own values in those steps, so nothing builds up. Twin of
+// NetDeltas.same_on_the_wire.
+static bool same_on_the_wire(const Variant &a, const Variant &b, int encoding) {
+	if ((encoding == ENC_VECTOR3_CM || encoding == ENC_DRAWN_CM) && a.get_type() == Variant::VECTOR3 && b.get_type() == Variant::VECTOR3) {
+		const Vector3 u = a;
+		const Vector3 v = b;
+		return in_step_range(u, CM) && in_step_range(v, CM) && steps_of(u.x, CM) == steps_of(v.x, CM) && steps_of(u.y, CM) == steps_of(v.y, CM) &&
+				steps_of(u.z, CM) == steps_of(v.z, CM);
+	}
+	if (encoding == ENC_ANGLE_BYTE && a.get_type() == Variant::FLOAT && b.get_type() == Variant::FLOAT) {
+		const auto byte_steps = [](double angle) {
+			return wrap_steps(engine_roundi(engine_wrapf(angle, -PI_VALUE, PI_VALUE) / BYTE_STEP), 128);
+		};
+		return byte_steps(double(a)) == byte_steps(double(b));
+	}
+	return false;
+}
+
 Array NetCodec::delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits,
 		const PackedInt32Array &hidden) const {
 	Array result;
@@ -1420,6 +1492,9 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 		const Variant &b = then[i];
 		if (skip[size_t(i)] || (a.get_type() == b.get_type() && a == b)) {
 			continue;
+		}
+		if (same_on_the_wire(a, b, i < encodings.size() ? encoding_id(encodings[i]) : ENC_RAW)) {
+			continue; // a change finer than its encoding carries: the client holds the same value either way
 		}
 		masks[size_t(i / mask_bits)] |= int64_t(1) << (i % mask_bits);
 		changed.push_back(i);
@@ -1457,7 +1532,7 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 		// A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis instead of 3.
 		if (value.get_type() == Variant::VECTOR3 && before.get_type() == Variant::VECTOR3) {
 			const int encoding = i < encodings.size() ? encoding_id(encodings[i]) : ENC_RAW;
-			const double step = (encoding == ENC_VECTOR3_MM || encoding == ENC_AUTO) ? MM : (encoding == ENC_VECTOR3_CM ? CM : 0.0);
+			const double step = (encoding == ENC_VECTOR3_MM || encoding == ENC_AUTO) ? MM : ((encoding == ENC_VECTOR3_CM || encoding == ENC_DRAWN_CM) ? CM : 0.0);
 			const Vector3 a = value;
 			const Vector3 b = before;
 			if (step > 0.0 && in_step_range(a, step) && in_step_range(b, step)) {
@@ -1466,7 +1541,8 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 				const int64_t dz = steps_of(a.z, step) - steps_of(b.z, step);
 				if (std::abs(dx) <= 32767 && std::abs(dy) <= 32767 && std::abs(dz) <= 32767) {
 					values[at] = Vector3i(int32_t(dx), int32_t(dy), int32_t(dz));
-					codes[at++] = raw;
+					// Centimetre steps of a millimetre entry get their own tags, which read back as millimetre steps.
+					codes[at++] = encoding == ENC_DRAWN_CM ? encodings[i] : Variant(raw);
 					continue;
 				}
 			}

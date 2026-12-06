@@ -55,7 +55,9 @@ const _HAS_INPUT := 4
 const _HAS_CUSTOM := 8
 
 ## The one-byte tag before every value. New tags go at the end, so numbers don't move. An int takes the smallest tag that holds it.
-enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH, VECTOR3I_8, VECTOR3I_16, INT_ARRAY_PATCH, INT_ARRAY }
+## VECTOR3I_CM_8 and VECTOR3I_CM_16: a millimetre vector's change in centimetre steps ([constant StateEncoding.DRAWN_CM]), read back
+## as millimetre steps (ten times).
+enum Tag { MISSING = 0, VECTOR3_MM, VECTOR3_CM, VECTOR2_MM, ANGLE_U16, ANGLE_BYTE, FLOAT32, BOOL_FALSE, BOOL_TRUE, INT32, INT64, OTHER, INT8, INT16, RECORDS, RECORD_PATCH, VECTOR3I_8, VECTOR3I_16, INT_ARRAY_PATCH, INT_ARRAY, VECTOR3I_CM_8, VECTOR3I_CM_16 }
 
 
 ## An empty buffer to write a packet into.
@@ -252,6 +254,28 @@ static func write_value(buffer: StreamPeerBuffer, value: Variant, encoding: Stri
 			if value is Vector3:
 				_put_vector3(buffer, Tag.VECTOR3_CM, value, StateEncoding.CM)
 				return
+		StateEncoding.DRAWN_CM:
+			if value is Vector3 and NetDeltas._in_step_range(value, StateEncoding.CM):
+				# Rounded as its changes are (NetDeltas._steps_of: halves up), not as vector3_cm's own (halves away from zero): a
+				# millimetre value is often an exact half centimetre, and the two would leave the client a centimetre off.
+				buffer.put_u8(Tag.VECTOR3_CM)
+				_put_int24(buffer, NetDeltas._steps_of(value.x, StateEncoding.CM))
+				_put_int24(buffer, NetDeltas._steps_of(value.y, StateEncoding.CM))
+				_put_int24(buffer, NetDeltas._steps_of(value.z, StateEncoding.CM))
+				return
+			if value is Vector3:
+				_put_vector3(buffer, Tag.VECTOR3_CM, value, StateEncoding.CM)
+				return
+			if value is Vector3i: # a change in centimetre steps (NetDeltas.delta_state_lists keeps it within 16 bits an axis)
+				var v: Vector3i = value
+				var small := maxi(maxi(absi(v.x), absi(v.y)), absi(v.z)) <= 127
+				buffer.put_u8(Tag.VECTOR3I_CM_8 if small else Tag.VECTOR3I_CM_16)
+				for axis in [v.x, v.y, v.z]:
+					if small:
+						buffer.put_8(axis)
+					else:
+						buffer.put_16(axis)
+				return
 		StateEncoding.VECTOR2_MM:
 			if value is Vector2:
 				buffer.put_u8(Tag.VECTOR2_MM)
@@ -334,6 +358,14 @@ static func read_value(buffer: StreamPeerBuffer) -> Variant:
 			if not has_bytes(buffer, 6):
 				return BAD
 			return Vector3i(buffer.get_16(), buffer.get_16(), buffer.get_16())
+		Tag.VECTOR3I_CM_8: # centimetre steps, read as millimetre steps
+			if not has_bytes(buffer, 3):
+				return BAD
+			return Vector3i(buffer.get_8(), buffer.get_8(), buffer.get_8()) * 10
+		Tag.VECTOR3I_CM_16:
+			if not has_bytes(buffer, 6):
+				return BAD
+			return Vector3i(buffer.get_16(), buffer.get_16(), buffer.get_16()) * 10
 		Tag.RECORDS:
 			return _read_nested(buffer, false)
 		Tag.RECORD_PATCH:

@@ -55,7 +55,7 @@ public:
 	// by set_side.
 	void register_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, bool replicated, const Array &state_encodings,
 			const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side, int64_t kind, Object *root,
-			bool always_relevant = false);
+			bool always_relevant = false, const Array &follower_encodings = Array());
 	// A registered entity's lists beside the state and the tick they last changed (negative: keep the one it has), for one whose lists
 	// are read every snapshot (sync properties, custom state, inputs of a predicted entity).
 	void set_side(int64_t entity_id, const Array &side, int64_t side_changed_at);
@@ -169,6 +169,7 @@ private:
 		int64_t owner = 0;
 		bool predicted = false;
 		Array encodings;
+		Array follower_encodings; // for a client that only draws it (TickStateComponent.coarser_for_followers): coarser, else encodings
 		PackedInt32Array hidden_simulating;
 		PackedInt32Array hidden_drawing;
 		Array side;

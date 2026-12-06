@@ -16,6 +16,7 @@
 ##   --bonus-at=240      server: sets the first pawn's bonus on this tick, which no client can predict
 ##   --no-rewind         server: turns lag compensation off, to compare
 ##   --script-encoding   this machine's snapshots go through NetPackets rather than C++
+##   --coarse-for-followers  server: its pawns go to clients that only draw them in centimetres and byte yaw (R4). Claude 2026-12-06
 ##   --off=a,b  --on=a,b      turn NetworkSession features off or on at the start
 ##   --switch=5:lag_compensation_enabled:0    turn a feature on or off after this many seconds
 ##   --allow-debug       server: obey test switches sent by clients
@@ -366,6 +367,7 @@ func _on_player_connected(peer: int) -> void:
 	var first_pawn: Node = null
 	for i in int(settings.get("walkers", 1)):
 		var spawned: Node = session.spawn("pawn", peer, _next_spawn_point())
+		_coarsen_for_followers(spawned)
 		if first_pawn == null:
 			first_pawn = spawned
 	if settings.has("possess") and first_pawn is Pawn:
@@ -373,7 +375,16 @@ func _on_player_connected(peer: int) -> void:
 	if not _ai_spawned:
 		_ai_spawned = true
 		for i in int(settings.get("ai", 0)):
-			session.spawn("pawn", 0, _next_spawn_point())
+			_coarsen_for_followers(session.spawn("pawn", 0, _next_spawn_point()))
+
+
+# Claude 2026-12-06 (R4): --coarse-for-followers. Set before the pawn's first snapshot, when the builder takes its encodings.
+func _coarsen_for_followers(pawn: Node) -> void:
+	if not settings.has("coarse-for-followers") or pawn == null:
+		return
+	for child in pawn.get_children():
+		if child is NetworkEntity and (child as NetworkEntity).state:
+			(child as NetworkEntity).state.coarser_for_followers = true
 
 
 ## Spread out in a growing ring around the middle, starting with the four original spots.

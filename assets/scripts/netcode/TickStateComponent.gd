@@ -45,6 +45,13 @@ signal native_follow_ended(id: int)
 @export var custom_state_nodes: Array[NodePath] = []
 ## Round values to their encodings every tick. Turn off only to compare behaviour; online it must stay on.
 @export var quantize_each_tick: bool = true
+## Sends a client that only draws this entity (doesn't simulate it) its millimetre vectors in centimetres and its angle_u16 angles as
+## angle_byte, which is about a third fewer of its bytes (bandwidth R4). Its owner, and clients that predict it, still get full
+## precision. Off by default; pawns turn it on. Set it before the entity spawns.
+@export var coarser_for_followers := false:
+	set(value):
+		coarser_for_followers = value
+		_encodings_cache.clear()
 ## Ticks of history kept, at most the tick driver's [method TickDriverSingleton.get_history_depth]. 0 (the default): the tick driver's
 ## history window at the match's rate ([method TickDriverSingleton.get_history_ticks]: 64 at 60 a second, 128 at 80), taken when it's ready.
 @export var history_size: int = 0
@@ -849,8 +856,21 @@ func get_sync_values() -> Array:
 
 
 ## The state list's encodings, in declared order. The same list each time until it changes, so don't change what you're given.
-func get_state_encodings() -> Array:
-	return _cached_encodings(&"state", _states)
+## [param for_followers]: for a client that only draws it, coarser when [member coarser_for_followers] is on: a millimetre vector
+## (vector3_mm, or auto holding a Vector3) as [constant StateEncoding.DRAWN_CM], angle_u16 as angle_byte.
+func get_state_encodings(for_followers := false) -> Array:
+	if not (for_followers and coarser_for_followers):
+		return _cached_encodings(&"state", _states)
+	if not _encodings_cache.has(&"state_followers"):
+		var coarser: Array = _cached_encodings(&"state", _states).duplicate()
+		for i in coarser.size():
+			var p := _states[i]
+			if coarser[i] == StateEncoding.ANGLE_U16:
+				coarser[i] = StateEncoding.ANGLE_BYTE
+			elif coarser[i] == StateEncoding.VECTOR3_MM or (coarser[i] == StateEncoding.AUTO and _bind(p) and p.read() is Vector3):
+				coarser[i] = StateEncoding.DRAWN_CM
+		_encodings_cache[&"state_followers"] = coarser
+	return _encodings_cache[&"state_followers"]
 
 
 ## The input list's encodings, kept like the state list's.

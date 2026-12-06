@@ -129,7 +129,7 @@ int64_t NetSnapshotBuilder::send_interval(const Variant &position, const Variant
 
 void NetSnapshotBuilder::register_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, bool replicated,
 		const Array &state_encodings, const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side,
-		int64_t kind, Object *root, bool always_relevant) {
+		int64_t kind, Object *root, bool always_relevant, const Array &follower_encodings) {
 	auto found = m_registry_index.find(entity_id);
 	if (found == m_registry_index.end()) {
 		found = m_registry_index.emplace(entity_id, m_registry.size()).first;
@@ -160,6 +160,7 @@ void NetSnapshotBuilder::register_entity(int64_t entity_id, int64_t handle, int6
 	entry.info.owner = owner_peer;
 	entry.info.predicted = predicted;
 	entry.info.encodings = state_encodings;
+	entry.info.follower_encodings = follower_encodings.is_empty() ? state_encodings : follower_encodings;
 	entry.info.hidden_simulating = hidden_simulating;
 	entry.info.hidden_drawing = hidden_drawing;
 	entry.info.side = side;
@@ -1009,7 +1010,8 @@ void NetSnapshotBuilder::decide_entity(NetCodec *codec, size_t index, Request *r
 			encodings.emplace_back(key, Encoded());
 			Encoded &fresh = encodings.back().second;
 			codec->encode_entity_into(m_store, entity.handle, m_tick, baseline, id, m_delta_id_bit, m_mask_bits,
-					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, -1, -1, fresh.bytes,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, simulates_it ? entity.encodings : entity.follower_encodings,
+					entity.side, -1, -1, fresh.bytes,
 					fresh.unchanged);
 			made = &fresh;
 		}
@@ -1053,7 +1055,8 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 			from_like.emplace_back();
 			Encoded &made = from_like.back();
 			codec->encode_entity_into(m_store, entity.handle, m_tick, donor_tick, entity.id, m_delta_id_bit, m_mask_bits,
-					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, from.id, from.handle,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, simulates_it ? entity.encodings : entity.follower_encodings,
+					entity.side, from.id, from.handle,
 					made.bytes, made.unchanged);
 			made_ptr = &made;
 		}
@@ -1192,8 +1195,8 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 
 void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("register_entity", "entity_id", "handle", "owner_peer", "predicted", "replicated", "state_encodings",
-								 "hidden_simulating", "hidden_drawing", "side", "kind", "root", "always_relevant"),
-			&NetSnapshotBuilder::register_entity, DEFVAL(false));
+								 "hidden_simulating", "hidden_drawing", "side", "kind", "root", "always_relevant", "follower_encodings"),
+			&NetSnapshotBuilder::register_entity, DEFVAL(false), DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("set_side", "entity_id", "side", "side_changed_at"), &NetSnapshotBuilder::set_side);
 	ClassDB::bind_method(D_METHOD("unregister_entity", "entity_id"), &NetSnapshotBuilder::unregister_entity);
 	ClassDB::bind_method(D_METHOD("is_registered", "entity_id"), &NetSnapshotBuilder::is_registered);
