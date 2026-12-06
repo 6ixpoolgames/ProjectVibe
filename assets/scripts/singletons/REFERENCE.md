@@ -286,6 +286,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `BUILD_ID_SETTING = "project_base/network/build_id"`: The project setting that names a build. See `content_hash()`.
 - `HASHED_FILE_TYPES = PackedStringArray("gd", "gdc", "tscn", "scn", "tres", "res")`: The file types `content_hash()` reads when no build id is set.
 - `MAX_INBOX_PER_PEER = 128`: Most packets the server keeps from one client between ticks, so one client can't crowd out others. A client sends one per pawn per tick, so 128 holds 4 pawns through a half-second freeze. A client doesn't cap what its server sends (see handle_packet).
+- `MAX_SETTLING_PARTS = 512`: Most snapshot parts a client keeps while its clock settles again after a hold, read once it ticks (see handle_packet): several seconds of them, though settling takes about a third of a second.
 - `MAX_INPUTS_PER_PACKET = 16`: Most inputs one packet may carry. Fixed, because input_redundancy is a setting each machine has its own copy of.
 - `SNAPSHOT_PART_BYTES = 1100`: Snapshots are split into parts of at most this many bytes of entities, each its own packet, so none goes over ENet's packet size (1392 bytes) and the loss of one piece doesn't lose the whole snapshot.
 - `MAX_SNAPSHOT_PARTS = 255`: The most parts one snapshot to one client may have (the part number is a byte). What doesn't fit waits for the next snapshot.
@@ -342,6 +343,7 @@ Design: netcode spec 4, 6, 10, 11. Tick order, packet formats, time dilation and
 - `handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void`: Acts on one arrived packet, after `packet_filter`. NetDebugModule hands it to its fake network to deliver what it held back.
 - `hello_packet(build_hash: int) -> PackedByteArray` *(static)*: A client's HELLO: this build's protocol and its `content_hash()`, which the server checks before it welcomes it.
 - `ping_packet(sent_usec: int) -> PackedByteArray` *(static)*: A client's PING, stamped with when it went (microseconds); the server's PONG sends the stamp back with its tick.
+- `note_snapshot_tick(tick: int) -> void`: Client: a new snapshot's tick arrived ([`NetSnapshotReceiver`](../netcode/REFERENCE.md#netsnapshotreceiver)): it measures the server's pace (`NetClock.add_snapshot_tick()`), which this machine's tick speed follows.
 - `_jump_back_if_drifted() -> void`: Client: jumps the tick back to its target if it has drifted too far. Checked every frame, so a client that froze is back on time at once. The clock goes by the fastest recent ping, so a lag spike doesn't look like falling behind.
 - `kind_of(type_name: String, definition_uid: int, faction_uid: int) -> int` *(static)*: An entity's kind (`NetworkEntity.kind`) from its type and a unit's definition and faction UIDs (0: none). The same on every machine of one build, so a client knows an entity's kind from its spawn, before it's built.
 - `_profile_part(part: StringName, mark: int) -> int`: Adds the time since mark to one network part of a tick, in the driver's timing record. Returns now, the next part's mark.

@@ -32,10 +32,21 @@ public:
 	int64_t get_protocol_version() const;
 
 	// Eight items per entity, one after another: id, state values, state encodings, sync values, sync encodings,
-	// input values, input encodings, custom values. Encodings are names, as in NetPackets.write_list.
-	PackedByteArray write_world(const Array &entries);
+	// input values, input encodings, custom values. Encodings are names, as in NetPackets.write_list. Ids ascending (empty if not),
+	// each written as its gap from the one before; a delta whose ticks back is common_back leaves it out (NetPackets.write_world).
+	PackedByteArray write_world(const Array &entries, int64_t common_back = 0);
 	// Starts at byte `start`. An Array of [id, state, sync, input, custom] per entity, or null if the packet is broken.
-	Variant read_world(const PackedByteArray &bytes, int64_t start, int64_t count);
+	Variant read_world(const PackedByteArray &bytes, int64_t start, int64_t count, int64_t common_back = 0);
+
+	// A snapshot's parts from each entity's bytes written alone (encode_entity_into, write_world of one), as NetPackets frames them:
+	// the ticks back most deltas share (deltas from a like entity don't count; the smaller on a tie; 0 with none), and one entity
+	// reframed into a part: its id as a gap from previous_id, its ticks back left out when it's common_back.
+	static int64_t common_ticks_back_of(const std::vector<const std::vector<uint8_t> *> &chunks);
+	static int64_t chunk_id(const uint8_t *data, size_t size);
+	static void frame_chunk(const uint8_t *data, size_t size, int64_t previous_id, int64_t common_back, std::vector<uint8_t> &out);
+	// The same for GDScript's tests (NetPackets.common_ticks_back and frame_part): [bytes, ids in their order].
+	int64_t common_ticks_back(const Array &chunks) const;
+	Array frame_part(const Array &chunks, const PackedInt32Array &ids, int64_t common_back) const;
 
 	// One list at a time, the same as NetPackets.write_list and read_list.
 	void begin_write();
@@ -115,11 +126,13 @@ private:
 			const Array &input, const Array &input_encodings, const Array &custom);
 	void write_delta_state(const Array &values, const Array &encodings);
 	bool get_varint(uint64_t &out);
-	bool read_delta_state(Array &out);
+	bool read_delta_state(Array &out, int64_t common_back);
 
 	int encoding_id(const Variant &name) const;
 
 	std::vector<uint8_t> m_written;
+	int64_t m_previous_id = 0; // the id written last, for the next one's gap (write_entity); 0 at begin_write
+	int64_t m_common_back = 0; // the ticks back a delta being written leaves out (write_world); 0 at begin_write
 	// encode_entity_into's rows, kept between calls: one codec per thread, so they're reused without allocating (Godot's allocations
 	// don't scale across worker threads).
 	Array m_scratch_now;

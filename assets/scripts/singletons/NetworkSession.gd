@@ -298,6 +298,9 @@ const HASHED_FILE_TYPES: PackedStringArray = ["gd", "gdc", "tscn", "scn", "tres"
 ## Most packets the server keeps from one client between ticks, so one client can't crowd out others. A client sends one per pawn per tick,
 ## so 128 holds 4 pawns through a half-second freeze. A client doesn't cap what its server sends (see handle_packet).
 const MAX_INBOX_PER_PEER := 128
+## Most snapshot parts a client keeps while its clock settles again after a hold, read once it ticks (see handle_packet): several
+## seconds of them, though settling takes about a third of a second.
+const MAX_SETTLING_PARTS := 512
 ## Most inputs one packet may carry. Fixed, because input_redundancy is a setting each machine has its own copy of.
 const MAX_INPUTS_PER_PACKET := 16
 ## Snapshots are split into parts of at most this many bytes of entities, each its own packet, so none goes over ENet's packet size
@@ -363,6 +366,7 @@ func _new_peer(welcomed: bool) -> PeerRecord:
 class SnapshotPart:
 	var bytes := PackedByteArray()
 	var ids := PackedInt32Array()
+	var chunks: Array[PackedByteArray] = [] # each entity's bytes, for NetPackets.frame_part
 
 ## Client: the parts of one snapshot read since the last ACK: how many parts it has, and a bit for each read.
 class PartsRead:
@@ -1074,8 +1078,7 @@ func _forget_entity(entity_id: int) -> void:
 	if is_instance_valid(leaving):
 		snapshot_receiver.forget_follower(leaving)
 	_entities.erase(entity_id)
-	snapshot_receiver.forget_baselines(entity_id)
-	snapshot_receiver.kinds.erase(entity_id)
+	snapshot_receiver.forget_baselines(entity_id) # and its kind, a history window later
 	snapshot_sender.forget(entity_id)
 	for info: PeerRecord in _peers.values(): # server: and each client's baseline for it
 		info.baselines.erase(entity_id)
@@ -1264,7 +1267,12 @@ func handle_packet(peer: int, bytes: PackedByteArray, _reliable: bool) -> void:
 		NetPackets.Type.INPUT, NetPackets.Type.SNAPSHOT:
 			var from_peer: int = _inbox_counts.get(peer, 0)
 			if not _driver.active:
-				pass # dropped: a client whose clock isn't set yet has no tick to put them on
+				# A client that has joined is settling its clock again after a hold: it keeps them, read once it ticks. Its server, which
+				# had its ACKs, sends changes from fulls among them (unacked_full_baseline_ticks); dropped, 10-300 deltas a client couldn't
+				# be rebuilt after a one-second hold of a 50-client server. Before joining it drops them: it has no tick to put them on,
+				# and the server sends nothing from an unacknowledged full until its first ACK.
+				if _mode == Mode.CLIENT and _has_joined and _inbox.size() < MAX_SETTLING_PARTS:
+					_inbox.append([peer, bytes])
 			# The cap is the server's guard against a client flooding it. A client doesn't cap what its server sends: a large snapshot
 			# is many parts, and two arriving in one frame would go over the cap and lose the newest.
 			elif _mode == Mode.SERVER and from_peer >= MAX_INBOX_PER_PEER:
@@ -1460,6 +1468,13 @@ func _on_pong(peer: int, bytes: PackedByteArray) -> void:
 			if not _has_joined: # once a session: settling again after a match start isn't joining again
 				_has_joined = true
 				joined.emit()
+
+
+## Client: a new snapshot's tick arrived ([NetSnapshotReceiver]): it measures the server's pace ([method NetClock.add_snapshot_tick]),
+## which this machine's tick speed follows.
+func note_snapshot_tick(tick: int) -> void:
+	_clock.add_snapshot_tick(tick, Time.get_ticks_usec())
+	_follow_server_pace()
 
 
 # Client: the server's measured pace becomes part of this machine's tick speed, beside dilation.

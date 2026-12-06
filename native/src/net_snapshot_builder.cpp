@@ -129,7 +129,7 @@ int64_t NetSnapshotBuilder::send_interval(const Variant &position, const Variant
 
 void NetSnapshotBuilder::register_entity(int64_t entity_id, int64_t handle, int64_t owner_peer, bool predicted, bool replicated,
 		const Array &state_encodings, const PackedInt32Array &hidden_simulating, const PackedInt32Array &hidden_drawing, const Array &side,
-		int64_t kind, Object *root, bool always_relevant) {
+		int64_t kind, Object *root, bool always_relevant, const Array &follower_encodings) {
 	auto found = m_registry_index.find(entity_id);
 	if (found == m_registry_index.end()) {
 		found = m_registry_index.emplace(entity_id, m_registry.size()).first;
@@ -160,6 +160,7 @@ void NetSnapshotBuilder::register_entity(int64_t entity_id, int64_t handle, int6
 	entry.info.owner = owner_peer;
 	entry.info.predicted = predicted;
 	entry.info.encodings = state_encodings;
+	entry.info.follower_encodings = follower_encodings.is_empty() ? state_encodings : follower_encodings;
 	entry.info.hidden_simulating = hidden_simulating;
 	entry.info.hidden_drawing = hidden_drawing;
 	entry.info.side = side;
@@ -1009,7 +1010,8 @@ void NetSnapshotBuilder::decide_entity(NetCodec *codec, size_t index, Request *r
 			encodings.emplace_back(key, Encoded());
 			Encoded &fresh = encodings.back().second;
 			codec->encode_entity_into(m_store, entity.handle, m_tick, baseline, id, m_delta_id_bit, m_mask_bits,
-					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, -1, -1, fresh.bytes,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, simulates_it ? entity.encodings : entity.follower_encodings,
+					entity.side, -1, -1, fresh.bytes,
 					fresh.unchanged);
 			made = &fresh;
 		}
@@ -1053,7 +1055,8 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 			from_like.emplace_back();
 			Encoded &made = from_like.back();
 			codec->encode_entity_into(m_store, entity.handle, m_tick, donor_tick, entity.id, m_delta_id_bit, m_mask_bits,
-					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, entity.encodings, entity.side, from.id, from.handle,
+					simulates_it ? entity.hidden_simulating : entity.hidden_drawing, simulates_it ? entity.encodings : entity.follower_encodings,
+					entity.side, from.id, from.handle,
 					made.bytes, made.unchanged);
 			made_ptr = &made;
 		}
@@ -1084,10 +1087,13 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 	own.insert(own.end(), rest.begin(), rest.end());
 	own_at.insert(own_at.end(), waited_at.begin(), waited_at.end());
 	own_at.insert(own_at.end(), rest_at.begin(), rest_at.end());
+	// The ticks back most deltas share, said once in each part's header (NetPackets.frame_part).
+	const int64_t common_back = NetCodec::common_ticks_back_of(own);
 
 	// Cut into parts, as NetSnapshotSender.cut_into_parts: within the budget (the first always goes), at most part_bytes a part (a
 	// bigger entity alone), at most max_parts; whatever doesn't fit is left out for the next snapshot to send first.
-	std::vector<std::vector<uint8_t>> part_bytes(1);
+	std::vector<int64_t> part_bytes(1); // each part's size before framing, which only shrinks it
+	std::vector<std::vector<const std::vector<uint8_t> *>> part_chunks(1);
 	std::vector<std::vector<size_t>> part_at(1);
 	out.part_ids.assign(1, std::vector<int32_t>());
 	int64_t total = 0;
@@ -1107,28 +1113,59 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 			break;
 		}
 		total += size;
-		if (!out.part_ids.back().empty() && int64_t(part_bytes.back().size()) + size > m_part_bytes) {
+		if (!out.part_ids.back().empty() && part_bytes.back() + size > m_part_bytes) {
 			if (int64_t(part_bytes.size()) >= m_max_parts) { // the finished parts plus this one, as GDScript counts them
 				leave_out_from(i);
 				break;
 			}
-			part_bytes.emplace_back();
+			part_bytes.emplace_back(0);
+			part_chunks.emplace_back();
 			part_at.emplace_back();
 			out.part_ids.emplace_back();
 		}
-		const uint8_t *data = own[i]->data();
-		part_bytes.back().insert(part_bytes.back().end(), data, data + size);
+		part_bytes.back() += size;
+		part_chunks.back().push_back(own[i]);
 		out.part_ids.back().push_back(int32_t(m_entities[own_at[i]].id));
 		part_at.back().push_back(own_at[i]);
 	}
 
-	// The packets: the client's header, the part's number and count, how many entities, then the entities.
+	// The packets: the client's header, the part's number and count, how many entities, the common ticks back, then the entities in
+	// id order, each id a gap from the one before (NetPackets.frame_part).
 	const PackedByteArray &header = request.header;
 	const int64_t count = int64_t(part_bytes.size());
+	std::vector<uint8_t> bytes;
+	std::vector<size_t> order;
 	for (int64_t i = 0; i < count; ++i) {
-		const std::vector<uint8_t> &bytes = part_bytes[size_t(i)];
-		const int64_t entities = int64_t(out.part_ids[size_t(i)].size());
-		std::vector<uint8_t> packet(size_t(header.size()) + 4 + bytes.size());
+		std::vector<int32_t> &ids = out.part_ids[size_t(i)];
+		std::vector<size_t> &at_list = part_at[size_t(i)];
+		const std::vector<const std::vector<uint8_t> *> &chunks = part_chunks[size_t(i)];
+		order.resize(ids.size());
+		for (size_t k = 0; k < order.size(); ++k) {
+			order[k] = k;
+		}
+		std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return ids[a] < ids[b]; });
+		bytes.clear();
+		std::vector<int32_t> sorted_ids;
+		std::vector<size_t> sorted_at;
+		int64_t previous = 0;
+		for (const size_t k : order) {
+			NetCodec::frame_chunk(chunks[k]->data(), chunks[k]->size(), previous, common_back, bytes);
+			previous = ids[k];
+			sorted_ids.push_back(ids[k]);
+			sorted_at.push_back(at_list[k]);
+		}
+		ids = std::move(sorted_ids);
+		at_list = std::move(sorted_at);
+		const int64_t entities = int64_t(ids.size());
+		uint8_t back_bytes[10];
+		size_t back_size = 0;
+		for (uint64_t value = uint64_t(common_back);; value >>= 7) {
+			back_bytes[back_size++] = uint8_t(value >= 128 ? (value & 127) | 128 : value);
+			if (value < 128) {
+				break;
+			}
+		}
+		std::vector<uint8_t> packet(size_t(header.size()) + 4 + back_size + bytes.size());
 		uint8_t *write = packet.data();
 		if (header.size() > 0) {
 			std::memcpy(write, header.ptr(), size_t(header.size()));
@@ -1138,6 +1175,8 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 		write[at++] = uint8_t(count);
 		write[at++] = uint8_t(entities & 0xFF); // little-endian, as NetPackets' buffers
 		write[at++] = uint8_t((entities >> 8) & 0xFF);
+		std::memcpy(write + at, back_bytes, back_size);
+		at += back_size;
 		if (!bytes.empty()) {
 			std::memcpy(write + at, bytes.data(), bytes.size());
 		}
@@ -1156,8 +1195,8 @@ void NetSnapshotBuilder::assemble(NetCodec *codec, Request &request) {
 
 void NetSnapshotBuilder::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("register_entity", "entity_id", "handle", "owner_peer", "predicted", "replicated", "state_encodings",
-								 "hidden_simulating", "hidden_drawing", "side", "kind", "root", "always_relevant"),
-			&NetSnapshotBuilder::register_entity, DEFVAL(false));
+								 "hidden_simulating", "hidden_drawing", "side", "kind", "root", "always_relevant", "follower_encodings"),
+			&NetSnapshotBuilder::register_entity, DEFVAL(false), DEFVAL(Array()));
 	ClassDB::bind_method(D_METHOD("set_side", "entity_id", "side", "side_changed_at"), &NetSnapshotBuilder::set_side);
 	ClassDB::bind_method(D_METHOD("unregister_entity", "entity_id"), &NetSnapshotBuilder::unregister_entity);
 	ClassDB::bind_method(D_METHOD("is_registered", "entity_id"), &NetSnapshotBuilder::is_registered);

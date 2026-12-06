@@ -31,6 +31,7 @@ enum Encoding : int {
 	ENC_ANGLE_U16,
 	ENC_ANGLE_BYTE,
 	ENC_FLOAT,
+	ENC_DRAWN_CM, // "drawn_cm": a millimetre vector to a client that only draws it, in centimetres (StateEncoding.DRAWN_CM); never stored
 };
 
 // Turns an encoding name into its number. Godot's StringNames are compared by pointer, which is quick, but they can only be made
@@ -45,7 +46,8 @@ public:
 			m_vector3_cm("vector3_cm"),
 			m_angle_u16("angle_u16"),
 			m_angle_byte("angle_byte"),
-			m_float("float") {}
+			m_float("float"),
+			m_drawn_cm("drawn_cm") {}
 
 	Encoding id_of(const godot::StringName &name) const {
 		// The commonest first: positions, angles and floats.
@@ -73,6 +75,9 @@ public:
 		if (name == m_angle_byte) {
 			return ENC_ANGLE_BYTE;
 		}
+		if (name == m_drawn_cm) {
+			return ENC_DRAWN_CM;
+		}
 		return ENC_UNKNOWN;
 	}
 
@@ -85,6 +90,7 @@ private:
 	godot::StringName m_angle_u16;
 	godot::StringName m_angle_byte;
 	godot::StringName m_float;
+	godot::StringName m_drawn_cm;
 };
 
 } // namespace state_encoding

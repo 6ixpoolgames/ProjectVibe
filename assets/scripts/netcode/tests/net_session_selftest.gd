@@ -45,6 +45,9 @@ func _ready() -> void:
 	_test_introductions() # Claude 2026-11-30 (spawns spread out)
 	_test_client_builds_capped() # Claude 2026-11-30
 	_test_queued_despawn_forgets_baselines() # Claude 2026-12-05 (N1 review)
+	_test_like_delta_after_its_despawn() # Claude 2026-12-06 (C7)
+	_test_drawing_clock_follows_a_slow_server() # Claude 2026-12-06 (C7)
+	_test_snapshots_kept_while_settling() # Claude 2026-12-06 (C7)
 	_test_server_needs_library() # Claude 2026-12-05 (C6)
 	_test_native_follow_owner_changes() # Claude 2026-12-05 (RemoteFollower)
 	_test_native_follow_lost_node() # Claude 2026-12-05 (N1 review)
@@ -376,12 +379,15 @@ func _test_delta_round_trip() -> void:
 	# Kept, then forgotten (Claude 2026-12-05, review: forgetting through the receiver reaches whichever twin holds it).
 	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
 	session.snapshot_receiver.forget_baselines(9004)
+	# Claude 2026-12-06 (C7): forgotten a history window later (NetSnapshotReceiver.forget_baselines).
+	session.snapshot_receiver.forget_due_baselines(session.snapshot_receiver.newest_snapshot_tick + session.snapshot_receiver._ring_size)
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == null, "like entity: without its baseline, refused")
 	session.snapshot_receiver.keep_baseline(9004, first, like_state.get_state_values(first))
 	_check(session.snapshot_receiver.rebuild_from_delta(entity, third, like_delta) == state.get_state_values(third),
 		"like entity: with its baseline, the client rebuilds exactly what the server had")
 	session.snapshot_receiver.forget_baselines(9003)
 	session.snapshot_receiver.forget_baselines(9004)
+	session.snapshot_receiver.forget_due_baselines(session.snapshot_receiver.newest_snapshot_tick + session.snapshot_receiver._ring_size)
 	root.free()
 	like_root.free()
 
@@ -1577,9 +1583,136 @@ func _test_queued_despawn_forgets_baselines() -> void:
 		var despawn := NetPackets.new_buffer()
 		despawn.put_u8(NetPackets.Type.DESPAWN)
 		despawn.put_u32(9201)
+		receiver.newest_snapshot_tick = 500
 		session._on_despawn(1, despawn.data_array)
-		var gone: bool = receiver.baseline_at(9201, 500) == null and not receiver.baselines.has(9201) 				and (receiver._decoder == null or receiver._decoder.baseline_at(9201, 500) == null)
-		_check(kept and gone, "a queued spawn despawned: the baselines kept for it are forgotten%s" % which)
+		# Claude 2026-12-06 (C7): a history window later (NetSnapshotReceiver.forget_baselines), not at once.
+		var still: bool = receiver.baseline_at(9201, 500) != null
+		receiver.forget_due_baselines(500 + receiver._ring_size)
+		var gone: bool = receiver.baseline_at(9201, 500) == null and not receiver.baselines.has(9201) and not receiver.kinds.has(9201) \
+				and (receiver._decoder == null or receiver._decoder.baseline_at(9201, 500) == null)
+		_check(kept and still and gone, "a queued spawn despawned: the baselines kept for it are forgotten a history window later%s" % which)
+	receiver.clear_baselines()
+	receiver.newest_snapshot_tick = -1
+	session.use_native_encoding = native_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-06 (C7): after a hold, a client settles its clock again from fresh pings before ticking, and the snapshots that came
+# meanwhile were dropped; the server, which had its ACKs, sent changes from fulls among them, and a client couldn't rebuild 10-300
+# deltas. A client that has joined keeps them now (up to MAX_SETTLING_PARTS), read once it ticks; one that hasn't still drops them.
+func _test_snapshots_kept_while_settling() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var mode_before := session._mode
+	var joined_before := session._has_joined
+	var active_before := TickDriver.active
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	TickDriver.active = false
+	session._inbox.clear()
+	var part := PackedByteArray([NetPackets.Type.SNAPSHOT, 1, 2, 3])
+	session._has_joined = false
+	session.handle_packet(1, part, false)
+	_check(session._inbox.is_empty(), "settling: a client that hasn't joined yet drops snapshots (no tick to put them on)")
+	session._has_joined = true
+	session.handle_packet(1, part, false)
+	_check(session._inbox.size() == 1, "settling: one that has joined (settling again after a hold) keeps them for its first tick")
+	for i in NetworkSessionSingleton.MAX_SETTLING_PARTS + 10:
+		session.handle_packet(1, part, false)
+	_check(session._inbox.size() == NetworkSessionSingleton.MAX_SETTLING_PARTS, "settling: at most MAX_SETTLING_PARTS (%d)" % session._inbox.size())
+	session._inbox.clear()
+	TickDriver.active = active_before
+	session._has_joined = joined_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-06 (C7): the start-of-match underruns. A 50-client server is overloaded for the first half minute (load step 4,
+# 30-50 ticks a second), and the client, whose pace from pongs was stale, kept ticking near 60: the drawing clock, moving a tick a
+# tick and correcting 10% at most, ran past the newest snapshot and stayed there (40-60 underruns a second). It moves by the
+# snapshots' own pace now. Here the server makes three ticks for every four on the client; once settled, never an underrun.
+func _test_drawing_clock_follows_a_slow_server() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	var mode_before := session._mode
+	var interpolation_before := session.interpolation_enabled
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	session.interpolation_enabled = true
+	receiver.snapshot_jitter_usec = 0.0
+	session.render_tick = -1.0
+	var served := 1000.0
+	var late := 0
+	var jumps := 0
+	var last_render := -1.0
+	for i in 1200:
+		served += 0.75
+		receiver.newest_snapshot_tick = int(served)
+		receiver.move_remote_entities()
+		if i >= 300:
+			if session.render_tick > receiver.newest_snapshot_tick:
+				late += 1
+			if absf(session.render_tick - last_render) > 2.0:
+				jumps += 1
+		last_render = session.render_tick
+	_check(late == 0 and jumps == 0, "drawing clock: a server at three quarters of this machine's pace: no underruns, no jumps once settled (%d late, %d jumps)" % [late, jumps])
+	_check(absf(receiver.snapshot_pace - 0.75) < 0.05, "drawing clock: it moves on at the snapshots' pace (%.3f)" % receiver.snapshot_pace)
+	receiver.newest_snapshot_tick = -1
+	session.render_tick = -1.0
+	session.interpolation_enabled = interpolation_before
+	session._mode = mode_before
+
+
+# Claude 2026-12-06 (C7): the 1-2 deltas each client couldn't rebuild in the 50-client runs. The server built a snapshot with an
+# entity's changes from a like entity's baseline (deltas_from_like_entities), then removed that like entity and sent its despawn,
+# reliably, on another channel; the despawn came first and the client forgot the baseline the snapshot needed. Kept for the history
+# window now, so the delta rebuilds; an entity that's back by then keeps its baselines.
+func _test_like_delta_after_its_despawn() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var receiver := session.snapshot_receiver
+	var mode_before := session._mode
+	var native_before := session.use_native_encoding
+	session._mode = NetworkSessionSingleton.Mode.CLIENT
+	var encodings: Array = [StateEncoding.AUTO, StateEncoding.AUTO]
+	var donor_list: Array = [Vector3(1, 2, 3), 7]
+	for native: bool in [true, false]:
+		session.use_native_encoding = native
+		var which := " (C++)" if native else " (GDScript)"
+		receiver.clear_baselines()
+		receiver.newest_snapshot_tick = 600
+		for id: int in [9211, 9212]: # the like entity, then one that comes back
+			var spawn := NetPackets.new_buffer()
+			spawn.put_u8(NetPackets.Type.SPAWN)
+			spawn.put_u32(id)
+			spawn.put_u32(0)
+			NetPackets.write_value(spawn, "intro_probe", StateEncoding.RAW)
+			NetPackets.write_value(spawn, Vector3.ZERO, StateEncoding.AUTO)
+			NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+			NetPackets.write_value(spawn, 0, StateEncoding.RAW)
+			session._on_spawn(1, spawn.data_array)
+			receiver.keep_baseline(id, 598, donor_list)
+			var despawn := NetPackets.new_buffer()
+			despawn.put_u8(NetPackets.Type.DESPAWN)
+			despawn.put_u32(id)
+			session._on_despawn(1, despawn.data_array)
+		# The snapshot of tick 600 comes after the despawn: entity 9213's changes from 9211's state on tick 598 (nothing changed).
+		var rebuilt: Variant = receiver.rebuild_with_layout(9213, 2, encodings, 600, [Vector2i(2, 9211), 0])
+		_check(rebuilt == donor_list, "a like entity's delta after that entity's despawn: still rebuilt%s (%s)" % [which, str(rebuilt)])
+		# 9212 comes back before the window ends (relevant again): its baselines stay.
+		var again := NetPackets.new_buffer()
+		again.put_u8(NetPackets.Type.SPAWN)
+		again.put_u32(9212)
+		again.put_u32(0)
+		NetPackets.write_value(again, "intro_probe", StateEncoding.RAW)
+		NetPackets.write_value(again, Vector3.ZERO, StateEncoding.AUTO)
+		NetPackets.write_value(again, 0, StateEncoding.RAW)
+		NetPackets.write_value(again, 0, StateEncoding.RAW)
+		session._on_spawn(1, again.data_array)
+		receiver.forget_due_baselines(600 + receiver._ring_size)
+		_check(receiver.baseline_at(9211, 598) == null, "and a history window later, its baselines are gone%s" % which)
+		_check(receiver.baseline_at(9212, 598) != null, "but one that came back in the meantime keeps them%s" % which)
+		var leave := NetPackets.new_buffer()
+		leave.put_u8(NetPackets.Type.DESPAWN)
+		leave.put_u32(9212)
+		session._on_despawn(1, leave.data_array)
+	receiver.clear_baselines()
+	receiver.newest_snapshot_tick = -1
 	session.use_native_encoding = native_before
 	session._mode = mode_before
 

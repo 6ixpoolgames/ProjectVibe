@@ -48,6 +48,7 @@ func _ready() -> void:
 	_check_oversized_list()
 	_check_world()
 	_check_delta_state(5000) # Claude 2026-11-17 (C++ bundle stage 3)
+	_check_coarser_for_followers(3000) # Claude 2026-12-06 (bandwidth R4)
 	_check_record_patches(2000) # Claude 2026-11-29 (step 10: the ability section)
 	_check_vector_deltas(3000) # Claude 2026-11-30 (the C++ netcode group)
 	_check_hostile_records() # Claude 2026-11-30 (code review H11, H12)
@@ -269,6 +270,55 @@ func _check_random_lists(count: int) -> void:
 ## Claude 2026-11-17 (C++ bundle stage 3): the delta snapshots' change check. NetCodec.delta_state must give exactly the lists
 ## NetDeltas.delta_state_lists gives: a list of random values, a copy with some of them changed (some only in type,
 ## 1 against 1.0), and lists too long for one packet list, which both refuse.
+## Claude 2026-12-06 (bandwidth R4): a follower's coarser encodings (drawn_cm for a millimetre position, angle_byte for an angle_u16
+## yaw). The twins make the same lists and bytes; a client that got the old value at that precision, reading the change and
+## rebuilding it with the entries' own encodings (as it does, not knowing it was sent coarser), holds what a full send would give it.
+func _check_coarser_for_followers(count: int) -> void:
+	var declared: Array = [StateEncoding.AUTO, StateEncoding.ANGLE_U16]
+	var coarser: Array = [StateEncoding.DRAWN_CM, StateEncoding.ANGLE_BYTE]
+	var list_differences := 0
+	var byte_differences := 0
+	var wrong := 0
+	var unsent := 0
+	var sent_steps := 0
+	for n in count:
+		var then: Array = [StateEncoding.quantize(Vector3(_rng.randf_range(-500, 500), _rng.randf_range(-5, 50), _rng.randf_range(-500, 500)), StateEncoding.VECTOR3_MM),
+			StateEncoding.quantize(_rng.randf_range(-PI, PI), StateEncoding.ANGLE_U16)]
+		var move := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.05, 0.05), _rng.randf_range(-1, 1)) * (0.004 if _rng.randf() < 0.3 else _rng.randf_range(0.0, 3.0))
+		var now: Array = [StateEncoding.quantize(then[0] + move, StateEncoding.VECTOR3_MM),
+			StateEncoding.quantize(then[1] + _rng.randf_range(-0.03, 0.03), StateEncoding.ANGLE_U16)]
+		var expected: Array = NetDeltas.delta_state_lists(now, then, coarser, 3)
+		var native: Array = _codec.delta_state(now, then, coarser, 3, NetworkSessionSingleton.DELTA_MASK_BITS)
+		if not _same_lists(expected, native):
+			list_differences += 1
+			continue
+		var entry := [9 | NetPackets.DELTA_ID_BIT, expected[0], expected[1], [], [], [], [], []]
+		var script_bytes := NetPackets.write_world(entry)
+		if script_bytes != _codec.write_world(entry):
+			byte_differences += 1
+			continue
+		# The client's side: what it holds of then (sent earlier at this precision), and what a full send of now would give it.
+		var held: Array = NetPackets.read_world(NetPackets.reader(NetPackets.write_world([9, then, coarser, [], [], [], [], []])), 1)[0][1]
+		var full_now: Array = NetPackets.read_world(NetPackets.reader(NetPackets.write_world([9, now, coarser, [], [], [], [], []])), 1)[0][1]
+		var read_script: Variant = NetPackets.read_world(NetPackets.reader(script_bytes), 1)
+		var read_native: Variant = _codec.read_world(script_bytes, 0, 1)
+		if not _same_worlds(read_script, read_native):
+			byte_differences += 1
+			continue
+		var delta: Array = read_script[0][1]
+		if (delta[1] as int) == 0:
+			unsent += 1
+		elif delta.size() > 2 and delta[2] is Vector3i:
+			sent_steps += 1
+		var rebuilt: Variant = _apply_both(held, delta, declared)
+		if not rebuilt is Array or (rebuilt[0] as Vector3).distance_to(full_now[0]) > 0.0015 or absf(angle_difference(rebuilt[1], full_now[1])) > StateEncoding.U16_STEP * 1.5:
+			wrong += 1
+	_check(list_differences == 0, "coarser for followers: the twins make the same lists (%d of %d differ)" % [list_differences, count])
+	_check(byte_differences == 0, "coarser for followers: the same bytes, read back alike (%d of %d differ)" % [byte_differences, count])
+	_check(wrong == 0, "coarser for followers: a client rebuilds what a full send gives it (%d of %d wrong)" % [wrong, count])
+	_check(unsent > 0 and sent_steps > 0, "coarser for followers: changes under a centimetre and a byte of yaw aren't sent (%d), larger ones go as steps (%d)" % [unsent, sent_steps])
+
+
 func _check_delta_state(count: int) -> void:
 	var bad := 0
 	var refused := 0
@@ -784,8 +834,9 @@ func _check_oversized_list() -> void:
 func _check_world() -> void:
 	# Claude 2026-11-07: was 37. Health (1 to 100) now takes 2 bytes instead of 5, as an INT8.
 	# Claude 2026-12-04: 28 bytes a pawn and its id: a 4-byte id and two empty lists' counts became one varint of the id and flags,
-	# 2 bytes for ids 1000-1023 and 3 from 1024 (protocol 10).
-	_check(_world_bytes.size() == PAWNS * 28 + 24 * 2 + (PAWNS - 24) * 3, "the test world is 28 bytes a pawn and its id")
+	# 2 bytes for ids 1000-1023 and 3 from 1024 (protocol 10). Claude 2026-12-06 (R3, protocol 13): each id a gap from the one
+	# before, so 2 bytes for the first (1000) and 1 for each after it.
+	_check(_world_bytes.size() == PAWNS * 28 + 2 + (PAWNS - 1), "the test world is 28 bytes a pawn and its id (%d)" % _world_bytes.size())
 	_check(_write_native() == _world_bytes, "whole world, one call: same bytes")
 
 	var expected: Variant = _read_gdscript()
@@ -821,10 +872,17 @@ func _check_delta_worlds(count: int) -> void:
 	var read_differences := 0
 	var plain := 0
 	var from_other := 0
+	var framing_differences := 0 # Claude 2026-12-06 (R3)
+	var framed_with_common := 0
 	for n in count:
 		var entries: Array = []
+		# Claude 2026-12-06 (R3): ids ascending, as a part's are (each written as its gap from the one before).
+		var world_ids: Array = []
 		for e in _rng.randi_range(1, 6):
-			var id := _rng.randi_range(0, 70000) if _rng.randf() < 0.9 else 0x7FFFFFFF
+			world_ids.append(_rng.randi_range(0, 70000) if _rng.randf() < 0.9 else 0x7FFFFFFF)
+		world_ids.sort()
+		for world_id: int in world_ids:
+			var id := world_id
 			var state: Array
 			var encodings: Array
 			if _rng.randf() < 0.75:
@@ -877,6 +935,31 @@ func _check_delta_worlds(count: int) -> void:
 					or (not (entries[at + 1] as Array).is_empty() and entries[at + 1][0] is Vector2i and not _same(item[1][0], entries[at + 1][0])): # a like entity's id comes back
 				read_differences += 1
 				break
+		# Claude 2026-12-06 (R3): the same world as a snapshot part, from each entity written alone and handed over out of order: the
+		# twins frame it alike (sorted by id, ids as gaps, the common ticks back left out), and both read it back as the world itself.
+		var unique := {}
+		for world_id: int in world_ids:
+			unique[world_id] = true
+		if unique.size() == world_ids.size():
+			var chunks: Array[PackedByteArray] = []
+			var chunk_ids := PackedInt32Array()
+			for e in entities:
+				var at := e * NetPackets.WORLD_ENTRY_SIZE
+				chunks.append(NetPackets.write_world(entries.slice(at, at + NetPackets.WORLD_ENTRY_SIZE)))
+				chunk_ids.append(int(entries[at]) & 0x7FFFFFFF)
+			chunks.reverse()
+			chunk_ids.reverse()
+			var common := NetPackets.common_ticks_back(chunks)
+			var framed: Array = NetPackets.frame_part(chunks, chunk_ids, common)
+			if common != _codec.common_ticks_back(chunks) or framed != _codec.frame_part(chunks, chunk_ids, common):
+				framing_differences += 1
+			elif not _same_worlds(from_script, NetPackets.read_world(NetPackets.reader(framed[0]), entities, common)) \
+					or not _same_worlds(from_script, _codec.read_world(framed[0], 0, entities, common)):
+				framing_differences += 1
+			elif common > 0 and (framed[0] as PackedByteArray).size() < script_bytes.size() + entities:
+				framed_with_common += 1
+	_check(framing_differences == 0, "delta worlds as parts: %d of %d framed differently by the twins or read back wrong" % [framing_differences, count])
+	_check(framed_with_common > 0, "delta worlds as parts: some left their common ticks back out (%d)" % framed_with_common)
 	_check(write_differences == 0, "delta worlds: %d of %d written differently by the twins" % [write_differences, count])
 	_check(read_differences == 0, "delta worlds: %d of %d read back wrong or differently" % [read_differences, count])
 	_check(plain > 0, "delta worlds: lists not of a delta's shape were tried (%d)" % plain)

@@ -34,6 +34,7 @@ shape = SubResource("Capsule")
 script = ExtResource("3_state")
 input_properties = Array[String](["ControllerManager:move_input", "ControllerManager:held_actions", "ControllerManager:look_yaw @angle_u16", "ControllerManager:look_pitch @angle_u16", "ControllerManager:view_ticks_behind @float"])
 state_properties = Array[String](["position", "velocity owner_only", "yaw @angle_u16", "grounded", "ControllerManager:previous_held_actions owner_only"])
+coarser_for_followers = true
 
 [node name="NetworkEntity" type="Node" parent="."]
 script = ExtResource("4_entity")
