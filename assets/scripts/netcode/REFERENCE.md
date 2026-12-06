@@ -71,7 +71,7 @@ Named message channels besides entity state: world messages (the server to every
 
 A client's estimate of the server's clock (netcode spec section 4).
 
-The client feeds it pongs (`add_sample()`); it estimates the server's tick from the fastest recent ping and the round trip from the average. Times are microseconds; the tick length is the match's. Design: netcode spec 4.
+The client feeds it pongs (`add_sample()`); it estimates the server's tick from the fastest recent ping and the round trip from the average. It also feeds it each new snapshot's tick (`add_snapshot_tick()`), which measures how fast the server's ticks really go (`get_pace()`). Times are microseconds; the tick length is the match's. Design: netcode spec 4.
 
 ### Constants
 
@@ -81,15 +81,19 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 - `PACE_ON_TIME = 0.97`: Paces this close to 1 count as 1, so ping noise doesn't nudge a server keeping real time.
 - `PACE_SPAN_USEC = 2000000`: The span the pace is measured over when the pongs reach back that far: the newest this long, so one server hitch stops counting once it's this old, rather than for every remembered pong (about 4 s).
 - `PACE_RTT_FACTOR = 1.5`: A pong whose round trip is more than this many times the fastest's (plus 20 ms) isn't used for the pace: a server hitch or a lag spike delays it, and its tick says little about the server's pace.
+- `SNAPSHOT_PACE_SPAN_USEC = 1000000`: The span the pace is measured over from snapshots: the newest snapshot's tick against the oldest's within it. Shorter than the pongs', as snapshots come every tick or few.
 
 ### Functions
 
 - `reset() -> void`: Forgets everything, for a new connection.
+- `add_snapshot_tick(tick: int, received_usec: int) -> void`: Records a new snapshot's tick (the first part read of a newer tick) and when it was read (microseconds), for `get_pace()`.
 - `add_sample(sent_usec: int, received_usec: int, server_tick: int, tick_usec: float) -> void`: Records a pong: when the ping was sent and the pong received (microseconds), the server tick it carried, and the length of a tick.
 - `get_sample_count() -> int`: How many pongs are being remembered, up to `MAX_SAMPLES`.
 - `get_rtt_usec() -> float`: The average round trip in microseconds. 0 before any sample.
 - `estimate_server_tick(now_usec: int, tick_usec: float) -> float`: Which tick the server is on right now, from the fastest recent ping, moving on at the server's measured pace (`get_pace()`). 0 before any sample.
-- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. Measured between pongs with a quick round trip (within `PACE_RTT_FACTOR` of the fastest): from the newest back about `PACE_SPAN_USEC` (at least `PACE_MIN_SPAN_USEC`, else 1), within `PACE_SLOWEST` and 1.
+- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. From the snapshots' ticks over about `SNAPSHOT_PACE_SPAN_USEC` once they span half of it, within `PACE_SLOWEST` and 1. Before that (joining, or no snapshots coming), between pongs with a quick round trip (within `PACE_RTT_FACTOR` of the fastest): from the newest back about `PACE_SPAN_USEC` (at least `PACE_MIN_SPAN_USEC`, else 1).
+  
+  Pongs alone missed an overloaded server: its replies wait for its slow frames, so few round trips count as quick, and a 50-client server running 30 ticks a second read as 0.85-1.0. The client ran ahead and resynced 4-5 times in its first seconds.
 - `get_lowest_rtt_usec() -> float`: The fastest recent round trip in microseconds, which a lag spike doesn't inflate. 0 before any sample.
 - `get_lead_ticks(tick_usec: float, margin_ticks: int, from_lowest: bool = false) -> int`: How many ticks ahead of the server a client should run: half the round trip plus `margin_ticks`.
   

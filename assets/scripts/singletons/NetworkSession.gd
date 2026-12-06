@@ -1470,6 +1470,13 @@ func _on_pong(peer: int, bytes: PackedByteArray) -> void:
 				joined.emit()
 
 
+## Client: a new snapshot's tick arrived ([NetSnapshotReceiver]): it measures the server's pace ([method NetClock.add_snapshot_tick]),
+## which this machine's tick speed follows.
+func note_snapshot_tick(tick: int) -> void:
+	_clock.add_snapshot_tick(tick, Time.get_ticks_usec())
+	_follow_server_pace()
+
+
 # Client: the server's measured pace becomes part of this machine's tick speed, beside dilation.
 func _follow_server_pace() -> void:
 	var pace := _clock.get_pace(_tick_usec())

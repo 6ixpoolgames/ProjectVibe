@@ -193,6 +193,22 @@ func _test_packets() -> void:
 		var rtt := 300000 if i == 0 else 20000
 		spiky.add_sample(i * 500000, i * 500000 + rtt, 1000 + i * 50 + (15 if i == 0 else 0), 10000.0)
 	_check(spiky.get_pace(10000.0) == 1.0, "clock: a slow first pong doesn't make a steady server look slow (%.3f)" % spiky.get_pace(10000.0))
+	# Claude 2026-12-06 (C7): an overloaded server answers pongs late (few count as quick, so they read it as on time), but its
+	# snapshots' ticks show its pace: here 50 ticks a second of its 100, read 0-20 ms late, as a client reads them at its own ticks.
+	var overloaded := NetClock.new()
+	var jitter := RandomNumberGenerator.new()
+	jitter.seed = 7
+	for i in 8:
+		var rtt := 20000 if i == 0 else 200000 + jitter.randi_range(0, 300000)
+		overloaded.add_sample(i * 250000, i * 250000 + rtt, 1000 + i * 12, 10000.0)
+	_check(overloaded.get_pace(10000.0) == 1.0, "clock: (pongs alone read an overloaded server as on time)")
+	for i in 100:
+		overloaded.add_snapshot_tick(1000 + i, i * 20000 + jitter.randi_range(0, 20000))
+	_check(absf(overloaded.get_pace(10000.0) - 0.5) < 0.03, "clock: its snapshots' ticks show its pace (%.3f)" % overloaded.get_pace(10000.0))
+	var on_time := NetClock.new()
+	for i in 100:
+		on_time.add_snapshot_tick(1000 + i, i * 10000 + jitter.randi_range(0, 16000))
+	_check(on_time.get_pace(10000.0) == 1.0, "clock: snapshots every tick, read at a client's frames, are on time (%.3f)" % on_time.get_pace(10000.0))
 
 	var fake := NetFakeConditions.new()
 	var sent: Array = []

@@ -126,6 +126,7 @@ func on_snapshot(peer: int, bytes: PackedByteArray) -> void:
 		# The first part of a new snapshot: what the header says applies once per snapshot.
 		note_timing(tick)
 		newest_snapshot_tick = tick
+		session.note_snapshot_tick(tick) # the server's pace (NetClock.add_snapshot_tick)
 		if missed > session._missed_inputs:
 			session._missed_rose_usec = Time.get_ticks_usec()
 		session._missed_inputs = missed
