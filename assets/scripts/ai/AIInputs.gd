@@ -13,8 +13,10 @@
 ## row's [code]last_known[/code]. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a
 ## second like every AI timing ([constant FAR] if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read
 ## (no target, no rows, no such column) gives [constant FAR] for distances and ticks, else 0. [code]self/action_ready/<action>[/code]
-## is the same as [code]action_ready/<action>[/code]. Selectors are worked out here, in GDScript; the C++ decider asks for the ones its
-## conditions read, as it does a group's nearest point. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
+## is the same as [code]action_ready/<action>[/code]. The C++ decider reads selectors itself, from the same C++ fact tables
+## (memory and blackboard), step for step as [code]_selector_value[/code] here, its twin: a change goes in both
+## (native/src/ai_decider.cpp, selector_value). It asks GDScript only for a selector naming a shared table, or when a table is the
+## GDScript twin. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
 ## [codeblock]
 ## pawn.ai.inputs.set_input(&"morale", 0.4)
 ## pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
@@ -196,6 +198,15 @@ static func parameter_of(slot: int) -> StringName:
 ## Every slot's [enum Kind], for the C++ decider.
 static func kinds() -> PackedInt32Array:
 	return _kinds.duplicate()
+
+
+## Every slot's selector, for the C++ decider: what it reads ([enum Selects], -1 for a slot that isn't a selector), its column's
+## name, and 1 where it names a shared table. [code][selects, columns, shared_source][/code].
+static func selector_slots() -> Array:
+	var shared_source := PackedByteArray()
+	for source in _sources:
+		shared_source.append(1 if source != &"" else 0)
+	return [_selects.duplicate(), _columns.duplicate(), shared_source]
 
 
 ## True if the slot's input is a time in ticks.

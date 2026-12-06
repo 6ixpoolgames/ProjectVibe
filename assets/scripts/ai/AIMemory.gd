@@ -331,6 +331,20 @@ func apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, 
 	return true
 
 
+## Sight's refresh of one target in C++ ([code]AIMemoryWriter.refresh_sight[/code]): what [method SightSense.refresh]'s GDScript check
+## and [method apply] do together, without a stimulus batch. False if memory's C++ half isn't there, so the refresh runs in GDScript.
+func refresh_sight(target: Pawn, eye_yaw: float, sight_settings: PackedFloat64Array, notices: int, detectability: float, tick: int) -> bool:
+	if not writes_natively() or pawn == null:
+		return false
+	_follow_tick_rate()
+	var result: Array = _writer.refresh_sight(target, target.entity_number(), eye_yaw, sight_settings, notices, detectability,
+		SightGeometryFeeder.get_geometry(), tick, TickDriver.ticks_at_rate(continuous_sighting_ticks), pawn.team)
+	if result.is_empty():
+		return false
+	_after_apply(result[0], result[1])
+	return true
+
+
 ## Hearing's full pass in C++ ([code]AIMemoryWriter.apply_hearing[/code]): footsteps of the candidates, then the noises (sources
 ## already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node).
 ## False if memory's C++ half isn't there, so the pass runs in GDScript.

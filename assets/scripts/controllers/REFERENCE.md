@@ -124,7 +124,7 @@ The input rolls back (the pawn's TickStateComponent lists it, with `previous_hel
 - `clear_input() -> void`: Nothing pressed, no direction. Keeps where it looks. Done while the input is blocked, with nobody in charge, and when a player lets go.
 - `finish_tick() -> void`: Once this tick's input has been read: what was held, so the next tick can tell a press from a hold; and a tick with real input ends a run of missing ones. The pawn calls this in its simulate step, after its abilities, before it moves.
 - `decides_own_input() -> bool`: True where this pawn's input is decided: offline, its owner's machine, or the server for a pawn nobody owns. False on the server for a client's pawn, whose input arrives over the network, and on a client for anyone else's pawn.
-- `has_player() -> bool`: True if a player controls this pawn. On a client, that's any player, not only this machine's.
+- `has_player() -> bool`
 - `set_has_player(value: bool) -> void`: PossessionCoordinator tells the pawn's manager. Nothing else should call this.
 - `sanitize_network_input(values: Dictionary) -> Dictionary`: On the server: a client's input is never trusted. Wrong types are replaced and direction is limited to full speed. Keys are as the pawn's TickState lists them ("ControllerManager:move_input"); plain names work too.
 - `_network_input_missing() -> void`: On the server: this tick's input never arrived, so the last one repeats (a held direction repeats; a press doesn't). After missing_input_hold_ticks the direction fades out over missing_input_fade_ticks. Held actions are left alone.

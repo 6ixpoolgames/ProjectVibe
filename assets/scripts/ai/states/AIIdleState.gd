@@ -10,3 +10,8 @@ extends AIStateBase
 
 func prerequisites_met(_context: AIManager) -> bool:
 	return true
+
+
+## Always fits, as data; a script extending this one is asked instead, as it may check more.
+func describe() -> Dictionary:
+	return {"kind": "always"} if get_script() == AIIdleState else super()

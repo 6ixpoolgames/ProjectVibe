@@ -279,6 +279,9 @@ func _ready() -> void:
 	if _shadow:
 		print("shadow decider: %d of %d decisions agree (%.3f%%), %d differ" % [counts["agreed"], counts["checked"],
 			100.0 * counts["agreed"] / maxf(counts["checked"], 1.0), counts["differs"]])
+		# Claude 2026-12-06 (simulation round 4): the state checks C++ made beside GDScript's, and inputs worked out differently
+		print("shadow states: %d of %d state checks differ; inputs worked out differently: %d" % [counts["states_differ"],
+			counts["states_checked"], counts["stale_facts"]])
 	print("AI decisions made in C++: %d; answers GDScript gave for behaviours C++ can't judge: %d" % [counts["cpp"], counts["gdscript_answers"]])
 	# Claude 2026-11-17: the AI decisions, saved, with a summary
 	if _decisions:

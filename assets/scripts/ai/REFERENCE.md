@@ -220,6 +220,7 @@ C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this ma
 - `get_behaviours() -> AIBehaviourBase[]`: Every behaviour, in the fixed order.
 - `get_behaviour_list() -> AIBehaviourBase[]`: The same list without a copy, for code that reads it often (the C++ decider's bridge). Don't change it.
 - `describe() -> Dictionary`: This brain as plain data: the manager's, the AI context's and each behaviour's settings, in the fixed order. Taken by `AIDecider.add_brain()` and saved by [`AIDecisionRecorder`](https://docs.godotengine.org/en/stable/classes/class_aidecisionrecorder.html). Settings changed during play show in the next call.
+- `placed_decider() -> AIDeciderBridge`: The C++ decider's bridge where this pawn decides in C++, else null, settled first: the first time, and again only when something changes where it decides (its brain, its decides_in, a switch). The state update asks it too, before the decision.
 - `decide(tick: int, record: AIDecisionRecord = null) -> void`: Makes the waiting decision (`AIManager.request_decision()`) and starts what it chose. record: filled in while `decision_listener` is set (null: made here). Twin of C++ `AIDecider`: same steps, a change goes in both.
 - `tick_running(tick: int) -> void`: `AIManager.think()` calls this every tick the AI runs, after any decision. Ticks the running behaviour.
 - `stop_running(reason: String) -> void`: Stops the running behaviour, if any; its exit() gets this reason. Called with "died" when the pawn dies.
@@ -297,7 +298,7 @@ Only on the server, where the AI runs. Both deciders work it out the same way (t
 
 Links one pawn's [`AIBehaviourManager`](#aibehaviourmanager) to its C++ decider (`AIDecider`, the main path): keeps the decider's row up to date and asks it for each decision.
 
-The manager makes one (`make_for()`) when the pawn decides in C++, and drops it when it moves to GDScript. Before each decision it reads the version counters of the facts the row holds and copies only what changed: the owned tags (the AI's state among them), the behaviour modifiers, which behaviours are switched on, the AI's facts (`AIManager.facts_version`: target, last hit, the swing coming) and a game's inputs (`AIInputs.kept_version`). What only GDScript can answer, C++ asks as it reaches it, through one callback (`answer()`): whether a behaviour's action could start, a scripted behaviour's is_available() and score(), and the inputs GDScript works out (action_ready, a group's nearest point). Brains are compiled once per behaviour set and shared by every decider. Where pawns decide: `AIBehaviourManager.decides_in`, the project setting `ALL_IN_GDSCRIPT_SETTING`, and diagnostics' switches ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)). Timed as `ai.decide.cpp`. Design: pawn spec 16.5, scaling spec 6.2.
+The manager makes one (`make_for()`) when the pawn decides in C++, and drops it when it moves to GDScript. Before each decision it reads the version counters of the facts the row holds and copies only what changed: the owned tags (the AI's state among them), the behaviour modifiers, which behaviours are switched on, the AI's facts (`AIManager.facts_version`: target, last hit, the swing coming), a game's inputs (`AIInputs.kept_version`) and the fact tables its selectors read (memory, blackboard). C++ reads the selectors itself, with the target's memory row given at each call. What only GDScript can answer, C++ asks as it reaches it, through one callback (`answer()`): whether a behaviour's action could start, a scripted behaviour's is_available() and score(), the inputs GDScript works out (action_ready, a group's nearest point, a selector on a shared table) and a state that isn't data. It checks the AI's states too (`pick_state()`, for [`AIStateManager`](#aistatemanager)). Brains and state sets are compiled once and shared by every decider. Where pawns decide: `AIBehaviourManager.decides_in`, the project setting `ALL_IN_GDSCRIPT_SETTING`, and diagnostics' switches ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)). Timed as `ai.decide.cpp`. Design: pawn spec 16.5, scaling spec 6.2.
 
 ### Settings and properties
 
@@ -313,6 +314,7 @@ The manager makes one (`make_for()`) when the pawn decides in C++, and drops it 
 - `Ask.AVAILABLE = 1`: its is_available() (1 or 0)
 - `Ask.SCORE = 2`: its score() (before modifiers)
 - `Ask.INPUT = 3`: an input GDScript works out, by slot
+- `Ask.STATE = 4`: whether a state fits (1 or 0), by its place in the state manager's checking order
 
 ### Functions
 
@@ -321,6 +323,8 @@ The manager makes one (`make_for()`) when the pawn decides in C++, and drops it 
 - `placement_changed() -> void` *(static)*: Every pawn settles where it decides again at its next decision.
 - `brain_key(description: Dictionary) -> String` *(static)*: The brain's key: its description without what's the pawn's own (its name, number, seed, decision rate, which behaviours are switched on), as text. Not the definitions' ids alone: a behaviour's own conditions can come from the pawn's abilities (Attack's reach), so two pawns with the same definitions can need different brains.
 - `decide(tick: int, event_priority: int, event_normal: bool) -> int`: One decision in C++: copies over the facts that changed, asks the decider, and returns the chosen behaviour's slot (-1 nothing). C++ applies the switch to its own copy of the state; the manager starts the behaviour.
+- `has_states() -> bool`: True if C++ checks this pawn's states (`pick_state()`): it has a state manager.
+- `pick_state(tick: int) -> int`: The state update in C++: the place, in [`AIStateManager`](#aistatemanager)'s checking order, of the first state that fits now (-1: none). Copies over the facts that changed first, as a decision does.
 - `answer(what: int, slot: int) -> float`: C++'s questions during a decision, by `Ask` and the behaviour's slot (or, for an input, its slot). Only for behaviours still in the running, so a behaviour's code runs only when GDScript's own decider would run it.
 - `was_kept() -> bool`: Whether the interrupt rule kept the running behaviour at the last decision.
 - `copy_state() -> void`: Copies the decision state from the behaviour nodes (running behaviour, its start, each one's last end) over C++'s: as it starts, and after shadow mode finds a disagreement.
@@ -548,7 +552,7 @@ One pawn's AI inputs: the named numbers its behaviours' and states' conditions r
 
 Every name has a slot, the same for every pawn, so a crowd's inputs line up as one table the C++ decider reads. The built-in inputs (the constants below) are worked out the first time a condition reads them in a decision; any other name is a game's own, kept until written again (`set_input()`). Names starting `ticks_` are times in ticks, written for 60 a second.
 
-**Selectors** read the AI's fact tables: `[<source>:]<what>/<column>`. `<what>` is `target` (the current target's row), `max` or `min` (over every row), `count` (rows where the column is above 0, true, or ever written), `nearest` (the row whose last known position is nearest) or `self` (the blackboard, `AIManager.blackboard`). The source is the AI's own memory unless a shared table is named (`squad:target/threat`, `AIFactTables.register_shared()`). `distance` is worked out: flat metres to the row's `last_known`. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a second like every AI timing (`FAR` if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read (no target, no rows, no such column) gives `FAR` for distances and ticks, else 0. `self/action_ready/<action>` is the same as `action_ready/<action>`. Selectors are worked out here, in GDScript; the C++ decider asks for the ones its conditions read, as it does a group's nearest point. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
+**Selectors** read the AI's fact tables: `[<source>:]<what>/<column>`. `<what>` is `target` (the current target's row), `max` or `min` (over every row), `count` (rows where the column is above 0, true, or ever written), `nearest` (the row whose last known position is nearest) or `self` (the blackboard, `AIManager.blackboard`). The source is the AI's own memory unless a shared table is named (`squad:target/threat`, `AIFactTables.register_shared()`). `distance` is worked out: flat metres to the row's `last_known`. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a second like every AI timing (`FAR` if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read (no target, no rows, no such column) gives `FAR` for distances and ticks, else 0. `self/action_ready/<action>` is the same as `action_ready/<action>`. The C++ decider reads selectors itself, from the same C++ fact tables (memory and blackboard), step for step as `_selector_value` here, its twin: a change goes in both (native/src/ai_decider.cpp, selector_value). It asks GDScript only for a selector naming a shared table, or when a table is the GDScript twin. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
 
 ```gdscript
 pawn.ai.inputs.set_input(&"morale", 0.4)
@@ -613,6 +617,7 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 - `kind_of(slot: int) -> int` *(static)*: A slot's `Kind`.
 - `parameter_of(slot: int) -> StringName` *(static)*: The name after a slot's prefix (the group or action); &"" for others.
 - `kinds() -> PackedInt32Array` *(static)*: Every slot's `Kind`, for the C++ decider.
+- `selector_slots() -> Array` *(static)*: Every slot's selector, for the C++ decider: what it reads (`Selects`, -1 for a slot that isn't a selector), its column's name, and 1 where it names a shared table. `[selects, columns, shared_source]`.
 - `is_ticks(slot: int) -> bool` *(static)*: True if the slot's input is a time in ticks.
 - `half_noticed_conditions() -> AICondition[]` *(static)*: The conditions for "something half-noticed", shared by Look Toward and Investigate: something is in memory and nothing is certain. An unseen attacker counts, as the damage sense makes it an entry the AI is aware of but unsure about.
 - `set_input(input_name: StringName, amount: float) -> void`: Writes a game's own input; it stays until written again.
@@ -772,6 +777,7 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 - `ticks_since_checked(entity: Object, tick: int, fallback: int) -> int`: Ticks since a sense last checked this entity, or fallback if it isn't remembered.
 - `apply(batch: AIStimulusBatch, tick: int) -> void`: Applies what senses noticed: each stimulus in entity-number order, then each miss. A sensed entity gains awareness and certainty (an entry already certain refills its awareness) and its last known position; seen (sight), it also moves the ticks it was last seen and checked and holds in view for `continuous_sighting_ticks`, while heard or felt it does neither, and its position only replaces one from a sighting once that's out of view. A stimulus's label (`attacked_me`) marks the tick in the column `<label>_at`. A missed entity is checked and no longer in view. Wakes a decision for a new entry or one that became certain, and sends `entity_became_certain`.
 - `apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, tick: int) -> bool`: Sight's full pass from the sensing job's result, all in C++ (`AIMemoryWriter.apply_sight`): what SightSense's GDScript pass and `apply()` do together. False if memory's C++ half isn't there or the job had no result, so the pass runs in GDScript.
+- `refresh_sight(target: Pawn, eye_yaw: float, sight_settings: PackedFloat64Array, notices: int, detectability: float, tick: int) -> bool`: Sight's refresh of one target in C++ (`AIMemoryWriter.refresh_sight`): what `SightSense.refresh()`'s GDScript check and `apply()` do together, without a stimulus batch. False if memory's C++ half isn't there, so the refresh runs in GDScript.
 - `apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: Hearing's full pass in C++ (`AIMemoryWriter.apply_hearing`): footsteps of the candidates, then the noises (sources already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node). False if memory's C++ half isn't there, so the pass runs in GDScript.
 - `record_sighting(entity: Node3D, gain: float, tick: int, position: Vector3) -> void`: One sense saw this entity at this tick: gain to its awareness and its certainty. For tests and scripts; senses use `apply()`.
 - `record_check(entity: Node, tick: int) -> void`: A sense checked this entity at this tick and didn't see it. For tests and scripts; senses use `apply()`.
@@ -932,6 +938,7 @@ A child of the pawn's [`AIStateManager`](#aistatemanager). A state doesn't act: 
 
 - `get_tag() -> StringName`: The tag the pawn owns while in this state: `tag`, or ai.state.<its node name in snake case>.
 - `prerequisites_met(_context: AIManager) -> bool`: Whether this state fits right now. The base never fits, so a state that forgets to override this is never picked by mistake.
+- `describe() -> Dictionary`: The state as plain data for the C++ decider (`AIDecider.add_state_set`): "given" here, so C++ asks this node's `prerequisites_met()`. AIIdleState and AIConditionState describe themselves as data.
 - `enter(_context: AIManager) -> void`: Once, when the pawn enters this state.
 - `exit(_context: AIManager) -> void`: Once, when the pawn leaves this state.
 
@@ -942,6 +949,8 @@ A child of the pawn's [`AIStateManager`](#aistatemanager). A state doesn't act: 
 Picks the pawn's current AI state: the highest-priority state whose prerequisites hold.
 
 A component of the pawn's AIManager with its [`AIStateBase`](#aistatebase) nodes as children. At each decision it moves the pawn to the first state, checked from the highest priority down, whose prerequisites hold, and a change asks for a decision with the new state's priority as the reason. States are sorted by priority, then name, once, when the manager is ready. Server and offline only. The pawn owns the current state's tag (`AIStateBase.get_tag()`, such as ai.state.combat) in its [`OwnedTags`](../tags/REFERENCE.md#ownedtags), so behaviours gate on it. There's no forcing: a scripted state is a state whose prerequisites read a tag the script grants (pawn spec 16.5).
+
+Where the pawn decides in C++ (`AIBehaviourManager.cpp_decider`), the check runs there too, from the states as data (`describe()`): one call, reading the inputs from the fact tables in C++, asking GDScript only for a state that isn't data. In shadow mode (`AIDecisionChecks.check_against_gdscript`) both check and GDScript's pick is applied.
 
 ```gdscript
 pawn.ai.state_manager.get_current_state()   # an AIStateBase, or null before the first pick
@@ -962,6 +971,8 @@ Design: pawn spec 10.6, 16.5.
 - `get_current_state() -> AIStateBase`: The current state, or null before the first pick.
 - `get_states() -> AIStateBase[]`: Every state, in the order they're checked.
 - `update_state(tick: int) -> void`: `AIManager.think()` calls this at each decision. Checks the states in order and moves to the first that fits.
+- `describe() -> Array`: The states as plain data, in the order they're checked (`AIStateBase.describe()`), for the C++ decider.
+- `state_fits(index: int, context: AIManager) -> bool`: Whether the state in this place of the checking order fits now: the C++ decider asks it for a state that isn't data.
 
 ## AITargetSelector
 
@@ -1788,6 +1799,7 @@ Design: pawn spec 10.6 and 16.5; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "State
 
 ### Functions
 
+- `describe() -> Dictionary`: Its conditions as data (AICondition.describe(), with its salt for chance rolls), so C++ checks them; "never" with none or an empty entry, as `prerequisites_met()` never holds then. Asked instead for a script extending this one, or a condition C++ doesn't read.
 - `prerequisites_met(context: AIManager) -> bool`
 
 ## AIIdleState
@@ -1801,3 +1813,4 @@ It has the lowest priority and catches every case the other states don't. Every 
 ### Functions
 
 - `prerequisites_met(_context: AIManager) -> bool`
+- `describe() -> Dictionary`: Always fits, as data; a script extending this one is asked instead, as it may check more.

@@ -2,7 +2,11 @@
 // ReplayMotionPacker: the replay's motion packing in C++. Described in replay_motion_packer.h.
 #include "replay_motion_packer.h"
 
-#include "state_encoding.h"
+#include "replay_bytes.h"
+
+#include <godot_cpp/classes/character_body3d.hpp>
+#include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/core/object.hpp>
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/math.hpp>
@@ -15,29 +19,11 @@ using namespace godot;
 namespace {
 // The flag bit that says a record's position is whole, not a change (ReplayMotionChannel._WHOLE_POSITION).
 constexpr uint8_t WHOLE_POSITION = 128;
-
-// Little-endian, as StreamPeerBuffer writes by default.
-void put_u16(std::vector<uint8_t> &out, uint16_t value) {
-	out.push_back(uint8_t(value));
-	out.push_back(uint8_t(value >> 8));
-}
-
-void put_u32(std::vector<uint8_t> &out, uint32_t value) {
-	for (int shift = 0; shift < 32; shift += 8) {
-		out.push_back(uint8_t(value >> shift));
-	}
-}
-
-// StreamPeerBuffer.put_half: the float made into 16 bits by the engine's own rounding.
-void put_half(std::vector<uint8_t> &out, double value) {
-	put_u16(out, Math::make_half_float(float(value)));
-}
-
-// GDScript's roundi: to the nearest whole number, halves away from zero.
-int64_t whole_mm(real_t metres) {
-	return int64_t(std::round(double(metres) * 1000.0));
-}
+// ReplayMotionChannel's flags, in its order.
+constexpr uint8_t FLAG_GROUNDED = 1, FLAG_DEAD = 2, FLAG_FROZEN = 4, FLAG_SLEEPING = 8, FLAG_HAS_SOURCE = 16, FLAG_HAS_PLAYER = 32;
 } // namespace
+
+using namespace replay_bytes;
 
 PackedByteArray ReplayMotionPacker::pack(const PackedInt64Array &ids, const PackedVector3Array &positions, const PackedFloat64Array &yaws,
 		const PackedVector3Array &velocities, const PackedByteArray &flags, bool keyframe) {
@@ -100,7 +86,7 @@ PackedByteArray ReplayMotionPacker::pack(const PackedInt64Array &ids, const Pack
 	}
 	for (int64_t i : written) {
 		// Wrapped, so a pawn that has turned many times keeps its precision: GDScript's wrapf, through the engine.
-		put_half(_bytes, UtilityFunctions::wrapf(yaws[i], -state_encoding::PI_VALUE, state_encoding::PI_VALUE));
+		put_half(_bytes, wrap_angle(yaws[i]));
 	}
 	for (int axis = 0; axis < 3; ++axis) {
 		for (int64_t i : written) {
@@ -116,6 +102,64 @@ PackedByteArray ReplayMotionPacker::pack(const PackedInt64Array &ids, const Pack
 	return result;
 }
 
+PackedByteArray ReplayMotionPacker::pack_pawns(const PackedInt64Array &instance_ids, const PackedInt64Array &ids, bool keyframe) {
+	ERR_FAIL_COND_V_MSG(instance_ids.size() != ids.size(), PackedByteArray(), "ReplayMotionPacker.pack_pawns: one replay id per pawn.");
+	const int64_t given = ids.size();
+	_ids.resize(given);
+	_positions.resize(given);
+	_yaws.resize(given);
+	_velocities.resize(given);
+	_flags.resize(given);
+	int64_t *out_ids = _ids.ptrw();
+	Vector3 *positions = _positions.ptrw();
+	double *yaws = _yaws.ptrw();
+	Vector3 *velocities = _velocities.ptrw();
+	uint8_t *flags = _flags.ptrw();
+	int64_t count = 0;
+	for (int64_t i = 0; i < given; ++i) {
+		Object *pawn = ObjectDB::get_instance(uint64_t(instance_ids[i]));
+		Node3D *body = Object::cast_to<Node3D>(pawn);
+		if (body == nullptr) {
+			continue; // freed without leaving: GDScript's is_instance_valid() skips it too
+		}
+		out_ids[count] = ids[i];
+		positions[count] = body->get_global_position();
+		yaws[count] = double(pawn->get(_yaw));
+		CharacterBody3D *character = Object::cast_to<CharacterBody3D>(pawn);
+		velocities[count] = character ? character->get_velocity() : Vector3(pawn->get(StringName("velocity")));
+		// ReplayMotionChannel.flags_of, read straight from the members its functions return.
+		uint8_t pawn_flags = 0;
+		if (bool(pawn->get(_grounded))) {
+			pawn_flags |= FLAG_GROUNDED;
+		}
+		if (bool(pawn->get(_dead))) {
+			pawn_flags |= FLAG_DEAD;
+		}
+		if (bool(pawn->get(_frozen))) {
+			pawn_flags |= FLAG_FROZEN;
+		}
+		if (bool(pawn->get(_is_sleeping))) {
+			pawn_flags |= FLAG_SLEEPING;
+		}
+		Object *source = pawn->get(_streaming_source);
+		if (source != nullptr && bool(source->call(_counts_on_this_machine))) {
+			pawn_flags |= FLAG_HAS_SOURCE;
+		}
+		Object *controllers = pawn->get(_controller_manager);
+		if (controllers != nullptr && bool(controllers->get(_has_player))) {
+			pawn_flags |= FLAG_HAS_PLAYER;
+		}
+		flags[count] = pawn_flags;
+		count++;
+	}
+	_ids.resize(count);
+	_positions.resize(count);
+	_yaws.resize(count);
+	_velocities.resize(count);
+	_flags.resize(count);
+	return pack(_ids, _positions, _yaws, _velocities, _flags, keyframe);
+}
+
 void ReplayMotionPacker::forget(int64_t id) {
 	_last.erase(id);
 }
@@ -126,6 +170,7 @@ void ReplayMotionPacker::clear() {
 
 void ReplayMotionPacker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("pack", "ids", "positions", "yaws", "velocities", "flags", "keyframe"), &ReplayMotionPacker::pack);
+	ClassDB::bind_method(D_METHOD("pack_pawns", "instance_ids", "ids", "keyframe"), &ReplayMotionPacker::pack_pawns);
 	ClassDB::bind_method(D_METHOD("forget", "id"), &ReplayMotionPacker::forget);
 	ClassDB::bind_method(D_METHOD("clear"), &ReplayMotionPacker::clear);
 }

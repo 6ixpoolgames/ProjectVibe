@@ -64,7 +64,7 @@ Each system's README has the detail. Designs are in `docs/`, by department (pawn
 | `terrain/`, `streaming/`, `world/` | Chunked low-poly terrain, chunk streaming, putting a level together |
 | `jobs/`, `platform/`, `tags/`, `resources/`, `ui/`, `visuals/` | Worker threads, run environment, tag bits, designer resources, menus, toy visuals |
 
-Samples (`assets/scenes/samples/`, scripts in `assets/scripts/samples/`): `pawn_sample` (the main scene), `arena_sample`, `faction_arena_sample`, `mass_battle_sample`, `net_sample`, and one per system. Native classes (`native/src/`): `NavServer`, `NavHooks`, `AIFactTable`, `AIMemoryWriter`, `AIPawnGrid`, `AISensingJob`, `AIDecider`, `SightGeometry`, `EntityTable`, `JobScheduler`, `StateStore`, `NetCodec`, `NetSnapshotBuilder`, `CrowdBatch`, `ReplayMotionPacker`, `VisualPlacement`, `RemoteFollower`, `ClientSnapshotDecoder`, `VfxStrips`, `VfxCurves`.
+Samples (`assets/scenes/samples/`, scripts in `assets/scripts/samples/`): `pawn_sample` (the main scene), `arena_sample`, `faction_arena_sample`, `mass_battle_sample`, `net_sample`, and one per system. Native classes (`native/src/`): `NavServer`, `NavHooks`, `AIFactTable`, `AIMemoryWriter`, `AIPawnGrid`, `AISensingJob`, `AIDecider`, `SightGeometry`, `EntityTable`, `JobScheduler`, `StateStore`, `NetCodec`, `NetSnapshotBuilder`, `CrowdBatch`, `ReplayMotionPacker`, `ReplayInputPacker`, `VisualPlacement`, `RemoteFollower`, `ClientSnapshotDecoder`, `VfxStrips`, `VfxCurves`.
 
 ## Legacy
 

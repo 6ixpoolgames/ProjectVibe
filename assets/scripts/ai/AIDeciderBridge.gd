@@ -5,10 +5,12 @@
 ## The manager makes one ([method make_for]) when the pawn decides in C++, and drops it when it moves to GDScript. Before each decision
 ## it reads the version counters of the facts the row holds and copies only what changed: the owned tags (the AI's state among them),
 ## the behaviour modifiers, which behaviours are switched on, the AI's facts ([member AIManager.facts_version]: target, last hit, the
-## swing coming) and a game's inputs ([member AIInputs.kept_version]). What only GDScript can answer, C++ asks as it reaches it,
-## through one callback ([method answer]): whether a behaviour's action could start, a scripted behaviour's is_available() and score(),
-## and the inputs GDScript works out (action_ready, a group's nearest point). Brains are compiled once per behaviour set and shared by
-## every decider. Where pawns decide: [member AIBehaviourManager.decides_in], the project setting [constant ALL_IN_GDSCRIPT_SETTING],
+## swing coming), a game's inputs ([member AIInputs.kept_version]) and the fact tables its selectors read (memory, blackboard). C++
+## reads the selectors itself, with the target's memory row given at each call. What only GDScript can answer, C++ asks as it reaches
+## it, through one callback ([method answer]): whether a behaviour's action could start, a scripted behaviour's is_available() and
+## score(), the inputs GDScript works out (action_ready, a group's nearest point, a selector on a shared table) and a state that isn't
+## data. It checks the AI's states too ([method pick_state], for [AIStateManager]). Brains and state sets are compiled once and shared
+## by every decider. Where pawns decide: [member AIBehaviourManager.decides_in], the project setting [constant ALL_IN_GDSCRIPT_SETTING],
 ## and diagnostics' switches ([AIDecisionChecks]). Timed as [code]ai.decide.cpp[/code]. Design: pawn spec 16.5, scaling spec 6.2.
 class_name AIDeciderBridge
 extends RefCounted
@@ -21,6 +23,7 @@ enum Ask {
 	AVAILABLE, ## its is_available() (1 or 0)
 	SCORE, ## its score() (before modifiers)
 	INPUT, ## an input GDScript works out, by slot
+	STATE, ## whether a state fits (1 or 0), by its place in the state manager's checking order
 }
 
 ## The decisions made in C++ so far, by every pawn.
@@ -39,6 +42,9 @@ var _modifiers_version := -1
 var _enabled_version := -1
 var _facts_version := -1
 var _kept_version := -1
+var _memory_table: Object = null # the tables written into the row, to see when they change
+var _blackboard: Object = null
+var _has_states := false
 
 static var _library := ClassDB.class_exists(&"AIDecider")
 static var _warned := {} # a reason -> true, so each is said once
@@ -106,22 +112,27 @@ func _init(for_manager: AIBehaviourManager) -> void:
 	copy_state()
 	decider.set_body(_row, pawn.get_instance_id())
 	decider.set_asker(_row, answer)
+	var states := context.state_manager
+	if states:
+		var described := states.describe()
+		var state_set: int = decider.add_state_set(described, JSON.stringify(described, "", true, true))
+		if state_set >= 0:
+			decider.set_state_set(_row, state_set)
+			_has_states = true
 
 
 ## One decision in C++: copies over the facts that changed, asks the decider, and returns the chosen behaviour's slot (-1 nothing).
 ## C++ applies the switch to its own copy of the state; the manager starts the behaviour.
 func decide(tick: int, event_priority: int, event_normal: bool) -> int:
 	var started := PerfScopes.begin()
-	if AIInputs.input_count() != _kinds_sent:
-		_kinds_sent = AIInputs.input_count()
-		decider.set_input_kinds(AIInputs.kinds())
+	_send_input_slots()
 	var writing := PerfScopes.begin_detailed() # the parts timed on their own, in detail: copying facts, and C++ deciding
 	_write_changed()
 	PerfScopes.end(&"ai.decide.cpp.write", writing)
 	if AIDecisionChecks.active:
 		AIDecisionChecks.before_cpp_decision(self)
 	var deciding := PerfScopes.begin_detailed() # includes the answers GDScript gives on the way
-	var chosen: int = decider.decide_pawn(_row, tick, event_priority, event_normal)
+	var chosen: int = decider.decide_pawn(_row, tick, event_priority, event_normal, manager.pawn.ai.current_target_index())
 	PerfScopes.end(&"ai.decide.cpp.native", deciding)
 	if AIDecisionChecks.check_against_gdscript:
 		AIDecisionChecks.after_cpp_decision(self)
@@ -130,12 +141,27 @@ func decide(tick: int, event_priority: int, event_normal: bool) -> int:
 	return chosen
 
 
+## True if C++ checks this pawn's states ([method pick_state]): it has a state manager.
+func has_states() -> bool:
+	return _has_states
+
+
+## The state update in C++: the place, in [AIStateManager]'s checking order, of the first state that fits now (-1: none). Copies over
+## the facts that changed first, as a decision does.
+func pick_state(tick: int) -> int:
+	_send_input_slots()
+	_write_changed()
+	return decider.pick_state(_row, tick, manager.pawn.ai.current_target_index())
+
+
 ## C++'s questions during a decision, by [enum Ask] and the behaviour's slot (or, for an input, its slot). Only for behaviours still
 ## in the running, so a behaviour's code runs only when GDScript's own decider would run it.
 func answer(what: int, slot: int) -> float:
 	var context := manager.pawn.ai
 	if what == Ask.INPUT:
 		return context.inputs.value(slot)
+	if what == Ask.STATE:
+		return 1.0 if context.state_manager.state_fits(slot, context) else 0.0
 	gdscript_answers += 1
 	var behaviour: AIBehaviourBase = manager.get_behaviour_list()[slot]
 	match what:
@@ -184,10 +210,30 @@ func last_inputs() -> PackedFloat64Array:
 # --- Internals ---
 
 
-# Copies what changed since the last decision, read through each fact's version counter.
+# Every input slot's kind and selector, shared by every decider, sent again when slots were added.
+static func _send_input_slots_to(decider_object: Object) -> void:
+	_kinds_sent = AIInputs.input_count()
+	decider_object.set_input_kinds(AIInputs.kinds())
+	var selectors := AIInputs.selector_slots()
+	decider_object.set_selector_slots(selectors[0], selectors[1], selectors[2])
+
+
+func _send_input_slots() -> void:
+	if AIInputs.input_count() != _kinds_sent:
+		_send_input_slots_to(decider)
+
+
+# Copies what changed since the last decision, read through each fact's version counter. The tables by identity: memory's is made
+# once, but a pawn can be given another memory.
 func _write_changed() -> void:
 	var pawn := manager.pawn
 	var context := pawn.ai
+	var memory := context.memory
+	var memory_table: Object = memory.table if memory else null
+	if memory_table != _memory_table or context.blackboard != _blackboard:
+		_memory_table = memory_table
+		_blackboard = context.blackboard
+		decider.set_tables(_row, _memory_table, _blackboard)
 	var owned := pawn.owned_tags
 	var tags_version := owned.version if owned else 0
 	if tags_version != _tags_version:

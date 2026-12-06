@@ -218,6 +218,7 @@ func decides_own_input() -> bool:
 
 
 ## True if a player controls this pawn. On a client, that's any player, not only this machine's.
+# The replay's C++ motion packer reads _has_player directly, which is much cheaper than calling this.
 func has_player() -> bool:
 	return _has_player
 

@@ -37,6 +37,12 @@ func prerequisites_met(_context: AIManager) -> bool:
 	return false
 
 
+## The state as plain data for the C++ decider ([code]AIDecider.add_state_set[/code]): "given" here, so C++ asks this node's
+## [method prerequisites_met]. AIIdleState and AIConditionState describe themselves as data.
+func describe() -> Dictionary:
+	return {"kind": "given"}
+
+
 ## Once, when the pawn enters this state.
 func enter(_context: AIManager) -> void:
 	pass

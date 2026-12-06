@@ -27,6 +27,11 @@ class TestChannel extends ReplayChannel:
 
 
 var _expected := {} # tick -> replay id -> [position, velocity, flags, move_input, held_actions]
+# Claude 2026-12-06 (simulation round 4): the motion and input channels both ways, C++ and GDScript, fed the same pawns each tick.
+var _twins: Array = [] # [C++ channel, GDScript channel, name]
+var _twin_ticks := 0
+var _twin_differ := {} # name -> ticks whose bytes differ
+var _twin_bytes := {} # name -> bytes written
 var _recorder: ReplayRecorder = null
 
 
@@ -139,6 +144,8 @@ func _scene_and_run() -> void:
 	var kept := DirAccess.get_files_at(FOLDER.path_join("host")).size()
 	_check(kept == 3, "older recordings are pruned to keep_recordings (%d files)" % kept)
 	TickDriver.after_tick.connect(_capture) # after the recorder's, so it sees what was recorded
+	_start_twins([standing, falling, leaving])
+	TickDriver.after_tick.connect(_write_twins)
 	var arriving: Pawn = null
 	var leaving_id := 0
 	var leaving_gone_tick := -1
@@ -159,6 +166,21 @@ func _scene_and_run() -> void:
 			45:
 				arriving = _pawn(Vector3(-2, 0.1, -2), "Arriving")
 				arriving_tick = TickDriver.tick
+				for twin: Array in _twins:
+					twin[0].pawn_added(arriving, 4)
+					twin[1].pawn_added(arriving, 4)
+			46:
+				# One leaves both twins on purpose too (the freed one above is left out by each, as the recorder's channels see it).
+				for twin: Array in _twins:
+					twin[0].pawn_removed(standing, 1)
+					twin[1].pawn_removed(standing, 1)
+			47:
+				for twin: Array in _twins:
+					twin[0].pawn_added(standing, 1)
+					twin[1].pawn_added(standing, 1)
+			72:
+				standing.controller_manager.move_input = Vector3(0.25, 0.0, -1.0)
+				standing.controller_manager.look_yaw = 7.5 # many turns round: wrapped when written
 			50:
 				source.active = false
 			60:
@@ -185,6 +207,8 @@ func _scene_and_run() -> void:
 	var falling_id := _recorder.get_replay_id(falling)
 	var arriving_id := _recorder.get_replay_id(arriving)
 	TickDriver.after_tick.disconnect(_capture)
+	TickDriver.after_tick.disconnect(_write_twins)
+	_check_twins()
 	_check(bytes_after_one_second > 200, "blocks are written while recording, on the writer's thread (%d bytes after 1.5 s)" % bytes_after_one_second)
 	# Claude 2026-11-16 (wider audit): a tick that isn't after the last one recorded (a client's clock jumping back) is left out.
 	var before_repeat := _recorder.get_ticks_recorded()
@@ -436,6 +460,50 @@ func _test_viewer(path: String, reader: ReplayReader) -> void:
 	_check(panel.contains("StatusManager/Health:current: 90.00") and panel.contains("blackboard/morale: 0.40") and panel.contains("tags: status.hit_immune"),
 		"and lists the selected pawn's recorded fields")
 	viewer.free()
+
+
+# Claude 2026-12-06 (simulation round 4): the twins of the motion and input channels, C++ (one call a tick, reading the nodes) and
+# GDScript, given the same pawns.
+func _start_twins(pawns: Array) -> void:
+	if not ClassDB.class_exists(&"ReplayInputPacker"):
+		return
+	var motion_gd := ReplayMotionChannel.new()
+	motion_gd.use_cpp_packing = false
+	var input_gd := ReplayInputChannel.new()
+	input_gd.use_cpp_packing = false
+	_twins = [[ReplayMotionChannel.new(), motion_gd, "motion"], [ReplayInputChannel.new(), input_gd, "input"]]
+	for twin: Array in _twins:
+		_twin_differ[twin[2]] = 0
+		_twin_bytes[twin[2]] = 0
+		for i in pawns.size():
+			twin[0].pawn_added(pawns[i], i + 1)
+			twin[1].pawn_added(pawns[i], i + 1)
+
+
+func _write_twins(_dt: float, tick: int) -> void:
+	var keyframe := _twin_ticks % 25 == 0
+	_twin_ticks += 1
+	for twin: Array in _twins:
+		var a := StreamPeerBuffer.new()
+		var b := StreamPeerBuffer.new()
+		twin[0].write_tick(tick, a, keyframe)
+		twin[1].write_tick(tick, b, keyframe)
+		_twin_bytes[twin[2]] += b.data_array.size()
+		if a.data_array != b.data_array:
+			_twin_differ[twin[2]] += 1
+
+
+func _check_twins() -> void:
+	if _twins.is_empty():
+		print("  (no C++ library: the channels' twins aren't compared)")
+		return
+	for twin: Array in _twins:
+		var channel_name: String = twin[2]
+		_check(_twin_differ[channel_name] == 0 and _twin_bytes[channel_name] > _twin_ticks * 2,
+			"the %s channel writes the same bytes in C++ (from the nodes, one call a tick) and GDScript (%d of %d ticks differ, %d bytes)"
+				% [channel_name, _twin_differ[channel_name], _twin_ticks, _twin_bytes[channel_name]])
+		twin[0].end()
+		twin[1].end()
 
 
 func _capture(_dt: float, tick: int) -> void:

@@ -309,6 +309,16 @@ func describe() -> Dictionary:
 	}
 
 
+## The C++ decider's bridge where this pawn decides in C++, else null, settled first: the first time, and again only when something
+## changes where it decides (its brain, its decides_in, a switch). The state update asks it too, before the decision.
+func placed_decider() -> AIDeciderBridge:
+	var placement := AIDeciderBridge.placement_version()
+	if _placed_version != placement:
+		_placed_version = placement
+		cpp_decider = AIDeciderBridge.make_for(self)
+	return cpp_decider
+
+
 ## Makes the waiting decision ([method AIManager.request_decision]) and starts what it chose. record: filled in while
 ## [member decision_listener] is set (null: made here). Twin of C++ [code]AIDecider[/code]: same steps, a change goes in both.
 func decide(tick: int, record: AIDecisionRecord = null) -> void:
@@ -322,11 +332,7 @@ func decide(tick: int, record: AIDecisionRecord = null) -> void:
 		return
 	if record == null and decision_listener.is_valid():
 		record = AIDecisionRecord.new()
-	# Where it decides is settled the first time, and again only when something changes it: its brain, its decides_in, a switch.
-	var placement := AIDeciderBridge.placement_version()
-	if _placed_version != placement:
-		_placed_version = placement
-		cpp_decider = AIDeciderBridge.make_for(self)
+	placed_decider()
 	# The inputs the conditions read start afresh, each worked out when first read (scaling spec 6.2), unless the state update just
 	# before kept them (AIInputs.keep_for_decision). A record needs them all. After the modifiers, whose granted tags the inputs' keep
 	# rule looks at.
