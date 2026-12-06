@@ -36,6 +36,7 @@ const NOT_ROLLED_BACK := {
 	# Worked out fresh every tick from rolled-back state (Pawn._can_sleep: "nothing remembered"); kept for readouts.
 	"Pawn:is_sleeping": "worked out each tick",
 	"AbilityManager:_records": "the ability section as last pushed or loaded, which is the rolled-back entry itself (ability_records)",
+	"AbilityManager:_cues": "the cue section as last pushed or loaded, made from the ability section; the entry itself (ability_cues). Claude 2026-12-06 (R2)",
 	"AbilityManager:_record_of": "each ability's last record, built from fields that roll back, to make the section; set again by a load",
 	"Pawn:facing": "yaw and pitch, which roll back, read as one direction: it holds no state of its own (Claude 2026-11-29, step 9g)",
 	# Claude 2026-11-22: read once from the pawn's collision shape, which doesn't change in play (the crowd mover asks for it).

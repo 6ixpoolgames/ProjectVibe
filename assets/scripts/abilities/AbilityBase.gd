@@ -201,6 +201,8 @@ var _record_encodings: Array[StringName] = []
 var _record_targets: Array[Object] = [] # per field: the ability or the step that holds it
 var _record_properties: Array[StringName] = [] # per field: the property's name on that object
 var _loading_record := false # applying a loaded record: its setters don't mark it changed again
+# Where started_at, ends_at and timeline_state are among its record's fields (-1: not there), for its cue record (make_cue_record).
+var _cue_fields := PackedInt32Array([-1, -1, -1])
 ## True if some field of its record is read from its node rather than pushed by a setter ([method get_rollback_properties], its own
 ## or a step's, such as a sweep's world anchor): only such an ability is read again each tick it runs. Set by [method prepare_record].
 var record_reads_nodes := false
@@ -463,6 +465,7 @@ func prepare_record() -> void:
 		_record_targets.append(targets[i])
 		_record_properties.append(StringName(field.substr(field.find("/") + 1)) if targets[i] != self else StringName(field))
 	record_reads_nodes = listed.size() > pushed_count
+	_cue_fields = PackedInt32Array([_record_fields.find("started_at"), _record_fields.find("ends_at"), _record_fields.find("timeline_state")])
 
 
 ## Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its
@@ -481,6 +484,27 @@ func make_record() -> Array:
 			value = rounded
 		record.append(StateEncoding.copy_value(value))
 	return record
+
+
+## Its cue record, from its record (a [method make_record]): [code][name, origin uid, source, started_at, ends_at, timeline_state][/code],
+## with -1 and an empty timeline_state where it has no such field. What a client that only draws the pawn is sent instead of the record
+## (bandwidth R2): all its animation, effects and death read (when it started and ends, which step runs since when), and no cooldowns,
+## charges, buffers or hit lists.
+func make_cue_record(record: Array) -> Array:
+	var cue: Array = [record[0], record[1], record[2], -1, -1, PackedInt32Array()]
+	for k in 3:
+		if _cue_fields[k] >= 0 and _cue_fields[k] + 3 < record.size():
+			cue[3 + k] = record[_cue_fields[k] + 3]
+	return cue
+
+
+## Puts a loaded cue record's values back ([method make_cue_record]), through the same setters as [method apply_record].
+func apply_cue_record(cue: Array) -> void:
+	_loading_record = true
+	for k in 3:
+		if _cue_fields[k] >= 0 and 3 + k < cue.size():
+			_write_field(_cue_fields[k], StateEncoding.copy_value(cue[3 + k]))
+	_loading_record = false
 
 
 ## Puts a loaded record's values back (a rollback, a snapshot). Its setters run, so timers and tags follow, without marking it changed.

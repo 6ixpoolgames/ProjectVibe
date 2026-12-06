@@ -79,10 +79,23 @@ var ability_records: Array:
 		return _records
 	set(value):
 		_load_records(value)
+## The cue section (bandwidth R2): a cue record per granted ability, in the ability section's order ([method AbilityBase.make_cue_record]).
+## With [member NetworkSessionSingleton.ability_cues_for_followers] on, a client that only draws the pawn gets this instead of
+## [member ability_records] (owner_only, for its owner and clients that predict it): what animation, effects and death read. Loading it
+## on a pawn this machine only draws makes the abilities match, as [member ability_records] does, with the cue fields set; on one it
+## simulates it does nothing, the ability section being the source there.
+var ability_cues: Array:
+	get:
+		_flush_records()
+		return _cues
+	set(value):
+		_load_cues(value)
 ## Ticks a revoked ability's node is kept, switched off, before it's freed: the rollback history's depth, so a rollback can bring it back.
 const REVOKED_KEPT_TICKS := 64
 const RECORDS_KEY := "ability_records"
+const CUES_KEY := "ability_cues"
 var _records: Array = []
+var _cues: Array = [] # the cue section, made from _records at each flush that changes it (only with the cue entry registered)
 var _dirty := {} # ability -> true: its record is built again at the next flush
 var _record_of := {} # ability name -> its last record
 var _records_pushed := false # the store has the section (the pawn's tick state took the entry)
@@ -1086,11 +1099,54 @@ func _flush_records() -> void:
 		if key != null:
 			_tick_state.push_value(key, _records)
 			_records_pushed = true
+		var cues_key: Variant = _pushed_keys.get(StringName(CUES_KEY))
+		if cues_key != null:
+			# Pushed only when a cue field changed: a cooldown or a charge changes the records, not the cues.
+			var cues: Array = []
+			cues.resize(_records.size())
+			for i in _records.size():
+				var ability := get_node_or_null(NodePath(String(_records[i][0]))) as AbilityBase
+				cues[i] = ability.make_cue_record(_records[i]) if ability else [_records[i][0], _records[i][1], _records[i][2], -1, -1, PackedInt32Array()]
+			if cues != _cues:
+				_cues = cues
+				_tick_state.push_value(cues_key, _cues)
 
 
 # A loaded section (a rollback, a snapshot, a replay seek): the abilities are made to match it. A granted ability not here yet is built
 # from its origin; one not in it is switched off; each listed one takes its record's values.
 func _load_records(section: Array) -> void:
+	_match_section(section)
+	for record: Variant in section:
+		if record is Array and (record as Array).size() >= 3:
+			var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
+			if ability and ability.granted:
+				ability.apply_record(record)
+				_record_of[String(record[0])] = StateEncoding.copy_value(record)
+	_records = StateEncoding.copy_value(section)
+	_dirty.clear()
+	_granted_changed = true # the loaded names may differ from those the last flush sorted
+
+
+# A loaded cue section (ability_cues): on a pawn this machine only draws, the abilities are made to match it as for the ability section,
+# then each listed one takes its cue fields. Elsewhere (the server, a predicted or owned pawn, a rollback there) the ability section
+# is loaded too and is the source, so this does nothing: the cues are only made from it.
+func _load_cues(section: Array) -> void:
+	if _tick_state == null or _tick_state.rollback_mode != TickStateComponent.RollbackMode.FOLLOW_SERVER:
+		return
+	_match_section(section)
+	for cue: Variant in section:
+		if cue is Array and (cue as Array).size() >= 6:
+			var ability := get_node_or_null(NodePath(String(cue[0]))) as AbilityBase
+			if ability and ability.granted:
+				ability.apply_cue_record(cue)
+	_cues = StateEncoding.copy_value(section)
+	_dirty.clear()
+	_granted_changed = true
+
+
+# Makes the granted abilities match a loaded section's names (the ability section's or the cue section's: both start with name, origin
+# uid and source): one not here yet is built from its origin, one not in it is switched off.
+func _match_section(section: Array) -> void:
 	var listed := {}
 	var gathered := false
 	for record: Variant in section:
@@ -1118,15 +1174,6 @@ func _load_records(section: Array) -> void:
 			gathered = true
 	if gathered:
 		_collect_abilities()
-	for record: Variant in section:
-		if record is Array and (record as Array).size() >= 3:
-			var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
-			if ability and ability.granted:
-				ability.apply_record(record)
-				_record_of[String(record[0])] = StateEncoding.copy_value(record)
-	_records = StateEncoding.copy_value(section)
-	_dirty.clear()
-	_granted_changed = true # the loaded names may differ from those the last flush sorted
 
 
 # An ability from a definition or a premade scene, not yet in the tree: named, with its origin noted.
@@ -1198,7 +1245,14 @@ func _register_rollback_state() -> void:
 	var manager_path := String(pawn.get_path_to(self))
 	# Every ability's state in one pushed entry, the ability section, so abilities can be granted and revoked in play.
 	_pushed_keys[StringName(RECORDS_KEY)] = "%s:%s" % [manager_path, RECORDS_KEY]
-	entries.append("%s:%s pushed" % [manager_path, RECORDS_KEY])
+	# Bandwidth R2: with ability cues for followers, the section goes to clients that simulate the pawn, and a cue section (unsaved:
+	# it's made from the section) to those that only draw it. Every machine must agree (the handshake compares the entries).
+	if NetworkSession.ability_cues_for_followers:
+		entries.append("%s:%s pushed owner_only" % [manager_path, RECORDS_KEY])
+		_pushed_keys[StringName(CUES_KEY)] = "%s:%s" % [manager_path, CUES_KEY]
+		entries.append("%s:%s pushed unsaved followers_only" % [manager_path, CUES_KEY])
+	else:
+		entries.append("%s:%s pushed" % [manager_path, RECORDS_KEY])
 	_tick_state = tick_state
 	for ability in _abilities:
 		_dirty[ability] = true

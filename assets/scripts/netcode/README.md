@@ -116,6 +116,7 @@ NetworkSession.spawn("pawn", peer_id, Vector3(0, 1, 0))   # on the server, when 
 | `packet_compression` | `NetworkSession` | none | ENet's compression of every packet, the same on both ends (off: packets are packed by the game, with the C++ library: snapshot parts on the job workers, ~33% fewer bytes, sent as `PACKED`) |
 | `send_rate_near_distance` | `NetworkSession` | 15 m | Within this of what a client views (weighted by facing), an entity goes in every snapshot |
 | `send_rate_far_distance` | `NetworkSession` | 40 m | From this on, an entity goes every `slowest_send_seconds` |
+| `ability_cues_for_followers` | `NetworkSession` | on | A client that only draws a pawn gets its ability cues (which ability started and ends when, which step runs) instead of its full ability section, which goes only to clients that simulate it; every machine must agree |
 | `slowest_send_seconds` | `NetworkSession` | 0.067 s | The longest between a far entity's updates: as many snapshots as fit in it (4 at 60 a second, 5 at 80); below one snapshot's time turns send rates off |
 | `snapshot_bytes_per_second` | `NetworkSession` | 512 KB | Snapshot bytes a client gets a second at most; what doesn't fit waits for the next snapshot |
 | `enet_throttle` | `NetworkSession` | off | ENet's own packet throttle, which drops unreliable packets when the round trip rises |

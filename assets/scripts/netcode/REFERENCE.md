@@ -515,11 +515,12 @@ Add it as a child of the entity and list property names in the inspector: `input
 "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
 "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
+"ability_cues followers_only"      # sent only to clients that only draw it (a cosmetic summary of an owner_only entry)
 "_debug_counter server_only"       # rolled back and recorded, never sent
 "_path_cache unsaved"              # rolled back, but not written to save files (derived; a load works it out again)
 ```
 
-Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_load/REFERENCE.md#savegame)); `unsaved` leaves one out. Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
+Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_load/REFERENCE.md#savegame)); `unsaved` leaves one out. Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly, COND_SimulatedOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets nothing for a followers_only one. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
 
 ### Settings and properties
 
@@ -555,6 +556,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `SendTo.EVERYONE = 0`
 - `SendTo.OWNER_ONLY = 1`
 - `SendTo.SERVER_ONLY = 2`
+- `SendTo.FOLLOWERS_ONLY = 3`
 - `UNWRITTEN = &"__tick_state_unwritten__"`: In the follow cache, a value this component hasn't written, or can't be sure of any more.
 
 ### Functions

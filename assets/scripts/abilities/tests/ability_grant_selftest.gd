@@ -26,6 +26,7 @@ func _ready() -> void:
 	add_child(floor_body)
 	await _test_grant_and_revoke()
 	await _test_load_follows_the_section()
+	await _test_cue_section_for_followers() # Claude 2026-12-06 (bandwidth R2)
 	await _test_sets_and_replacing()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -65,6 +66,51 @@ func _test_grant_and_revoke() -> void:
 	await _ticks(2)
 	_check(not pawn.owned_tags.has(&"status.has_ammo.ranged"), "and revoking it takes the tag away")
 	pawn.queue_free()
+	await get_tree().physics_frame
+
+
+# Claude 2026-12-06 (bandwidth R2): a client that only draws a pawn gets its cue section instead of its ability section. Loaded on a
+# pawn it follows, the abilities match (built from their origin, the same ones granted) with the fields animation, effects and death
+# read; on a pawn it simulates, loading cues does nothing. The sections go to the right clients (owner_only, followers_only).
+func _test_cue_section_for_followers() -> void:
+	var pawn := await _make_pawn(Vector3(15, 0.1, 0))
+	var manager := pawn.ability_manager
+	manager.grant_ability(load(SMASH), &"pickup")
+	await _ticks(1)
+	var records: Array = manager.ability_records
+	var cues: Array = (manager.ability_cues as Array).duplicate(true)
+	var shaped := cues.size() == records.size()
+	for i in cues.size():
+		shaped = shaped and (cues[i] as Array).size() == 6 and cues[i][0] == records[i][0] and cues[i][1] == records[i][1] and cues[i][2] == records[i][2]
+	_check(shaped and not cues.is_empty(), "the cue section has a cue record per ability: name, origin, source, started_at, ends_at, timeline_state")
+	var state := manager._tick_state
+	var records_at: int = state._state_index.get(manager._pushed_keys[&"ability_records"], -1)
+	var cues_at: int = state._state_index.get(manager._pushed_keys[&"ability_cues"], -1)
+	_check(records_at >= 0 and cues_at >= 0 and state.get_hidden_entries(false).has(records_at) and not state.get_hidden_entries(false).has(cues_at)
+		and state.get_hidden_entries(true).has(cues_at) and not state.get_hidden_entries(true).has(records_at),
+		"the ability section goes only to clients that simulate the pawn, the cue section only to those that draw it")
+	# A pawn this machine only draws, given the cues, with Death running and the smash started.
+	var other := await _make_pawn(Vector3(20, 0.1, 0))
+	other.ability_manager._tick_state.rollback_mode = TickStateComponent.RollbackMode.FOLLOW_SERVER
+	var now: int = TickDriver.tick
+	for cue: Array in cues:
+		if cue[0] == "Death":
+			cue[3] = now
+			cue[4] = now + 1000
+		elif cue[0] == "HeavySmash":
+			cue[3] = now - 5
+	other.ability_manager.ability_cues = cues
+	var built := other.ability_manager.get_node_or_null("HeavySmash") as AbilityBase
+	_check(built != null and built.granted and built.definition == load(SMASH) and other.ability_manager.get_abilities().has(built),
+		"a pawn it only draws, given the cues, builds the ability from its origin")
+	_check(built != null and built.started_at == now - 5, "and takes its cue fields (started_at %d)" % (built.started_at if built else -1))
+	_check(other.is_dead(), "and Death's ends_at makes it dead, as the full section did")
+	# On a pawn this machine simulates, the cues are only made from the section: loading them changes nothing.
+	var before := manager.ability_records.duplicate(true)
+	manager.ability_cues = cues
+	_check(manager.ability_records == before and not pawn.is_dead(), "loading cues on a pawn it simulates does nothing")
+	pawn.queue_free()
+	other.queue_free()
 	await get_tree().physics_frame
 
 
