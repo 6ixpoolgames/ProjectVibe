@@ -11,7 +11,7 @@ class_name NetPackets
 extends RefCounted
 
 ## Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
-const PROTOCOL_VERSION := 13
+const PROTOCOL_VERSION := 14
 
 ## Packet types, the first byte of every packet. New types go at the end, so numbers don't move. ACK says which snapshot parts a client read.
 ## MATCH_STATE: the server's match start (loading, countdown, begun) or a hold in play (busy, waiting for players) for its clients;

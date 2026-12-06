@@ -27,6 +27,7 @@ func _ready() -> void:
 	await _test_grant_and_revoke()
 	await _test_load_follows_the_section()
 	await _test_cue_section_for_followers() # Claude 2026-12-06 (bandwidth R2)
+	await _test_indexed_cues() # Claude 2026-12-07 (C11)
 	await _test_sets_and_replacing()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -78,10 +79,15 @@ func _test_cue_section_for_followers() -> void:
 	manager.grant_ability(load(SMASH), &"pickup")
 	await _ticks(1)
 	var records: Array = manager.ability_records
-	var cues: Array = (manager.ability_cues as Array).duplicate(true)
+	# Claude 2026-12-07 (C11): written out (the starting abilities go by index in the section as sent).
+	var cues: Array = manager._written_out((manager.ability_cues as Array).duplicate(true))
 	var shaped := cues.size() == records.size()
-	for i in cues.size():
-		shaped = shaped and (cues[i] as Array).size() == 6 and cues[i][0] == records[i][0] and cues[i][1] == records[i][1] and cues[i][2] == records[i][2]
+	var record_of := {} # by name: the cue section is sorted by its names as sent (C11), the ability section by the real ones
+	for record: Array in records:
+		record_of[record[0]] = record
+	for cue: Array in cues:
+		var record: Array = record_of.get(cue[0], [])
+		shaped = shaped and cue.size() == 6 and record.size() >= 3 and cue[1] == record[1] and cue[2] == record[2]
 	_check(shaped and not cues.is_empty(), "the cue section has a cue record per ability: name, origin, source, started_at, ends_at, running steps")
 	var state := manager._tick_state
 	var records_at: int = state._state_index.get(manager._pushed_keys[&"ability_records"], -1)
@@ -189,9 +195,65 @@ func _test_sets_and_replacing() -> void:
 	await get_tree().physics_frame
 
 
-func _make_pawn(at: Vector3) -> Pawn:
+# Claude 2026-12-07 (C11): the abilities a unit starts with (its body's and its definition's) go in its cue section by their index in
+# that list, with a check of their name; a drawn copy writes them out again, and a record whose check doesn't fit is left out, never
+# read as another ability.
+func _test_indexed_cues() -> void:
+	var archer: PawnDefinition = load("res://assets/scripts/resources/units/archer.tres")
+	var pawn := await _make_pawn(Vector3(25, 0.1, 0), archer)
+	var manager := pawn.ability_manager
+	manager.grant_ability(load(SMASH), &"pickup")
+	await _ticks(1)
+	var cues: Array = (manager._cues_of_section() as Array).duplicate(true)
+	var indexed := 0
+	var named_smash := false
+	for cue: Array in cues:
+		if AbilityManager.indexed_cue_index(cue) >= 0:
+			indexed += 1
+		elif cue[0] == "HeavySmash":
+			named_smash = cue[2] == &"pickup" and cue[1] == ResourceLoader.get_resource_uid(SMASH)
+	var own: int = manager._starting.size()
+	var from_definition: bool = manager._starting.any(func(s: Array) -> bool: return StringName(s[2]) == archer.source())
+	_check(own > 1 and from_definition and indexed == own and named_smash,
+		"the %d abilities it started with (its definition's too) go by index, a picked-up one keeps its name, origin and source (%d indexed)" % [own, indexed])
+	var other := await _make_pawn(Vector3(30, 0.1, 0), archer)
+	other.ability_manager._tick_state.rollback_mode = TickStateComponent.RollbackMode.FOLLOW_SERVER
+	var first: Array = manager._starting[0]
+	var now: int = TickDriver.tick
+	for cue: Array in cues:
+		if AbilityManager.indexed_cue_index(cue) == 0:
+			cue[3] = now
+	other.ability_manager.ability_cues = cues
+	var drawn := other.ability_manager.get_node_or_null(NodePath(String(first[0]))) as AbilityBase
+	var smash := other.ability_manager.get_node_or_null(^"HeavySmash") as AbilityBase
+	_check(drawn != null and drawn.granted and drawn.started_at == now and drawn.grant_source == StringName(first[2]) and smash != null and smash.granted,
+		"a drawn copy writes them out again: %s started where the cue says, with its own source" % first[0])
+	# A section patch (how a delta carries it) matches records by name: each indexed record has its own, so one start patches one record.
+	var later: Array = cues.duplicate(true)
+	for cue: Array in later:
+		if AbilityManager.indexed_cue_index(cue) == 1:
+			cue[3] = now + 5
+	var patch: Array = NetDeltas.record_patch(later, cues)
+	var rebuilt: Variant = NetDeltas.apply_record_patch(cues, patch)
+	_check((patch[1] as Array).size() == 1 and (patch[2] as Array).is_empty() and (patch[3] as Array).is_empty() and rebuilt == later,
+		"a section patch over indexed records changes only the one that started, and rebuilds the section exactly")
+	var refused_before := int(NetworkSession.stats.get("cue_records_refused", 0))
+	var tampered: Array = cues.duplicate(true)
+	for cue: Array in tampered:
+		if AbilityManager.indexed_cue_index(cue) == 0:
+			cue[1] = int(cue[1]) ^ 1 # its name check no longer fits
+	other.ability_manager.ability_cues = tampered
+	_check(int(NetworkSession.stats.get("cue_records_refused", 0)) == refused_before + 1 and not drawn.granted,
+		"a record whose name check doesn't fit is left out (that ability goes off), never read as another")
+	pawn.queue_free()
+	other.queue_free()
+	await _ticks(1)
+
+
+func _make_pawn(at: Vector3, definition: PawnDefinition = null) -> Pawn:
 	var pawn: Pawn = load(PAWN_SCENE).instantiate()
 	pawn.position = at
+	pawn.definition = definition
 	pawn.skip_default_parts = NO_AI
 	add_child(pawn)
 	await _ticks(2)

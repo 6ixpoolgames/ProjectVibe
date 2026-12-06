@@ -38,6 +38,8 @@
 ##                   server's rows add the sending cost per client. --viewer=fight|wander|edge|mixed, --latency-ms=N and --loss=F go
 ##                   to the swarm (see net_swarm.gd). Use --dedicated, so the server is only a server
 ##   --real-clients=N  Claude 2026-12-04: the same as --clients=N
+##   --introductions=PER,TOTAL  Claude 2026-12-07 (C11): NetworkSession.max_introductions_per_tick and _total_per_tick on every machine
+##                   (the server's count), to compare how joins spread
 ##   --send-rates=NEAR,FAR,SLOWEST  Claude 2026-12-04: NetworkSession's send rates by distance (send_rate_near_distance,
 ##                   send_rate_far_distance, and SLOWEST snapshots as slowest_send_seconds) on every machine; the server's rows then add the fight's spread
 ##                   per client (entities within 15 and 30 m of its viewer, and how many fall in each send interval), as they do without it
@@ -96,6 +98,7 @@ var _snapshot_rate := 0 # Claude 2026-12-04: NetworkSession.snapshot_rate on eve
 var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
 var _fake_clients := 0 # Claude 2026-12-04 (C1): fake clients in one swarm process (net_swarm.tscn), beside the real ones
 var _swarm_args := PackedStringArray() # Claude 2026-12-04 (C1): --viewer=, --latency-ms=, --loss=, for the swarm only
+var _introductions: Array = [] # Claude 2026-12-07 (C11): [per client, in all] introductions a tick (--introductions=); empty: the game's own
 var _send_rates: Array = [] # Claude 2026-12-04: [near m, far m, slowest interval] for NetworkSession's send rates (--send-rates=); empty: the game's own
 var _tick_started_usec := 0 # Claude 2026-12-04 (C5 step C): when this tick began, for the worst tick in a row
 var _worst_tick_usec := 0
@@ -145,6 +148,11 @@ func _ready() -> void:
 			_pass_on.append(argument)
 		elif argument.begins_with("--compression="): # Claude 2026-11-30
 			_compression = argument.trim_prefix("--compression=")
+			_pass_on.append(argument)
+		elif argument.begins_with("--introductions="): # Claude 2026-12-07 (C11)
+			var counts := argument.trim_prefix("--introductions=").split(",")
+			if counts.size() == 2:
+				_introductions = [int(counts[0]), int(counts[1])]
 			_pass_on.append(argument)
 		elif argument.begins_with("--send-rates="): # Claude 2026-12-04
 			var dials := argument.trim_prefix("--send-rates=").split(",")
@@ -353,6 +361,9 @@ func _play() -> void:
 		NetworkSession.snapshot_interval_ticks = maxi(1, roundi(float(TickDriver.get_tick_rate()) / _snapshot_rate))
 	if _compression != "":
 		NetworkSession.packet_compression = modes.get(_compression, 0)
+	if not _introductions.is_empty(): # Claude 2026-12-07 (C11): only the server's count, set everywhere for one rule
+		NetworkSession.max_introductions_per_tick = _introductions[0]
+		NetworkSession.max_introductions_total_per_tick = _introductions[1]
 	if not _send_rates.is_empty(): # Claude 2026-12-04: only the server's count, set everywhere for one rule
 		NetworkSession.send_rate_near_distance = _send_rates[0]
 		NetworkSession.send_rate_far_distance = _send_rates[1]
@@ -635,8 +646,8 @@ func _print_totals() -> void:
 		# Claude 2026-12-06 (R2): what the pawns it only draws were seen doing, to compare with the server's own count.
 		_row("        ability runs seen on pawns it draws: %d (%d steps)" % [_ability_runs.size(), _ability_steps.size()])
 		# Claude 2026-12-06 (C7): deltas that couldn't be rebuilt, and why (NetSnapshotReceiver.delta_failures), and parts that came late.
-		_row("        deltas the client couldn't rebuild %d %s, snapshot parts that came late %d" % [stats.deltas_without_baseline,
-			NetworkSession.snapshot_receiver.delta_failures, NetworkSession.snapshot_receiver.late_parts])
+		_row("        deltas the client couldn't rebuild %d %s, snapshot parts that came late %d, cue records refused %d" % [stats.deltas_without_baseline,
+			NetworkSession.snapshot_receiver.delta_failures, NetworkSession.snapshot_receiver.late_parts, int(stats.get("cue_records_refused", 0))])
 	if NetworkSession.packet_filter is _BigPacketLog and (NetworkSession.packet_filter as _BigPacketLog).breakdown_on: # Claude 2026-12-04
 		var b: Dictionary = (NetworkSession.packet_filter as _BigPacketLog).breakdown
 		var all := maxi(int(b.header) + int(b.full_bytes) + int(b.delta_bytes), 1)
@@ -658,6 +669,12 @@ func _print_totals() -> void:
 			full_parts.append("%s %.0f bytes" % [name, float(in_full[name]) / maxi(b.full, 1)])
 		_row("        a full entity's values, on average: %s; full entities by kind: %s; deltas the client couldn't rebuild: %d; bad packets %d" % [
 			", ".join(full_parts), b.get("full_kinds", {}), NetworkSession.stats.get("deltas_without_baseline", 0), NetworkSession.stats.get("bad_packets", 0)])
+		# Claude 2026-12-07 (C11): how often an entity came in full again, and what that cost.
+		var first_fulls := int(b.full) - int(b.get("full_repeats_soon", 0)) - int(b.get("full_repeats_later", 0))
+		_row("        fulls again for an entity it had: within 30 ticks %d (%.0f%% of full bytes), later %d (%.0f%%); entities in full at least once %d, so %.2f fulls each" % [
+			b.get("full_repeats_soon", 0), 100.0 * int(b.get("full_repeats_soon_bytes", 0)) / maxi(int(b.full_bytes), 1),
+			b.get("full_repeats_later", 0), 100.0 * int(b.get("full_repeats_later_bytes", 0)) / maxi(int(b.full_bytes), 1),
+			first_fulls, float(b.full) / maxi(first_fulls, 1)])
 		# Claude 2026-12-06 (R3): the framing priced on this stream, the same parts written both ways.
 		_row("        framing (R3): parts %d bytes, %d before R3 (%.1f%%); packed %d, %d before (%.1f%%)" % [b.get("framed_raw", 0), b.get("before_raw", 0),
 			100.0 * (float(b.get("framed_raw", 0)) / maxf(b.get("before_raw", 1), 1.0) - 1.0), b.get("framed_packed", 0), b.get("before_packed", 0),
@@ -764,6 +781,14 @@ class _BigPacketLog:
 			if not item[0] & NetworkSessionSingleton.DELTA_ID_BIT:
 				breakdown.full += 1
 				breakdown.full_bytes += size
+				# Claude 2026-12-07 (C11): a full for an entity it already had one of: within 30 ticks, the server sending it again
+				# before this client acknowledged it; later, an entity that left its view and came back (or a resync).
+				var last_full: Dictionary = breakdown.get_or_add("last_full_tick", {})
+				if last_full.has(item[0]):
+					var repeat_key := "full_repeats_soon" if int(header.tick) - int(last_full[item[0]]) <= 30 else "full_repeats_later"
+					breakdown[repeat_key] = int(breakdown.get(repeat_key, 0)) + 1
+					breakdown[repeat_key + "_bytes"] = int(breakdown.get(repeat_key + "_bytes", 0)) + size
+				last_full[item[0]] = int(header.tick)
 				var full_entity: NetworkEntity = NetworkSession.get_entity(item[0])
 				if full_entity != null and full_entity.state != null:
 					var kinds: Dictionary = breakdown.get_or_add("full_kinds", {})

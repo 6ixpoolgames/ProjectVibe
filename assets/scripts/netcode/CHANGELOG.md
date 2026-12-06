@@ -19,6 +19,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-07
+
+- **Protocol 14** (C11): the cue section's records for the abilities a pawn started with go by index (abilities changelog, 2026-12-07). The wire format is unchanged (they're records with a one-character name); the bump keeps a build that would read them as names from joining. `NetPackets.PROTOCOL_VERSION` and NetCodec's both 14; DLL rebuilt.
+
 ## 2026-12-06
 
 - **`followers_only` (bandwidth R2).** A state entry word: sent only to clients that only draw the entity (Unreal's COND_SimulatedOnly), the counterpart of `owner_only`; `get_hidden_entries(true)` hides it (and `server_only`) from clients that simulate it. `NetworkSession.ability_cues_for_followers` (on): pawns send their ability section `owner_only` and a cue section `followers_only` (abilities' CHANGELOG). Every machine must agree (it changes the entries, which the handshake compares). `mass_battle_net_measure --full-ability-records` turns it off on every machine, and counts the ability runs and steps each machine sees (a client on the pawns it draws, the server on all).

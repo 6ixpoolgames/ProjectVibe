@@ -103,6 +103,11 @@ const CUES_KEY := "ability_cues"
 var _records: Array = []
 var _cues: Array = [] # the cue section, made from _records at each flush that changes it (only with the cue entry registered)
 var _cue_of := {} # ability name -> its last cue record, made only when its record changes
+const INDEXED_CUE_MAX := 30 # the highest index an indexed cue record's name (one control character, 1 to 31) carries
+const INDEXED_CUE_CHECK := 0x7FFF # its origin field: the low 15 bits of its real name's hash (two bytes on the wire)
+var _starting: Array = [] # [name, origin uid, source] of each ability it started with, by name
+var _starting_index := {} # name -> its index in _starting
+var _refused_warned := false
 var _cues_stale := false # a loaded section (a rollback) left _cue_of behind: the next flush that changes anything makes every cue again
 var _dirty := {} # ability -> true: its record is built again at the next flush
 var _record_of := {} # ability name -> its last record
@@ -165,6 +170,7 @@ func _ready() -> void:
 				ability.grant_source = pawn.definition.source()
 				add_child(ability)
 	_collect_abilities()
+	_note_starting_abilities()
 	_register_rollback_state()
 	if pawn:
 		pawn.gameplay_event_received.connect(_on_gameplay_event)
@@ -1094,7 +1100,7 @@ func _flush_records() -> void:
 			changed = true
 			# A cooldown or a charge changes the record, not the cue: compared in place before a cue record is made.
 			if cues_on and not _cues_stale and ability.cue_differs(record, last):
-				var cue: Array = ability.make_cue_record(record)
+				var cue: Array = _make_cue(ability, record)
 				if cue != _cue_of.get(record_name): # a timeline change that leaves its running entries as they were changes no cue
 					_cue_of[record_name] = cue
 					cues_changed = true
@@ -1131,12 +1137,12 @@ func _flush_records() -> void:
 			_cue_of.clear()
 			for record: Array in _records:
 				var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
-				_cue_of[String(record[0])] = ability.make_cue_record(record) if ability else [record[0], record[1], record[2], -1, -1, PackedInt32Array()]
+				_cue_of[String(record[0])] = _make_cue(ability, record) if ability else [record[0], record[1], record[2], -1, -1, PackedInt32Array()]
 		var cues: Array = []
 		cues.resize(_sorted_names.size())
 		for i in _sorted_names.size():
 			cues[i] = _cue_of.get(_sorted_names[i], [])
-		_cues = cues
+		_cues = _sorted_as_sent(cues)
 		_tick_state.push_value(cues_key, _cues)
 
 
@@ -1145,8 +1151,88 @@ func _cues_of_section() -> Array:
 	var cues: Array = []
 	for record: Array in _records:
 		var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
-		cues.append(ability.make_cue_record(record) if ability else [record[0], record[1], record[2], -1, -1, PackedInt32Array()])
-	return cues
+		cues.append(_make_cue(ability, record) if ability else [record[0], record[1], record[2], -1, -1, PackedInt32Array()])
+	return _sorted_as_sent(cues)
+
+
+# A cue section sorted by its records' names as sent (an indexed record's control character first), as a client rebuilding it from a
+# patch sorts it (NetDeltas.apply_record_patch, Godot's own sort): a patch names records by their index in the baseline, so both
+# sides must hold the same order.
+static func _sorted_as_sent(cues: Array) -> Array:
+	var by_name := {}
+	for cue: Array in cues:
+		if not cue.is_empty():
+			by_name[cue[0]] = cue
+	var names: Array = by_name.keys()
+	names.sort()
+	return names.map(func(cue_name: Variant) -> Array: return by_name[cue_name])
+
+
+# An ability's cue record as sent. One the pawn started with (its body scene's and its definition's, [member _starting]), under the
+# same origin and source, goes by its index in that list instead: its name is the one character [code]char(1 + index)[/code] (a
+# control character, which no ability's name starts with; one name each, as section patches match records by name), its origin the
+# low 15 bits of its real name's hash as a check, its source empty: about 6 bytes before its fields, against ~20 (bandwidth C11).
+# Both machines build a pawn from the same type and definition, so they start with the same list. Any other keeps its name, origin
+# and source.
+func _make_cue(ability: AbilityBase, record: Array) -> Array:
+	var cue := ability.make_cue_record(record)
+	var start: Variant = _starting_index.get(String(cue[0]))
+	if start == null or int(_starting[start][1]) != int(cue[1]) or StringName(_starting[start][2]) != StringName(cue[2]):
+		return cue
+	cue[1] = String(cue[0]).hash() & INDEXED_CUE_CHECK
+	cue[0] = String.chr(1 + int(start))
+	cue[2] = &""
+	return cue
+
+
+# A received cue section with its indexed records ([method _make_cue]) written out again: name, origin and source as the pawn started
+# with them. A record whose index or name check doesn't fit this machine's list is left out and counted
+# (NetworkSession.stats.cue_records_refused): never read as another ability.
+func _written_out(section: Array) -> Array:
+	var out: Array = []
+	for cue: Variant in section:
+		var index := indexed_cue_index(cue)
+		if index < 0:
+			out.append(cue)
+			continue
+		if index >= _starting.size() or (String(_starting[index][0]).hash() & INDEXED_CUE_CHECK) != int(cue[1]):
+			NetworkSession.stats["cue_records_refused"] = int(NetworkSession.stats.get("cue_records_refused", 0)) + 1
+			if not _refused_warned:
+				_refused_warned = true
+				push_warning("AbilityManager: a cue record names an ability this pawn didn't start with at that index; left out.")
+			continue
+		var whole: Array = (cue as Array).duplicate()
+		whole[0] = String(_starting[index][0])
+		whole[1] = int(_starting[index][1])
+		whole[2] = StringName(_starting[index][2])
+		out.append(whole)
+	return out
+
+
+## A cue record's index in the abilities its pawn started with, if it goes by one ([method _make_cue]: a name of one control
+## character), or -1.
+static func indexed_cue_index(cue: Variant) -> int:
+	if not (cue is Array and (cue as Array).size() >= 3 and typeof(cue[0]) == TYPE_STRING and (cue[0] as String).length() == 1):
+		return -1
+	var code := (cue[0] as String).unicode_at(0)
+	return code - 1 if code >= 1 and code <= INDEXED_CUE_MAX + 1 else -1
+
+
+# The abilities it starts with, by name: [name, origin uid, source] each, and their index by name ([method _make_cue]).
+func _note_starting_abilities() -> void:
+	_starting.clear()
+	_starting_index.clear()
+	var names: Array[String] = []
+	var of := {}
+	for child in get_children():
+		var ability := child as AbilityBase
+		if ability and ability.granted:
+			names.append(String(ability.name))
+			of[String(ability.name)] = [String(ability.name), ability.origin_uid, ability.grant_source]
+	names.sort()
+	for ability_name in names.slice(0, INDEXED_CUE_MAX + 1):
+		_starting_index[ability_name] = _starting.size()
+		_starting.append(of[ability_name])
 
 
 # A loaded section (a rollback, a snapshot, a replay seek): the abilities are made to match it. A granted ability not here yet is built
@@ -1176,8 +1262,9 @@ func _load_cues(section: Array) -> void:
 		return
 	# An empty section is a pawn with no abilities (a server revoked them all): they go off here too. A server never sends one it hasn't
 	# made: the entry's first value is made whole from the section (the getter), and becoming a server makes every cue again.
-	_match_section(section)
-	for cue: Variant in section:
+	var whole := _written_out(section)
+	_match_section(whole)
+	for cue: Variant in whole:
 		if cue is Array and (cue as Array).size() >= 6:
 			var ability := get_node_or_null(NodePath(String(cue[0]))) as AbilityBase
 			if ability and ability.granted:

@@ -239,6 +239,8 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `REVOKED_KEPT_TICKS = 64`: Ticks a revoked ability's node is kept, switched off, before it's freed: the rollback history's depth, so a rollback can bring it back.
 - `RECORDS_KEY = "ability_records"`
 - `CUES_KEY = "ability_cues"`
+- `INDEXED_CUE_MAX = 30`
+- `INDEXED_CUE_CHECK = 32767`
 
 ### Functions
 
@@ -283,6 +285,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `revoke(source: StringName) -> void`: Revokes every ability this source granted: each is switched off (a running one stops) and left out of the section; its node is freed once the rollback history has moved past it.
 - `revoke_set(source: StringName) -> void`: The same as `revoke()`: the abilities a set granted go with its source.
 - `ability_state_changed(ability: AbilityBase) -> void`: An ability's rolled-back state changed (`AbilityBase.push_state()`): its record is built again before the commit.
+- `indexed_cue_index(cue: Variant) -> int` *(static)*: A cue record's index in the abilities its pawn started with, if it goes by one (`_make_cue()`: a name of one control character), or -1.
 
 ## AbilitySet
 
