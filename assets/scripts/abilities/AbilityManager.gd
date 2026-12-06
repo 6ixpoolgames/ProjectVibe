@@ -1094,8 +1094,10 @@ func _flush_records() -> void:
 			changed = true
 			# A cooldown or a charge changes the record, not the cue: compared in place before a cue record is made.
 			if cues_on and not _cues_stale and ability.cue_differs(record, last):
-				_cue_of[record_name] = ability.make_cue_record(record)
-				cues_changed = true
+				var cue: Array = ability.make_cue_record(record)
+				if cue != _cue_of.get(record_name): # a timeline change that leaves its running entries as they were changes no cue
+					_cue_of[record_name] = cue
+					cues_changed = true
 	_dirty.clear()
 	if names_changed:
 		# Records of abilities no longer granted (revoked, or freed) leave the section. Only after a grant or revoke: a flush that only
@@ -1172,8 +1174,8 @@ func _load_records(section: Array) -> void:
 func _load_cues(section: Array) -> void:
 	if _tick_state == null or _tick_state.rollback_mode != TickStateComponent.RollbackMode.FOLLOW_SERVER:
 		return
-	if section.is_empty():
-		return # a server that hasn't made its cues yet (it wasn't one when the pawn was made): nothing to match, rather than all off
+	# An empty section is a pawn with no abilities (a server revoked them all): they go off here too. A server never sends one it hasn't
+	# made: the entry's first value is made whole from the section (the getter), and becoming a server makes every cue again.
 	_match_section(section)
 	for cue: Variant in section:
 		if cue is Array and (cue as Array).size() >= 6:

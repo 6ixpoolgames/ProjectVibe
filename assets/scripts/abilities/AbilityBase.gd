@@ -486,16 +486,48 @@ func make_record() -> Array:
 	return record
 
 
-## Its cue record, from its record (a [method make_record]): [code][name, origin uid, source, started_at, ends_at, timeline_state][/code],
-## with -1 and an empty timeline_state where it has no such field. What a client that only draws the pawn is sent instead of the record
+## Its cue record, from its record (a [method make_record]): [code][name, origin uid, source, started_at, ends_at, running][/code],
+## with -1 and an empty running list where it has no such field. What a client that only draws the pawn is sent instead of the record
 ## (bandwidth R2): all its animation, effects and death read (when it started and ends, which step runs since when), and no cooldowns,
-## charges, buffers or hit lists.
+## charges, buffers or hit lists. running is its timeline's running entries only, as [code][entry, origin][/code] pairs
+## ([method cue_timeline]): that's all a drawn pawn reads of its timeline (which step runs, and since when).
 func make_cue_record(record: Array) -> Array:
 	var cue: Array = [record[0], record[1], record[2], -1, -1, PackedInt32Array()]
-	for k in 3:
+	for k in 2:
 		if _cue_fields[k] >= 0 and _cue_fields[k] + 3 < record.size():
 			cue[3 + k] = record[_cue_fields[k] + 3]
+	if _cue_fields[2] >= 0 and _cue_fields[2] + 3 < record.size():
+		cue[5] = cue_timeline(record[_cue_fields[2] + 3])
 	return cue
+
+
+## A timeline's state ([member StepTimeline.state]: four numbers an entry) as its running entries only, [code][entry, origin][/code]
+## pairs (bandwidth, C9): a melee swing's 12-16 numbers become 2 while one step runs. [method full_timeline] makes it whole again.
+static func cue_timeline(state: PackedInt32Array) -> PackedInt32Array:
+	var running := PackedInt32Array()
+	for e in state.size() / 4:
+		if state[e * 4] >= 0 and state[e * 4 + 1] < 0: # started, not ended
+			running.append(e)
+			running.append(state[e * 4 + 3])
+	return running
+
+
+## A timeline's state whole again from its running entries ([method cue_timeline]), for [param entry_count] entries: those running
+## started at their origin (which is all a drawn pawn reads of them), the rest never started.
+static func full_timeline(running: PackedInt32Array, entry_count: int) -> PackedInt32Array:
+	var state := PackedInt32Array()
+	state.resize(entry_count * 4)
+	for e in entry_count:
+		state[e * 4] = -1
+		state[e * 4 + 1] = -1
+		state[e * 4 + 2] = 0
+		state[e * 4 + 3] = 0
+	for i in range(0, running.size() - 1, 2):
+		var e := running[i]
+		if e >= 0 and e < entry_count:
+			state[e * 4] = running[i + 1]
+			state[e * 4 + 3] = running[i + 1]
+	return state
 
 
 ## True if [param record]'s cue fields (started_at, ends_at, timeline_state) differ from [param last]'s, another of its records (null:
@@ -513,9 +545,11 @@ func cue_differs(record: Array, last: Variant) -> bool:
 ## Puts a loaded cue record's values back ([method make_cue_record]), through the same setters as [method apply_record].
 func apply_cue_record(cue: Array) -> void:
 	_loading_record = true
-	for k in 3:
+	for k in 2:
 		if _cue_fields[k] >= 0 and 3 + k < cue.size():
 			_write_field(_cue_fields[k], StateEncoding.copy_value(cue[3 + k]))
+	if _cue_fields[2] >= 0 and cue.size() >= 6 and cue[5] is PackedInt32Array:
+		_write_field(_cue_fields[2], full_timeline(cue[5], step_runner.entries.size()))
 	_loading_record = false
 
 

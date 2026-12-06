@@ -286,8 +286,16 @@ func _test_drawn_step_time() -> void:
 	NetworkSession.render_tick = float(TickDriver.tick - 10)
 	var drawn := a.step_ticks
 	var drawn_progress := a.progress()
+	# Claude 2026-12-06 (C9): a drawn pawn's cue carries only the running entries, [entry, origin]; applied, the step runs and its
+	# drawn time is the same.
+	var cue: Array = attack.make_cue_record(attack.make_record())
+	attack.apply_cue_record(cue)
+	var from_cue := a.step_ticks
+	var cue_running: bool = a.running
 	NetworkSession.render_tick = render_before
 	entity.role = role_before
+	_check((cue[5] as PackedInt32Array).size() == 2, "a cue's timeline is its running entries only, [entry, origin] (%s)" % str(cue[5]))
+	_check(cue_running and from_cue == drawn, "applied on a drawn pawn, the same step runs with the same drawn time (%d, was %d)" % [from_cue, drawn])
 	_check(a.running and own >= 15 and absi(drawn - (own - 10)) <= 1, "a pawn it only draws: a step's time counts from its drawn tick (%d drawn 10 ticks behind, %d on its own tick)" % [drawn, own])
 	_check(absf(drawn_progress - (float(own - 10) / 100.0)) < 0.02, "and so does its progress (%.3f)" % drawn_progress)
 	pawn.free()

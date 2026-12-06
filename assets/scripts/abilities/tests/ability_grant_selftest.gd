@@ -82,7 +82,7 @@ func _test_cue_section_for_followers() -> void:
 	var shaped := cues.size() == records.size()
 	for i in cues.size():
 		shaped = shaped and (cues[i] as Array).size() == 6 and cues[i][0] == records[i][0] and cues[i][1] == records[i][1] and cues[i][2] == records[i][2]
-	_check(shaped and not cues.is_empty(), "the cue section has a cue record per ability: name, origin, source, started_at, ends_at, timeline_state")
+	_check(shaped and not cues.is_empty(), "the cue section has a cue record per ability: name, origin, source, started_at, ends_at, running steps")
 	var state := manager._tick_state
 	var records_at: int = state._state_index.get(manager._pushed_keys[&"ability_records"], -1)
 	var cues_at: int = state._state_index.get(manager._pushed_keys[&"ability_cues"], -1)
@@ -122,6 +122,24 @@ func _test_cue_section_for_followers() -> void:
 	var before := manager.ability_records.duplicate(true)
 	manager.ability_cues = cues
 	_check(manager.ability_records == before and not pawn.is_dead(), "loading cues on a pawn it simulates does nothing")
+	# Claude 2026-12-06 (C9): a pawn made before its machine hosts still has its real cues stored (the entry's first value is made
+	# whole), and becoming a server makes them all once; so an empty section is never "not made yet", and a follower given one (a
+	# server revoked every ability) switches them all off.
+	var stored: Variant = state.get_state_values(TickDriver.tick)[cues_at] if state.has_state(TickDriver.tick) else null
+	_check(stored is Array and not (stored as Array).is_empty(), # its first value: a grant since, offline, waits for its first flush as a server
+		"a pawn made before its machine hosts has a real cue section stored from the start (%d cues; %d abilities now)" % [(stored as Array).size() if stored is Array else -1, records.size()])
+	var mode_before := NetworkSession._mode
+	NetworkSession._mode = NetworkSessionSingleton.Mode.SERVER
+	manager._flush_records()
+	var made_as_server := not manager._cues_stale and (manager._cues as Array).size() == records.size()
+	NetworkSession._mode = mode_before
+	_check(made_as_server, "and becoming a server makes every cue at its first flush")
+	other.ability_manager.ability_cues = []
+	var left_on := 0
+	for ability in other.ability_manager.get_children():
+		if ability is AbilityBase and (ability as AbilityBase).granted:
+			left_on += 1
+	_check(left_on == 0, "an empty cue section on a pawn it draws switches every ability off (%d left on)" % left_on)
 	pawn.queue_free()
 	other.queue_free()
 	await get_tree().physics_frame
