@@ -6,17 +6,47 @@
 ## [br]
 ## A record, 20 bytes: move input (3 × half), look yaw (half), look pitch (half), held actions (u64, bits from [InputActions]),
 ## view ticks behind (half). Read back as [code]{move_input: Vector3, look_yaw, look_pitch, held_actions: int, view_ticks_behind}[/code].
+## [br]
+## Twin parity: the whole tick runs in C++ ([code]ReplayInputPacker[/code], navcore library: reading each pawn's controller manager,
+## comparing and packing, in one call) with the same bytes as the GDScript here, which is used with [member use_cpp_packing] off or no
+## library. The replay selftest records the same pawns both ways and compares the bytes.
 ## Design: replay spec 1.
 class_name ReplayInputChannel
 extends ReplayEntityChannel
 
 const ID := 2
 
+## Read and pack in C++ when the library is there. Set it before recording starts: the two keep their own last-written record.
+var use_cpp_packing := true
+var _packer: Object = null # the C++ packer, made on first use
+
 
 func _init() -> void:
 	channel_id = ID
 	channel_name = "input"
 	version = 1
+
+
+func write_tick(tick: int, out: StreamPeerBuffer, keyframe: bool) -> void:
+	if use_cpp_packing and ClassDB.class_exists(&"ReplayInputPacker"):
+		if _packer == null:
+			_packer = ClassDB.instantiate(&"ReplayInputPacker")
+		out.put_data(_packer.pack_pawns(_instance_ids, _replay_ids, keyframe))
+		return
+	super(tick, out, keyframe)
+
+
+# The C++ packer keeps its own record of what was last written, so it forgets pawns too.
+func pawn_removed(pawn: Pawn, id: int) -> void:
+	super(pawn, id)
+	if _packer:
+		_packer.forget(id)
+
+
+func end() -> void:
+	if _packer:
+		_packer.clear()
+	super()
 
 
 # Compared value by value, without building a list: this runs for every pawn every tick.

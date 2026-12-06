@@ -168,7 +168,7 @@ int AIDecider::add_brain(const Dictionary &description, const String &key) {
 		// Conditions only for the scorer that reads them: a "given" behaviour may have a condition of a kind C++ doesn't know, which is
 		// why GDScript answers for it.
 		const bool judged_here = behaviour.scorer == Scorer::CONDITIONS;
-		if (judged_here && !add_conditions(entry.get("conditions", Array()), brain, behaviour.first_condition, behaviour.condition_count)) {
+		if (judged_here && !add_conditions(entry.get("conditions", Array()), brain.conditions, behaviour.first_condition, behaviour.condition_count)) {
 			return -1;
 		}
 		const Variant gate = entry.get("tag_requirements", Variant());
@@ -225,7 +225,7 @@ int AIDecider::add_brain(const Dictionary &description, const String &key) {
 	return number;
 }
 
-bool AIDecider::add_conditions(const Array &list, Brain &brain, int &first, int &count) {
+bool AIDecider::add_conditions(const Array &list, std::vector<Condition> &conditions, int &first, int &count) {
 	// Children first (an "any" condition's own list goes in before it), then this list's conditions next to each other.
 	std::vector<Condition> these;
 	for (int64_t i = 0; i < list.size(); ++i) {
@@ -248,7 +248,7 @@ bool AIDecider::add_conditions(const Array &list, Brain &brain, int &first, int 
 			condition.salt_slot = int(described.get("salt_slot", -1));
 		} else if (kind == "any" || kind == "all") {
 			condition.kind = kind == "any" ? ConditionKind::ANY : ConditionKind::ALL;
-			if (!add_conditions(described.get("conditions", Array()), brain, condition.first_child, condition.child_count)) {
+			if (!add_conditions(described.get("conditions", Array()), conditions, condition.first_child, condition.child_count)) {
 				return false;
 			}
 		} else {
@@ -257,9 +257,9 @@ bool AIDecider::add_conditions(const Array &list, Brain &brain, int &first, int 
 		}
 		these.push_back(condition);
 	}
-	first = int(brain.conditions.size());
+	first = int(conditions.size());
 	count = int(these.size());
-	brain.conditions.insert(brain.conditions.end(), these.begin(), these.end());
+	conditions.insert(conditions.end(), these.begin(), these.end());
 	return true;
 }
 
@@ -270,7 +270,7 @@ double AIDecider::RowView::input(int slot) const {
 	return input_at(inputs, input_count, slot);
 }
 
-bool AIDecider::passes(const Brain &brain, const Condition &condition, const RowView &row, int64_t behaviour_salt) const {
+bool AIDecider::passes(const std::vector<Condition> &conditions, const Condition &condition, const RowView &row, int64_t behaviour_salt) const {
 	switch (condition.kind) {
 		case ConditionKind::ALWAYS:
 			return true;
@@ -308,14 +308,14 @@ bool AIDecider::passes(const Brain &brain, const Condition &condition, const Row
 		}
 		case ConditionKind::ANY:
 			for (int i = 0; i < condition.child_count; ++i) {
-				if (passes(brain, brain.conditions[condition.first_child + i], row, behaviour_salt)) {
+				if (passes(conditions, conditions[condition.first_child + i], row, behaviour_salt)) {
 					return true;
 				}
 			}
 			return false;
 		case ConditionKind::ALL:
 			for (int i = 0; i < condition.child_count; ++i) {
-				if (!passes(brain, brain.conditions[condition.first_child + i], row, behaviour_salt)) {
+				if (!passes(conditions, conditions[condition.first_child + i], row, behaviour_salt)) {
 					return false;
 				}
 			}
@@ -396,7 +396,7 @@ bool AIDecider::is_available(const Brain &brain, int slot, const RowView &row, u
 			const Behaviour &behaviour = brain.behaviours[slot];
 			available = true;
 			for (int i = 0; i < behaviour.condition_count; ++i) {
-				if (!passes(brain, brain.conditions[behaviour.first_condition + i], row, behaviour.name_hash)) {
+				if (!passes(brain.conditions, brain.conditions[behaviour.first_condition + i], row, behaviour.name_hash)) {
 					available = false;
 					break;
 				}
@@ -884,11 +884,18 @@ double AIDecider::work_out_input(const PawnRow &p, LazyInputs &lazy, int slot) {
 	const double kept = size_t(slot) < p.kept_inputs.size() ? p.kept_inputs[slot] : 0.0;
 	const int32_t kind = size_t(slot) < kinds.size() ? kinds[slot] : KEPT;
 	switch (kind) {
+		case SELECTOR: {
+			double value = 0.0;
+			if (selector_value(p, lazy, slot, value)) {
+				return value;
+			}
+			// GDScript's to work out (see the top of ai_decider.h): asked.
+			return p.asker.is_valid() ? double(p.asker.call(int64_t(ASK_INPUT), int64_t(slot))) : 0.0;
+		}
 		case GROUP_DISTANCE:
 		case GROUP_FOUND:
 		case ACTION_READY:
-		case SELECTOR:
-			// Only GDScript works these out (a group's nearest node, an ability's readiness, a selector over the fact tables): asked.
+			// Only GDScript works these out (a group's nearest node, an ability's readiness): asked.
 			return p.asker.is_valid() ? double(p.asker.call(int64_t(ASK_INPUT), int64_t(slot))) : 0.0;
 		case KEPT:
 			return kept;
@@ -1007,24 +1014,27 @@ Dictionary AIDecider::get_facts(int row) const {
 	return facts;
 }
 
-int AIDecider::decide_pawn(int row, int64_t tick, int64_t event_priority, bool event_normal) {
+void AIDecider::begin_inputs(int row, int64_t tick, int64_t target_index) {
+	// Each worked out when first read, from where the pawn is now.
+	const PawnRow &p = _pawns[row];
+	Node3D *body = Object::cast_to<Node3D>(alive(p.body_id));
+	_lazy.owner = this;
+	_lazy.row = row;
+	_lazy.position = body ? body->get_global_position() : Vector3();
+	_lazy.tick = tick;
+	_lazy.count = std::max<int64_t>(int64_t(p.kept_inputs.size()), int64_t(shared().input_kinds.size()));
+	_lazy.most_aware = -2;
+	_lazy.target_index = target_index;
+	_lazy.values.assign(size_t(_lazy.count), 0.0);
+	_lazy.known.assign(size_t(_lazy.count), 0);
+}
+
+int AIDecider::decide_pawn(int row, int64_t tick, int64_t event_priority, bool event_normal, int64_t target_index) {
 	_last_kept = false;
 	ERR_FAIL_COND_V_MSG(!row_ok(row), -1, "AIDecider.decide_pawn: no pawn in that row.");
 	const Brain &brain = shared().brains[_pawns[row].brain];
 	const int count = int(brain.behaviours.size());
-	// Its inputs, each worked out when first read, from where the pawn is now.
-	{
-		const PawnRow &p = _pawns[row];
-		Node3D *body = Object::cast_to<Node3D>(alive(p.body_id));
-		_lazy.owner = this;
-		_lazy.row = row;
-		_lazy.position = body ? body->get_global_position() : Vector3();
-		_lazy.tick = tick;
-		_lazy.count = std::max<int64_t>(int64_t(p.kept_inputs.size()), int64_t(shared().input_kinds.size()));
-		_lazy.most_aware = -2;
-		_lazy.values.assign(size_t(_lazy.count), 0.0);
-		_lazy.known.assign(size_t(_lazy.count), 0);
-	}
+	begin_inputs(row, tick, target_index);
 	PawnRow &p = _pawns[row];
 	RowInput in;
 	in.view.random_seed = p.random_seed;
@@ -1082,6 +1092,218 @@ int AIDecider::decide_pawn(int row, int64_t tick, int64_t event_priority, bool e
 	return out.chosen;
 }
 
+namespace {
+// AIInputs.Selects, in its order.
+enum Selects : int32_t { SELECTS_TARGET = 0, SELECTS_MAX, SELECTS_MIN, SELECTS_COUNT, SELECTS_NEAREST, SELECTS_SELF };
+} // namespace
+
+void AIDecider::set_selector_slots(const PackedInt32Array &selects, const Array &columns, const PackedByteArray &shared_source) {
+	ERR_FAIL_COND_MSG(selects.size() != columns.size() || selects.size() != shared_source.size(),
+			"AIDecider.set_selector_slots: one entry per slot in each list.");
+	Shared &store = shared();
+	store.selects.assign(selects.ptr(), selects.ptr() + selects.size());
+	store.selector_columns.clear();
+	for (int64_t i = 0; i < columns.size(); ++i) {
+		store.selector_columns.push_back(StringName(columns[i]));
+	}
+	store.shared_source.assign(shared_source.ptr(), shared_source.ptr() + shared_source.size());
+}
+
+void AIDecider::set_tables(int row, Object *memory, Object *blackboard) {
+	ERR_FAIL_COND(!row_ok(row));
+	ERR_FAIL_COND_MSG(_deciding > 0, "AIDecider.set_tables: not while deciding; the row is being read.");
+	PawnRow &p = _pawns[row];
+	AIFactTable *native_memory = Object::cast_to<AIFactTable>(memory);
+	AIFactTable *native_blackboard = Object::cast_to<AIFactTable>(blackboard);
+	p.memory = Ref<AIFactTable>(native_memory);
+	p.blackboard = Ref<AIFactTable>(native_blackboard);
+	p.memory_elsewhere = memory != nullptr && native_memory == nullptr;
+	p.blackboard_elsewhere = blackboard != nullptr && native_blackboard == nullptr;
+}
+
+// AIInputs._selector_value, step for step, with its _pick_row, _count_rows and _read.
+bool AIDecider::selector_value(const PawnRow &p, const LazyInputs &lazy, int slot, double &out) const {
+	const Shared &store = shared();
+	if (slot < 0 || size_t(slot) >= store.selects.size() || store.selects[slot] < 0) {
+		return false;
+	}
+	const int32_t selects = store.selects[slot];
+	const bool self = selects == SELECTS_SELF;
+	// The table: the blackboard for self, else its memory; a shared table by name is GDScript's.
+	if (!self && store.shared_source[slot]) {
+		return false;
+	}
+	if (self ? p.blackboard_elsewhere : p.memory_elsewhere) {
+		return false;
+	}
+	AIFactTable *table = self ? p.blackboard.ptr() : p.memory.ptr();
+	const bool distance = store.selector_columns[slot] == _distance_name;
+	if (table == nullptr) {
+		out = distance ? FAR : 0.0;
+		return true;
+	}
+	const int64_t column = table->column_index(distance ? _last_known_name : store.selector_columns[slot]);
+	if (column < 0) {
+		out = distance ? FAR : 0.0;
+		return true;
+	}
+	const int64_t tick = lazy.tick;
+	auto read = [&](int64_t row) -> double {
+		return distance ? flat_distance(table->position_at(row, column), lazy.position) : table->read_as_number(row, column, tick);
+	};
+	const int64_t rows = table->row_count();
+	if (selects == SELECTS_COUNT) {
+		const bool ticks = !distance && table->column_type(column) == AIFactTable::TICKS;
+		int64_t count = 0;
+		for (int64_t row = 0; row < rows; ++row) {
+			if (ticks) {
+				count += table->ticks_at(row, column) >= 0 ? 1 : 0;
+				continue;
+			}
+			const double value = read(row);
+			if (distance ? value < FAR : value > 0.0) {
+				count++;
+			}
+		}
+		out = double(count);
+		return true;
+	}
+	const double nothing = (distance || table->column_type(column) == AIFactTable::TICKS) ? FAR : 0.0;
+	int64_t picked = -1;
+	switch (selects) {
+		case SELECTS_TARGET:
+			if (lazy.target_index == -2) {
+				return false; // the target's row wasn't given
+			}
+			picked = lazy.target_index;
+			break;
+		case SELECTS_SELF:
+			picked = rows > 0 ? 0 : -1; // AIManager.BLACKBOARD_ROW
+			break;
+		case SELECTS_NEAREST: {
+			const int64_t where = table->column_index(_last_known_name);
+			double best_distance = POS_INF;
+			for (int64_t row = 0; row < rows; ++row) {
+				const double away = where >= 0 ? flat_distance(table->position_at(row, where), lazy.position) : POS_INF;
+				if (away < best_distance || (away == best_distance && picked >= 0 && table->entity_at(row) < table->entity_at(picked))) {
+					picked = row;
+					best_distance = away;
+				}
+			}
+			break;
+		}
+		default: { // MAX or MIN: ties to the lower entity number
+			double best_value = 0.0;
+			for (int64_t row = 0; row < rows; ++row) {
+				const double value = read(row);
+				const bool better = picked < 0 || (selects == SELECTS_MAX ? value > best_value : value < best_value) ||
+						(value == best_value && table->entity_at(row) < table->entity_at(picked));
+				if (better) {
+					picked = row;
+					best_value = value;
+				}
+			}
+			break;
+		}
+	}
+	out = picked >= 0 ? read(picked) : nothing;
+	return true;
+}
+
+int AIDecider::add_state_set(const Array &states, const String &key) {
+	ERR_FAIL_COND_V_MSG(_deciding > 0, -1, "AIDecider.add_state_set: not while deciding; do it after the decision.");
+	Shared &store = shared();
+	if (!key.is_empty() && store.state_sets_by_key.has(key)) {
+		return int(store.state_sets_by_key[key]);
+	}
+	StateSet set;
+	for (int64_t i = 0; i < states.size(); ++i) {
+		const Dictionary described = states[i];
+		const String kind = described.get("kind", "");
+		State state;
+		if (kind == "always") {
+			state.kind = StateKind::ALWAYS;
+		} else if (kind == "never") {
+			state.kind = StateKind::NEVER;
+		} else if (kind == "given") {
+			state.kind = StateKind::GIVEN;
+		} else if (kind == "conditions") {
+			state.kind = StateKind::CONDITIONS;
+			state.salt = int64_t(described.get("salt", 0));
+			if (!add_conditions(described.get("conditions", Array()), set.conditions, state.first_condition, state.condition_count)) {
+				return -1;
+			}
+		} else {
+			UtilityFunctions::push_error("AIDecider.add_state_set: no state kind called \"" + kind + "\".");
+			return -1;
+		}
+		set.states.push_back(state);
+	}
+	store.state_sets.push_back(set);
+	const int number = int(store.state_sets.size()) - 1;
+	if (!key.is_empty()) {
+		store.state_sets_by_key[key] = number;
+	}
+	return number;
+}
+
+void AIDecider::set_state_set(int row, int state_set) {
+	ERR_FAIL_COND(!row_ok(row));
+	ERR_FAIL_COND_MSG(state_set >= int(shared().state_sets.size()), "AIDecider.set_state_set: no such state set.");
+	_pawns[row].state_set = state_set;
+}
+
+int AIDecider::pick_state(int row, int64_t tick, int64_t target_index) {
+	ERR_FAIL_COND_V_MSG(!row_ok(row), -1, "AIDecider.pick_state: no pawn in that row.");
+	if (_pawns[row].state_set < 0) {
+		return -1;
+	}
+	begin_inputs(row, tick, target_index);
+	const PawnRow &p = _pawns[row];
+	RowView view;
+	view.random_seed = p.random_seed;
+	view.pawn_number = p.pawn_number;
+	view.tick = tick;
+	view.lazy = &_lazy;
+	view.asker = p.asker.is_valid() ? &p.asker : nullptr;
+	// The asker is GDScript: should it add a state set or a pawn meanwhile, the set and the row held here would move.
+	const StateSet *sets_before = shared().state_sets.data();
+	const PawnRow *rows_before = _pawns.data();
+	const StateSet &set = shared().state_sets[p.state_set];
+	_deciding++;
+	int picked = -1;
+	for (int i = 0; i < int(set.states.size()) && picked < 0; ++i) {
+		const State &state = set.states[i];
+		bool fits = false;
+		switch (state.kind) {
+			case StateKind::ALWAYS:
+				fits = true;
+				break;
+			case StateKind::NEVER:
+				break;
+			case StateKind::GIVEN:
+				fits = view.asker && double(view.asker->call(int64_t(ASK_STATE), int64_t(i))) > 0.5;
+				break;
+			case StateKind::CONDITIONS: // AIConditionState.prerequisites_met: all pass, in order, stopping at the first that doesn't
+				fits = true;
+				for (int c = 0; c < state.condition_count; ++c) {
+					if (!passes(set.conditions, set.conditions[state.first_condition + c], view, state.salt)) {
+						fits = false;
+						break;
+					}
+				}
+				break;
+		}
+		if (fits) {
+			picked = i;
+		}
+	}
+	_deciding--;
+	ERR_FAIL_COND_V_MSG(shared().state_sets.data() != sets_before || _pawns.data() != rows_before, -1,
+			"AIDecider.pick_state: a state set or pawn was added while it picked; no state this time.");
+	return picked;
+}
+
 bool AIDecider::was_kept() const {
 	return _last_kept;
 }
@@ -1102,7 +1324,12 @@ void AIDecider::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_pawn_state", "row", "running", "running_started", "ended_ticks"), &AIDecider::set_pawn_state);
 	ClassDB::bind_method(D_METHOD("get_pawn_state", "row"), &AIDecider::get_pawn_state);
 	ClassDB::bind_method(D_METHOD("stop_running", "row", "tick"), &AIDecider::stop_running);
-	ClassDB::bind_method(D_METHOD("decide_pawn", "row", "tick", "event_priority", "event_normal"), &AIDecider::decide_pawn);
+	ClassDB::bind_method(D_METHOD("decide_pawn", "row", "tick", "event_priority", "event_normal", "target_index"), &AIDecider::decide_pawn, DEFVAL(-2));
+	ClassDB::bind_method(D_METHOD("pick_state", "row", "tick", "target_index"), &AIDecider::pick_state, DEFVAL(-2));
+	ClassDB::bind_method(D_METHOD("add_state_set", "states", "key"), &AIDecider::add_state_set, DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("set_state_set", "row", "state_set"), &AIDecider::set_state_set);
+	ClassDB::bind_method(D_METHOD("set_tables", "row", "memory", "blackboard"), &AIDecider::set_tables);
+	ClassDB::bind_method(D_METHOD("set_selector_slots", "selects", "columns", "shared_source"), &AIDecider::set_selector_slots);
 	ClassDB::bind_method(D_METHOD("set_body", "row", "body_id"), &AIDecider::set_body);
 	ClassDB::bind_method(D_METHOD("set_asker", "row", "asker"), &AIDecider::set_asker);
 	ClassDB::bind_method(D_METHOD("set_owned_tags", "row", "words"), &AIDecider::set_owned_tags);

@@ -70,12 +70,12 @@ Each tick: **input** (the AI runs, then the ControllerManager asks the controlle
 ### Functions
 
 - `_begin_play() -> void`: Play begins for this pawn ([`EntityRegistry`](../entities/REFERENCE.md#entityregistry), Unreal's BeginPlay): once in its life, after its `_ready`, when the match starts or, spawned later, right after its ready. Each of its direct children with a `_begin_play()` gets it, in order, then `play_began` is sent. For work that needs the whole world there (other pawns, the ground), not just the pawn's own parts.
-- `is_keeping_world_loaded() -> bool`: True while this pawn keeps the world loaded around it on this machine: its `streaming_source` counts (a player has it, or its keeps_world_loaded is on, and it's simulated here). The AI switch-off leaves such a pawn on.
+- `is_keeping_world_loaded() -> bool`
 - `get_visual() -> Node3D`: The node that follows the body smoothly, for hanging things from. With no Visual, it's the body.
 - `_on_lingering_started(lingering: NetworkEntity) -> void`: Its entity was despawned while its projectiles still fly (NetworkSession.despawn): it lingers until they end, hidden, not ticking and not colliding, so their hits still have their ability, and frees itself the tick after the last ends.
 - `linger_until(tick: int) -> void`: Keeps its entity until this tick, at least, if it's despawned: a projectile it fired ends then (Projectile.launch). Turns its entity's lingers on; once lingering, it frees itself after this tick.
 - `set_frozen(frozen: bool) -> void`
-- `is_frozen() -> bool`: True while frozen.
+- `is_frozen() -> bool`
 - `runs_ai_here() -> bool`: True where this pawn's AI runs: offline, or on the server. The AI never runs on a client (pawn spec 10.2).
 - `is_authority() -> bool`: True where this pawn's state is decided: offline, or on the server. Hits are decided here.
 - `is_dead() -> bool`: True while this pawn's Death ability runs: from Health reaching 0 until it's revived (AbilityManager.revive). A pawn with no Death ability never dies. Returns `dead`, which the Death ability keeps current.

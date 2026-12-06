@@ -43,7 +43,8 @@ Registered in `src/register_types.cpp`.
 | `CrowdBatch` | The crowd mover's batch on the workers, walking pawns along the nav mesh | `CrowdMover` (`use_cpp_batch`; fallback `_move_batch`) |
 | `NetCodec` | Snapshot encoding and delta snapshots' change check | `NetworkSession`, `NetPackets` (fallback `NetPackets`) |
 | `StateStore` | The central record of every entity's state, tick by tick: layouts, frames, the commit at the end of a tick | `TickDriver` (twin: `StateStoreGD`) |
-| `ReplayMotionPacker` | The replay's motion channel packing, byte for byte as GDScript | `ReplayMotionChannel` (fallback: its own GDScript) |
+| `ReplayMotionPacker` | The replay's motion channel for a whole tick (reading the pawns' nodes and packing), byte for byte as GDScript | `ReplayMotionChannel` (fallback: its own GDScript) |
+| `ReplayInputPacker` | The replay's input channel for a whole tick, byte for byte as GDScript | `ReplayInputChannel` (fallback: `ReplayEntityChannel.write_tick`) |
 | `VfxStrips` | The effects runtime's beam strips and jagged lines (the runtime's hash, bit for bit) | `addons/maneki_vfx/runtime/beam.gd` (twin: its GDScript) |
 | `VfxCurves` | An effect layer's values over its life, read once into slots; places a 3D layer and lights a light in one call | `addons/maneki_vfx/runtime/layers.gd`, `light.gd` (twin: `values.gd` and their GDScript) |
 | `VisualPlacement` | Places every pawn's Visual between its last two runs, once a frame, and fades corrections | `VisualPlacer` (twin: `VisualPlacementGD`) |

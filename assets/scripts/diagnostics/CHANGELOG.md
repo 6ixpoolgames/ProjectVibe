@@ -15,6 +15,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Split the manager | `DiagnosticsManager` | One 700-line class measures frames, writes the session log, takes captures, feeds the editor's monitors, starts recordings and sets the window title. A session log writer and a capture taker of their own would each be easier to read and to swap | M |
 | The diagnostics keys are fixed | `DiagnosticsPanels._unhandled_input` | F1 to F12 are physical keycodes, so they can't be rebound and aren't in Godot's InputMap with the game's bindings. Input actions (`debug_*`, in `project.godot`) make them rebindable and listed with the rest; game input already goes through InputMap | S |
 
+## 2026-12-06
+
+- **`AIDecisionChecks.compare_state`**: shadow mode compares the state C++ picks with GDScript's (`states_checked`, `states_differ` in the counts), now that the state check runs in C++ too (simulation round 4). The mass battle measure prints them with `--ai-shadow`.
+
 ## 2026-12-05
 
 - **`physics.engine_step`**: Godot's own physics step (collision, Jolt) each frame, timed from the end of the physics scripts (a new marker that runs last in physics) to the next physics step or the frame's process. 0.53-0.63 ms a tick in the mass battle at size 45.

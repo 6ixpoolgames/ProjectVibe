@@ -38,7 +38,18 @@
 // - "given": GDScript's answer (available_known and available in the columns; the asker for a pawn), for a behaviour with an
 //   is_available() of its own or a condition C++ doesn't read. Only that behaviour is GDScript's; C++ judges the rest of the brain.
 // A behaviour with a score() of its own (scripted_score) is asked for it the same ways (the score column; the asker).
+//
+// Selectors (AIInputs: [<source>:]<what>/<column>) are read here from the pawn's own fact tables (set_tables: its memory and its
+// blackboard, both C++ AIFactTables), as AIInputs._selector_value reads them: target, max, min, count, nearest and self, distance
+// worked out. The target's row is the one GDScript found for this tick (AIManager.current_target_index), given with each call. Asked
+// of GDScript instead: a selector naming a shared table, a table that's the GDScript twin, and the target's row when it isn't given.
+//
+// States (AIStateManager) as data: a state set (add_state_set) is the pawn's states in their checking order, each always fitting
+// (AIIdleState), fitting while its conditions pass (AIConditionState, the same conditions behaviours use) or asked of GDScript (any
+// other state, through the asker). pick_state() finds the first that fits, reading the inputs here as a decision does.
 #pragma once
+
+#include "ai_fact_table.h"
 
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
@@ -63,7 +74,7 @@ public:
 	// A behaviour's numbers behaviour modifiers change, as AIBehaviourModifier.Number.
 	enum Number : int { SCORE = 0, SCORE_JITTER, INTERRUPT_THRESHOLD, COOLDOWN_TICKS, MIN_RUN_TICKS, NUMBERS };
 	// What a pawn's asker is asked, as AIDeciderBridge.Ask: (what, slot) -> a float.
-	enum Ask : int { ASK_COULD_PRESS = 0, ASK_AVAILABLE, ASK_SCORE, ASK_INPUT };
+	enum Ask : int { ASK_COULD_PRESS = 0, ASK_AVAILABLE, ASK_SCORE, ASK_INPUT, ASK_STATE };
 
 	// Adds a brain to the store every decider shares, from its description (AIBehaviourManager.describe()'s shape): tie_margin,
 	// randomize_ties, tie_salt, tick_rate, jitter_once (with jitter_once_salt and jitter_once_tick), and "behaviours", each with name,
@@ -123,6 +134,18 @@ public:
 	// by every decider, like the brains.
 	void set_input_kinds(const PackedInt32Array &kinds);
 	int get_input_kind_count() const;
+	// What each selector slot reads, by slot, shared like the kinds: selects (AIInputs.Selects, -1 for a slot that isn't a selector),
+	// columns (the column's name; "distance" is worked out) and shared_source (1 where the selector names a shared table: asked).
+	void set_selector_slots(const PackedInt32Array &selects, const Array &columns, const PackedByteArray &shared_source);
+	// A state set, from AIStateManager.describe(): its states in checking order, each {kind: "always", "never", "conditions" (with
+	// conditions, AICondition.describe(), and salt, the state's own number for chance rolls) or "given"}. Shared by every decider and
+	// compiled once per key, like brains. Returns its number, or -1 with an error.
+	int add_state_set(const Array &states, const String &key = String());
+	// The pawn's state set (-1: none, pick_state answers -1).
+	void set_state_set(int row, int state_set);
+	// The pawn's memory table and blackboard, which its selectors read. One that isn't a C++ AIFactTable (the GDScript twin) is read
+	// by asking GDScript; null reads as nothing there.
+	void set_tables(int row, Object *memory, Object *blackboard);
 	// Frees the store every decider shares; the library's unload calls it.
 	static void free_shared();
 	// --- Facts: what a decision is made from, written into the pawn's row when it changes; its owner (AIDeciderBridge) reads version
@@ -156,7 +179,12 @@ public:
 	// Its inputs are worked out when first read: the memory-based ones from its memory store (as AIInputs does), the ones only GDScript
 	// knows through its asker, the rest are the inputs it keeps. Returns the chosen slot (-1 nothing) and applies the switch to the
 	// pawn's state. was_kept() says whether the interrupt rule kept the running one.
-	int decide_pawn(int row, int64_t tick, int64_t event_priority, bool event_normal);
+	// target_index: the target's row in its memory (AIManager.current_target_index(), -1 for none); -2 (not given): target selectors
+	// are asked of GDScript.
+	int decide_pawn(int row, int64_t tick, int64_t event_priority, bool event_normal, int64_t target_index = -2);
+	// The state update (AIStateManager.update_state's check): the first state in the pawn's set that fits now, by its place in the set,
+	// or -1 if none does. Inputs are worked out as for a decision, target_index likewise.
+	int pick_state(int row, int64_t tick, int64_t target_index = -2);
 	// The inputs the last decide_pawn read, with every other slot worked out now, for checks.
 	PackedFloat64Array get_last_inputs();
 	bool was_kept() const;
@@ -166,6 +194,8 @@ protected:
 
 private:
 	StringName _dead_name{"dead"}; // Pawn.dead, read for an incoming attack; built with the decider (not a static: see below)
+	StringName _distance_name{"distance"}; // AIInputs.DISTANCE, the worked-out selector column
+	StringName _last_known_name{"last_known"}; // AIMemory.LAST_KNOWN, where a row's distance is measured to
 	struct PawnRow;
 	// A pawn's inputs for one decision, each worked out when first read (scaling spec 6.2, as AIInputs.value()).
 	struct LazyInputs {
@@ -175,6 +205,7 @@ private:
 		int64_t tick = 0;
 		int64_t count = 0;
 		int64_t most_aware = -2; // not looked for yet
+		int64_t target_index = -2; // the target's memory row, as given; -2: not given
 		std::vector<double> values;
 		std::vector<uint8_t> known;
 		double get(int slot);
@@ -193,6 +224,10 @@ private:
 		const Callable *asker = nullptr; // a pawn's decision: GDScript's answers
 		double input(int slot) const;
 	};
+	// Starts a pawn's inputs for one call (decide_pawn, pick_state): none worked out yet, from where its body is now.
+	void begin_inputs(int row, int64_t tick, int64_t target_index);
+	// A selector slot's value from the pawn's tables (AIInputs._selector_value). False when GDScript has to answer (see the top).
+	bool selector_value(const PawnRow &p, const LazyInputs &lazy, int slot, double &out) const;
 	// How a behaviour's availability is judged. Registered by name (see scorer_by_name in the .cpp).
 	enum class Scorer : uint8_t {
 		GIVEN, // GDScript's answer: from the row, or the asker
@@ -220,6 +255,19 @@ private:
 		int salt_slot = -1;
 		int first_child = 0;
 		int child_count = 0;
+	};
+
+	// One AI state in a state set (see add_state_set).
+	enum class StateKind : uint8_t { ALWAYS, NEVER, CONDITIONS, GIVEN };
+	struct State {
+		StateKind kind = StateKind::NEVER;
+		int first_condition = 0; // its top-level conditions: the set's conditions[first, first+count)
+		int condition_count = 0;
+		int64_t salt = 0;
+	};
+	struct StateSet {
+		std::vector<State> states;
+		std::vector<Condition> conditions;
 	};
 
 	struct Behaviour {
@@ -318,6 +366,12 @@ private:
 		int64_t incoming_attacker_number = -1;
 		int64_t incoming_start_tick = -1;
 		int64_t incoming_hit_tick = -1;
+		int state_set = -1;
+		// Its tables (set_tables). The flags say one was given that isn't a C++ table, so its selectors are asked.
+		Ref<AIFactTable> memory;
+		Ref<AIFactTable> blackboard;
+		bool memory_elsewhere = false;
+		bool blackboard_elsewhere = false;
 	};
 	// The numbers the modifiers leave, worked out into the row's arrays (or into the given ones), with curves read at this tick and
 	// these inputs (no curves: view may be null).
@@ -367,9 +421,11 @@ private:
 	// A scripted_score behaviour's score() answer (the brain's score without one).
 	double asked_score(const Brain &brain, int slot, const RowView &row) const;
 	// One condition, as AICondition.passes(): behaviour_salt is the behaviour's name hash, for chance rolls.
-	bool passes(const Brain &brain, const Condition &condition, const RowView &row, int64_t behaviour_salt) const;
-	// Adds a list of described conditions to the brain, contiguously, and says where. False, with an error, for an unknown kind.
-	static bool add_conditions(const Array &list, Brain &brain, int &first, int &count);
+	// conditions: the list the condition and its children are in (a brain's or a state set's).
+	bool passes(const std::vector<Condition> &conditions, const Condition &condition, const RowView &row, int64_t behaviour_salt) const;
+	// Adds a list of described conditions to a brain's or a state set's list, contiguously, and says where. False, with an error, for
+	// an unknown kind.
+	static bool add_conditions(const Array &list, std::vector<Condition> &conditions, int &first, int &count);
 
 	// What every decider shares: the brains, by number and by key, and the input slots' kinds. Made on first use; freed by
 	// free_shared() as the library unloads, before Godot's own teardown (a static Dictionary or StringName left to the C++ runtime's
@@ -379,6 +435,11 @@ private:
 		Dictionary by_key; // key -> brain number
 		int stride = 0; // the most behaviours any brain has
 		std::vector<int32_t> input_kinds; // AIInputs.Kind by slot
+		std::vector<int32_t> selects; // AIInputs.Selects by slot, -1 for a slot that isn't a selector
+		std::vector<StringName> selector_columns; // by slot
+		std::vector<uint8_t> shared_source; // by slot: 1 where a selector reads a shared table
+		std::vector<StateSet> state_sets;
+		Dictionary state_sets_by_key; // key -> state set number
 	};
 	static Shared *s_shared;
 	static Shared &shared();

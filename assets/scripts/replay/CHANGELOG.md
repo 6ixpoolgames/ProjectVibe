@@ -14,6 +14,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 |---|---|---|---|
 | An index of blocks | `ReplayReader.open` | Opening reads the whole file into memory and decompresses every block once just to learn its ticks. At mass-battle sizes (about 160 MB an hour) a long recording is slow to open and heavy to hold; an index (at the end of the file, or a block header outside the compression) would fix both | M |
 
+## 2026-12-06
+
+- **Motion and input recorded in one C++ call a tick** (simulation round 4). With the library, `ReplayMotionChannel.write_tick` hands the pawns' instance ids and replay ids to `ReplayMotionPacker.pack_pawns`, and `ReplayInputChannel.write_tick` to the new `ReplayInputPacker`, which read the nodes and pack in C++; `use_cpp_packing` off (or no library) keeps the whole GDScript path as the twin. `ReplayEntityChannel` keeps the two id lists beside `_pawns`. The bytes are the same: replay_selftest now records the same pawns both ways over the whole scene (freeing, arriving, leaving and rejoining, flags and input changing, keyframes) and compares them. The GDScript path also stopped erroring on a pawn freed without leaving (it was typed before it was checked). Mass battle size 45, load step 4: replay.record 936 to 683 µs a tick (motion 397 to 284, input 239 to 79).
+
 ## 2026-12-02
 
 - **A restart that fails records nothing** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): after a tick jump with no disk, no tick is written to ended channels.

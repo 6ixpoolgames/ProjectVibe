@@ -276,6 +276,7 @@ func _begin_play() -> void:
 
 ## True while this pawn keeps the world loaded around it on this machine: its [member streaming_source] counts (a player has it, or
 ## its keeps_world_loaded is on, and it's simulated here). The AI switch-off leaves such a pawn on.
+# The replay's C++ motion packer (ReplayMotionPacker) does the same with the members: a change here goes there too.
 func is_keeping_world_loaded() -> bool:
 	return streaming_source != null and streaming_source.counts_on_this_machine()
 
@@ -330,6 +331,7 @@ func set_frozen(frozen: bool) -> void:
 
 
 ## True while frozen.
+# The replay's C++ motion packer reads _frozen directly, which is much cheaper than calling this.
 func is_frozen() -> bool:
 	return _frozen
 

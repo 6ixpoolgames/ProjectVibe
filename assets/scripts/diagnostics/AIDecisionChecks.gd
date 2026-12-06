@@ -25,7 +25,7 @@ static var all_in_gdscript := false
 ## True when a C++ decision runs a check first: shadow mode, or the sampled check (debug builds).
 static var active := OS.is_debug_build()
 
-static var _counts := {"checked": 0, "agreed": 0, "differs": 0, "stale_facts": 0}
+static var _counts := {"checked": 0, "agreed": 0, "differs": 0, "stale_facts": 0, "states_checked": 0, "states_differ": 0}
 static var _decisions_since_check := 0
 static var _check_every := FACT_CHECK_EVERY # set again after each check, from how busy the tick is
 
@@ -50,8 +50,8 @@ static func toggle_all_in_gdscript() -> bool:
 	return all_in_gdscript
 
 
-## The counts so far: cpp (decisions made in C++), checked, agreed and differs (shadow mode), stale_facts, and gdscript_answers
-## (answers GDScript gave for behaviours C++ can't judge).
+## The counts so far: cpp (decisions made in C++), checked, agreed and differs (shadow mode), stale_facts, states_checked and
+## states_differ (the state updates compared in shadow mode), and gdscript_answers (answers GDScript gave for behaviours C++ can't judge).
 static func get_counts() -> Dictionary:
 	var counts := _counts.duplicate()
 	counts["cpp"] = AIDeciderBridge.decisions
@@ -114,6 +114,19 @@ static func compare(manager: AIBehaviourManager, cpp_choice: int, tick: int) -> 
 			String(running.name) if running else "nothing", String(names[cpp_choice].name) if cpp_choice >= 0 else "nothing"])
 	if manager.cpp_decider:
 		manager.cpp_decider.copy_state()
+
+
+## Shadow mode's check of a state update: the state C++ picked against GDScript's (the one applied), by their place in the checking
+## order (-1: none fits).
+static func compare_state(states: AIStateManager, cpp_pick: int, gdscript_pick: int, tick: int) -> void:
+	_counts["states_checked"] += 1
+	if cpp_pick == gdscript_pick:
+		return
+	_counts["states_differ"] += 1
+	if _counts["states_differ"] <= warnings_kept:
+		var list := states.get_states()
+		push_warning("AIDecisionChecks: C++ picked another state at tick %d on %s: GDScript %s, C++ %s." % [tick, states.pawn.name,
+			String(list[gdscript_pick].name) if gdscript_pick >= 0 else "none", String(list[cpp_pick].name) if cpp_pick >= 0 else "none"])
 
 
 # The facts written into the row against the live ones; a difference means a write was missed somewhere.

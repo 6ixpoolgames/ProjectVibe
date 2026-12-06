@@ -14,6 +14,7 @@
 #include "ai_sensing_job.h" // sensing's search on the workers, step 2
 #include "sight_geometry.h" // line of sight in C++, step 4
 #include "replay_motion_packer.h" // the replay's motion packing in C++
+#include "replay_input_packer.h" // the replay's input channel in C++
 #include "crowd_batch.h" // the crowd mover's batch in C++
 #include "ai_decider.h" // AI behaviour decisions in C++, scaling spec 6.2
 #include "visual_placement.h" // every pawn's Visual placed between ticks, in one call a frame
@@ -49,6 +50,7 @@ static void initialize_navcore(ModuleInitializationLevel level) {
 	GDREGISTER_CLASS(AIMemoryWriter);
 	GDREGISTER_CLASS(StateStore);
 	GDREGISTER_CLASS(ReplayMotionPacker);
+	GDREGISTER_CLASS(ReplayInputPacker);
 	GDREGISTER_CLASS(CrowdBatch); // after the scheduler and the geometry it uses
 	GDREGISTER_CLASS(AIDecider);
 	GDREGISTER_CLASS(VisualPlacement);

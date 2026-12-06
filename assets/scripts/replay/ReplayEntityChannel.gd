@@ -13,16 +13,23 @@ extends ReplayChannel
 # Pawns being recorded, in arrival order: [pawn, replay id]. Not keyed by pawn: a freed pawn isn't a safe key.
 var _pawns: Array = []
 var _last := {} # replay id -> what remember() returned when it was last written
+# The same pawns, in the same order, as two lists the C++ packers read in one call: each pawn's instance id and its replay id.
+var _instance_ids := PackedInt64Array()
+var _replay_ids := PackedInt64Array()
 
 
 func pawn_added(pawn: Pawn, id: int) -> void:
 	_pawns.append([pawn, id])
+	_instance_ids.append(pawn.get_instance_id())
+	_replay_ids.append(id)
 
 
 func pawn_removed(_pawn: Pawn, id: int) -> void:
 	for i in _pawns.size():
 		if _pawns[i][1] == id:
 			_pawns.remove_at(i)
+			_instance_ids.remove_at(i)
+			_replay_ids.remove_at(i)
 			break
 	_last.erase(id)
 
@@ -30,6 +37,8 @@ func pawn_removed(_pawn: Pawn, id: int) -> void:
 func end() -> void:
 	_pawns.clear()
 	_last.clear()
+	_instance_ids.clear()
+	_replay_ids.clear()
 	super()
 
 
@@ -39,10 +48,10 @@ func write_tick(_tick: int, out: StreamPeerBuffer, keyframe: bool) -> void:
 	out.put_u16(0)
 	var count := 0
 	for entry: Array in _pawns:
+		if not is_instance_valid(entry[0]): # checked before it's typed: a freed pawn can't go in a typed variable
+			continue
 		var pawn: Pawn = entry[0]
 		var id: int = entry[1]
-		if not is_instance_valid(pawn):
-			continue
 		if not keyframe and same_as_last(pawn, _last.get(id)):
 			continue
 		_last[id] = remember(pawn)
