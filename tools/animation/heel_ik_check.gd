@@ -8,6 +8,8 @@
 #   ... --compare <heeled model.glb>: the round trip, the model's own clips with heel IK against the heeled export played plain.
 extends SceneTree
 
+const ViewLights := preload("res://tools/animation/view_lights.gd")
+
 const SIDES := [["LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "LeftToes", "heel_l", "toe_l"],
 		["RightUpperLeg", "RightLowerLeg", "RightFoot", "RightToes", "heel_r", "toe_r"]]
 
@@ -316,15 +318,15 @@ func _build_stage() -> void:
 	camera.fov = 22.0
 	root.add_child(camera)
 	camera.look_at_from_position(Vector3(0.0, 0.14, 3.4), Vector3(0, 0.1, 0))
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	root.add_child(sun)
+	var lights := ViewLights.new()
+	root.add_child(lights)
+	lights.aim(camera)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color(0.2, 0.21, 0.24)
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.6, 0.6, 0.65)
+	env.environment.ambient_light_color = ViewLights.AMBIENT
 	root.add_child(env)
 	var floor := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
