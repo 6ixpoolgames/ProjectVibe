@@ -38,6 +38,8 @@
 ##                   server's rows add the sending cost per client. --viewer=fight|wander|edge|mixed, --latency-ms=N and --loss=F go
 ##                   to the swarm (see net_swarm.gd). Use --dedicated, so the server is only a server
 ##   --real-clients=N  Claude 2026-12-04: the same as --clients=N
+##   --no-empty-until-ack  Claude 2026-12-07 (C11): NetworkSession.empty_snapshots_until_ack off: a joining client is sent its entities
+##                   before its first ACK, as before, to compare
 ##   --introductions=PER,TOTAL  Claude 2026-12-07 (C11): NetworkSession.max_introductions_per_tick and _total_per_tick on every machine
 ##                   (the server's count), to compare how joins spread
 ##   --send-rates=NEAR,FAR,SLOWEST  Claude 2026-12-04: NetworkSession's send rates by distance (send_rate_near_distance,
@@ -98,6 +100,7 @@ var _snapshot_rate := 0 # Claude 2026-12-04: NetworkSession.snapshot_rate on eve
 var _compression := "" # Claude 2026-11-30: ENet's packet compression (--compression=), passed on to every machine
 var _fake_clients := 0 # Claude 2026-12-04 (C1): fake clients in one swarm process (net_swarm.tscn), beside the real ones
 var _swarm_args := PackedStringArray() # Claude 2026-12-04 (C1): --viewer=, --latency-ms=, --loss=, for the swarm only
+var _full_until_ack := false # Claude 2026-12-07 (C11): --no-empty-until-ack, entities to a client before its first ACK as before
 var _introductions: Array = [] # Claude 2026-12-07 (C11): [per client, in all] introductions a tick (--introductions=); empty: the game's own
 var _send_rates: Array = [] # Claude 2026-12-04: [near m, far m, slowest interval] for NetworkSession's send rates (--send-rates=); empty: the game's own
 var _tick_started_usec := 0 # Claude 2026-12-04 (C5 step C): when this tick began, for the worst tick in a row
@@ -148,6 +151,9 @@ func _ready() -> void:
 			_pass_on.append(argument)
 		elif argument.begins_with("--compression="): # Claude 2026-11-30
 			_compression = argument.trim_prefix("--compression=")
+			_pass_on.append(argument)
+		elif argument == "--no-empty-until-ack": # Claude 2026-12-07 (C11)
+			_full_until_ack = true
 			_pass_on.append(argument)
 		elif argument.begins_with("--introductions="): # Claude 2026-12-07 (C11)
 			var counts := argument.trim_prefix("--introductions=").split(",")
@@ -361,6 +367,8 @@ func _play() -> void:
 		NetworkSession.snapshot_interval_ticks = maxi(1, roundi(float(TickDriver.get_tick_rate()) / _snapshot_rate))
 	if _compression != "":
 		NetworkSession.packet_compression = modes.get(_compression, 0)
+	if _full_until_ack: # Claude 2026-12-07 (C11): only the server's count
+		NetworkSession.empty_snapshots_until_ack = false
 	if not _introductions.is_empty(): # Claude 2026-12-07 (C11): only the server's count, set everywhere for one rule
 		NetworkSession.max_introductions_per_tick = _introductions[0]
 		NetworkSession.max_introductions_total_per_tick = _introductions[1]

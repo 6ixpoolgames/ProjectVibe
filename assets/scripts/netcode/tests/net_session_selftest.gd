@@ -35,6 +35,7 @@ func _ready() -> void:
 	await _test_kept_builder() # Claude 2026-12-04 (C5)
 	await _test_build_modes() # Claude 2026-12-04 (C5 step D)
 	await _test_staggered_snapshots() # Claude 2026-12-05 (N1)
+	await _test_empty_until_first_ack() # Claude 2026-12-07 (C11)
 	_test_cut_into_parts() # Claude 2026-11-16 (audit double-check)
 	_test_unusable_inputs_dont_count()
 	_test_snapshot_lists_must_fit() # Claude 2026-11-16 (networking N4)
@@ -870,6 +871,7 @@ func _test_staggered_snapshots() -> void:
 		var info := session._new_peer(true)
 		info.welcomed = true
 		info.has_view = true
+		info.acknowledged_snapshot = TickDriver.tick # Claude 2026-12-07 (C11): past its first ACK, so it's sent its entities
 		session._peers[peer] = info
 		for entity: NetworkEntity in session.get_entities():
 			info.known[entity.entity_id] = true
@@ -906,7 +908,7 @@ func _test_staggered_snapshots() -> void:
 	for peer: int in peers:
 		for entry: Array in staggered.get(peer, []):
 			counts[entry[2]] = true
-	_check(turns_ok and halves and counts.size() == 1,
+	_check(turns_ok and halves and counts.size() == 1 and int(counts.keys()[0]) > 0,
 		"staggered snapshots: four clients with a snapshot every 2 ticks take turns, one each every 2 ticks on its own tick, half of them a tick, the same entities on either tick (staggered: %s; each tick: %s)" % [str(staggered), str(per_tick)])
 	for peer: int in peers:
 		session._peers.erase(peer)
@@ -1035,6 +1037,84 @@ func _plain_entity_scene() -> PackedScene:
 
 
 # Claude 2026-11-16 (audit double-check): a snapshot's entities cut into parts: full parts in order, an entity bigger than a part alone.
+# Claude 2026-12-07 (C11): a client that hasn't acknowledged a snapshot gets headers alone (one still joining drops every snapshot, so
+# fulls then went again and again); after its first ACK each entity goes in full once, then as changes from that full while the full
+# isn't acknowledged (as when the ACK is lost), within unacked_full_baseline_ticks.
+func _test_empty_until_first_ack() -> void:
+	var session: NetworkSessionSingleton = NetworkSession
+	var world := Node3D.new()
+	world.name = "FirstAckWorld"
+	add_child(world)
+	var world_before: Node = session.world_root
+	session.world_root = world
+	session.register_type("first_ack_plain", _plain_entity_scene())
+	var filter_before: Object = session.packet_filter
+	var catcher := WholeCatcher.new()
+	session.packet_filter = catcher
+	_check(session.host(_next_port()) == OK, "(hosting, for the first ACK)")
+	for i in 3:
+		session.spawn("first_ack_plain", 0, Vector3(i * 2.0, 0, 0))
+	var peer := 705
+	var info := session._new_peer(true)
+	info.welcomed = true
+	info.has_view = true
+	session._peers[peer] = info
+	for entity: NetworkEntity in session.get_entities():
+		info.known[entity.entity_id] = true
+		session.snapshot_sender.peer_knows(peer, entity.entity_id)
+	# Its snapshots over some ticks: [header tick, part count, [[entity id, in full], ...]] each part.
+	var watch := func(ticks: int) -> Array:
+		catcher.caught.clear()
+		for t in ticks:
+			await get_tree().physics_frame
+		var parts: Array = []
+		for c: Array in catcher.caught:
+			var bytes: PackedByteArray = c[1]
+			if c[0] != peer:
+				continue
+			if bytes[0] == NetPackets.Type.PACKED:
+				bytes = NetPackets.unpack_part(bytes)
+			if bytes[0] != NetPackets.Type.SNAPSHOT:
+				continue
+			var reader := NetPackets.reader(bytes)
+			var header := NetSnapshotReceiver.read_header(reader)
+			var entities: Array = []
+			var previous := 0
+			for e in int(header.count):
+				var parsed: Variant = NetPackets.read_world(reader, 1, header.common_back, previous)
+				if not parsed is Array:
+					break
+				var id: int = parsed[0][0]
+				previous = id & ~NetworkSessionSingleton.DELTA_ID_BIT
+				entities.append([previous, not id & NetworkSessionSingleton.DELTA_ID_BIT])
+			parts.append([int(header.tick), int(header.part_count), entities])
+		catcher.caught.clear()
+		return parts
+	var before_ack: Array = await watch.call(6)
+	_check(not before_ack.is_empty() and before_ack.all(func(p: Array) -> bool: return (p[2] as Array).is_empty()),
+		"before its first ACK a client gets snapshot headers alone (%d snapshots, none with entities)" % before_ack.size())
+	var ack := NetPackets.new_buffer()
+	ack.put_u8(NetPackets.Type.ACK)
+	ack.put_u8(1)
+	ack.put_u32(before_ack[-1][0])
+	ack.put_u8(1)
+	ack.put_u8(1)
+	session.snapshot_sender.on_ack(peer, ack.data_array)
+	var after_ack: Array = await watch.call(8) # no ACK for any of these: as if they were all lost
+	var fulls := {}
+	for p: Array in after_ack:
+		for e: Array in p[2]:
+			if e[1]:
+				fulls[e[0]] = int(fulls.get(e[0], 0)) + 1
+	_check(info.acknowledged_snapshot >= 0 and fulls.size() == 3 and fulls.values().all(func(n: int) -> bool: return n == 1),
+		"after it, each entity goes in full once (%s), not again while the full waits for its ACK" % str(fulls))
+	session._peers.erase(peer)
+	session.leave()
+	session.packet_filter = filter_before
+	session.world_root = world_before
+	world.queue_free()
+
+
 func _test_cut_into_parts() -> void:
 	var session: NetworkSessionSingleton = NetworkSession
 	var small := PackedByteArray()

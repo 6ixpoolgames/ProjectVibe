@@ -158,7 +158,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 13`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 14`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`

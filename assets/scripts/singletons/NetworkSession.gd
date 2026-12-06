@@ -188,6 +188,11 @@ enum SnapshotBuildMode { MAIN_THREAD, WORKERS }
 ## for 60 ticks a second and converted: 20 is a third of a second). 0: wait for the acknowledgement, as before. Below the baseline window
 ## ([constant TickDriverSingleton.BASELINE_WINDOW_TICKS]).
 @export_range(0, 47, 1) var unacked_full_baseline_ticks: int = 20
+## Server: a client that hasn't acknowledged a snapshot yet gets each snapshot's header alone, no entities. One still joining drops
+## every snapshot unread until its clock is set, so entities sent in full meanwhile went again and again until its first ACK
+## (measured: 3-7 fulls an entity, 70-88% of a joining client's full bytes). It reads and acknowledges an empty one as soon as it
+## ticks; then each entity goes in full once, and its changes after that from the full (unacked_full_baseline_ticks). Off: as before.
+@export var empty_snapshots_until_ack := true
 ## An entity new to a client goes as its changes from another entity of the same kind (type, a unit's definition and faction) whose
 ## state that client has acknowledged, instead of in full: a new pawn is mostly the same as any idle one of its kind (its abilities'
 ## records, at rest), so this sends its position and little else. If the client can't rebuild it, it goes in full after

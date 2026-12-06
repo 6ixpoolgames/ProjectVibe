@@ -274,6 +274,18 @@ func send(tick: int) -> void:
 		header.put_u8(server_features)
 		header.put_u8(load_byte) # the server's tick load (percent of the budget) and load step, for clients' diagnostics
 		header.put_u8(session._driver.load_step)
+		# Before its first ACK, the header alone (NetworkSession.empty_snapshots_until_ack): one part of no entities, which it reads and
+		# acknowledges once it ticks. Nothing is recorded as sent, so its entities go in full once after that.
+		if info.acknowledged_snapshot < 0 and session.empty_snapshots_until_ack:
+			var empty := NetPackets.new_buffer()
+			empty.put_data(header.data_array)
+			empty.put_u8(0) # part 0 of 1
+			empty.put_u8(1)
+			empty.put_u16(0) # no entities
+			NetPackets.put_varint(empty, 0) # common ticks back
+			session.send_snapshot_parts(peer, [empty.data_array])
+			sent += 1
+			continue
 		var viewer: Variant = session.relevancy._viewer_of(peer, info)
 		# Deltas against an unacknowledged full only once this client has acknowledged a snapshot: one still joining drops snapshots
 		# unread (its clock isn't set), so its fulls would be baselines it never had (measured: ~200 deltas a client it couldn't rebuild).
