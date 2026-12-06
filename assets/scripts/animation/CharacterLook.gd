@@ -48,6 +48,9 @@ extends Resource
 ## On: hair, skirts, scarves and jiggle swing with spring-bone physics ([CharacterSpringBones]), for the parts the rig has (its J_Sec_*
 ## bones), on near pawns only ([member AnimationSetup.spring_bones_up_to]). A rig with none gets nothing.
 @export var spring_bones := true
+## A spring chain's feel by its root bone, over the default for its kind of part: a name from [constant CharacterSpringBones.KINDS],
+## such as ponytail for styled hair that shouldn't sag like long loose hair ({&"J_Sec_HairBack1": &"ponytail"}).
+@export var spring_kinds: Dictionary[StringName, StringName] = {}
 ## On: foot IK ([FootIK]) gives the character her heels in every clip (clips are flat-footed) and keeps planted feet on the ground,
 ## if the rig has the ground contacts (heel_l/r, toe_l/r); on near pawns only ([member AnimationSetup.ik_up_to]). A rig without them,
 ## such as the mannequin's, gets nothing.

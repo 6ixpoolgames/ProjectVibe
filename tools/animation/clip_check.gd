@@ -12,7 +12,12 @@
 # measured a frame after posing, since modifiers run in the skeleton's update); --only <clip,clip> limits the clips; --json <path>
 # writes the numbers and the rig's facts (contacts and heel pitch, sockets, spring-bone chains, triangles); --each <folder> <fraction>
 # shoots every clip at that fraction of its length, as <folder>/<clip>.png.
+# --record <folder> <fps> plays every clip once, frame by frame, and writes <folder>/<clip>.rgb (raw frames) and <clip>.json, which
+# tools/animation/frames_to_mp4.py turns into an MP4; a clip that doesn't loop holds its last pose a moment.
+# --ik-compare shows the first model twice, foot IK off on the left and on on the right.
 extends SceneTree
+
+const ViewLights := preload("res://tools/animation/view_lights.gd")
 
 var _models: Array[Node3D] = []
 var _players: Array[AnimationPlayer] = []
@@ -30,6 +35,16 @@ var _feet_ik: Array = []     # per model: its FootIK, or null
 var _samples := []           # [model, clip, time, first frame of its clip] still to read, with --ik
 var _sampled := {}           # model -> clip -> {lowest, head, knee_gap, length}
 var _seen := {}              # model -> bone -> point in the model's space, as of its skeleton's last update
+var _record_folder := ""
+## Clips recorded as loops though their import doesn't mark them (a character's looks list them: CharacterLook.looping_clips).
+const LOOPING := ["Idle", "Walk", "Run", "ShieldHold"]
+var _record_fps := 30
+var _ik_compare := false
+var _recording := []         # [clip, frames] still to record
+var _record_frame := 0
+var _record_file: FileAccess = null
+var _record_size := Vector2i.ZERO
+var _record_pending := false
 
 
 func _initialize() -> void:
@@ -64,6 +79,14 @@ func _initialize() -> void:
 		elif args[i] == "--json":
 			_json_path = args[i + 1]
 			i += 2
+		elif args[i] == "--record":
+			_record_folder = args[i + 1]
+			_record_fps = int(args[i + 2])
+			i += 3
+		elif args[i] == "--ik-compare":
+			_ik_compare = true
+			_ik = true
+			i += 1
 		elif args[i] == "--each":
 			_shot_folder = args[i + 1]
 			_each_fraction = float(args[i + 2])
@@ -71,6 +94,8 @@ func _initialize() -> void:
 		else:
 			paths.append(args[i])
 			i += 1
+	if _ik_compare:
+		paths = [paths[0], paths[0]]
 	for n in paths.size():
 		var model: Node3D = load(paths[n]).instantiate()
 		model.name = paths[n].get_file().get_basename()
@@ -92,6 +117,16 @@ func _initialize() -> void:
 			var player: AnimationPlayer = holder.find_children("*", "AnimationPlayer", true, false)[0]
 			_players[n].add_animation_library("ual", player.get_animation_library(""))
 			holder.free()
+	if _ik_compare:
+		_feet_ik[0].set_on(false) # left: the clip as it comes; right: with the foot IK
+	if not _record_folder.is_empty():
+		DirAccess.make_dir_recursive_absolute(_record_folder)
+		_build_stage()
+		for clip in _clips(0):
+			var animation := _players[0].get_animation(clip)
+			var hold := 0 if _loops(clip, animation) else int(0.4 * _record_fps)
+			_recording.append([clip, int(ceil(animation.length * _record_fps)) + hold])
+		return
 	if _ik and _shot_folder.is_empty():
 		for n in _models.size():
 			for clip in _clips(n):
@@ -283,18 +318,19 @@ func _build_stage() -> void:
 	if _feet:
 		camera.fov = 22.0
 		camera.look_at_from_position(Vector3(3.2, 0.12, 0.0), Vector3(0, 0.08, 0))
+	elif not _record_folder.is_empty() and _models.size() == 1:
+		camera.look_at_from_position(Vector3(1.0, 1.05, 2.6), Vector3(0, 0.82, 0)) # one character recorded: framed close, for phones
 	else:
 		camera.look_at_from_position(Vector3(1.6, 1.1, 4.2), Vector3(0, 0.8, 0))
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	sun.shadow_enabled = true
-	root.add_child(sun)
+	var lights := ViewLights.new()
+	root.add_child(lights)
+	lights.aim(camera)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color(0.2, 0.21, 0.24)
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.6, 0.6, 0.65)
+	env.environment.ambient_light_color = ViewLights.AMBIENT
 	root.add_child(env)
 	var floor := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -306,7 +342,57 @@ func _build_stage() -> void:
 	root.add_child(floor)
 
 
+## One step of --record: pose every model at the next frame's time, then grab what was drawn two frames later (after the skeleton's
+## modifiers and the draw).
+func _record_step() -> bool:
+	if _record_pending:
+		_wait -= 1
+		if _wait > 0:
+			return false
+		var image := root.get_viewport().get_texture().get_image()
+		image.convert(Image.FORMAT_RGB8)
+		if _record_file == null:
+			_record_size = image.get_size()
+			_record_file = FileAccess.open(_record_folder.path_join(_record_name(_recording[0][0]) + ".rgb"), FileAccess.WRITE)
+		_record_file.store_buffer(image.get_data())
+		_record_pending = false
+		_record_frame += 1
+	if _recording.is_empty():
+		return true
+	var clip: String = _recording[0][0]
+	var frames: int = _recording[0][1]
+	if _record_frame >= frames:
+		_record_file.close()
+		_record_file = null
+		var meta := {"name": _record_name(clip), "width": _record_size.x, "height": _record_size.y, "fps": _record_fps, "frames": frames}
+		var file := FileAccess.open(_record_folder.path_join(_record_name(clip) + ".json"), FileAccess.WRITE)
+		file.store_string(JSON.stringify(meta))
+		file.close()
+		print("CLIPCHECK recorded %s (%d frames)" % [clip, frames])
+		_recording.pop_front()
+		_record_frame = 0
+		return _recording.is_empty()
+	var animation := _players[0].get_animation(clip)
+	var time := float(_record_frame) / _record_fps
+	time = fmod(time, animation.length) if _loops(clip, animation) else minf(time, animation.length)
+	for n in _models.size():
+		_pose(n, clip, time)
+	_record_pending = true
+	_wait = 2
+	return false
+
+
+func _loops(clip: String, animation: Animation) -> bool:
+	return animation.loop_mode != Animation.LOOP_NONE or clip in LOOPING or clip.ends_with("_Loop")
+
+
+func _record_name(clip: String) -> String:
+	return clip.replace("/", "_")
+
+
 func _process(_delta: float) -> bool:
+	if not _record_folder.is_empty():
+		return _record_step()
 	if _shot_folder.is_empty():
 		if _ik:
 			if not _sample_step():

@@ -5,6 +5,8 @@
 # their right to their left. Clips from the library are "ual/<name>".
 extends SceneTree
 
+const ViewLights := preload("res://tools/animation/view_lights.gd")
+
 var _models: Array[Node3D] = []
 var _players: Array[AnimationPlayer] = []
 var _wait := 6
@@ -48,15 +50,15 @@ func _initialize() -> void:
 	camera.size = 0.9
 	root.add_child(camera)
 	camera.position = Vector3(0.0, 0.2, 3.0)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50, 30, 0)
-	root.add_child(sun)
+	var lights := ViewLights.new()
+	root.add_child(lights)
+	lights.aim(camera)
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
 	env.environment.background_color = Color(0.2, 0.21, 0.24)
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color(0.6, 0.6, 0.65)
+	env.environment.ambient_light_color = ViewLights.AMBIENT
 	root.add_child(env)
 	var ground := MeshInstance3D.new()
 	var slab := BoxMesh.new()

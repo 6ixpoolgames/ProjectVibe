@@ -13,8 +13,12 @@
 class_name CharacterSpringBones
 extends RefCounted
 
-## How each kind of part moves: [stiffness, drag, gravity (m/s^2, down), radius (m) for collisions]. Stiffness pulls a bone back to
-## where the animation puts it; drag slows it; together they set how bouncy it is. Jiggle is stiff with little drag: quick and springy.
+## How each kind of part moves: [stiffness, drag, gravity (m/s^2, down), radius (m) for collisions, and optionally the stiffness at
+## the chain's tip as a share of the root's, eased along it]. Stiffness pulls a bone back to where the animation puts it; drag slows
+## it; together they set how bouncy it is. Jiggle is stiff with little drag: quick and springy. A look can give a chain another kind
+## by its root bone ([member CharacterLook.spring_kinds]): bust_soft and butt_soft are a slower, heavier jiggle (Inez); ponytail
+## and tendril are for styled hair that shouldn't sag like long loose hair (tuned on Inez by art: the ponytail holds its shape near
+## the tie and swings at the ends).
 const KINDS := {
 	"jiggle": [1.6, 0.14, 0.0, 0.0],
 	"skirt": [1.1, 0.35, 0.6, 0.03],
@@ -22,12 +26,17 @@ const KINDS := {
 	"scarf": [0.45, 0.3, 1.2, 0.02],
 	"hair_short": [1.2, 0.4, 0.4, 0.02],
 	"hair_long": [0.65, 0.35, 0.8, 0.025],
+	"bust_soft": [0.46, 0.22, 0.0, 0.0],
+	"butt_soft": [1.2, 0.32, 0.0, 0.0],
+	"ponytail": [1.8, 0.45, 0.25, 0.03, 0.35],
+	"tendril": [1.0, 0.35, 0.5, 0.012, 0.6],
 }
 ## Chains: [kind, root bone, end bone]; an end that's the root's own last bone is extended by its length. Bones a rig doesn't have
 ## are skipped, so one list serves every character on the base.
 const CHAINS := [
 	["jiggle", "J_Sec_L_Bust1", "J_Sec_L_Bust2"], ["jiggle", "J_Sec_R_Bust1", "J_Sec_R_Bust2"],
 	["jiggle", "J_Sec_L_Butt1", "J_Sec_L_Butt1"], ["jiggle", "J_Sec_R_Butt1", "J_Sec_R_Butt1"],
+	["jiggle", "J_Sec_L_ButtLeg1", "J_Sec_L_ButtLeg1"], ["jiggle", "J_Sec_R_ButtLeg1", "J_Sec_R_ButtLeg1"],
 	["skirt", "J_Sec_L_SkirtFront", "J_Sec_L_SkirtFront_end"], ["skirt", "J_Sec_R_SkirtFront", "J_Sec_R_SkirtFront_end"],
 	["skirt", "J_Sec_L_SkirtSide", "J_Sec_L_SkirtSide_end"], ["skirt", "J_Sec_R_SkirtSide", "J_Sec_R_SkirtSide_end"],
 	["skirt", "J_Sec_L_SkirtBack", "J_Sec_L_SkirtBack_end"], ["skirt", "J_Sec_R_SkirtBack", "J_Sec_R_SkirtBack_end"],
@@ -42,8 +51,9 @@ const BODY_SPHERES := [["Head", 0.095, Vector3(0, 0.07, 0)], ["UpperChest", 0.11
 const THIGHS := [["LeftUpperLeg", 0.075], ["RightUpperLeg", 0.075]]
 
 
-## Adds the physics to [param skeleton] and returns it. Call it once the character is in the tree.
-static func add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D:
+## Adds the physics to [param skeleton] and returns it. Call it once the character is in the tree. [param kinds_by_root]: a chain's
+## kind by its root bone, over the default for its part ([member CharacterLook.spring_kinds]).
+static func add_to(skeleton: Skeleton3D, kinds_by_root: Dictionary = {}) -> SpringBoneSimulator3D:
 	var springs := SpringBoneSimulator3D.new()
 	springs.name = "SpringBones"
 	skeleton.add_child(springs)
@@ -51,7 +61,8 @@ static func add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D:
 	springs.set_setting_count(chains.size())
 	for i in chains.size():
 		var chain: Array = chains[i]
-		var feel: Array = KINDS[chain[0]]
+		var kind := String(kinds_by_root.get(StringName(chain[1]), chain[0]))
+		var feel: Array = KINDS.get(kind, KINDS[chain[0]])
 		springs.set_root_bone_name(i, chain[1])
 		springs.set_end_bone_name(i, chain[2])
 		# A chain that ends on a bone with no child to aim at is extended by a short tip, so its last bone swings too.
@@ -59,12 +70,23 @@ static func add_to(skeleton: Skeleton3D) -> SpringBoneSimulator3D:
 		springs.set_extend_end_bone(i, ends_on_tip)
 		if ends_on_tip:
 			springs.set_end_bone_length(i, 0.06)
+		if chain[1] == chain[2]:
+			# A one-bone chain (a glute) has no child to aim at, and the simulator's default aims its tip from the parent joint
+			# (the hips), which can point anywhere: aim along the bone itself, its +Y in a Blender export.
+			springs.set_end_bone_direction(i, SpringBoneSimulator3D.BONE_DIRECTION_PLUS_Y)
 		springs.set_stiffness(i, feel[0])
+		if feel.size() > 4:
+			# Stiffness eased from the root's to a share of it at the tip.
+			var curve := Curve.new()
+			curve.add_point(Vector2(0.0, 1.0))
+			curve.add_point(Vector2(1.0, feel[4]))
+			springs.set_stiffness_damping_curve(i, curve)
 		springs.set_drag(i, feel[1])
 		springs.set_gravity(i, feel[2])
 		springs.set_radius(i, feel[3])
-		if feel[3] > 0.0:
-			springs.set_enable_all_child_collisions(i, true)
+		# Only parts with a radius collide with the body. Jiggle lies inside the body, and the simulator lets every chain collide by
+		# default, which pushed a glute's tip out of the hips' sphere and held it off its pose.
+		springs.set_enable_all_child_collisions(i, feel[3] > 0.0)
 	for entry in BODY_SPHERES:
 		if skeleton.find_bone(entry[0]) >= 0:
 			var sphere := SpringBoneCollisionSphere3D.new()
