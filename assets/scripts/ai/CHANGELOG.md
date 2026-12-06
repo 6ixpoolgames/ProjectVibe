@@ -18,6 +18,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Decision records as a replay channel | `ai/debug/AIDecisionRecorder.gd` | A second recording mechanism with its own storage and file format, beside `ReplayRecorder`, the one place that records everything. An "AI decisions" channel (off by default; 31 MB of JSON for 40 s at 150 pawns) would put them in the replay file, and the shadow comparison could read it live or from a file (the owner's call, 2026-11-17: logged, not now) | M |
 
 
+## 2026-12-06
+
+- **A decision keeps the inputs the state update just worked out** (per-pawn cost work). The state update and the decision after it each started the inputs afresh (`AIInputs.begin_decision`), so the target's certainty and last sighting were worked out twice. When the state update changes nothing, it calls `AIInputs.keep_for_decision(tick)` and the decision on that tick keeps the values, unless the owned tags changed in between (whether an action is ready reads them); the decision now refreshes the modifiers before starting its inputs, so a modifier's granted tag counts. Selector inputs worked out at load step 4, size 45: 69.4 a tick, now 62. Checks in `ai_conditions_selftest`.
+
+
 ## 2026-12-05
 
 - **`AIManager.interval_floor_ticks`** (0 by default): the fewest ticks between the AI's sensing passes, refreshes and regular decisions; each keeps its own interval when that's longer. The `SignificanceManager` sets it (its AI intervals). `AIManager.decision_interval_now()`, `AISensingManager.full_interval_now()` and `refresh_interval_now()` give the intervals in force; sight's first-sighting ticks and hearing's first window use the full pass's. New checks in `ai_perception_selftest`.

@@ -65,6 +65,8 @@ func update_state(tick: int) -> void:
 		if fits:
 			if state != _current:
 				_change_to(state, "prerequisites")
+			elif context.inputs:
+				context.inputs.keep_for_decision(tick) # nothing changed: the decision reuses what the states worked out
 			return
 	if not _warned_none_fits:
 		_warned_none_fits = true

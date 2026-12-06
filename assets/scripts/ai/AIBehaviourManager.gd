@@ -327,9 +327,11 @@ func decide(tick: int, record: AIDecisionRecord = null) -> void:
 	if _placed_version != placement:
 		_placed_version = placement
 		cpp_decider = AIDeciderBridge.make_for(self)
-	# The inputs the conditions read start afresh, each worked out when first read (scaling spec 6.2). A record needs them all.
-	context.inputs.begin_decision(tick)
+	# The inputs the conditions read start afresh, each worked out when first read (scaling spec 6.2), unless the state update just
+	# before kept them (AIInputs.keep_for_decision). A record needs them all. After the modifiers, whose granted tags the inputs' keep
+	# rule looks at.
 	refresh_modifiers(tick)
+	context.inputs.begin_decision(tick)
 	# C++, the main path: it decides, from its own copy of the state and the facts written into it, and this starts what it chose.
 	var checking := AIDecisionChecks.check_against_gdscript
 	if cpp_decider and not checking:

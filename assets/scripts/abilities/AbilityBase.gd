@@ -201,6 +201,9 @@ var _record_encodings: Array[StringName] = []
 var _record_targets: Array[Object] = [] # per field: the ability or the step that holds it
 var _record_properties: Array[StringName] = [] # per field: the property's name on that object
 var _loading_record := false # applying a loaded record: its setters don't mark it changed again
+## True if some field of its record is read from its node rather than pushed by a setter ([method get_rollback_properties], its own
+## or a step's, such as a sweep's world anchor): only such an ability is read again each tick it runs. Set by [method prepare_record].
+var record_reads_nodes := false
 
 
 func _init() -> void:
@@ -444,6 +447,7 @@ func prepare_record() -> void:
 	var targets: Array[Object] = []
 	for i in listed.size():
 		targets.append(self)
+	var pushed_count := listed.size()
 	for property in get_rollback_properties():
 		listed.append(property)
 		targets.append(self)
@@ -458,6 +462,7 @@ func prepare_record() -> void:
 		_record_encodings.append(StringName(parts[1].strip_edges()) if parts.size() > 1 else StateEncoding.AUTO)
 		_record_targets.append(targets[i])
 		_record_properties.append(StringName(field.substr(field.find("/") + 1)) if targets[i] != self else StringName(field))
+	record_reads_nodes = listed.size() > pushed_count
 
 
 ## Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its

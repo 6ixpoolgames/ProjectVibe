@@ -16,6 +16,11 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 The parry the owner flagged as hacky (pawn spec 14, "Shortcuts to redo") was redone as hit interceptors on 2026-11-17, then in pawn redesign step 4b as a running effect: `ParryAbility` is a plain timed stance whose running effect grants `status.parrying` and holds a `ParryModifier`; the hit ability blocks a parried hit. Nothing parry-specific is left in the manager or the base, and `guard()` is only read by the debug drawing and tests.
 
 
+## 2026-12-06
+
+- **The ability section is rebuilt only for what changed** (per-pawn cost work; `pawn.abilities.records` was 23.9 µs a pawn run at load step 4, size 45, now 6.8; `driver.simulate.pawn_ai` 73.8 to 62.5 µs, the light profile's simulate phase 4.14 to 3.57 ms a tick). Every running timed ability used to be marked dirty every tick it ran, so its record was built again and the whole section copied, compared and pushed to the store each tick, though almost every field is pushed by its own setter (which marks the ability dirty already). Now only an ability whose record reads a node (`AbilityBase.record_reads_nodes`: a field from `get_rollback_properties`, its own or a step's, such as a world-anchored sweep's anchor) is read again each tick it runs (`AbilityManager._record_readers`), and `_flush_records` keeps the section as it was when a rebuilt record equals the last one, so nothing is pushed for a change that set the same values back. Ability, rollback coverage, tick state and state store suites and the determinism check pass.
+
+
 ## 2026-12-05
 
 - **Profiling scopes** (detailed only) in `AbilityManager.tick_abilities`: `pawn.abilities.timers`, `.every_tick` and `.records`. `.records` (building the abilities' rollback records and pushing them to the store, every tick an ability runs timed) is 22.7 µs a pawn run at load step 4, a third of `pawn.abilities`: the next thing to look at there.

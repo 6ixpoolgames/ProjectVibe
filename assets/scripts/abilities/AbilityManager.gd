@@ -104,6 +104,7 @@ var _every_tick_abilities: Array[AbilityBase] = [] # abilities whose script over
 var _action_bits := 0 # the input bits of every action's trigger_action: the presses anything here answers to
 var _follows_body := {} # trigger action -> true when an ability on it has its own can_start(), such as Jump needing the ground
 var _charged: Array[AbilityBase] = [] # abilities with limited uses
+var _record_readers: Array[AbilityBase] = [] # abilities with AbilityBase.record_reads_nodes, read again each tick they run
 var _next_charge_tick := -1 # the soonest charge deadline (a restore, a change ending) among them; -1: none
 var _has_start_requirements := false # some ability here has start_requirements, so owned-tag changes move readiness_version
 var _tags_version_seen := -1
@@ -194,8 +195,9 @@ func tick_abilities(dt: float) -> void:
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.actions", part_started)
 	part_started = PerfScopes.begin_detailed() if timed else 0
-	# Running abilities' steps may change state that isn't pushed (a sweep's anchor), so they're in the section each tick they run.
-	for ability in _abilities:
+	# A running ability whose record reads a node (a sweep's world anchor, which has no setter) is read again each tick it runs. Every
+	# other field is pushed by its setter, which marks the ability dirty itself, so the rest aren't looked at.
+	for ability in _record_readers:
 		if ability.is_running_timed():
 			_dirty[ability] = true
 	if not _dirty.is_empty():
@@ -867,9 +869,12 @@ func _collect_abilities() -> void:
 			_every_tick_abilities.append(ability)
 	_note_start_requirements()
 	_charged.clear()
+	_record_readers.clear()
 	for ability in _abilities:
 		if ability.uses_charges():
 			_charged.append(ability)
+		if ability.record_reads_nodes:
+			_record_readers.append(ability)
 		ability.update_charges_tag()
 	_timers_dirty = true
 	_by_action.clear()
@@ -1045,8 +1050,13 @@ func _flush_records() -> void:
 	for ability: Variant in _dirty.keys():
 		if is_instance_valid(ability) and ability.granted:
 			var record_name := String(ability.name)
-			names_changed = names_changed or not _record_of.has(record_name)
-			_record_of[record_name] = ability.make_record()
+			var record: Array = ability.make_record()
+			var last: Variant = _record_of.get(record_name)
+			if last == null:
+				names_changed = true
+			elif last == record:
+				continue # the same values (a setter that set them back, a node read that found no change): nothing to push
+			_record_of[record_name] = record
 			changed = true
 	_dirty.clear()
 	if names_changed:

@@ -104,6 +104,8 @@ var _context: AIManager = null
 var _decision := 0 # counts decisions; a worked-out value is fresh while its stamp matches
 var _tick := 0 # the tick of the decision under way
 var _stamps := PackedInt32Array() # per slot, the decision it was last worked out for
+var _kept_for_tick := -1 # keep_for_decision's tick: the next begin_decision on it keeps the values; -1: none
+var _kept_tags_version := -1 # the owned tags' version then
 var _group_point := {} # group -> the nearest node found
 var _group_looked_tick := {} # group -> the tick it was last looked for
 var _ready_version := {} # action -> the AbilityManager's readiness_version when last asked
@@ -245,10 +247,29 @@ func value_of(input_name: StringName) -> float:
 	return value(slot_of(input_name))
 
 
-## Starts a decision: built-in inputs are worked out again when next read.
+## Starts a decision: built-in inputs are worked out again when next read. After [method keep_for_decision] on this tick, with the
+## pawn's owned tags unchanged since, the values already worked out are kept instead.
 func begin_decision(tick: int) -> void:
+	var keep := _kept_for_tick == tick and _owned_tags_version() == _kept_tags_version
+	_kept_for_tick = -1
+	if keep:
+		return
 	_decision += 1
 	_tick = tick
+
+
+## The state update calls this when it changed nothing: the decision that follows on this tick reads the same memory, target and
+## blackboard, so it keeps the inputs the states worked out (the target's certainty and last sighting, asked by both) rather than
+## working them out twice. A change of the owned tags in between (a modifier's granted tag) still starts afresh, since whether an
+## action is ready reads them.
+func keep_for_decision(tick: int) -> void:
+	_kept_for_tick = tick
+	_kept_tags_version = _owned_tags_version()
+
+
+func _owned_tags_version() -> int:
+	var pawn := _context.pawn if _context else null
+	return pawn.owned_tags.version if pawn and pawn.owned_tags else 0
 
 
 ## Works out every listed slot now, for something that needs them all (a decision record, shadow mode).

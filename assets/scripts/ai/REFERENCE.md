@@ -619,7 +619,8 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 - `set_slot(slot: int, amount: float) -> void`: Writes a value by slot. Writing a kept input raises `kept_version`.
 - `value(slot: int) -> float`: The value in a slot, working out a built-in one if it hasn't been yet this decision.
 - `value_of(input_name: StringName) -> float`: The value of an input by name.
-- `begin_decision(tick: int) -> void`: Starts a decision: built-in inputs are worked out again when next read.
+- `begin_decision(tick: int) -> void`: Starts a decision: built-in inputs are worked out again when next read. After `keep_for_decision()` on this tick, with the pawn's owned tags unchanged since, the values already worked out are kept instead.
+- `keep_for_decision(tick: int) -> void`: The state update calls this when it changed nothing: the decision that follows on this tick reads the same memory, target and blackboard, so it keeps the inputs the states worked out (the target's certainty and last sighting, asked by both) rather than working them out twice. A change of the owned tags in between (a modifier's granted tag) still starts afresh, since whether an action is ready reads them.
 - `fill(slots: PackedInt32Array) -> void`: Works out every listed slot now, for something that needs them all (a decision record, shadow mode).
 - `selector_value(selector_name: StringName, tick: int = -1) -> Variant`: A selector's value in its column's own type, for a step's setting (`Step.selected_values`): a position as a Vector3 (`target/last_known`), a number as a float, a ticks column as ticks since at 60 a second, a flag as a bool, an entity column as the entity's node when memory knows it (else its entity number). null when there's nothing to read (no target, no such column). tick: when; -1 for the AI's current tick.
 - `nearest_in_group(group: StringName, tick: int) -> Node3D`: The group's nearest node (null if none), kept for 2 seconds while it exists. Go To Point walks to it.

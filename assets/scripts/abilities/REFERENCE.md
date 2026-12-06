@@ -89,6 +89,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `grant_source: StringName` = `&""`: Who granted it (`AbilityManager.grant_ability()`), for revoking by source; empty for one built into the pawn.
 - `granted: bool` = `true`: False once revoked: switched off and left out of everything, kept until the rollback history has moved past it (a rollback can bring it back), then freed.
 - `revoked_at: int` = `-1`: The tick it was last revoked on, so the drop booked then is for that revoke only; -1 if never.
+- `record_reads_nodes: bool` = `false`: True if some field of its record is read from its node rather than pushed by a setter (`get_rollback_properties()`, its own or a step's, such as a sweep's world anchor): only such an ability is read again each tick it runs. Set by `prepare_record()`.
 
 ### Signals
 
