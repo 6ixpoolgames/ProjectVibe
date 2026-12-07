@@ -291,7 +291,7 @@ Array AIMemoryWriter::apply_hearing_from_job(Object *job_object, const PackedInt
 	}
 	int64_t count = 0;
 	Vector3 eye;
-	const AISensingJob::Candidate *candidates = job->take(observer, tick, count, eye);
+	const AISensingJob::Candidate *candidates = job->take(observer, tick, count, eye, false); // sight's take counted the pass
 	if (candidates == nullptr) {
 		return Array();
 	}

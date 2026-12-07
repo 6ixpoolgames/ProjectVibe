@@ -54,6 +54,7 @@ static var _setting_all_in_gdscript := false
 static var _placement_version := 0
 static var _tag_generation := -1
 static var _tag_count := -1
+static var _text_keys := {} # a description -> its text (text_key)
 
 
 ## A bridge for this manager, or null if it decides in GDScript.
@@ -83,7 +84,8 @@ static func placement_changed() -> void:
 
 ## The brain's key: its description without what's the pawn's own (its name, number, seed, decision rate, which behaviours are
 ## switched on), as text. Not the definitions' ids alone: a behaviour's own conditions can come from the pawn's abilities (Attack's
-## reach), so two pawns with the same definitions can need different brains.
+## reach), so two pawns with the same definitions can need different brains. The text is written once per distinct description and
+## found again by value after that ([method text_key]).
 static func brain_key(description: Dictionary) -> String:
 	var shared := description.duplicate()
 	for own: String in ["pawn", "pawn_number", "random_seed", "decision_interval_ticks"]:
@@ -94,7 +96,20 @@ static func brain_key(description: Dictionary) -> String:
 		plain.erase("enabled")
 		behaviours.append(plain)
 	shared["behaviours"] = behaviours
-	return JSON.stringify(shared, "", true, true)
+	return text_key(shared)
+
+
+## A description (a brain's, a state set's) as text, the key C++ keeps brains and state sets under: its JSON, keys sorted. Writing it
+## costs a new pawn's first decision about a third of a millisecond, so each text is kept, found again by the description's value: a
+## Dictionary or Array key compares deeply, in C++. Pawns built alike share one text, and C++ one brain.
+static func text_key(described: Variant) -> String:
+	var known: Variant = _text_keys.get(described)
+	if known != null:
+		return known
+	var text := JSON.stringify(described, "", true, true)
+	# A deep copy: the caller's description may share arrays and dictionaries with what it goes on to change.
+	_text_keys[described.duplicate(true)] = text
+	return text
 
 
 func _init(for_manager: AIBehaviourManager) -> void:
@@ -115,7 +130,7 @@ func _init(for_manager: AIBehaviourManager) -> void:
 	var states := context.state_manager
 	if states:
 		var described := states.describe()
-		var state_set: int = decider.add_state_set(described, JSON.stringify(described, "", true, true))
+		var state_set: int = decider.add_state_set(described, text_key(described))
 		if state_set >= 0:
 			decider.set_state_set(_row, state_set)
 			_has_states = true

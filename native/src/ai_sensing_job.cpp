@@ -208,7 +208,7 @@ bool AISensingJob::has_result(Object *observer, int64_t tick) const {
 	return find_request(observer, tick) >= 0;
 }
 
-const AISensingJob::Candidate *AISensingJob::take(Object *observer, int64_t tick, int64_t &count, Vector3 &eye) {
+const AISensingJob::Candidate *AISensingJob::take(Object *observer, int64_t tick, int64_t &count, Vector3 &eye, bool counted) {
 	count = 0;
 	const int64_t i = find_request(observer, tick);
 	if (i < 0) {
@@ -221,7 +221,9 @@ const AISensingJob::Candidate *AISensingJob::take(Object *observer, int64_t tick
 	const Request &r = _requests[size_t(i)];
 	count = r.found;
 	eye = r.eye;
-	_total_taken += 1;
+	if (counted) {
+		_total_taken += 1;
+	}
 	return _candidates.data() + r.first;
 }
 
