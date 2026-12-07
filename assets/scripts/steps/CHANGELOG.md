@@ -10,6 +10,11 @@ This folder holds the step core (pawn spec 16.7). Overview: [README.md](README.m
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-08
+
+- **`HoldStep` looks its action's bit up when the action is set**, not every tick, and ORs it into its input itself (simulation round 8): `step.HoldStep` 2.2 -> 1.2 us a call, about 0.02 ms a tick at size 45.
+- **Behaviour steps in C++: tried, measured, not kept** (simulation round 8). The brief was to move Follow, LookAt, MoveTo, Hold and KeepAwayFrom to C++ with GDScript twins. Measured first (size 45, load step 4, ~0.67 ms a tick in `pawn.input.behaviour_steps`): about 0.25 ms of it is the timelines' own work, and of the steps, Follow ~0.23 (of which nav's path search, already C++, ~0.08, and its `PathFollower` ~0.06), LookAt ~0.08, MoveTo ~0.05 (its PathFollower and the search), Hold ~0.05, KeepAwayFrom ~0.01. A C++ `BehaviourStepMath.follow` (Follow's and KeepAwayFrom's sums, bit-identical to GDScript over 2000 random cases) measured 15.0 against 15.3 us a call on the GDScript path: handing it eight values costs what the sums did, so it went. LookAt's look is two `atan2` calls, and the library's `atan2` differed from the engine's in the last bit in 5 of 2000 cases, so a C++ twin couldn't match it exactly, for about 1 us a pawn. MoveTo and Hold have no sums of their own to move.
+
 ## 2026-12-06
 
 - **Step time on a drawn pawn counts from its drawn tick (R2 review).** `StepTimeline.step_ticks_of`, and `Step.progress` through the new `Step.drawn_ticks`, count from `Pawn.drawn_tick` on a pawn this machine only draws (whose steps don't run here), as whole-ability clips did. Counting from the driver's own tick ran step clips, marker cues and a sword's swing ahead by the client's lead plus the interpolation delay.

@@ -76,6 +76,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `locks_out_mask: int` = `0`: locks_out as bits. Worked out once by the manager.
 - `cancelled_by_mask: int` = `0`: cancelled_by as bits. Worked out once by the manager, so the check while playing is one bit test.
 - `trigger_bit: int` = `0`: trigger_action's input bit ([`InputActions`](../controllers/REFERENCE.md#inputactions)), or 0 with none. Worked out once by the manager (pawn spec 15.2).
+- `action_order: int` = `-1`: Its place in the manager's run order of actions, or -1 for a locomotion ability. Set by the manager, which visits only the actions with work each tick, in this order.
 - `trigger_data: GameplayEventData` = `null`: The event starting it, while it starts from its trigger event (`AbilityDefinition.trigger_event`): read it in `start()` (the hit, a push). Null otherwise.
 - `charges_version: int` = `0`: Goes up by one whenever its charges change (spent, back, refilled, its most changed), so a readout or the AI can tell without asking every tick.
 - `steps: AbilityStep[]` = `[]`: Its [`AbilityStep`](#abilitystep) children in tree order, found by `collect_steps()`. Empty: no steps.
@@ -265,6 +266,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `get_abilities() -> AbilityBase[]`: Every ability, in run order.
 - `get_knockback() -> AbilityBase`: This pawn's knockback: the first ability whose category answers to `ability.combat.knockback` (a [`KnockbackAbility`](#knockbackability) by default), or null. Death is found the same way, by `ability.death`.
 - `is_action_running(action: StringName) -> bool`: True while any ability on this action runs. Cheap, for asking every tick: looks only at abilities with a timer going.
+- `action_running_changed(ability: AbilityBase, running: bool) -> void`: An action's run started or ended (its `AbilityBase.ends_at` setter calls it, a rollback's loads too): the running list the tick visits follows. One started during this tick's pass, after the action being looked at, is visited in the same pass, as a full scan of the actions would.
 - `press_priority_now(ability: AbilityBase) -> int`: An ability's priority now: its own plus what effects add (AbilityModifier, pawn spec 8.11), without the jitter offset.
 - `interrupt_priority_now(ability: AbilityBase) -> int`: Its interrupt_priority right now, with what effects add.
 - `event_interrupt_priority(event_tag: StringName) -> int`: The interrupt priority of the first ability this event starts (the Knockback ability's, for a push); 0 with none. The hit ability reads a push's strength with it when the push doesn't say its own.

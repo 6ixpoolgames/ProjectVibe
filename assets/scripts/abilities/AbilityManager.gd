@@ -67,6 +67,13 @@ var _next_deadline := -1 # the soonest cooldown, buffer or charge still ahead, w
 var _by_action := {} # trigger action -> Array[AbilityBase] answering to it, in run order, so can_start() looks only at those
 var _by_event := {} # trigger event -> Array[AbilityBase] it starts, in run order
 const _NONE: Array[AbilityBase] = [] # what _by_action gives for an action nothing answers to
+# The active list: each tick _run_actions visits only the actions with work (running, a press waiting in a buffer, or pressed now),
+# by their index in _actions, so the order is the full list's.
+var _actions_by_bit := {} # an input bit -> PackedInt32Array, the indices in _actions whose trigger_bit has it
+var _running_actions := PackedInt32Array() # the actions running a timed run, as indices in _actions, sorted
+var _work := PackedInt32Array() # this tick's actions with work, as indices in _actions, sorted
+var _work_at := -1 # the index in _actions _run_actions is looking at; -1 outside its pass
+var _no_indices := PackedInt32Array() # what _actions_by_bit gives for a bit no action answers to
 
 # Where the ability section is pushed: the pawn's TickStateComponent and its entry there, set by _register_rollback_state.
 var _tick_state: TickStateComponent = null
@@ -218,8 +225,9 @@ func tick_abilities(dt: float) -> void:
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.locomotion", part_started)
 	part_started = PerfScopes.begin_detailed() if timed else 0
-	if _actions_have_work():
-		_run_actions(dt)
+	var pressed_bits: int = _held() & ~_previous_held() # this tick's presses as bits, worked out once (pawn spec 15.2)
+	if _gather_action_work(pressed_bits):
+		_run_actions(dt, pressed_bits)
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.actions", part_started)
 	part_started = PerfScopes.begin_detailed() if timed else 0
@@ -486,9 +494,9 @@ func _run_locomotion(dt: float) -> void:
 			_finish(chosen) # its time is up, or its last step ended: stopped, with its cooldown
 
 
-func _run_actions(dt: float) -> void:
-	# This tick's presses as bits, worked out once (pawn spec 15.2).
-	var pressed_bits: int = _held() & ~_previous_held()
+# Visits this tick's actions with work (_gather_action_work), in run order. An action with none would do nothing here: not running, not
+# pressed, nothing waiting in its buffer.
+func _run_actions(dt: float, pressed_bits: int) -> void:
 	var used_bits := 0 # actions that started something this tick, so one press starts one ability
 	# Actions with a press waiting in a buffer: every ready ability on one competes when the wait ends, not only the one holding it.
 	var waiting_bits := 0
@@ -496,7 +504,11 @@ func _run_actions(dt: float) -> void:
 		if ability.is_buffered():
 			waiting_bits |= ability.trigger_bit
 	_started_later.clear()
-	for ability in _actions:
+	var k := 0
+	while k < _work.size():
+		var ability: AbilityBase = _actions[_work[k]]
+		_work_at = _work[k]
+		k += 1
 		if ability.is_running_timed():
 			# Started in this pass by an earlier ability's press (_best_ready picked it); its first tick is the next one.
 			if not _started_later.is_empty() and _started_later.has(ability):
@@ -522,11 +534,76 @@ func _run_actions(dt: float) -> void:
 			used_bits |= ability.trigger_bit
 		elif pressed and ability.settings.buffer_window_ticks > 0:
 			ability.buffer_until = TickDriver.tick + TickDriver.ticks_at_rate(ability.settings.buffer_window_ticks)
-	# A press that started something doesn't also wait in another ability on the same action.
+	_work_at = -1
+	# A press that started something doesn't also wait in another ability on the same action: only those on a used action are looked
+	# at, in run order.
 	if used_bits != 0: # skipped when nothing started
-		for ability in _actions:
-			if used_bits & ability.trigger_bit != 0 and not ability.is_running_timed():
+		_work.clear()
+		_add_work_on_bits(used_bits)
+		for i in _work:
+			var ability := _actions[i]
+			if not ability.is_running_timed():
 				ability.buffer_until = 0
+
+
+# Whether _run_actions has work this tick (a new press of an action answered here, an action running, or a buffered press) and, if so,
+# which actions: _work, sorted, from the running actions (_running_actions, kept by the ends_at setter), those with a press waiting in
+# a buffer (in _timed) and those on an action pressed now. An action started later in the same pass is added by
+# action_running_changed.
+func _gather_action_work(pressed_bits: int) -> bool:
+	# Asked of _timed as it stands, which every_tick and locomotion may have left out of date (they can only stop actions, through
+	# _clear_way): the same yes or no as the full scan this replaced, so a tick runs its actions exactly when it did.
+	var has_work := pressed_bits & _action_bits != 0
+	if not has_work:
+		for ability in _timed:
+			if ability.action_order >= 0 and (ability.ends_at >= 0 or ability.is_buffered()):
+				has_work = true
+				break
+	if not has_work:
+		return false
+	_work.clear()
+	if pressed_bits & _action_bits != 0:
+		_add_work_on_bits(pressed_bits & _action_bits)
+	for i in _running_actions:
+		_add_work(i)
+	for ability in _timed:
+		if ability.action_order >= 0 and ability.is_buffered():
+			_add_work(ability.action_order)
+	return true
+
+
+## An action's run started or ended (its [member AbilityBase.ends_at] setter calls it, a rollback's loads too): the running list the
+## tick visits follows. One started during this tick's pass, after the action being looked at, is visited in the same pass, as a full
+## scan of the actions would.
+func action_running_changed(ability: AbilityBase, running: bool) -> void:
+	var i := ability.action_order
+	if i < 0 or i >= _actions.size() or _actions[i] != ability:
+		return
+	var at := _running_actions.bsearch(i)
+	var listed := at < _running_actions.size() and _running_actions[at] == i
+	if running and not listed:
+		_running_actions.insert(at, i)
+	elif not running and listed:
+		_running_actions.remove_at(at)
+	if running and _work_at >= 0 and i > _work_at:
+		_add_work(i)
+
+
+# Adds every action whose trigger_bit has one of these bits.
+func _add_work_on_bits(bits: int) -> void:
+	while bits != 0:
+		var bit := bits & -bits # the lowest set bit
+		bits &= ~bit
+		for i in _actions_by_bit.get(bit, _no_indices):
+			_add_work(i)
+
+
+# Adds an index to _work, keeping it sorted and without repeats.
+func _add_work(i: int) -> void:
+	var at := _work.bsearch(i)
+	if at < _work.size() and _work[at] == i:
+		return
+	_work.insert(at, i)
 
 
 # Of the ready abilities on first's action that are pressed or waiting, the highest priority plus jitter and boosts (pawn spec 8.11);
@@ -714,16 +791,6 @@ func _rebuild_timed() -> void:
 		_next_deadline = _next_charge_tick # readiness moves on when charges come back
 
 
-# Whether _run_actions has work this tick: a new press of an action answered here, an action running, or a buffered press.
-func _actions_have_work() -> bool:
-	if _held() & ~_previous_held() & _action_bits != 0:
-		return true
-	for ability in _timed:
-		if ability.kind == AbilityBase.Kind.ACTION and (ability.ends_at >= 0 or ability.is_buffered()):
-			return true
-	return false
-
-
 func _start(ability: AbilityBase) -> void:
 	if _moves_readiness(ability):
 		readiness_version += 1
@@ -893,6 +960,23 @@ func _collect_abilities() -> void:
 		else:
 			_actions.append(ability)
 			_action_bits |= ability.trigger_bit # the input channel
+	# The active list's indices: each action's place in _actions, the actions on each input bit, and those running now.
+	_actions_by_bit.clear()
+	_running_actions.clear()
+	for ability in _locomotions:
+		ability.action_order = -1
+	for i in _actions.size():
+		var ability := _actions[i]
+		ability.action_order = i
+		var bits := ability.trigger_bit
+		while bits != 0:
+			var bit := bits & -bits
+			bits &= ~bit
+			var on_bit: PackedInt32Array = _actions_by_bit.get(bit, PackedInt32Array())
+			on_bit.append(i)
+			_actions_by_bit[bit] = on_bit
+		if ability.is_running_timed():
+			_running_actions.append(i)
 		if ScriptOverrides.overrides(ability.get_script(), &"every_tick"):
 			_every_tick_abilities.append(ability)
 	_note_start_requirements()

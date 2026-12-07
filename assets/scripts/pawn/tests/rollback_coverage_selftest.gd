@@ -26,6 +26,8 @@ const NOT_ROLLED_BACK := {
 	"AbilityManager:_locks_dirty": "worked out from the timers",
 	"AbilityManager:_timed": "worked out from the timers",
 	"AbilityManager:_timers_dirty": "worked out from the timers",
+	"AbilityManager:_running_actions": "worked out from the timers: ends_at's setter keeps it, a rollback's load included. Claude 2026-12-08 (simulation round 8)",
+	"AbilityManager:_work": "this tick's list of actions with work, made again each tick. Claude 2026-12-08 (simulation round 8)",
 	# For drawing: the body's place and facing at the last two ticks, so Visual moves smoothly between them. Never read by the
 	# simulation, except that a stale one only stops a pawn sleeping for a tick (Pawn._can_sleep), which is safe.
 	# Claude 2026-11-19: smoothing moved to VisualSmoother (drawing only); what's left on the pawn is where its last run left it.

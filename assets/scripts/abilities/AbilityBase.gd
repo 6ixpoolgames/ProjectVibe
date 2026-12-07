@@ -68,6 +68,8 @@ var ends_at := -1:
 		push_state(&"ends_at", value)
 		if manager and flips:
 			manager.timers_changed()
+			if action_order >= 0:
+				manager.action_running_changed(self, value >= 0)
 		if flips:
 			_set_owned_tags(value >= 0)
 			_running_changed(value >= 0)
@@ -137,6 +139,9 @@ var locks_out_mask := 0
 var cancelled_by_mask := 0
 ## trigger_action's input bit ([InputActions]), or 0 with none. Worked out once by the manager (pawn spec 15.2).
 var trigger_bit := 0
+## Its place in the manager's run order of actions, or -1 for a locomotion ability. Set by the manager, which visits only the actions
+## with work each tick, in this order.
+var action_order := -1
 ## The event starting it, while it starts from its trigger event ([member AbilityDefinition.trigger_event]): read it in
 ## [method start] (the hit, a push). Null otherwise.
 var trigger_data: GameplayEventData = null
