@@ -44,6 +44,13 @@ func full_pass(_candidates: Array[Pawn], _tick: int) -> void:
 	pass
 
 
+## A full pass whose candidates the sensing job found ([code]AISensingJob[/code], a tick ago, on worker threads). By default the
+## same as [method full_pass] with the job's candidates ([method AISensingManager.job_candidates]); a sense whose memory half can read
+## the job itself overrides it, so no candidate list is built in GDScript ([SightSense], [HearingSense]).
+func full_pass_prepared(_job: Object, tick: int) -> void:
+	full_pass(manager.job_candidates(tick), tick)
+
+
 ## Between full passes, for the current target.
 func refresh(_tick: int) -> void:
 	pass

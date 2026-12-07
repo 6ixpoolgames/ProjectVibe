@@ -52,6 +52,7 @@ var _use_job := false # decided once, when ready
 var _asked_for_tick := -1 # the tick at whose end this manager last asked the job, so it asks once
 var _sight: SightSense = null # the first sight sense, which the job serves
 var _candidates: Array[Pawn] = [] # reused every pass
+var _job_candidates_tick := -1 # the tick _candidates holds the job's candidates for (job_candidates), -1: not fetched
 # The two intervals at the match's tick rate, worked out once (and again when the rate or a setting changes), so a tick's schedule
 # check is two sums rather than function calls.
 var _full_interval := 10
@@ -187,17 +188,13 @@ func tick_sensing(tick: int) -> void:
 
 ## One full pass now. [method tick_sensing] calls it on schedule; tests may call it directly.
 func full_pass(tick: int) -> void:
-	# The job's result for this tick, if it has one. The sight sense uses the job's numbers;
-	# any other sense gets the same candidates the search below would have found.
+	# The job's result for this tick, if it has one: each sense reads it (sight its numbers, hearing its candidates) or asks for the
+	# same candidates the search below would have found (job_candidates).
 	if _use_job and _job.has_result(pawn, tick):
-		if _senses.size() > 1:
-			_candidates.assign(_job.get_candidates(pawn, tick))
+		_job_candidates_tick = -1
 		for sense in _senses:
 			var started := PerfScopes.begin_detailed() # each sense timed on its own, in detail (PerfScopes)
-			if sense == _sight:
-				_sight.full_pass_prepared(_job, tick)
-			else:
-				sense.full_pass(_candidates, tick)
+			sense.full_pass_prepared(_job, tick)
 			PerfScopes.end(sense.perf_full_name, started)
 		_forget_old(tick)
 		return
@@ -216,6 +213,19 @@ func _forget_old(tick: int) -> void:
 	var started := PerfScopes.begin_detailed()
 	pawn.ai.memory.forget_old(tick)
 	PerfScopes.end(&"ai.memory.forget", started)
+
+
+## The candidates the sensing job found for this pawn's full pass on this tick, as pawns, nearest first: what a sense's
+## [method AISenseBase.full_pass_prepared] hands its [method AISenseBase.full_pass] when it doesn't read the job itself. Listed once a
+## pass, on the first ask. Empty without a job result for this tick.
+func job_candidates(tick: int) -> Array[Pawn]:
+	if _job_candidates_tick != tick:
+		_job_candidates_tick = tick
+		_candidates.clear()
+		if _use_job and _job.has_result(pawn, tick):
+			# assign copies the job's plain Array into the typed one, checking each item is a Pawn.
+			_candidates.assign(_job.get_candidates(pawn, tick))
+	return _candidates
 
 
 ## The longest range among the senses, in metres.

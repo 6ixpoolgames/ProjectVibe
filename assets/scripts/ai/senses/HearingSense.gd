@@ -21,6 +21,7 @@ extends AISenseBase
 @export_range(0.0, 1.0, 0.01) var precision := 0.5
 
 var _batch := AIStimulusBatch.new()
+var _no_candidates: Array[Pawn] = [] # given with the job, whose own candidates are heard
 var _heard_until := -1 # the tick of the last full pass; sounds after it are heard on the next
 var _salt := 0
 var _noise_ids := PackedInt64Array() # reused for memory's C++ half
@@ -42,13 +43,26 @@ func get_range() -> float:
 
 
 func full_pass(candidates: Array[Pawn], tick: int) -> void:
+	_listen(null, candidates, tick)
+
+
+## The full pass with the sensing job's candidates: memory's C++ half reads them from the job itself
+## ([method AIMemory.apply_hearing_from_job]), so no candidate list is built here and no entity number asked of each; the GDScript twin
+## (and memory without its C++ half) hears the same pawns from [method AISensingManager.job_candidates].
+func full_pass_prepared(job: Object, tick: int) -> void:
+	_listen(job, _no_candidates, tick)
+
+
+# One full pass: the job's candidates when job isn't null, else these.
+func _listen(job: Object, given: Array[Pawn], tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
 	if memory == null:
 		return
 	var from := _heard_until if _heard_until >= 0 else tick - (manager.full_interval_now() if manager else TickDriver.ticks_at_rate(10))
 	_heard_until = tick
-	if memory.writes_natively() and _hear_natively(memory, candidates, from, tick):
+	if memory.writes_natively() and _hear_natively(memory, job, given, from, tick):
 		return
+	var candidates := manager.job_candidates(tick) if job else given
 	_batch.clear()
 	for candidate in candidates:
 		if not is_instance_valid(candidate) or not is_foe(candidate) or candidate.is_dead() or not AIStimulusSource.can_be_heard(candidate):
@@ -66,8 +80,9 @@ func full_pass(candidates: Array[Pawn], tick: int) -> void:
 		memory.apply(_batch, tick)
 
 
-# The same pass in memory's C++ half: the noises are checked here (they're rare, and their sources may not be pawns), the rest there.
-func _hear_natively(memory: AIMemory, candidates: Array[Pawn], from: int, tick: int) -> bool:
+# The same pass in memory's C++ half: the noises are checked here (they're rare, and their sources may not be pawns), the rest there,
+# with the job's candidates when job isn't null. False if memory's C++ half couldn't (no job result: the GDScript pass runs).
+func _hear_natively(memory: AIMemory, job: Object, candidates: Array[Pawn], from: int, tick: int) -> bool:
 	_noise_ids.clear()
 	_noise_positions.clear()
 	_noise_loudness.clear()
@@ -88,6 +103,9 @@ func _hear_natively(memory: AIMemory, candidates: Array[Pawn], from: int, tick: 
 	_hearing[1] = awareness_gain
 	_hearing[2] = certainty_gain
 	_hearing[3] = precision
+	if job:
+		return memory.apply_hearing_from_job(job, _noise_ids, _noise_positions, _noise_loudness, _noise_numbers, _noise_teams,
+			_noise_team_known, _hearing, notices, from, tick, _salt)
 	return memory.apply_hearing(candidates, _noise_ids, _noise_positions, _noise_loudness, _noise_numbers, _noise_teams, _noise_team_known,
 		_hearing, notices, from, tick, _salt)
 

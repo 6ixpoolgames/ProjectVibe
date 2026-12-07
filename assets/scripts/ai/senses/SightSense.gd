@@ -89,7 +89,7 @@ func full_pass(candidates: Array[Pawn], tick: int) -> void:
 
 ## The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the
 ## line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would.
-## AISensingManager calls it.
+## AISensingManager calls it. Memory's C++ half does the whole pass ([method AIMemory.apply_sight]); this is its GDScript twin.
 func full_pass_prepared(job: Object, tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
 	if memory == null:

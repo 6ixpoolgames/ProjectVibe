@@ -27,6 +27,8 @@
 ## Claude 2026-12-05: --light (with --json) leaves the detailed scopes off; --ai-intervals=<step 2>,<step 4>[,<distant>] sets the
 ## SignificanceManager's AI interval dials (ticks at 60 a second), to compare what sensing and deciding less often saves;
 ## --load-step=N forces the load ladder's step.
+## Claude 2026-12-08 (simulation round 6): --senses-gdscript has memory's senses write in GDScript (AIMemory.use_native_writer off: the
+## twins of AIMemoryWriter's passes), to price what the C++ passes save.
 extends Node
 
 var _size := 50
@@ -83,6 +85,8 @@ func _ready() -> void:
 			_shadow = true
 		elif argument == "--ai-gdscript": # Claude 2026-11-18
 			_gdscript_only = true
+		elif argument == "--senses-gdscript": # Claude 2026-12-08 (simulation round 6)
+			AIMemory.use_native_writer = false
 		elif argument.begins_with("--decision-interval="): # Claude 2026-11-17
 			_decision_interval = int(argument.trim_prefix("--decision-interval="))
 		elif argument == "--no-ranged": # Claude 2026-11-18

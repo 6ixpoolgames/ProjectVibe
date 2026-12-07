@@ -362,6 +362,25 @@ func apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positio
 	return true
 
 
+## The same pass with the candidates straight from the sensing job's result ([code]AIMemoryWriter.apply_hearing_from_job[/code]): no
+## candidate list from GDScript, and each one's entity number from the job. False if memory's C++ half isn't there or the job has no
+## result for this pawn and tick, so the pass runs as [method apply_hearing] or in GDScript.
+func apply_hearing_from_job(job: Object, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array,
+		noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array,
+		noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool:
+	if not writes_natively() or pawn == null or pawn.ai == null:
+		return false
+	_follow_tick_rate()
+	var result: Array = _writer.apply_hearing_from_job(job, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams,
+		noise_team_known, hearing, notices, from_tick, tick,
+		salt, pawn.ai.effective_seed(), pawn.entity_number(), TickDriver.get_tick_rate(), TickDriver.ticks_at_rate(continuous_sighting_ticks),
+		pawn.team)
+	if result.is_empty():
+		return false
+	_after_apply(result[0], result[1])
+	return true
+
+
 # After applying: wake a decision for a new entry or one that became certain, and say which became certain.
 func _after_apply(added: bool, became_certain: Array) -> void:
 	if added or not became_certain.is_empty():

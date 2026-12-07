@@ -1,12 +1,13 @@
 // Written by Claude (claude-opus-5-5), 2026-11-29. History: native/CHANGELOG.md.
 // AIMemoryWriter: writes what an AI's senses noticed into its memory's fact table (a C++ AIFactTable), in C++: a stimulus batch,
-// sight's whole full pass straight from the sensing job's results, or sight's refresh of the one current target
+// sight's and hearing's whole full passes straight from the sensing job's results, or sight's refresh of the one current target
 // (docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Stimuli"; step 8j).
 //
 // GDScript: AIMemory makes one when its table is the C++ one, and calls it instead of its own apply(), which is the twin: the same
 // rules, in the same order, so a pawn remembers the same things either way (ai_perception_selftest and the determinism check compare
-// them). SightSense hands it the sensing job for a full pass, so no GDScript runs per candidate, and the target for a refresh
-// (SightSense._check_all is that one's twin).
+// them). SightSense and HearingSense hand it the sensing job for a full pass, so no GDScript runs per candidate and no candidate
+// list is built, and SightSense the target for a refresh (SightSense._check_all is that one's twin; the senses' own passes over the
+// job's candidates are the full passes' twins).
 //
 // The rules (AIMemory.apply): stimuli in entity-number order, then misses. A stimulus adds certainty, then awareness (full if the
 // entry is now certain), moves the last known position (a rough one only once a sighting is out of view), and, seen, the last seen and
@@ -79,6 +80,14 @@ public:
 			const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
 			int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks, int64_t observer_team);
 
+	// The same pass with its candidates straight from the sensing job's result for this pawn and tick (what
+	// AISensingJob.get_candidates would list, with each one's entity number), so no candidate list is built in GDScript and no entity
+	// number asked of it. Returns an empty Array if the job has no result for this pawn and tick (the pass then runs as apply_hearing).
+	Array apply_hearing_from_job(Object *job, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
+			const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams,
+			const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
+			int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks, int64_t observer_team);
+
 	// The team attitude table (TeamRegistry): for each listed pair (teams[2i] toward teams[2i+1]) its hostility floor and cap; pairs not
 	// listed get the defaults, 0 and 0 within a team, 1 and 1 between teams.
 	static void set_team_attitudes(const PackedInt64Array &teams, const PackedFloat64Array &floors, const PackedFloat64Array &caps);
@@ -121,6 +130,14 @@ private:
 			const Vector3 &aim, const Vector3 &position, double visibility, int64_t ray, Object *geometry, PhysicsDirectSpaceState3D *&space,
 			int64_t tick);
 	int64_t label_column(const StringName &label);
+	// HearingSense.full_pass for one candidate pawn (entity: its entity number): its footsteps since from_tick, heard if they reach.
+	void hear_footsteps(Node3D *observer, Node3D *candidate, int64_t entity, int64_t notices, int64_t observer_team, int64_t from_tick,
+			int64_t tick, int64_t rate, const PackedFloat64Array &hearing, int64_t salt, int64_t seed, int64_t observer_entity);
+	// HearingSense's noises (already checked in GDScript), then apply: the end of both hearing passes.
+	Array hear_noises_and_apply(Node3D *observer, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
+			const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams,
+			const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t tick, int64_t salt, int64_t seed,
+			int64_t observer_entity, int64_t continuous_ticks, int64_t observer_team);
 	// HearingSense._hear: one sound at `at`, from this source, into _stimuli if it reaches.
 	void hear(Node3D *observer, Object *source, int64_t entity, bool has_team, int64_t team, const Vector3 &at, double loudness, const PackedFloat64Array &hearing,
 			int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity);

@@ -41,6 +41,11 @@ func attached() -> void:
 		abilities.hit_arrived.connect(_on_hit_arrived)
 
 
+## It senses hits as they arrive, not on full passes, so it needs no candidates from the job.
+func full_pass_prepared(_job: Object, _tick: int) -> void:
+	pass
+
+
 func _on_hit_arrived(hit: HitInfo) -> void:
 	if pawn == null or pawn.ai == null or pawn.ai.memory == null or not pawn.runs_ai_here():
 		return

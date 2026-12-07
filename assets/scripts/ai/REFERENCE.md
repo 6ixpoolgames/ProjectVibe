@@ -779,6 +779,7 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 - `apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, tick: int) -> bool`: Sight's full pass from the sensing job's result, all in C++ (`AIMemoryWriter.apply_sight`): what SightSense's GDScript pass and `apply()` do together. False if memory's C++ half isn't there or the job had no result, so the pass runs in GDScript.
 - `refresh_sight(target: Pawn, eye_yaw: float, sight_settings: PackedFloat64Array, notices: int, detectability: float, tick: int) -> bool`: Sight's refresh of one target in C++ (`AIMemoryWriter.refresh_sight`): what `SightSense.refresh()`'s GDScript check and `apply()` do together, without a stimulus batch. False if memory's C++ half isn't there, so the refresh runs in GDScript.
 - `apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: Hearing's full pass in C++ (`AIMemoryWriter.apply_hearing`): footsteps of the candidates, then the noises (sources already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node). False if memory's C++ half isn't there, so the pass runs in GDScript.
+- `apply_hearing_from_job(job: Object, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: The same pass with the candidates straight from the sensing job's result (`AIMemoryWriter.apply_hearing_from_job`): no candidate list from GDScript, and each one's entity number from the job. False if memory's C++ half isn't there or the job has no result for this pawn and tick, so the pass runs as `apply_hearing()` or in GDScript.
 - `record_sighting(entity: Node3D, gain: float, tick: int, position: Vector3) -> void`: One sense saw this entity at this tick: gain to its awareness and its certainty. For tests and scripts; senses use `apply()`.
 - `record_check(entity: Node, tick: int) -> void`: A sense checked this entity at this tick and didn't see it. For tests and scripts; senses use `apply()`.
 - `add_threat(entity: Object, amount: float) -> void`: Adds threat to an entity's entry, if it's remembered; threat never goes below 0. Game mechanics call this, such as damage dealt.
@@ -886,6 +887,7 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). A sense never dec
 
 - `get_range() -> float`: How far this sense reaches, in metres.
 - `full_pass(_candidates: Pawn[], _tick: int) -> void`: On each full pass. candidates are other-team pawns within the manager's query range.
+- `full_pass_prepared(_job: Object, tick: int) -> void`: A full pass whose candidates the sensing job found (`AISensingJob`, a tick ago, on worker threads). By default the same as `full_pass()` with the job's candidates (`AISensingManager.job_candidates()`); a sense whose memory half can read the job itself overrides it, so no candidate list is built in GDScript ([`SightSense`](#sightsense), [`HearingSense`](#hearingsense)).
 - `refresh(_tick: int) -> void`: Between full passes, for the current target.
 - `attached() -> void`: The sensing manager has set `manager` and `pawn`. Connect to what the sense listens to here.
 - `is_foe(entity: Node) -> bool`: True if the entity is one this sense notices: a pawn its team is hostile to, or (with `Notices.NOT_FRIENDLY`) any pawn it isn't friendly with. Only pawns are noticed in tier 0.
@@ -917,6 +919,7 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 - `next_pass_after(tick: int) -> int`: `AIManager.think()` calls this each tick the pawn's AI runs. The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping pawn wakes for it.
 - `tick_sensing(tick: int) -> void`
 - `full_pass(tick: int) -> void`: One full pass now. `tick_sensing()` calls it on schedule; tests may call it directly.
+- `job_candidates(tick: int) -> Pawn[]`: The candidates the sensing job found for this pawn's full pass on this tick, as pawns, nearest first: what a sense's `AISenseBase.full_pass_prepared()` hands its `AISenseBase.full_pass()` when it doesn't read the job itself. Listed once a pass, on the first ask. Empty without a job result for this tick.
 - `get_range() -> float`: The longest range among the senses, in metres.
 
 ## AIStateBase
@@ -1702,6 +1705,7 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager), listening to the 
 ### Functions
 
 - `attached() -> void`
+- `full_pass_prepared(_job: Object, _tick: int) -> void`: It senses hits as they arrive, not on full passes, so it needs no candidates from the job.
 
 ## HearingSense
 
@@ -1723,6 +1727,7 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). On each full pass
 - `attached() -> void`
 - `get_range() -> float`: The range of the loudest common sound, a sprinting footstep, so the manager's one search finds every candidate it could hear.
 - `full_pass(candidates: Pawn[], tick: int) -> void`
+- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's candidates: memory's C++ half reads them from the job itself (`AIMemory.apply_hearing_from_job()`), so no candidate list is built here and no entity number asked of each; the GDScript twin (and memory without its C++ half) hears the same pawns from `AISensingManager.job_candidates()`.
 
 ## SightGeometryFeeder
 
@@ -1771,7 +1776,7 @@ Ticks since the last check (capped at `max_gain_ticks`) make the checking rate n
 
 - `get_range() -> float`: Its `sight_range`.
 - `full_pass(candidates: Pawn[], tick: int) -> void`: Checks every candidate here, with this sense's rule, and hands memory what it saw.
-- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would. AISensingManager calls it.
+- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would. AISensingManager calls it. Memory's C++ half does the whole pass (`AIMemory.apply_sight()`); this is its GDScript twin.
 - `ask_job(job: Object, reach: float, max_candidates: int) -> void`: Asks the sensing job for next tick's full pass, with where the eyes face now and this sense's settings.
 - `refresh(tick: int) -> void`: Only the current target, one ray. Refreshing every remembered entity costs more than the full passes in a crowd (measured with ai_stress), and keeping a tracked target fresh is what the refresh is for.
 - `visibility_of(target: Pawn) -> float`: How strongly this pawn would see the target now, before line of sight and the time factor: distance × angle × detectability. 0 when it's out of range or outside the periphery. Public so tests and debug readouts can show it.

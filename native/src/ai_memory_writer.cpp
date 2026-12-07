@@ -48,6 +48,14 @@ inline double clamp_unit(double value) {
 	return value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
 }
 
+// What a hearing pass returns when it heard nothing: [no new entry, none became certain].
+Array nothing_heard() {
+	Array nothing;
+	nothing.push_back(false);
+	nothing.push_back(Array());
+	return nothing;
+}
+
 uint32_t layer_of(Object *node) {
 	CollisionObject3D *body = Object::cast_to<CollisionObject3D>(node);
 	return body ? body->get_collision_layer() : 0;
@@ -252,21 +260,9 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 		const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams,
 		const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices, int64_t from_tick, int64_t tick,
 		int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks, int64_t observer_team) {
-	const StringName &team_name = _names.team;
-	const StringName &entity_number_name = _names.entity_number;
-	const StringName &heard_name = _names.heard, &footsteps_name = _names.footsteps, &moving_speed_name = _names.moving_speed;
-	const StringName &sprint_speed_name = _names.sprint_speed, &sprint_step_name = _names.sprint_step, &sprint_loudness_name = _names.sprint_loudness;
-	const StringName &walk_step_name = _names.walk_step, &walk_loudness_name = _names.walk_loudness, &loudness_name = _names.loudness;
-	const NodePath &source_path = _names.source_path;
-	// AIStimulusSource's defaults, for a pawn without one.
-	constexpr int64_t WALK_STEP_TICKS = 30, SPRINT_STEP_TICKS = 20;
-	constexpr double WALK_LOUDNESS = 1.0, SPRINT_LOUDNESS = 1.5, MOVING_SPEED = 0.5, SPRINT_SPEED = 7.0;
-	Array nothing;
-	nothing.push_back(false);
-	nothing.push_back(Array());
 	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
 	if (observer == nullptr || _table.is_null() || hearing.size() < 4) {
-		return nothing;
+		return nothing_heard();
 	}
 	_stimuli.clear();
 	_missed.clear();
@@ -276,45 +272,98 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 		if (candidate == nullptr || candidate == observer) {
 			continue;
 		}
-		const int64_t team = int64_t(candidate->get(team_name));
-		const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
-		if (!foe || is_dead(candidate, _names.dead)) {
-			continue;
-		}
-		Node *own = candidate->get_node_or_null(source_path);
-		if (own != nullptr && !bool(own->get(heard_name))) {
-			continue; // AIStimulusSource.can_be_heard
-		}
-		// AIStimulusSource.footstep_between.
-		if (own != nullptr && !bool(own->get(footsteps_name))) {
-			continue;
-		}
-		CharacterBody3D *body = Object::cast_to<CharacterBody3D>(candidate);
-		const Vector3 velocity = body ? body->get_velocity() : Vector3();
-		const double speed = double(Vector2(velocity.x, velocity.z).length()); // a Vector2's 32-bit floats, as GDScript works it out
-		const double moving = own ? double(own->get(moving_speed_name)) : MOVING_SPEED;
-		if (speed <= moving || tick <= from_tick) {
-			continue;
-		}
-		const bool sprinting = speed > (own ? double(own->get(sprint_speed_name)) : SPRINT_SPEED);
-		const int64_t step_ticks = sprinting ? (own ? int64_t(own->get(sprint_step_name)) : SPRINT_STEP_TICKS)
-											 : (own ? int64_t(own->get(walk_step_name)) : WALK_STEP_TICKS);
-		const double step_loudness = sprinting ? (own ? double(own->get(sprint_loudness_name)) : SPRINT_LOUDNESS)
-											   : (own ? double(own->get(walk_loudness_name)) : WALK_LOUDNESS);
-		const int64_t every = std::max<int64_t>(1, fade_math::at_rate(step_ticks, rate));
-		const int64_t entity = int64_t(candidate->call(entity_number_name));
-		// A step falls on each tick where (tick + entity number) is a multiple of every; one fell if the count changed across the window.
-		// GDScript's ints wrap, and it divides them as floats.
-		const double now_steps = std::floor(double(int64_t(uint64_t(tick) + uint64_t(entity))) / double(every));
-		const double then_steps = std::floor(double(int64_t(uint64_t(from_tick) + uint64_t(entity))) / double(every));
-		if (now_steps == then_steps) {
-			continue;
-		}
-		const double loudness = step_loudness * (own ? double(own->get(loudness_name)) : 1.0);
-		if (loudness > 0.0) {
-			hear(observer, candidate, entity, true, team, candidate->get_global_position(), loudness, hearing, tick, salt, seed, observer_entity);
-		}
+		// -1: its entity number is asked of it (Pawn.entity_number(), a call into GDScript) only once its footsteps need it.
+		hear_footsteps(observer, candidate, -1, notices, observer_team, from_tick, tick, rate, hearing, salt, seed, observer_entity);
 	}
+	return hear_noises_and_apply(observer, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams, noise_team_known, hearing,
+			tick, salt, seed, observer_entity, continuous_ticks, observer_team);
+}
+
+Array AIMemoryWriter::apply_hearing_from_job(Object *job_object, const PackedInt64Array &noise_ids,
+		const PackedVector3Array &noise_positions, const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers,
+		const PackedInt64Array &noise_teams, const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices,
+		int64_t from_tick, int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks,
+		int64_t observer_team) {
+	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	if (job == nullptr || observer == nullptr || _table.is_null() || hearing.size() < 4) {
+		return Array();
+	}
+	int64_t count = 0;
+	Vector3 eye;
+	const AISensingJob::Candidate *candidates = job->take(observer, tick, count, eye);
+	if (candidates == nullptr) {
+		return Array();
+	}
+	_stimuli.clear();
+	_missed.clear();
+	// The job's candidates in its order, freed ones left out: the list AISensingJob.get_candidates gives HearingSense.full_pass.
+	for (int64_t c = 0; c < count; ++c) {
+		Node3D *candidate = Object::cast_to<Node3D>(ObjectDB::get_instance(candidates[c].id));
+		if (candidate == nullptr || candidate == observer) {
+			continue;
+		}
+		// The entity number is the job's table key, the same as EntityNumber.of (apply_sight reads it the same way).
+		hear_footsteps(observer, candidate, candidates[c].key, notices, observer_team, from_tick, tick, rate, hearing, salt, seed,
+				observer_entity);
+	}
+	return hear_noises_and_apply(observer, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams, noise_team_known, hearing,
+			tick, salt, seed, observer_entity, continuous_ticks, observer_team);
+}
+
+// entity: the candidate's entity number, or -1 to ask it (Pawn.entity_number) once it's known to be heard.
+void AIMemoryWriter::hear_footsteps(Node3D *observer, Node3D *candidate, int64_t entity, int64_t notices, int64_t observer_team,
+		int64_t from_tick, int64_t tick, int64_t rate, const PackedFloat64Array &hearing, int64_t salt, int64_t seed,
+		int64_t observer_entity) {
+	// AIStimulusSource's defaults, for a pawn without one.
+	constexpr int64_t WALK_STEP_TICKS = 30, SPRINT_STEP_TICKS = 20;
+	constexpr double WALK_LOUDNESS = 1.0, SPRINT_LOUDNESS = 1.5, MOVING_SPEED = 0.5, SPRINT_SPEED = 7.0;
+	const int64_t team = int64_t(candidate->get(_names.team));
+	const bool foe = notices == NOT_FRIENDLY ? hostility_cap(observer_team, team) > 0.0 : hostility_floor(observer_team, team) >= 1.0;
+	if (!foe || is_dead(candidate, _names.dead)) {
+		return;
+	}
+	Node *own = candidate->get_node_or_null(_names.source_path);
+	if (own != nullptr && !bool(own->get(_names.heard))) {
+		return; // AIStimulusSource.can_be_heard
+	}
+	// AIStimulusSource.footstep_between.
+	if (own != nullptr && !bool(own->get(_names.footsteps))) {
+		return;
+	}
+	CharacterBody3D *body = Object::cast_to<CharacterBody3D>(candidate);
+	const Vector3 velocity = body ? body->get_velocity() : Vector3();
+	const double speed = double(Vector2(velocity.x, velocity.z).length()); // a Vector2's 32-bit floats, as GDScript works it out
+	const double moving = own ? double(own->get(_names.moving_speed)) : MOVING_SPEED;
+	if (speed <= moving || tick <= from_tick) {
+		return;
+	}
+	const bool sprinting = speed > (own ? double(own->get(_names.sprint_speed)) : SPRINT_SPEED);
+	const int64_t step_ticks = sprinting ? (own ? int64_t(own->get(_names.sprint_step)) : SPRINT_STEP_TICKS)
+										 : (own ? int64_t(own->get(_names.walk_step)) : WALK_STEP_TICKS);
+	const double step_loudness = sprinting ? (own ? double(own->get(_names.sprint_loudness)) : SPRINT_LOUDNESS)
+										   : (own ? double(own->get(_names.walk_loudness)) : WALK_LOUDNESS);
+	const int64_t every = std::max<int64_t>(1, fade_math::at_rate(step_ticks, rate));
+	if (entity < 0) {
+		entity = int64_t(candidate->call(_names.entity_number));
+	}
+	// A step falls on each tick where (tick + entity number) is a multiple of every; one fell if the count changed across the window.
+	// GDScript's ints wrap, and it divides them as floats.
+	const double now_steps = std::floor(double(int64_t(uint64_t(tick) + uint64_t(entity))) / double(every));
+	const double then_steps = std::floor(double(int64_t(uint64_t(from_tick) + uint64_t(entity))) / double(every));
+	if (now_steps == then_steps) {
+		return;
+	}
+	const double loudness = step_loudness * (own ? double(own->get(_names.loudness)) : 1.0);
+	if (loudness > 0.0) {
+		hear(observer, candidate, entity, true, team, candidate->get_global_position(), loudness, hearing, tick, salt, seed, observer_entity);
+	}
+}
+
+Array AIMemoryWriter::hear_noises_and_apply(Node3D *observer, const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions,
+		const PackedFloat64Array &noise_loudness, const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams,
+		const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t tick, int64_t salt, int64_t seed,
+		int64_t observer_entity, int64_t continuous_ticks, int64_t observer_team) {
 	// A noise's source may be any node, so its entity number and team (a pawn's only) come with it, worked out in GDScript as
 	// HearingSense's own pass does (EntityNumber.of, AIStimulusBatch.add).
 	const int64_t noises = std::min({ noise_ids.size(), noise_positions.size(), noise_loudness.size(), noise_numbers.size(), noise_teams.size(),
@@ -328,7 +377,7 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 				tick, salt, seed, observer_entity);
 	}
 	if (_stimuli.empty()) {
-		return nothing; // HearingSense applies nothing when it heard nothing
+		return nothing_heard(); // HearingSense applies nothing when it heard nothing
 	}
 	return apply_stimuli(tick, continuous_ticks, observer_team, true);
 }
@@ -480,6 +529,10 @@ void AIMemoryWriter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("apply_hearing", "candidates", "noise_ids", "noise_positions", "noise_loudness", "noise_numbers",
 			"noise_teams", "noise_team_known", "hearing", "notices",
 			"from_tick", "tick", "salt", "seed", "observer_entity", "rate", "continuous_ticks", "observer_team"), &AIMemoryWriter::apply_hearing);
+	ClassDB::bind_method(D_METHOD("apply_hearing_from_job", "job", "noise_ids", "noise_positions", "noise_loudness", "noise_numbers",
+			"noise_teams", "noise_team_known", "hearing", "notices",
+			"from_tick", "tick", "salt", "seed", "observer_entity", "rate", "continuous_ticks", "observer_team"),
+			&AIMemoryWriter::apply_hearing_from_job);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("set_team_attitudes", "teams", "floors", "caps"), &AIMemoryWriter::set_team_attitudes);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_floor", "team", "other_team"), &AIMemoryWriter::hostility_floor);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_cap", "team", "other_team"), &AIMemoryWriter::hostility_cap);

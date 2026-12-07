@@ -20,6 +20,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-08
+
+- **`AIMemoryWriter.apply_hearing_from_job`** (simulation round 6): hearing's full pass with the candidates and their entity numbers read from the sensing job (`AISensingJob::take`, as `apply_sight` reads them), so GDScript builds no candidate list and C++ makes no `Pawn.entity_number()` call per candidate. `apply_hearing` (a list from GDScript) stays, now asking a candidate's entity number only once its footsteps need it; both share `hear_footsteps` and `hear_noises_and_apply`. Twin: `HearingSense`'s own pass over `AISensingManager.job_candidates` (ai_perception_selftest compares them).
+
 ## 2026-12-06
 
 - **`AIFactTable.run_query_and_write`** (simulation round 5): `run_query` with the columns named (looked up here, at most 16 filters and terms), then `AIQuery.write_result`'s writes on the blackboard table, so the AI's target selection is one call. `run_query` and it share `best_row`, the loop, over plain arrays. Twin: `AIQuery.run` with `write_result`. `ai.decide.target` 28.8 to 17.6 µs a pawn (paired profiles; the other decide scopes unchanged).
