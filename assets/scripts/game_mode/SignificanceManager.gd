@@ -237,8 +237,9 @@ func _check_pawn(pawn: Node3D) -> void:
 		return
 	if not pawn.is_inside_tree():
 		return
+	var as_pawn := pawn as Pawn
 	# A pawn that keeps the world loaded always has ground.
-	var keeps_loaded: bool = pawn is Pawn and (pawn as Pawn).is_keeping_world_loaded()
+	var keeps_loaded: bool = as_pawn != null and as_pawn.is_keeping_world_loaded()
 	var has_ground := keeps_loaded or _has_ground_around(pawn.global_position)
 	if has_ground and _inactive.has(pawn):
 		_inactive.erase(pawn)
@@ -248,8 +249,16 @@ func _check_pawn(pawn: Node3D) -> void:
 		_inactive[pawn] = true
 		_set_active(pawn, false)
 		ai_deactivated.emit(pawn)
-	# How often it runs, while it runs, and how often its AI senses and decides.
-	if has_ground and &"tick_step" in pawn:
+	# How often it runs, while it runs, and how often its AI senses and decides. A Pawn's members are read as members, and whether it has
+	# a player asked once: this runs for a sixth of the pawns every tick.
+	if has_ground and as_pawn != null:
+		var ring := _nearest_ring(pawn)
+		var player := as_pawn.controller_manager != null and as_pawn.controller_manager.has_player()
+		var step := _step_for(ring, player)
+		as_pawn.tick_step = step
+		if as_pawn.ai:
+			as_pawn.ai.interval_floor_ticks = _interval_floor_for(step, ring, player)
+	elif has_ground and &"tick_step" in pawn:
 		var ring := _nearest_ring(pawn)
 		var step := _step_at(pawn, ring)
 		pawn.tick_step = step
@@ -271,7 +280,11 @@ func interval_floor_for(pawn: Node3D) -> int:
 
 
 func _step_at(pawn: Node3D, ring: int) -> int:
-	if _has_player(pawn):
+	return _step_for(ring, _has_player(pawn))
+
+
+func _step_for(ring: int, player: bool) -> int:
+	if player:
 		return 1
 	var step := 1
 	if ring >= 0:
@@ -283,7 +296,11 @@ func _step_at(pawn: Node3D, ring: int) -> int:
 
 
 func _interval_floor_at(pawn: Node3D, step: int, ring: int) -> int:
-	if _has_player(pawn):
+	return _interval_floor_for(step, ring, _has_player(pawn))
+
+
+func _interval_floor_for(step: int, ring: int, player: bool) -> int:
+	if player:
 		return 0
 	var floor_ticks := ai_interval_at_step_4_ticks if step >= 4 else (ai_interval_at_step_2_ticks if step >= 2 else 0)
 	if ring >= 0 and ring >= distant_beyond_chunks:

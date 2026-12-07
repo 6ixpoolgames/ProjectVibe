@@ -15,6 +15,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Modules name themselves on GameMode | the module lines (`spawn_manager`, `crowd_mover`...) in `singletons/GameMode.gd` | The autoload names every base module, from three folders, so adding one to the base means editing the autoload. Modules registering their own name, with `get_module` for the rest, would keep the autoload universal | M |
 
 
+## 2026-12-08
+
+- **SignificanceManager's per-pawn check reads a Pawn's members directly** (simulation round 9): `ai.activation` was 0.24 ms a tick at size 45 (a sixth of the pawns checked each tick, ~9 us each, ~3.7 of it the ground check). A Pawn's `tick_step`, `ai` and controller manager are read as members rather than by name (`in`, `get`), and whether it has a player is asked once, not twice (`_step_for`, `_interval_floor_for`); other nodes keep the old path. 0.24 -> 0.22 ms. The same steps and AI intervals: a 2400-tick mass battle recorded before and after gave identical replays. Left: the ground check (TerrainGenerator.ground_loaded_around); a yes kept per pawn could outlive a chunk being built again, so it is asked each time.
+
 ## 2026-12-05
 
 - **SignificanceManager: `spread_over_ticks` is in ticks at 60 a second (C6)**, converted to the tick rate when the checks are spread.

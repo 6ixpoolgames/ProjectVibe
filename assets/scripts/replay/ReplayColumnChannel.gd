@@ -55,6 +55,7 @@ var _arrivals := 0 # how many have arrived, for each one's order
 var _every_tick := 0 # how many are read every tick
 var _field_ids := {} # field name -> id, for this recording
 var _new_names := PackedStringArray() # names first seen since the last tick written
+var _tag_recorded := {} # tag -> whether it's in a recorded category, worked out once a recording (the categories are set before it)
 
 
 func _init() -> void:
@@ -103,6 +104,7 @@ func end() -> void:
 	_every_tick = 0
 	_field_ids.clear()
 	_new_names.clear()
+	_tag_recorded.clear()
 	super()
 
 
@@ -248,6 +250,15 @@ func _gather(pawn: Pawn, tick_state: TickStateComponent, tick: int, into: Dictio
 
 
 func _in_recorded_category(tag: StringName) -> bool:
+	var known: Variant = _tag_recorded.get(tag)
+	if known != null:
+		return known
+	var recorded := _in_categories(tag)
+	_tag_recorded[tag] = recorded
+	return recorded
+
+
+func _in_categories(tag: StringName) -> bool:
 	var text := String(tag)
 	for category in recorded_tag_categories:
 		if text == String(category) or text.begins_with(String(category) + "."):

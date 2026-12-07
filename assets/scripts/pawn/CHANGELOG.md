@@ -15,6 +15,10 @@ None at the moment.
 
 
 
+## 2026-12-08
+
+- **A Visual is written only when its place changes** (simulation round 9). `animation.smoothing` was already one C++ call a frame (`VisualPlacement.place`); what it spends is mostly the engine's own work when a Visual's transform is set (the change goes down the whole model). Now `place` (and its twin `VisualPlacementGD.place`) sets a Visual's position and its Model's yaw only when they differ from the node's own: a pawn standing still or a corpse costs a read. Compared with the node, not a value kept in the slot, so a Visual something else moved is still put back (visual_placement_selftest checks it, and both twins). Size 45, load step 4: 0.23 -> 0.20 ms a tick; most pawns in the mass battle move every frame, so the rest stays.
+
 ## 2026-12-06
 
 - **`Pawn.drawn_tick` and `is_drawn_only`** (moved from PawnAnimator.drawn_tick, R2 review): the tick a pawn is drawn at, a little in the past for one this machine only draws; step timing and animation count from it.

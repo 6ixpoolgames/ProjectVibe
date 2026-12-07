@@ -86,6 +86,15 @@ func _test_placing(placement: Object) -> void:
 	other.free()
 	placement.place(14, 0.5, 0.016, true)
 	_check(placement.get_count() == 1, "a freed Visual is skipped, not an error")
+	# Claude 2026-12-08 (simulation round 9): a Visual is written only when its place changes, compared with the node itself, so one
+	# that stands still and is moved by something else is put back.
+	placement.remove(slot) # the freed Visual's slot
+	slot = placement.add(visual, model, Vector3(7, 0, 0), 0.5)
+	placement.place(15, 0.0, 0.016, true)
+	visual.global_position = Vector3(9, 9, 9)
+	model.rotation.y = 2.0
+	placement.place(15, 0.5, 0.016, true)
+	_check(visual.global_position == Vector3(7, 0, 0) and is_equal_approx(model.rotation.y, 0.5), "a still Visual moved by something else is put back (%s)" % visual.global_position)
 	visual.free()
 
 

@@ -22,6 +22,8 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-08
 
+- **`VisualPlacement::place` writes a Visual and its Model only when they change** (simulation round 9; twin `VisualPlacementGD`): see the pawn changelog. 0.23 -> 0.20 ms a tick at size 45.
+
 - **`AISensingJob::take` counts a pass once** (simulation round 7, a fix to round 6): `apply_hearing_from_job` reads the same pass's candidates after sight's take, so the job's `taken` stat counted every pass twice and ai_sensing_job_selftest's "every full pass used its result" failed (1072 of 538). `take` has `counted`; hearing's read passes false.
 - **`AIMemoryWriter.apply_hearing_from_job`** (simulation round 6): hearing's full pass with the candidates and their entity numbers read from the sensing job (`AISensingJob::take`, as `apply_sight` reads them), so GDScript builds no candidate list and C++ makes no `Pawn.entity_number()` call per candidate. `apply_hearing` (a list from GDScript) stays, now asking a candidate's entity number only once its footsteps need it; both share `hear_footsteps` and `hear_noises_and_apply`. Twin: `HearingSense`'s own pass over `AISensingManager.job_candidates` (ai_perception_selftest compares them).
 
