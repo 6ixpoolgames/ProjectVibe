@@ -87,8 +87,20 @@ lock_result="stopped before the end"
 if [ "$TEST_LOCK_HELD" != "1" ]; then
   lock_pid=$runner_pid # so the lock can tell when this run ends
   python -I tools/test_lock.py acquire --mode "$lock_mode" --what "run_tests $*" --suites "$*" --pid "$lock_pid" || exit 3
-  trap 'python -I tools/test_lock.py release --pid "$lock_pid" --result "$lock_result"' EXIT
+  trap 'ram_release; python -I tools/test_lock.py release --pid "$lock_pid" --result "$lock_result"' EXIT
   export TEST_LOCK_HELD=1
+fi
+# The RAM the run needs, booked with the shared gate (tools/ram_booking.sh) once the lock is held. Suites run one at a time, but a
+# network suite starts a server and clients, measured at about 1.1 GB together: 1.5 GB when the run may have one, else 1.
+source tools/ram_booking.sh
+[ -n "$lock_pid" ] || trap 'ram_release' EXIT
+ram_gb=1
+for wanted in "$@"; do
+  if echo "$wanted" | grep -qE "net|full"; then ram_gb=1.5; fi
+done
+if ! ram_book "$ram_gb" "run_tests $*" "$runner_pid"; then
+  lock_result="no room in RAM"
+  exit 4
 fi
 
 # The class cache out of date: import, then check again.
