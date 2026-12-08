@@ -1014,7 +1014,9 @@ func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 	var root: Node = null
 	if definition:
 		type_name = UNIT_TYPE
+		var instancing := PerfScopes.begin_detailed()
 		root = definition.spawn_scene().instantiate()
+		PerfScopes.end(&"netcode.spawn.unit.build.instantiate", instancing)
 		var pawn := root as Pawn
 		if pawn == null:
 			push_warning("[NetworkSession] %s's body isn't a pawn" % definition.resource_path)
@@ -1056,7 +1058,9 @@ func _create_entity(entity_id: int, type_name: String, owner_peer: int, at: Vari
 	PerfScopes.end(&"netcode.spawn.unit.build" if definition else &"netcode.spawn.build", started)
 	started = PerfScopes.begin()
 	parent.add_child(root)
+	var telling := PerfScopes.begin_detailed()
 	entity_spawned.emit(entity)
+	PerfScopes.end(&"netcode.spawn.unit.enter_tree.signal" if definition else &"netcode.spawn.enter_tree.signal", telling)
 	PerfScopes.end(&"netcode.spawn.unit.enter_tree" if definition else &"netcode.spawn.enter_tree", started)
 	return entity
 

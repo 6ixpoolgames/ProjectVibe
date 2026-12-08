@@ -114,9 +114,14 @@ static func text_key(described: Variant) -> String:
 
 func _init(for_manager: AIBehaviourManager) -> void:
 	manager = for_manager
+	var started := PerfScopes.begin_detailed() # a new pawn's first decision builds this: timed in detail as ai.bridge.*
 	decider = ClassDB.instantiate(&"AIDecider")
 	var description := manager.describe()
-	var brain: int = decider.add_brain(description, brain_key(description)) # -1, with an error, past 64 behaviours
+	started = _lap(&"ai.bridge.describe", started)
+	var key := brain_key(description)
+	started = _lap(&"ai.bridge.brain_key", started)
+	var brain: int = decider.add_brain(description, key) # -1, with an error, past 64 behaviours
+	started = _lap(&"ai.bridge.add_brain", started)
 	if brain < 0:
 		return
 	var pawn := manager.pawn
@@ -134,6 +139,15 @@ func _init(for_manager: AIBehaviourManager) -> void:
 		if state_set >= 0:
 			decider.set_state_set(_row, state_set)
 			_has_states = true
+	_lap(&"ai.bridge.row_and_states", started)
+
+
+# Ends a detailed scope and starts the next (0 stays 0 while nothing times in detail).
+static func _lap(scope: StringName, started: int) -> int:
+	if started == 0:
+		return 0
+	PerfScopes.end(scope, started)
+	return PerfScopes.begin_detailed()
 
 
 ## One decision in C++: copies over the facts that changed, asks the decider, and returns the chosen behaviour's slot (-1 nothing).

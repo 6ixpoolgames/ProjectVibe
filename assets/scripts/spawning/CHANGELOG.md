@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 
 
+## 2026-12-08
+
+- **`SpawnSetupQueue`: a new pawn's setup that can wait, spread over the ticks after its spawn** (perf round S1, spawn spikes). The `SpawnManager` owns one and runs it in `before_tick`: steps in order of deadline (the tick the pawn first thinks), entity number and the order they came, as many a tick as fit in its budget (`setup_budget_ms`, 1 ms), at least one a tick, and every step whose deadline has come. Only steps the simulation can't see go in, so how many fit in a tick (machine time) changes nothing; the deadline it can see is a tick number. Today it holds one step a pawn, the AI's C++ decider bridge (`AIManager.prepare_ahead`). A dedicated server already builds no visuals (`RunEnvironment.runs_visuals`: the toys, the sword and the animator skip their build headless), so there was nothing of that kind to move. The README's `max_spawns_per_tick` default said 8; it is 1 now (was 4).
+
 ## 2026-12-03
 
 - **`PawnSpawner.GROUP`, `is_filled()`, `update_now()`**, for `MatchStarter`'s loading phase: every spawner is in the group, says when it has nothing to spawn, and spawns what's missing now, outside a tick, within the spawn manager's loading budget.

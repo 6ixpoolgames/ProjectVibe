@@ -17,6 +17,7 @@ None at the moment.
 
 ## 2026-12-08
 
+- **A new pawn's setup timed in detail** (perf round S1, spawn spikes): `Pawn._enter_tree` times its initializer (`pawn.setup.initializer`, the default parts, about 0.42 ms for a mass battle unit) and its join (`pawn.setup.join`, 0.06 ms). The profile lists every `pawn.setup.*` inside `netcode.spawn.unit.enter_tree`.
 - **A Visual is written only when its place changes** (simulation round 9). `animation.smoothing` was already one C++ call a frame (`VisualPlacement.place`); what it spends is mostly the engine's own work when a Visual's transform is set (the change goes down the whole model). Now `place` (and its twin `VisualPlacementGD.place`) sets a Visual's position and its Model's yaw only when they differ from the node's own: a pawn standing still or a corpse costs a read. Compared with the node, not a value kept in the slot, so a Visual something else moved is still put back (visual_placement_selftest checks it, and both twins). Size 45, load step 4: 0.23 -> 0.20 ms a tick; most pawns in the mass battle move every frame, so the rest stays.
 
 ## 2026-12-06

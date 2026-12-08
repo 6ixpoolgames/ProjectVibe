@@ -67,7 +67,9 @@ Place `SpawnPoint` nodes in the level; a point says which teams and group it ser
 | `distant_beyond_chunks`, `distant_ai_interval_ticks` | `SignificanceManager` | 8, 0 (off) | Beyond this many chunks of the nearest viewer, a pawn's sensing and decisions come at most every `distant_ai_interval_ticks` |
 | `respawn_players` | `SpawnManager` | on | Players' pawns come back after dying |
 | `player_respawn_ticks` | `SpawnManager` | 180 (3 s) | How long a player's pawn stays dead, in ticks at 60 a second |
-| `max_spawns_per_tick` | `SpawnManager` | 8 | The most pawns spawners may spawn in one tick; the rest wait for the next ticks. 0: no limit |
+| `max_spawns_per_tick` | `SpawnManager` | 1 | The most pawns spawners may spawn in one tick; the rest wait for the next ticks. 0: no limit |
+| `setup_window_ticks` | `SpawnManager` | 2 | Ticks a pawn spawned in play waits before its AI first thinks, while the setup that can wait is done (`SpawnSetupQueue`). 0: no wait |
+| `setup_budget_ms` | `SpawnManager` | 1 ms | How long that setup may take a tick; at least one step a tick, and all of a pawn's by its deadline |
 | `clearance_radius` | `SpawnManager` | 0.6 m | How far another pawn must be for a spot to count as free |
 | `replacements` | `pawn_defaults.tres` | none | Scenes that replace a part or component of the same name for every pawn, such as an AI brain (an AIBehaviourManager scene in place of the AIManager's empty one). A unit's `PawnDefinition` can replace them again |
 

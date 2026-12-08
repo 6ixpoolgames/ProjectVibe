@@ -15,6 +15,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Split the manager | `DiagnosticsManager` | One 700-line class measures frames, writes the session log, takes captures, feeds the editor's monitors, starts recordings and sets the window title. A session log writer and a capture taker of their own would each be easier to read and to swap | M |
 | The diagnostics keys are fixed | `DiagnosticsPanels._unhandled_input` | F1 to F12 are physical keycodes, so they can't be rebound and aren't in Godot's InputMap with the game's bindings. Input actions (`debug_*`, in `project.godot`) make them rebindable and listed with the rest; game input already goes through InputMap | S |
 
+## 2026-12-08
+
+- **The profile reports the worst ticks** (perf round S1, spawn spikes; the average hides spikes). `mass_battle_measure` works out from the frame history, for each 10 s row, the worst tick, the 99th percentile, the ticks a unit spawned on (`spawning.spawn`: their mean and worst) beside the others' mean, which scopes a spawn tick spends more in (`spawn_excess`) and the worst tick's costliest scopes; `tools/profiling/profile_mass_battle.py` prints them under the tick line (the worst over all runs) and compares them with an earlier profile that has them. A new pawn's `pawn.setup.*` scopes are listed inside `netcode.spawn.unit.enter_tree`.
+
 ## 2026-12-06
 
 - **`AIDecisionChecks.compare_state`**: shadow mode compares the state C++ picks with GDScript's (`states_checked`, `states_differ` in the counts), now that the state check runs in C++ too (simulation round 4). The mass battle measure prints them with `--ai-shadow`.

@@ -39,6 +39,10 @@ var interval_floor_ticks := 0:
 		if sensing_manager:
 			sensing_manager.intervals_changed()
 
+## The AI doesn't think before this tick (-1: no wait), set by [method wait_to_think].
+var first_think_tick := -1
+var _waited_from := -1 # the first tick it waited ([method wait_to_think]), until its first step after the wait
+
 ## Where every AI pawn's orders come from, if not from its own AI: called instead of [method think] in each pawn's AI step, as
 ## [code]order_source.call(context, tick)[/code], to start and stop its behaviours and their steps
 ## ([method AIBehaviourManager.play_behaviour_started], [method AIBehaviourBase.start_step]). Empty (the default): the AI thinks. For
@@ -75,6 +79,7 @@ var _warned_client_request := false
 var _decision_waiting := false
 var _event_priority := 0 # the strongest reason for the waiting decision (pawn spec 10.7)
 var _event_is_normal := true # true when every reason was an ordinary decision tick
+var _setup_started := 0 # PerfScopes: when it entered the tree, for pawn.setup.ai
 
 
 func _init() -> void:
@@ -92,6 +97,7 @@ func _init() -> void:
 
 # Its components read the pawn from here as they enter the tree, which is after this (a parent enters first).
 func _enter_tree() -> void:
+	_setup_started = PerfScopes.begin_detailed()
 	pawn = get_parent() as Pawn
 	# It tells its pawn it's here, before any part's _ready; the first AIManager a pawn has is the one it uses.
 	if pawn and not is_instance_valid(pawn.ai):
@@ -105,6 +111,8 @@ func _ready() -> void:
 	var abilities := pawn.ability_manager if pawn else null
 	if abilities:
 		abilities.hit_arrived.connect(note_hit)
+	PerfScopes.end(&"pawn.setup.ai", _setup_started) # its components entering and getting ready, timed in detail
+	_setup_started = 0
 
 
 # --- Its components (its children; the first of each kind) ---
@@ -329,6 +337,8 @@ func run_ai(tick: int) -> void:
 		return
 	if TickDriver.is_resimulating():
 		return # the AI is never rolled back, so a replay must not run it again
+	if tick < first_think_tick:
+		return
 	current_tick = tick
 	# REFACTOR: a prototype hook, one static source for every AI pawn, made for the order replay test; the order stream (netcode spec
 	# 19.3) settles its real shape (per world, which pawns it plays).
@@ -342,6 +352,13 @@ func run_ai(tick: int) -> void:
 ## behaviour. While a player has the pawn, only as far as [member while_possessed] allows. [method run_ai] calls it; an
 ## [member order_source] may too.
 func think(tick: int) -> void:
+	# The first step after a wait (wait_to_think) covers the ticks it waited, as a stepping pawn's run covers the ticks since its last:
+	# a sensing pass or a decision that fell due while it waited happens now, so a new pawn doesn't stand idle up to a whole interval
+	# past the wait.
+	var covered := 0
+	if _waited_from >= 0:
+		covered = tick - _waited_from + 1
+		_waited_from = -1
 	var has_player := pawn.controller_manager != null and pawn.controller_manager.has_player()
 	var ai_state_manager := state_manager
 	var ai_target_selector := target_selector
@@ -357,13 +374,13 @@ func think(tick: int) -> void:
 	# Sensing writes into memory. MEMORY_ONLY stops after it.
 	if ai_sensing_manager:
 		var sensing_started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
-		ai_sensing_manager.tick_sensing(tick)
+		ai_sensing_manager.tick_sensing(tick, covered)
 		# Sensing can forget rows, which moves the target's: anything read before it this tick (a request) is worked out again.
 		refresh_shared_inputs()
 		PerfScopes.end(&"ai.sensing", sensing_started)
 	if has_player and while_possessed == WhilePossessed.MEMORY_ONLY:
 		return
-	if is_decision_tick(tick):
+	if is_decision_tick(tick, covered):
 		request_decision()
 	# A running behaviour whose tag requirements stopped passing (out of shots, say) is replaced now, not at the next decision tick.
 	if ai_behaviour_manager:
@@ -476,6 +493,8 @@ static func _source_key(source: Variant) -> Variant:
 func next_deadline(tick: int) -> int:
 	if pawn == null or not pawn.runs_ai_here() or pawn.is_dead():
 		return -1
+	if first_think_tick > tick:
+		return first_think_tick # nothing runs before it, whatever waits
 	if has_decision_waiting() or not _requests.is_empty():
 		return tick + 1
 	var offset := pawn.entity_number()
@@ -487,9 +506,10 @@ func next_deadline(tick: int) -> int:
 	return soonest
 
 
-func is_decision_tick(tick: int) -> bool:
-	# Or one it skipped since its last run, for a pawn running every Nth tick (pawn spec 8.21).
-	return pawn.fired_since_last_run(tick, pawn.entity_number(), decision_interval_now())
+## True if a regular decision falls due on this tick, or on one it skipped since its last run (a pawn running every Nth tick, pawn spec
+## 8.21), or on one of the covered ticks before it (its first step after a wait, [method wait_to_think]).
+func is_decision_tick(tick: int, covered := 0) -> bool:
+	return Pawn.fires_in_run(tick, maxi(pawn.ticks_elapsed, covered), pawn.entity_number(), decision_interval_now())
 
 
 ## The ticks between regular decisions now, at the match's tick rate: [member decision_interval_ticks], or [member interval_floor_ticks]
@@ -534,6 +554,29 @@ func clear_decision() -> void:
 	_decision_waiting = false
 	_event_priority = 0
 	_event_is_normal = true
+
+
+## Holds the AI back until until_tick: it doesn't run before then, and its first step after covers the ticks from from_tick, so a
+## sensing pass or a decision that fell due meanwhile happens then. The [SpawnManager] calls it for a pawn spawned in play
+## ([member SpawnManager.setup_window_ticks]), so the setup that can wait is done over those ticks ([method prepare_ahead]). Until then
+## the pawn does what a new pawn does before its first thought: nothing of its own. Requests wait for that first step.
+func wait_to_think(from_tick: int, until_tick: int) -> void:
+	first_think_tick = until_tick
+	_waited_from = from_tick if until_tick > from_tick else -1
+
+
+## Does now the setup its first thought would otherwise do: the C++ decider's bridge (the brain's description, its key, the decider's
+## row). The [SpawnSetupQueue] calls it between a pawn's spawn and its [member first_think_tick]. It can't change what the AI decides:
+## the bridge is the same one the first decision would build (it copies the behaviour manager's state as it is then, and is told of
+## every change after), and a change to where the pawn decides before then makes the next decision build it again, as always.
+func prepare_ahead() -> void:
+	if pawn == null or not pawn.runs_ai_here():
+		return
+	var behaviours := behaviour_manager
+	if behaviours:
+		var started := PerfScopes.begin_detailed()
+		behaviours.placed_decider()
+		PerfScopes.end(&"spawning.setup.ai_decider", started)
 
 
 # --- Random numbers that replay the same ---

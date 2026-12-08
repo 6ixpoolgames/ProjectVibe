@@ -121,12 +121,14 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
+	var started := PerfScopes.begin_detailed()
 	# The unit's own behaviour sets (its PawnDefinition), before the first gathering, as if the scene had them.
 	if pawn and pawn.definition:
 		for behaviours in pawn.definition.behaviour_sets:
 			_add_set(behaviours, pawn.definition.source())
 	_collect_behaviours()
 	_apply_always_modifiers()
+	PerfScopes.end(&"pawn.setup.ai.behaviours", started)
 	# The running behaviour stops when the pawn dies (the AbilityManager's died). Its exit's orders are ignored: a dead pawn's controller
 	# takes none and lets go of everything itself, so an order stream holds only AI-step orders (netcode spec 19.10).
 	var abilities := pawn.ability_manager if pawn else null

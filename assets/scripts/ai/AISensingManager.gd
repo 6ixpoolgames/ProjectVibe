@@ -135,7 +135,9 @@ func next_pass_after(tick: int) -> int:
 	return mini(Pawn.next_fire_after(tick, offset, full_interval_now()), Pawn.next_fire_after(tick, offset, refresh_interval_now()))
 
 
-func tick_sensing(tick: int) -> void:
+## The AI step's sensing: a full pass or a refresh when one falls due on this tick or one since the pawn's last run. covered: more
+## ticks before this one to count as covered (the first step after the AI waited, [method AIManager.wait_to_think]).
+func tick_sensing(tick: int, covered := 0) -> void:
 	if pawn == null or pawn.ai == null or pawn.ai.memory == null or _senses.is_empty():
 		return
 	var rate := TickDriver.get_tick_rate()
@@ -148,7 +150,7 @@ func tick_sensing(tick: int) -> void:
 	# Pawn.fires_in_run's rule, written out: a pass fires on this run if one fell due on this tick or the ticks since its last run, so a
 	# pawn running every Nth tick still gets the passes between its runs (pawn spec 8.21). Sight's awareness already fills by the real
 	# ticks since its last check.
-	var elapsed := pawn.ticks_elapsed
+	var elapsed := maxi(pawn.ticks_elapsed, covered) # covered: ticks the AI waited before its first step (AIManager.wait_to_think)
 	if interval <= 1 or posmod(tick + offset, interval) < elapsed:
 		full_pass(tick)
 	elif _refresh_interval <= 1 or posmod(tick + offset, _refresh_interval) < elapsed:

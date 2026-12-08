@@ -3,6 +3,9 @@
 ##   - points by team and group, facing the point's way; a crowded point spreads pawns inside its scatter; no point, no pawn
 ##   - after_ticks is booked with the tick scheduler, so pausing the tick driver pauses it
 ##   - spawners spawn at most max_spawns_per_tick a tick (Claude 2026-11-24)
+##   - a pawn spawned in play waits setup_window_ticks before its AI first thinks, its C++ decider's bridge built before then by the
+##     setup queue, and a decision due while it waited counts at its first step; the queue runs in deadline then entity-number order, at least one step a tick, everything due on its deadline; a
+##     window of 0 waits for nothing (Claude 2026-12-08, spawn spikes)
 ##   - a player's pawn is possessed, and after dying comes back at a point for its team, alive, still possessed
 ##   - a PawnSpawner fills up, removes a body, replaces it after its delay with a fresh pawn, stops at total_limit, treats a pawn
 ##     removed some other way as a death, and refill_now skips the wait
@@ -37,6 +40,7 @@ func _ready() -> void:
 	await _test_player_respawn()
 	await _test_same_tick() # Claude 2026-11-13
 	await _test_pawn_spawner()
+	await _test_setup_window()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
 
@@ -198,6 +202,56 @@ func _test_same_tick() -> void:
 	NetworkSession.despawn(two.get_network_entity().entity_id)
 	_manager.player_respawn_ticks = 180
 	start.scatter_radius = 0.0
+	await _ticks(2)
+
+
+# Claude 2026-12-08 (spawn spikes): the setup that can wait, spread over the ticks before a new pawn's first thought.
+func _test_setup_window() -> void:
+	var point := _point("SetupPoint", Vector3(0, 0, -60), 1, &"setup", 6.0, 0.0)
+	await _ticks(1)
+	var window := _manager.setup_window_ticks
+	var goblin := _manager.spawn("spawn_test_goblin", &"setup")
+	var expected: int = TickDriver.tick + 1 + TickDriver.ticks_at_rate(window)
+	_check(goblin != null and goblin.ai != null and goblin.ai.first_think_tick == expected, "a pawn spawned in play first thinks %d ticks after the next tick (tick %d, expected %d)" % [window, goblin.ai.first_think_tick if goblin and goblin.ai else -1, expected])
+	var cpp := ClassDB.class_exists(&"AIDecider") and goblin.ai.behaviour_manager.decides_in != AIBehaviourManager.DecidesIn.GDSCRIPT if goblin and goblin.ai and goblin.ai.behaviour_manager else false
+	if cpp:
+		_check(goblin.ai.behaviour_manager.cpp_decider == null, "its C++ decider's bridge isn't built in its spawn tick")
+	var thought_early := false
+	while TickDriver.tick < expected - 1:
+		await get_tree().physics_frame
+		thought_early = thought_early or goblin.ai.current_tick != 0
+	_check(not thought_early, "its AI doesn't run before that tick")
+	if cpp:
+		_check(goblin.ai.behaviour_manager.cpp_decider != null, "the setup queue built its bridge before its first thought")
+	await _until(func() -> bool: return goblin.ai.current_tick >= expected, 12)
+	_check(goblin.ai.current_tick >= expected, "and its AI runs from then on (tick %d)" % goblin.ai.current_tick)
+	var interval := goblin.ai.decision_interval_now()
+	_check(goblin.ai.is_decision_tick(TickDriver.tick, interval), "a first step covering the ticks it waited counts a decision that fell due in them")
+	# The queue's order and pace: deadline, then entity number; one a tick over budget, everything due on its deadline.
+	var other := _manager.spawn("spawn_test_goblin", &"setup")
+	var queue := SpawnSetupQueue.new()
+	queue.budget_ms = 0.0
+	var ran: Array = []
+	var now := TickDriver.tick
+	var first_number := goblin.entity_number()
+	var second_number := other.entity_number()
+	queue.add(other, now + 5, func() -> void: ran.append("later"))
+	queue.add(other, now + 3, func() -> void: ran.append("b"))
+	queue.add(goblin, now + 3, func() -> void: ran.append("a"))
+	queue.add(goblin, now + 5, func() -> void: ran.append("last"))
+	var low_first: Array = ["a", "b"] if first_number < second_number else ["b", "a"]
+	_check(queue.run(now) == 1 and ran == [low_first[0]], "with no budget left, one step a tick, the soonest deadline and lowest entity number first (%s)" % str(ran))
+	_check(queue.run(now + 5) == 3 and ran.slice(1) == [low_first[1]] + (["later", "last"] if second_number < first_number else ["last", "later"]), "and on a deadline every step due runs (%s)" % str(ran))
+	_check(queue.is_empty(), "leaving nothing")
+	# A window of 0: nothing waits, as before the queue.
+	_manager.setup_window_ticks = 0
+	var at_once := _manager.spawn("spawn_test_goblin", &"setup")
+	_check(at_once != null and at_once.ai.first_think_tick == -1, "with setup_window_ticks 0 a new pawn's AI doesn't wait")
+	_manager.setup_window_ticks = window
+	for pawn: Pawn in [goblin, other, at_once]:
+		if is_instance_valid(pawn) and pawn.get_network_entity():
+			NetworkSession.despawn(pawn.get_network_entity().entity_id)
+	point.queue_free()
 	await _ticks(2)
 
 

@@ -6,6 +6,7 @@ Every class in `assets/scripts/spawning/`, from its doc comments. The overview i
 
 - [PawnSpawner](#pawnspawner)
 - [SpawnPoint](#spawnpoint)
+- [SpawnSetupQueue](#spawnsetupqueue)
 
 ## PawnSpawner
 
@@ -76,3 +77,23 @@ Put one in a level, move and turn it in the editor, and SpawnManager (a GameMode
 
 - `accepts(pawn_team: int, wanted_group: StringName) -> bool`: True if a pawn of this team, asked for with this group (or with &"" for any group), may appear here.
 - `get_yaw() -> float`: Which way a pawn appearing here faces, as a pawn's yaw: the point's own turn about the up axis.
+
+## SpawnSetupQueue
+
+`res://assets/scripts/spawning/SpawnSetupQueue.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+A new pawn's setup that can wait, done over the ticks after its spawn instead of in the tick it appears: a few setup steps a tick, within a time budget, so a spawn doesn't make the tick it lands on (or the next) a spike.
+
+The [`SpawnManager`](../game_mode/REFERENCE.md#spawnmanager) owns one and runs it at the start of every tick (before_tick). Each pawn spawned in play gets a deadline, the tick its AI first thinks (`AIManager.first_think_tick`); its steps run in order of deadline, then entity number, then the order they were added, as many a tick as fit in `budget_ms`, always at least one; on its deadline tick whatever is left runs whatever the budget. Only steps that can't change the simulation go here (the C++ decider's bridge, `AIManager.prepare_ahead()`): how many run in a tick depends on the machine, so the simulation must not see when they run. The deadline, which it does see, is a tick number, the same on every run and every machine. Spawning in general: spawning README.
+
+### Settings and properties
+
+- `budget_ms: float` = `1.0`: How long the queue may work a tick, in milliseconds of this machine's time. It always does at least one step a tick, and every step whose deadline has come, so this only spreads the work, never delays it past a deadline.
+
+### Functions
+
+- `add(pawn: Pawn, deadline: int, step: Callable) -> void`: Queues a setup step for this pawn, to run by the deadline tick at the latest.
+- `size() -> int`: How many steps wait.
+- `is_empty() -> bool`: True with nothing waiting.
+- `clear() -> void`: Forgets everything waiting (the match ended, a load began).
+- `run(tick: int) -> int`: A tick's share: every step due by this tick, then more in order while the budget lasts, at least one. Returns how many ran. A pawn gone since its step was queued is skipped.

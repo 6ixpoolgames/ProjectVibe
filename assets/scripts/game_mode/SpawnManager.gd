@@ -38,12 +38,27 @@ signal player_respawned(peer: int, pawn: Pawn)
 @export_range(1, 60, 1) var claim_ticks := 2
 
 ## The most pawns spawners ([PawnSpawner]) may spawn in one tick; the rest wait for the next ticks, so a big wave is spread out
-## instead of landing in one frame (a pawn costs about 3 ms to spawn; a client builds it too, NetworkSession.max_introductions_per_tick). Lower is smoother, higher fills faster. 0: no limit. Players'
-## pawns ([method spawn_player]) are never held back, but count towards it.
-@export_range(0, 64, 1, "or_greater") var max_spawns_per_tick := 4
+## instead of landing in one frame. A unit costs about 4 ms to spawn (its abilities most of it), so at 60 ticks a second one a tick keeps
+## a busy battle's tick inside its budget and two put it over (a client builds it too, NetworkSession.max_introductions_per_tick).
+## Lower is smoother, higher fills faster (one a tick is still 60 a second). 0: no limit. Players' pawns ([method spawn_player]) are
+## never held back, but count towards it.
+@export_range(0, 64, 1, "or_greater") var max_spawns_per_tick := 1
 ## In a loading phase (before play begins, [method TickDriverSingleton.wait_to_begin_play]) no ticks run, so spawners spawn this many
 ## a frame instead, behind the loading screen. 0: no limit.
 @export_range(0, 64, 1, "or_greater") var max_spawns_per_loading_frame := 4
+## Ticks at 60 a second a pawn spawned in play waits before its AI first thinks, while the setup that can wait (its C++ decider's
+## bridge) is done over those ticks ([SpawnSetupQueue]), so neither its spawn tick nor its first decision is a spike. 0: no wait; that
+## setup is done when the AI first needs it, in the tick it first thinks.
+@export_range(0, 60, 1, "or_greater") var setup_window_ticks := 2
+## How long the setup that can wait may take a tick, in milliseconds ([member SpawnSetupQueue.budget_ms]). At least one step runs a
+## tick, and a pawn's whole setup by the end of its window, whatever this says.
+@export_range(0.0, 16.0, 0.1, "or_greater") var setup_budget_ms := 1.0:
+	set(value):
+		setup_budget_ms = value
+		setup_queue.budget_ms = value
+
+## The setup of new pawns that can wait ([member setup_window_ticks]), run at the start of each tick.
+var setup_queue := SpawnSetupQueue.new()
 
 ## Separates these rolls from other users of the same tick's random numbers (DeterministicRandom).
 const RANDOM_SALT := 7151
@@ -72,10 +87,16 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 	_game_mode = game_mode
 	_session = get_node_or_null("/root/NetworkSession")
 	_driver = get_node_or_null("/root/TickDriver")
+	setup_queue.budget_ms = setup_budget_ms
+	if _driver and not _driver.before_tick.is_connected(_run_setup):
+		_driver.before_tick.connect(_run_setup)
 
 
 func _on_module_removed(game_mode: GameModeSingleton) -> void:
 	game_mode.spawn_manager = null
+	if _driver and _driver.before_tick.is_connected(_run_setup):
+		_driver.before_tick.disconnect(_run_setup)
+	setup_queue.clear()
 
 
 ## The settings a start menu may offer (GameModeModule.get_match_options).
@@ -231,9 +252,31 @@ func _spawn_at(type_name: String, owner_peer: int, place: Dictionary, definition
 	pawn.yaw = place["yaw"]
 	_claim(place["position"]) # so the next pawn spawned this tick goes somewhere else
 	_count_spawn()
+	_queue_setup(pawn)
 	pawn_spawned.emit(pawn)
 	PerfScopes.end(&"spawning.spawn", started)
 	return pawn
+
+
+# A pawn spawned in play waits setup_window_ticks before its AI first thinks, and what of its setup can wait is queued for those ticks.
+# Not in a loading phase: no ticks run there, and every pawn starts thinking as play begins, as before. The wait is counted from the
+# next tick to begin (a spawn between ticks, in after_tick or the scheduler, belongs to it), so it's a tick number every run agrees on.
+func _queue_setup(pawn: Pawn) -> void:
+	if setup_window_ticks <= 0 or _driver == null or _loading() or pawn.ai == null or not pawn.runs_ai_here():
+		return
+	var next_tick: int = _driver.tick + 1
+	var first_think: int = next_tick + _driver.ticks_at_rate(setup_window_ticks)
+	pawn.ai.wait_to_think(next_tick, first_think)
+	setup_queue.add(pawn, first_think, pawn.ai.prepare_ahead)
+
+
+# The start of each tick: the queued setup's share of it (timed for diagnostics as spawning.setup).
+func _run_setup(_dt: float, tick: int) -> void:
+	if setup_queue.is_empty():
+		return
+	var started := PerfScopes.begin()
+	setup_queue.run(tick)
+	PerfScopes.end(&"spawning.setup", started)
 
 
 ## A free spot near this centre, or {}. The node is only for its physics world.

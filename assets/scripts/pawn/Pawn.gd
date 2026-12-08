@@ -223,12 +223,16 @@ func _enter_tree() -> void:
 	# Default parts next, so they're children before anything below or any _ready looks for them. A node may add children to itself
 	# here: Godot enters them right after, and each pawn part sets its reference on the pawn as it enters.
 	var game_mode: Node = get_node_or_null("/root/GameMode")
+	var started := PerfScopes.begin_detailed() # a new pawn's setup, timed in detail as pawn.setup.* (PerfScopes)
 	if game_mode and game_mode.pawn_initializer:
 		game_mode.pawn_initializer.initialize(self)
+	PerfScopes.end(&"pawn.setup.initializer", started)
 	_driver = get_node_or_null("/root/TickDriver")
 	# One join point (EntityRegistry): the entity table, the tick driver, the crowd mover, AI activation and the team counts hear about
 	# it, in that order, every time it enters the tree; AI activation once it's ready.
+	started = PerfScopes.begin_detailed()
 	EntityRegistry.join(self)
+	PerfScopes.end(&"pawn.setup.join", started)
 
 
 func _exit_tree() -> void:

@@ -11,6 +11,10 @@
 # --arg passes an argument on to the measure (--arg=--no-ranged). --label names the saved files. Godot is looked for beside the
 # project folder, as tools/run_tests.sh does; set GODOT to use another. Exit code 0: done; 2: a run failed.
 #
+# Claude 2026-12-08 (spawn spikes, S1): the worst ticks too, not only the average: each run's worst tick (the worst of its rows),
+# the 99th percentile, and the ticks a unit spawned on (their mean and worst) beside the other ticks' mean. A pawn's setup scopes
+# (pawn.setup.*) are listed inside netcode.spawn.unit.enter_tree, where they run.
+#
 # The measure itself: assets/scripts/samples/tests/mass_battle_measure.gd (--json). Scope names: diagnostics README.
 import argparse
 import datetime
@@ -59,6 +63,18 @@ def average_run(rows):
     mean = lambda values: sum(values) / n
     run = {key: mean([row[key] for row in rows]) for key in ("pawns", "dead", "tick_ms", "budget_ms", "load_step", "steps_per_frame")}
     run["phases"] = {phase: mean([row["tick_parts"].get(phase, 0.0) for row in rows]) for phase in PHASES}
+    # The worst ticks (Claude 2026-12-08): the run's worst, the rows' 99th percentiles averaged, spawn ticks weighted by how many.
+    if all("tick_worst_ms" in row for row in rows):
+        run["tick_worst_ms"] = max(row["tick_worst_ms"] for row in rows)
+        run["tick_p99_ms"] = mean([row["tick_p99_ms"] for row in rows])
+        spawns = sum(row["spawn_ticks"] for row in rows)
+        run["spawn_ticks"] = spawns / n
+        run["spawn_tick_ms"] = sum(row["spawn_tick_ms"] * row["spawn_ticks"] for row in rows) / spawns if spawns else 0.0
+        run["spawn_tick_worst_ms"] = max(row["spawn_tick_worst_ms"] for row in rows)
+        run["calm_tick_ms"] = mean([row["calm_tick_ms"] for row in rows])
+        run["worst_tick_scopes"] = max(rows, key=lambda row: row["tick_worst_ms"]).get("worst_tick_scopes", {})
+        names = sorted({name for row in rows for name in row.get("spawn_excess", {})})
+        run["spawn_excess"] = {name: mean([row.get("spawn_excess", {}).get(name, 0.0) for row in rows]) for name in names}
     names = sorted({name for row in rows for name in row["scopes"]})
     scopes = {}
     for name in names:
@@ -81,6 +97,14 @@ def combine(runs):
         return {"mean": statistics.fmean(values), "sd": statistics.stdev(values) if len(values) > 1 else 0.0,
                 "min": min(values), "max": max(values)}
     out = {key: stats([run[key] for run in runs]) for key in ("pawns", "dead", "tick_ms", "budget_ms", "load_step", "steps_per_frame")}
+    for key in WORST_KEYS:
+        if all(key in run for run in runs):
+            out[key] = stats([run[key] for run in runs])
+    if all("worst_tick_scopes" in run for run in runs):
+        out["worst_tick_scopes"] = max(runs, key=lambda run: run["tick_worst_ms"])["worst_tick_scopes"]
+    if all("spawn_excess" in run for run in runs):
+        names = sorted({name for run in runs for name in run["spawn_excess"]})
+        out["spawn_excess"] = {name: statistics.fmean([run["spawn_excess"].get(name, 0.0) for run in runs]) for name in names}
     out["phases"] = {phase: stats([run["phases"][phase] for run in runs]) for phase in PHASES}
     names = sorted({name for run in runs for name in run["scopes"]})
     scopes = {}
@@ -95,13 +119,32 @@ def combine(runs):
     return out
 
 
+WORST_KEYS = ("tick_worst_ms", "tick_p99_ms", "spawn_ticks", "spawn_tick_ms", "spawn_tick_worst_ms", "calm_tick_ms")
+
+
+def worst_line(summary, earlier):
+    """The worst ticks, and the change since an earlier profile that has them."""
+    if "tick_worst_ms" not in summary:
+        return None
+    def part(key, text):
+        value = summary[key]["mean"] if key != "tick_worst_ms" else summary[key]["max"]
+        change = ""
+        if earlier and key in earlier:
+            before = earlier[key]["mean"] if key != "tick_worst_ms" else earlier[key]["max"]
+            change = " (%+.2f)" % (value - before)
+        return text % value + change
+    return "worst ticks: " + ", ".join([part("tick_worst_ms", "worst %.2f ms"), part("tick_p99_ms", "99th percentile %.2f"),
+        part("spawn_tick_ms", "a spawn tick %.2f"), part("spawn_tick_worst_ms", "worst spawn tick %.2f"),
+        part("calm_tick_ms", "the others %.2f")]) + "; %.1f spawn ticks in 10 s" % summary["spawn_ticks"]["mean"]
+
+
 def spread(stat):
     return "+-%.2f" % stat["sd"] if stat["sd"] > 0 else ""
 
 
 # Scopes timed inside another whose name doesn't say so, and scopes whose name looks nested but isn't (the activation manager runs
 # once a frame, outside every pawn's AI). Checked before the names.
-INSIDE = [("ai.sense.", "ai.sensing"), ("ai.behaviour.", "ai.behaviours"), ("ai.state.", "ai.decide.state"),
+INSIDE = [("pawn.setup.", "netcode.spawn.unit.enter_tree"), ("ai.sense.", "ai.sensing"), ("ai.behaviour.", "ai.behaviours"), ("ai.state.", "ai.decide.state"),
           ("ai.available.", "ai.decide.behaviour"), ("movement.crowd_", "movement.crowd")]
 NOT_INSIDE = {"ai.activation"}
 STEPS = "steps (all)" # AI steps run inside pawn.input.behaviour_steps, ability steps inside pawn.abilities
@@ -114,15 +157,18 @@ def parent_of(name, names):
         return None
     if name.startswith("step."):
         return STEPS
-    for prefix, parent in INSIDE:
-        if name.startswith(prefix) and parent in names:
-            return parent
+    dotted = None
     parts = name.split(".")
     for cut in range(len(parts) - 1, 0, -1):
         candidate = ".".join(parts[:cut])
         if candidate in names:
-            return candidate
-    return None
+            dotted = candidate
+            break
+    for prefix, parent in INSIDE:
+        if name.startswith(prefix) and parent in names:
+            # One that extends another of the same group ("pawn.setup.abilities.grant") stays inside that one.
+            return dotted if dotted and dotted.startswith(prefix) else parent
+    return dotted
 
 
 def scope_lines(summary, earlier, min_ms):
@@ -175,6 +221,16 @@ def report(summary, earlier, args, runs):
     lines.append(line)
     if tick["mean"] > 0 and (tick["max"] - tick["min"]) / tick["mean"] > NOISY_SPREAD:
         lines.append("note: the runs' tick times differ by more than %d%%; more runs, or a quieter machine, would help" % int(NOISY_SPREAD * 100))
+    worst = worst_line(summary, earlier)
+    if worst:
+        lines.append(worst)
+    if summary.get("spawn_excess"):
+        excess = summary["spawn_excess"]
+        top = sorted(excess, key=lambda name: -excess[name])[:12]
+        lines.append("a spawn tick's extra over the others, ms: " + ", ".join("%s %+.2f" % (name, excess[name]) for name in top))
+    if summary.get("worst_tick_scopes"):
+        parts = summary["worst_tick_scopes"]
+        lines.append("the worst tick's costliest parts, ms: " + ", ".join("%s %.2f" % (name, parts[name]) for name in parts))
     if any(abs(run["load_step"] - 1.0) > 0.01 for run in runs):
         lines.append("note: some rows ran at load step 2 or more, where pawns skip ticks: calls drop and per-tick costs aren't comparable")
     lines.append("")

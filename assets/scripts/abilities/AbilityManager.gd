@@ -161,6 +161,8 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	var driver: Node = get_node_or_null("/root/TickDriver")
 	_driver = driver
+	# Timed in detail as pawn.setup.abilities.* (PerfScopes): a new pawn's abilities are most of what spawning it costs.
+	var started := PerfScopes.begin_detailed()
 	# The unit's own ability sets (its PawnDefinition), as children before the first gathering, as if the scene had them.
 	if pawn and pawn.definition:
 		for abilities in pawn.definition.ability_sets:
@@ -176,9 +178,14 @@ func _ready() -> void:
 					existing.free()
 				ability.grant_source = pawn.definition.source()
 				add_child(ability)
+	PerfScopes.end(&"pawn.setup.abilities.grant", started)
+	started = PerfScopes.begin_detailed()
 	_collect_abilities()
+	PerfScopes.end(&"pawn.setup.abilities.collect", started)
+	started = PerfScopes.begin_detailed()
 	_note_starting_abilities()
 	_register_rollback_state()
+	PerfScopes.end(&"pawn.setup.abilities.rollback", started)
 	if pawn:
 		pawn.gameplay_event_received.connect(_on_gameplay_event)
 
