@@ -161,6 +161,26 @@ var _term_weights := PackedFloat64Array()
 var _term_ranges := PackedFloat64Array()
 
 
+## Goes up by one each time the settings C++ runs the query with are made again ([method native_settings]).
+var settings_version := 0
+
+
+## The settings [method run_and_write] gives C++, made again first if the filters, terms or writes changed: the shape
+## [code]AIDecider.add_target_query[/code] takes, for the [AIBatchRunner]'s one call. Read [member settings_version] after it.
+func native_settings() -> Dictionary:
+	refresh_native_settings()
+	return {"filter_names": _filter_names, "filter_at_least": _filter_at_least, "filter_or_names": _filter_or_names,
+		"term_names": _term_names, "term_kinds": _term_kinds, "term_weights": _term_weights, "term_ranges": _term_ranges,
+		"position_name": AIMemory.LAST_KNOWN, "switch_margin": switch_margin, "writes": writes, "writes_position": _writes_position}
+
+
+## Makes the settings for C++ again if anything they come from changed (run_and_write's check); returns [member settings_version].
+func refresh_native_settings() -> int:
+	if _settings_stale or filters != _settings_filters or terms != _settings_terms or writes != _settings_writes:
+		_refresh_settings()
+	return settings_version
+
+
 func _refresh_settings() -> void:
 	_settings_filters = filters.duplicate()
 	_settings_terms = terms.duplicate()
@@ -189,6 +209,7 @@ func _refresh_settings() -> void:
 		_term_weights.append(term.weight)
 		_term_ranges.append(term.nearness_range)
 	_settings_stale = false
+	settings_version += 1
 
 
 # A filter's or term's setting changed (their setters send changed): make the settings again at the next run.

@@ -465,6 +465,7 @@ One tick: the `scheduler`'s actions due before it, `before_tick`, input, capture
 - `entity_joined(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn joined, so it takes part in the ticks.
 - `entity_left(entity: Node) -> void`: [`EntityRegistry`](../entities/REFERENCE.md#entityregistry): a pawn left.
 - `is_registered(participant: Object) -> bool`: True if this participant is registered.
+- `registration_seq(participant: Object) -> int`: The participant's place in the registration order (-1: not registered). Among participants of the same order, the phases call them in this order; a participant registered again goes to the end. For one that does others' work ahead of them in their own order (the AI batch runner).
 - `get_participant_count() -> int`: How many participants are registered.
 - `phases_changed(participant: Object) -> void`: A participant's `tick_phases_off` changed: the phases it leaves out (bits of `PHASE_INPUT`, `PHASE_CAPTURE`, `PHASE_SIMULATE`, `PHASE_RECORD`) aren't called from the next tick on. For a participant with nothing to do in a phase most of the time (a server's AI pawn's NetworkEntity has no input to hand over), so a crowd doesn't pay a call each that does nothing. Rollback replays and collision syncs still reach it.
 - `advance(elapsed: float) -> void`: Feeds elapsed time in and runs the ticks it covers, at most `max_ticks_per_frame` (the rest is dropped and counted). Called every physics frame while `active`; tests call it directly.

@@ -142,7 +142,9 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _running and pawn:
 		_stop_running("removed", pawn.ai.current_tick if pawn.ai else 0)
-	cpp_decider = null # its C++ row goes with it
+	if cpp_decider:
+		cpp_decider.release() # its C++ row goes with it
+	cpp_decider = null
 	_placed_version = -1
 
 
@@ -336,8 +338,25 @@ func placed_decider() -> AIDeciderBridge:
 	var placement := AIDeciderBridge.placement_version()
 	if _placed_version != placement:
 		_placed_version = placement
+		# The old row goes first: in a batch runner's shared decider the new one has the same key.
+		if cpp_decider:
+			cpp_decider.release()
+		cpp_decider = null
 		cpp_decider = AIDeciderBridge.make_for(self)
 	return cpp_decider
+
+
+## Settles where this pawn decides again at its next decision (a pawn joining or leaving the batch runner, or switched batched).
+func place_again() -> void:
+	_placed_version = -1
+
+
+## Lets go of the C++ decider's row now (the batch runner going); the next decision places the pawn again.
+func drop_decider() -> void:
+	if cpp_decider:
+		cpp_decider.release()
+	cpp_decider = null
+	_placed_version = -1
 
 
 ## Makes the waiting decision ([method AIManager.request_decision]) and starts what it chose. record: filled in while
@@ -363,13 +382,7 @@ func decide(tick: int, record: AIDecisionRecord = null) -> void:
 	var checking := AIDecisionChecks.check_against_gdscript
 	if cpp_decider and not checking:
 		var slot := cpp_decider.decide(tick, event_priority, event_is_normal)
-		var chosen: AIBehaviourBase = _behaviours[slot] if slot >= 0 and slot < _behaviours.size() else null
-		if record:
-			_fill_record(record, tick, event_priority, event_is_normal, cpp_decider.was_kept(), false)
-			record.chosen = chosen.name if chosen else &""
-		_switch_to(chosen, event_is_normal, tick)
-		if record:
-			decision_listener.call(record, self)
+		apply_cpp_choice(slot, cpp_decider.was_kept(), tick, event_priority, event_is_normal, record)
 		return
 	# Shadow mode: C++ decides beside GDScript from its own copy of the state, and is checked once GDScript has decided.
 	var cpp_choice := cpp_decider.decide(tick, event_priority, event_is_normal) if cpp_decider and checking else -2
@@ -457,6 +470,19 @@ func decide(tick: int, record: AIDecisionRecord = null) -> void:
 		AIDecisionChecks.compare(self, cpp_choice, tick)
 
 
+## Starts what C++ chose (its slot, -1 nothing; kept: the interrupt rule kept the running one), as a C++ decision ends: the record
+## filled in (if any) and the switch. C++ has already applied the same switch to its own copy of the state. [method decide] calls it,
+## and the [AIBatchRunner] for each pawn its one call decided (the waiting decision cleared first).
+func apply_cpp_choice(slot: int, kept: bool, tick: int, event_priority: int, event_is_normal: bool, record: AIDecisionRecord) -> void:
+	var chosen: AIBehaviourBase = _behaviours[slot] if slot >= 0 and slot < _behaviours.size() else null
+	if record:
+		_fill_record(record, tick, event_priority, event_is_normal, kept, false)
+		record.chosen = chosen.name if chosen else &""
+	_switch_to(chosen, event_is_normal, tick)
+	if record:
+		decision_listener.call(record, self)
+
+
 ## [method AIManager.think] calls this every tick the AI runs, after any decision. Ticks the running behaviour.
 func tick_running(tick: int) -> void:
 	if _running == null or pawn == null:
@@ -523,6 +549,8 @@ func settings_changed() -> void:
 ## behaviour switched off is replaced at the next AI step ([method check_running]). The brain stays the same.
 func enabled_changed() -> void:
 	enabled_version += 1
+	if cpp_decider:
+		cpp_decider.mark_dirty()
 	if pawn and is_instance_valid(pawn):
 		pawn.wake() # a sleeping pawn would otherwise keep running a behaviour switched off until its next decision
 
@@ -633,6 +661,8 @@ func refresh_modifiers(tick: int) -> void:
 	_modifier_values_set = any_set
 	if changed:
 		modifiers_version += 1
+		if cpp_decider:
+			cpp_decider.mark_dirty()
 
 
 ## The AI step calls this every run, before deciding: if the owned tags, the modifiers or the behaviours switched on changed and the

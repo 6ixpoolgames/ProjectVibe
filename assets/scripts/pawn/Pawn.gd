@@ -657,6 +657,19 @@ func wake() -> void:
 	due_tick = 0
 
 
+## For the [AIBatchRunner], which runs before any pawn's input: if this pawn's AI step would run in its own input this tick, its place in
+## the tick driver's order ([method TickDriver.registration_seq]); else -1. It does if the driver calls it (registered, due), it runs
+## this tick (its load step: worked out here as its input would, once a tick), and it's alive with an AI that runs here.
+func ai_run_order(tick: int) -> int:
+	if ai == null or due_tick > tick or _frozen:
+		return -1
+	var order := TickDriver.registration_seq(self)
+	if order < 0:
+		return -1
+	_prepare_run(tick)
+	return order if _runs_this_tick and not is_dead() and runs_ai_here() else -1
+
+
 ## Makes sure the pawn runs by this tick: a sleeping pawn due later runs then instead; one due sooner (or now) is left as it is.
 func wake_by(tick: int) -> void:
 	if due_tick > tick:

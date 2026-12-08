@@ -338,6 +338,13 @@ func is_registered(participant: Object) -> bool:
 	return participant != null and _registered.has(participant.get_instance_id())
 
 
+## The participant's place in the registration order (-1: not registered). Among participants of the same order, the phases call them
+## in this order; a participant registered again goes to the end. For one that does others' work ahead of them in their own order (the
+## AI batch runner).
+func registration_seq(participant: Object) -> int:
+	return _registered.get(participant.get_instance_id(), -1) if participant != null else -1
+
+
 ## How many participants are registered.
 func get_participant_count() -> int:
 	return _registered.size()

@@ -16,6 +16,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | The match seed reaches clients | `GameMode.match_seed` | Nothing sends it to clients yet, so a networked game that changes it must set the same value on every machine itself (pawn spec 16.10 step 1 left it for later) | S |
 
 
+## 2026-12-08
+
+- **`TickDriver.registration_seq(participant)`** (AI batcher round 1): a participant's place in the registration order, the order the phases call participants of one order in. The AI batch runner sorts the pawns it runs by it, so it visits them as the pawns' own input does (ai/CHANGELOG.md).
+
 ## 2026-12-05
 
 - **TickDriver: one phase loop, and the history window (C6).**

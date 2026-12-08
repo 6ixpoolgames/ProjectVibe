@@ -20,6 +20,9 @@ const FACT_CHECK_EVERY_BUSY := 1000
 static var warnings_kept := 5
 ## Shadow mode is on. Set it with [method set_check_against_gdscript].
 static var check_against_gdscript := false
+## The fact check runs before every C++ decision, not sampled (debug builds; for tests: the batch runner writes facts through, and this
+## proves no write was missed). Shadow mode does it too.
+static var check_every_decision := false
 ## Every pawn decides in GDScript, the backup. Set it with [method set_all_in_gdscript] (F10 in debug builds).
 static var all_in_gdscript := false
 ## True when a C++ decision runs a check first: shadow mode, or the sampled check (debug builds).
@@ -69,7 +72,7 @@ static func reset_counts() -> void:
 
 ## Called before each C++ decision while [member active]: the fact check, at every decision in shadow mode and sampled otherwise.
 static func before_cpp_decision(bridge: AIDeciderBridge) -> void:
-	if check_against_gdscript:
+	if check_against_gdscript or check_every_decision:
 		_check_facts(bridge)
 		return
 	_decisions_since_check += 1

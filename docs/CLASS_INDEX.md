@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 356 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 357 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -17,6 +17,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [AIAnyCondition](../assets/scripts/ai/REFERENCE.md#aianycondition) | [ai](../assets/scripts/ai/README.md) | AICondition | A condition that passes if any one of its conditions passes: "this, or that". |
 | [AIAttackBehaviour](../assets/scripts/ai/REFERENCE.md#aiattackbehaviour) | [ai](../assets/scripts/ai/README.md) | AIBehaviourBase | Attacks the current target once it's close enough: a swing, a shot, any attack on its action. |
 | [AIAttackDefinition](../assets/scripts/ai/REFERENCE.md#aiattackdefinition) | [ai](../assets/scripts/ai/README.md) | AIBehaviourDefinition | The settings of a Attack behaviour ([AIAttackBehaviour]), shared by every pawn whose Attack uses it. |
+| [AIBatchRunner](../assets/scripts/ai/REFERENCE.md#aibatchrunner) | [ai](../assets/scripts/ai/README.md) | GameModeModule | Runs the AI step of every pawn that joins it as phases over all of them, with every waiting decision in one C++ call (the AI batcher). |
 | [AIBehaviourBase](../assets/scripts/ai/REFERENCE.md#aibehaviourbase) | [ai](../assets/scripts/ai/README.md) | Node | The base for one AI behaviour, such as Wander or Chase: one concrete thing to do. |
 | [AIBehaviourDefinition](../assets/scripts/ai/REFERENCE.md#aibehaviourdefinition) | [ai](../assets/scripts/ai/README.md) | Definition | The settings one variant of an AI behaviour has, shared by every pawn that uses it, such as "Goblin Chase": a Resource a behaviour node points at (pawn spec 16.3). |
 | [AIBehaviourManager](../assets/scripts/ai/REFERENCE.md#aibehaviourmanager) | [ai](../assets/scripts/ai/README.md) | Node | Picks and runs the pawn's AI behaviour, judging between its behaviours by score. |

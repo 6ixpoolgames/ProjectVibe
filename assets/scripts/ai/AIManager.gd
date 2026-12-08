@@ -43,6 +43,33 @@ var interval_floor_ticks := 0:
 ## The AI doesn't think before this tick (-1: no wait), set by [method wait_to_think].
 var first_think_tick := -1
 var _waited_from := -1 # the first tick it waited ([method wait_to_think]), until its first step after the wait
+var _covered := 0 # the ticks this step covers past a wait, worked out by think_inbox for the phases after it
+
+## Whether this pawn's AI runs in the game's [AIBatchRunner], when it has one (on by default): its phases run with every other batched
+## pawn's, and its decision in one C++ call with theirs. Off: it runs its own step, from its pawn's input, as with no runner. Switch it
+## any time; it takes effect at the next tick. A pawn that decides in GDScript stays in the batch, but decides on its own there.
+var batched := true:
+	set(value):
+		if value == batched:
+			return
+		batched = value
+		var behaviours := behaviour_manager
+		if behaviours:
+			behaviours.place_again() # into the runner's decider, or back to its own
+## The tick the [AIBatchRunner] last ran this AI's step: [method run_ai] does nothing on it.
+var batch_ran_tick := -1
+## How far this tick's step goes, for the [AIBatchRunner]'s phases ([method think_inbox]).
+var batch_reach := Reach.ALL
+## The tick of the decision the [AIBatchRunner] made (or left) for this pawn to finish in its own turn ([method finish_batch_decision]);
+## -1: none.
+var batch_decision_tick := -1
+var _batch_finish := 0 # AIBatchRunner.Finish
+var _batch_slot := -1 # what C++ chose, whether the interrupt rule kept it, the state it picked
+var _batch_kept := false
+var _batch_state := -1
+var _batch_priority := 0 # the decision's reason, taken from the inbox flags as the runner built the row
+var _batch_normal := true
+var _batch_record: AIDecisionRecord = null
 
 ## Where every AI pawn's orders come from, if not from its own AI: called instead of [method think] in each pawn's AI step, as
 ## [code]order_source.call(context, tick)[/code], to start and stop its behaviours and their steps
@@ -59,7 +86,7 @@ var current_target: Node3D = null:
 	set(value):
 		current_target = value
 		refresh_shared_inputs() # the shared inputs depend on it
-		facts_version += 1
+		_facts_changed()
 ## Goes up by one whenever a fact the C++ decider works inputs out from changes: the target, the last hit, the swing coming at it
 ## ([AIDeciderBridge] copies them again before the next decision).
 var facts_version := 0
@@ -109,13 +136,26 @@ func _enter_tree() -> void:
 		pawn.ai = self
 	if pawn == null:
 		push_warning("AIManager: its parent isn't a Pawn, so this AI has nothing to drive.")
+	add_to_group(GROUP)
 
 
-# The AI notes every hit that reaches the pawn, parried ones included, by listening to the AbilityManager's hit_arrived.
+## The group every AIManager in the tree is in, so a batch runner added later finds them.
+const GROUP := &"ai_managers"
+
+
+# The AI notes every hit that reaches the pawn, parried ones included, by listening to the AbilityManager's hit_arrived. It joins the
+# game's batch runner, if it has one.
 func _ready() -> void:
 	var abilities := pawn.ability_manager if pawn else null
 	if abilities:
 		abilities.hit_arrived.connect(note_hit)
+	if AIBatchRunner.active and pawn and pawn.ai == self:
+		AIBatchRunner.active.join(self)
+
+
+func _exit_tree() -> void:
+	if AIBatchRunner.active:
+		AIBatchRunner.active.leave(self)
 	PerfScopes.end(&"pawn.setup.ai", _setup_started) # its components entering and getting ready, timed in detail
 	_setup_started = 0
 
@@ -197,6 +237,8 @@ func _find_parts_if_needed() -> void:
 
 func _on_components_changed(_node: Node) -> void:
 	_parts_found = false
+	if is_node_ready():
+		mark_facts_dirty() # another memory, say: its table is written to the C++ row again
 
 
 # --- Shared inputs (pawn spec 10.8) ---
@@ -331,6 +373,16 @@ func point_of_interest() -> Variant:
 # The C++ decider works the pawn's inputs out from these facts, so it copies them again when this goes up (scaling spec 6.2).
 func _facts_changed() -> void:
 	facts_version += 1
+	mark_facts_dirty()
+
+
+## A fact the C++ decider copies changed: a batched pawn's bridge goes on the runner's list of rows to write before the next decide call
+## (write-through with a dirty list). A pawn deciding on its own reads its version counters before each decision instead.
+func mark_facts_dirty() -> void:
+	var behaviours: AIBehaviourManager = _behaviour_manager if _parts_found else behaviour_manager
+	var bridge: AIDeciderBridge = behaviours.cpp_decider if behaviours else null
+	if bridge:
+		bridge.mark_dirty()
 
 
 ## True when there's a current target, picked by the target selector.
@@ -342,7 +394,8 @@ func has_target() -> bool:
 
 
 ## The AI's step, called by the pawn in its input phase. Runs only where the AI runs (offline or the server), never while a rollback
-## replays ticks. The pawn's orders for the tick come from [member order_source] if one is set, else from [method think].
+## replays ticks. The pawn's orders for the tick come from [member order_source] if one is set, else from [method think]. If the
+## [AIBatchRunner] ran this tick's inbox, sense and decide phases, it finishes the step instead: the decision, then the act phase.
 func run_ai(tick: int) -> void:
 	if pawn == null or not pawn.runs_ai_here():
 		return
@@ -353,6 +406,14 @@ func run_ai(tick: int) -> void:
 	current_tick = tick
 	var outer := stepping
 	stepping = self
+	if tick == batch_ran_tick:
+		if batch_reach == Reach.ALL:
+			var decide_started := PerfScopes.begin()
+			finish_batch_decision(tick)
+			PerfScopes.end(&"ai.decide", decide_started)
+			think_act(tick)
+		stepping = outer
+		return
 	# REFACTOR: a prototype hook, one static source for every AI pawn, made for the order replay test; the order stream (netcode spec
 	# 19.3) settles its real shape (per world, which pawns it plays).
 	if order_source.is_valid():
@@ -362,79 +423,199 @@ func run_ai(tick: int) -> void:
 	stepping = outer
 
 
+## How far one AI step goes, from [method think_inbox]: while a player has the pawn, only as far as [member while_possessed] allows.
+enum Reach {
+	INBOX, ## the inbox only (possessed, OFF)
+	MEMORY, ## the inbox and sensing (possessed, MEMORY_ONLY)
+	ALL, ## everything
+}
+
+
 ## The AI thinking, in a fixed order (pawn spec 4, 10.9 and 16.5): the request inbox, sensing, a decision when one is due, the running
 ## behaviour. While a player has the pawn, only as far as [member while_possessed] allows. [method run_ai] calls it; an
-## [member order_source] may too.
+## [member order_source] may too. It's made of the phase functions below, which the [AIBatchRunner] calls for many pawns at once, phase
+## by phase: [method think_inbox], [method think_sense], [method think_prepare_decision], [method think_decide], [method think_act].
 func think(tick: int) -> void:
+	var reach := think_inbox(tick)
+	if reach == Reach.INBOX:
+		return
+	think_sense(tick)
+	if reach == Reach.MEMORY:
+		return
+	think_prepare_decision(tick)
+	think_decide(tick)
+	think_act(tick)
+
+
+## The inbox phase: behaviours granted or revoked since the last step ([method AIBehaviourManager.grant_set]), then requests from
+## outside the AI, in the order asked. Before anything else, and even while possessed. Returns how far this step goes ([enum Reach]).
+func think_inbox(tick: int) -> Reach:
 	# The first step after a wait (wait_to_think) covers the ticks it waited, as a stepping pawn's run covers the ticks since its last:
 	# a sensing pass or a decision that fell due while it waited happens now, so a new pawn doesn't stand idle up to a whole interval
 	# past the wait.
-	var covered := 0
+	_covered = 0
 	if _waited_from >= 0:
-		covered = tick - _waited_from + 1
+		_covered = tick - _waited_from + 1
 		_waited_from = -1
 	var has_player := pawn.controller_manager != null and pawn.controller_manager.has_player()
-	var ai_state_manager := state_manager
-	var ai_target_selector := target_selector
 	var ai_behaviour_manager := behaviour_manager
-	var ai_sensing_manager := sensing_manager
-	# Behaviours granted or revoked since its last step (AIBehaviourManager.grant_set), then requests from outside the AI, in the order
-	# asked. Before anything else, and even while possessed.
 	if ai_behaviour_manager:
 		ai_behaviour_manager.apply_pending(tick)
 	apply_requests(tick)
 	if has_player and while_possessed == WhilePossessed.OFF:
-		return
-	# Sensing writes into memory. MEMORY_ONLY stops after it.
+		return Reach.INBOX
+	if has_player and while_possessed == WhilePossessed.MEMORY_ONLY:
+		return Reach.MEMORY
+	return Reach.ALL
+
+
+## The sense phase: sensing passes and refreshes that are due, written into memory, and forgetting ([AISensingManager]).
+func think_sense(tick: int) -> void:
+	var ai_sensing_manager := sensing_manager
 	if ai_sensing_manager:
 		var sensing_started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
-		ai_sensing_manager.tick_sensing(tick, covered)
+		ai_sensing_manager.tick_sensing(tick, _covered)
 		# Sensing can forget rows, which moves the target's: anything read before it this tick (a request) is worked out again.
 		refresh_shared_inputs()
 		PerfScopes.end(&"ai.sensing", sensing_started)
-	if has_player and while_possessed == WhilePossessed.MEMORY_ONLY:
-		return
-	if is_decision_tick(tick, covered):
+
+
+## Before deciding: a regular decision when one falls due, and the running behaviour checked (one whose tag requirements stopped
+## passing, out of shots say, is replaced now, not at the next decision tick).
+func think_prepare_decision(tick: int) -> void:
+	if is_decision_tick(tick, _covered):
 		request_decision()
-	# A running behaviour whose tag requirements stopped passing (out of shots, say) is replaced now, not at the next decision tick.
+	var ai_behaviour_manager := behaviour_manager
 	if ai_behaviour_manager:
 		var check_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 		ai_behaviour_manager.check_running(tick)
 		if check_started != 0:
 			PerfScopes.end(&"ai.check_running", check_started)
+
+
+## The decide phase, for this pawn alone: if a decision waits, the target, then the state, then the behaviour.
+func think_decide(tick: int) -> void:
 	var decide_started := PerfScopes.begin()
+	decide_waiting(tick)
+	PerfScopes.end(&"ai.decide", decide_started)
+
+
+## The decision waiting, if one is: the target, then the state, then the behaviour, each timed. [method think_decide] calls it, and the
+## [AIBatchRunner] for a pawn it can't batch.
+func decide_waiting(tick: int) -> void:
 	if has_decision_waiting():
-		# A record of this decision, only while something listens (AIBehaviourManager.decision_listener): what the target and the
-		# state were before and after their updates. The behaviour manager fills in the rest.
-		var record: AIDecisionRecord = null
-		if AIBehaviourManager.decision_listener.is_valid():
-			record = AIDecisionRecord.new()
-			record.cause = AIDecisionRecord.CAUSE_AI_STEP
-			record.note_target_before(current_target)
-			record.state_before = current_state_name()
+		var record := begin_record()
 		var part_started := PerfScopes.begin() # each part timed on its own too (PerfScopes)
+		var ai_target_selector := target_selector
 		if ai_target_selector:
 			ai_target_selector.update_target(tick) # first, because states such as Combat look at the current target
 		PerfScopes.end(&"ai.decide.target", part_started)
 		part_started = PerfScopes.begin()
+		var ai_state_manager := state_manager
 		if ai_state_manager:
 			ai_state_manager.update_state(tick) # a change asks for a decision with the new state's priority
 		PerfScopes.end(&"ai.decide.state", part_started)
-		if record:
-			record.note_target_after(current_target)
-			record.state_after = current_state_name()
+		finish_record_before_behaviour(record)
 		part_started = PerfScopes.begin()
+		var ai_behaviour_manager := behaviour_manager
 		if ai_behaviour_manager:
 			ai_behaviour_manager.decide(tick, record)
 		else:
 			clear_decision()
 		PerfScopes.end(&"ai.decide.behaviour", part_started)
-	PerfScopes.end(&"ai.decide", decide_started)
+
+
+## The [AIBatchRunner]: this pawn's decision this tick finishes in its own turn, as [enum AIBatchRunner.Finish] says; for a row in the
+## C++ call, with the reason taken from the inbox flags and the record begun.
+func hold_batch_decision(tick: int, finish: int, priority := 0, normal := true, record: AIDecisionRecord = null) -> void:
+	batch_decision_tick = tick
+	_batch_finish = finish
+	_batch_priority = priority
+	_batch_normal = normal
+	_batch_record = record
+
+
+## The [AIBatchRunner]: what its C++ call answered for this pawn's row.
+func set_batch_answer(finish: int, slot: int, kept: bool, state: int) -> void:
+	_batch_finish = finish
+	_batch_slot = slot
+	_batch_kept = kept
+	_batch_state = state
+	if finish == AIBatchRunner.Finish.ON_ITS_OWN:
+		request_decision(_batch_priority, _batch_normal) # the call failed: the decision waits again, decided on its own in its turn
+		_batch_record = null
+
+
+## Finishes the decision the [AIBatchRunner] made or left this tick, in the pawn's own turn: C++'s choice applied (the switch), or for a
+## row handed back, the rest of [method think_decide] done here (the state entered or picked, the behaviour decided on its own).
+func finish_batch_decision(tick: int) -> void:
+	if batch_decision_tick != tick:
+		return
+	batch_decision_tick = -1
+	var record := _batch_record
+	_batch_record = null
+	var behaviours := behaviour_manager
+	match _batch_finish:
+		AIBatchRunner.Finish.CHOSEN:
+			finish_record_before_behaviour(record)
+			behaviours.apply_cpp_choice(_batch_slot, _batch_kept, tick, _batch_priority, _batch_normal, record)
+		AIBatchRunner.Finish.STATE_CHANGED, AIBatchRunner.Finish.STATE_IN_GDSCRIPT:
+			AIBatchRunner.rows_handed_back += 1
+			request_decision(_batch_priority, _batch_normal) # back as it was before the call; a state change adds its priority
+			var part_started := PerfScopes.begin()
+			if _batch_finish == AIBatchRunner.Finish.STATE_CHANGED:
+				state_manager.apply_pick(_batch_state, tick)
+			else:
+				state_manager.update_state(tick)
+			PerfScopes.end(&"ai.decide.state", part_started)
+			finish_record_before_behaviour(record)
+			part_started = PerfScopes.begin()
+			behaviours.decide(tick, record)
+			PerfScopes.end(&"ai.decide.behaviour", part_started)
+		_:
+			AIBatchRunner.rows_handed_back += 1
+			decide_waiting(tick)
+
+
+## The [AIBatchRunner] found a decision it made never finished (the pawn left the ticks before its turn): C++'s copy of the state is put
+## right from the behaviour nodes, and the decision waits again.
+func drop_batch_decision() -> void:
+	batch_decision_tick = -1
+	_batch_record = null
+	if _batch_finish == AIBatchRunner.Finish.ON_ITS_OWN:
+		return # never taken from the inbox flags
+	var behaviours := behaviour_manager
+	if behaviours and behaviours.cpp_decider:
+		behaviours.cpp_decider.copy_state()
+	request_decision(_batch_priority, _batch_normal)
+
+
+## A record of the decision about to be made, only while something listens ([member AIBehaviourManager.decision_listener]), with the
+## target and the state before their updates; null otherwise. The behaviour manager fills in the rest.
+func begin_record() -> AIDecisionRecord:
+	if not AIBehaviourManager.decision_listener.is_valid():
+		return null
+	var record := AIDecisionRecord.new()
+	record.cause = AIDecisionRecord.CAUSE_AI_STEP
+	record.note_target_before(current_target)
+	record.state_before = current_state_name()
+	return record
+
+
+## Notes the target and the state after their updates in a record from [method begin_record] (null: nothing).
+func finish_record_before_behaviour(record: AIDecisionRecord) -> void:
+	if record:
+		record.note_target_after(current_target)
+		record.state_after = current_state_name()
+
+
+## The act phase: the running behaviour's tick, when it's due.
+func think_act(tick: int) -> void:
+	var ai_behaviour_manager := behaviour_manager
 	if ai_behaviour_manager:
 		var behaviours_started := PerfScopes.begin()
 		ai_behaviour_manager.tick_running(tick)
 		PerfScopes.end(&"ai.behaviours", behaviours_started)
-
 
 # --- The request inbox ---
 

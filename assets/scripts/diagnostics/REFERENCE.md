@@ -27,6 +27,7 @@ Shadow mode (`set_check_against_gdscript()`): every pawn that decides in C++ dec
 
 - `warnings_kept: int` = `5`: How many disagreements and out-of-date facts are logged as warnings. The rest are only counted.
 - `check_against_gdscript: bool` = `false`: Shadow mode is on. Set it with `set_check_against_gdscript()`.
+- `check_every_decision: bool` = `false`: The fact check runs before every C++ decision, not sampled (debug builds; for tests: the batch runner writes facts through, and this proves no write was missed). Shadow mode does it too.
 - `all_in_gdscript: bool` = `false`: Every pawn decides in GDScript, the backup. Set it with `set_all_in_gdscript()` (F10 in debug builds).
 - `active: bool` = `<unknown>`: True when a C++ decision runs a check first: shadow mode, or the sampled check (debug builds).
 

@@ -17,6 +17,7 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 
 ## 2026-12-08
 
+- **`AIDecisionChecks.check_every_decision`** (AI batcher round 1): the fact check before every C++ decision, not sampled; the batch comparison test turns it on, so a fact the batch runner failed to write through fails the test.
 - **The profile reports the worst ticks** (perf round S1, spawn spikes; the average hides spikes). `mass_battle_measure` works out from the frame history, for each 10 s row, the worst tick, the 99th percentile, the ticks a unit spawned on (`spawning.spawn`: their mean and worst) beside the others' mean, which scopes a spawn tick spends more in (`spawn_excess`) and the worst tick's costliest scopes; `tools/profiling/profile_mass_battle.py` prints them under the tick line (the worst over all runs) and compares them with an earlier profile that has them. A new pawn's `pawn.setup.*` scopes are listed inside `netcode.spawn.unit.enter_tree`.
 
 ## 2026-12-06

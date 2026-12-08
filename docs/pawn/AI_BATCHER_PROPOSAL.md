@@ -1,8 +1,8 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-12-08. A proposal; nothing here is built. -->
+<!-- Written by Claude (claude-opus-5-5), 2026-12-08. A proposal, agreed by the owner; round 1 is built (section 9). -->
 
 # An opt-in AI batcher (proposal)
 
-**Status:** proposal, for the owner. The owner approved building a cross-pawn AI batcher "as long as we maintain flexibility". Nothing is built yet.
+**Status:** agreed by the owner ("as long as we maintain flexibility"). Round 1 (decide only) is built and measured: section 9.
 
 **In short:**
 - One opt-in GameMode module, `AIBatchRunner`, runs the AI step of every pawn that joins it as a short list of **phases**: sense, remember, decide (target, state, behaviour), switch. Then each pawn acts, as today.
@@ -327,3 +327,29 @@ Each round is shippable on its own. Each passes the affected suites, the arena s
 *(Added 2026-12-08, as round 1 lands; sections 1 to 8 are the proposal as agreed.)*
 
 **Requests between pawns (2.6), first and on its own.** Built in both paths: a request another pawn's AI makes during its AI step (the inbox's requests, `request_decision`, `note_hit`, `note_incoming_attack`, behaviour grants and revokes) waits for the next tick's AI step, and wakes the pawn for that tick. Measured: nothing in the base makes such a request (swings and hits are noted from abilities, in simulate), so old and new play the same. The determinism fingerprints of the mass battle (size 20, 2400 ticks) and a recorded replay (size 40, 3000 ticks) agree, old against new, tick for tick.
+
+**Round 1, decide only.** Built as section 7 says, with the owner's answers to section 8: `AIBatchRunner` (a GameMode module, off in the base, on in the arena and mass battle samples); `think()` split into the phase functions, which the runner calls; inbox, sense and the decision checks as GDScript loops; every waiting decision as one C++ call (`AIDecider.decide_batch`: per row the target query, the state, the behaviour, by the row functions the per-pawn calls use) in one shared `AIDecider`; facts written through with a dirty list; action readiness as a column; opting out by game, by pawn (`AIManager.batched`) and by piece; no worker threads. Where it differs from sections 2 and 7, and why:
+- **The switch and the act phase run in each pawn's own input turn**, not as loops after the call. A step the switch starts can search a path at once against a budget every pawn shares in a tick (`PathFollower.paths_now_per_tick`); in each pawn's turn, budgets like it are spent in the same order with the runner on or off. It also keeps each pawn's AI and its input back to back (section 6 listed that as given up).
+- **The phases visit pawns in the tick driver's order, not by entity number.** Entity numbers aren't all known as pawns join, and anything shared that's queued in order within a tick (the sensing job's requests) then goes the same way on and off.
+- **A state change finishes its row per pawn.** Entering a state is GDScript (its `enter()` and `exit()`, its tag), so C++ stops that row once its state changes, and that pawn's behaviour is decided per pawn in its turn. About 0.7 rows a tick at R9.
+- **Handed-back target selectors run before the call**, not in a second call: a target reads only the pawn's own memory, so nothing in the call can change it.
+- **Action readiness as a column carries what GDScript already knows and is still current**, not every action's readiness worked out up front. The first version worked them all out whenever `readiness_version` moved (between most decisions in the mass battle) and cost about 25 µs a decision, more than the asks it saved.
+- **Found on the way, not fixed here:** with worker threads, the mass battle isn't always the same run to run (about one 900-tick run in four, batch on or off, parts late on by one pawn's position); with every job on the main thread it is. The comparison test runs that way. It predates the batcher.
+
+**Measured** (the mass battle, three single runs each, batch off and on alternating, the same session; detailed timers on; `build/profiles/*_B1_ab*`). The AI step is `ai` plus `ai.batch`; with the runner on, `ai` is what each pawn still does in its turn (the switch, the act phase).
+
+| | R9: size 45, load step 4 (166 pawns at every 4th tick) | | | Size 25, load step 1 (92 pawns at every tick) | | |
+|---|---|---|---|---|---|---|
+| | off | on | change | off | on | change |
+| `ai.decide` | 1.22 | 0.79 | −0.43 | 0.75 | 0.51 | −0.24 |
+| AI step | 3.53 | 3.10 | −0.42 | 2.93 | 2.77 | −0.16 |
+| Input phase | 5.23 | 4.57 | −0.66 | 5.77 | 5.29 | −0.48 |
+| Tick | 11.19 | 10.56 | −0.63 | 12.03 | 11.54 | −0.48 |
+| Worst tick | 22.6 | 21.2 | −1.4 | 24.7 | 24.3 | −0.3 |
+| 99th percentile | 17.95 | 17.54 | −0.41 | 18.76 | 18.27 | −0.50 |
+
+- **Against the estimate:** `ai.decide` went from 1.22 to 0.79 ms, short of the 0.6 the round aimed for (the paper said 0.35 to 0.55). What's left of it: the switch (0.21, real work on nodes, as section 5 said), decisions made per pawn (0.20: behaviours ending in the act phase, and state changes), the C++ call itself (0.18, asks included), and each row's GDScript (about 0.2: placing, readiness, the target query's settings check, the reason, the record). The tick saved 0.63 ms at R9 and 0.48 at size 25, over the 0.3 ms stop line, in the 0.8 to 1.2 ms range section 5 planned on for rounds 1 to 3 together. The tick saves more than the AI step's own rows show: per-pawn timer and call overhead outside those rows goes too (section 1).
+- **The runner's own cost:** the gather (which pawns run this tick, in the driver's order) 0.23 ms at R9 and 0.33 at size 25; the inbox loop 0.08 and 0.13. `check_running` (inside the decide-preparation loop) went from 0.24 to 0.20 and 0.26 to 0.20: fewer timers. Round 3's "only what's due" is aimed at the gather and those checks.
+- **Round 2 (sense and remember)** is where most of what's left is: `ai.sensing` is 1.02 ms at R9 with the runner on.
+
+**Same results.** `ai_batch_compare_selftest` (in the `commit` set) plays the mass battle with the runner off and on, at load steps 4 and 1: every entity's row every tick, every decision record and every order, pawn by pawn, are the same, and no fact was stale before any batched decision. Old code (before round 1) against new with the runner on: the determinism fingerprints (size 20, 2400 ticks) agree tick for tick, and a recorded replay (size 40, 3000 ticks) has every pawn the same every tick; its events differ only in their order within a tick (the decide phase's target and state events come grouped), as section 4 expected.

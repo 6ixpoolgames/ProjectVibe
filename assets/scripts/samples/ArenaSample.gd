@@ -97,12 +97,18 @@ var _left_pawn: Pawn = null # Claude 2026-11-16: the pawn U let go of, which U t
 var _released_connected := false # Claude 2026-11-16
 var _options: MatchOptionsPanel = null # Claude 2026-11-16: the start menu's match options
 var _defaults_before: PawnDefaultsRes = null # Claude 2026-11-16: the game's pawn defaults before this level put its own copy in
+var _batch_runner: AIBatchRunner = null # Claude 2026-12-08: the AI batch runner this sample added, taken away as it goes
 var _dedicated := false # Claude 2026-11-17: hosting as a dedicated server (the menu's Dedicated server, or --dedicated)
 var _connected_players := 0 # Claude 2026-11-17: clients connected, for a dedicated server's status line
 
 
 func _ready() -> void:
 	_use_level_defaults() # Claude 2026-11-16: first, before any pawn is made
+	# Claude 2026-12-08 (AI batcher round 1, the owner's call): this sample (and the mass battle, which extends it) runs its AI pawns in
+	# the AI batch runner, which the base leaves off; --ai-batch=off runs each pawn's AI on its own, for comparing.
+	if not OS.get_cmdline_user_args().has("--ai-batch=off") and GameMode.get_module(AIBatchRunner) == null:
+		_batch_runner = AIBatchRunner.new()
+		GameMode.add_module(_batch_runner)
 	for argument in OS.get_cmdline_user_args(): # Claude 2026-12-01 (animation v0)
 		if argument.begins_with("--look="):
 			var path := "res://assets/scripts/resources/animation/%s_look.tres" % argument.trim_prefix("--look=")
@@ -750,6 +756,9 @@ func _ai_brain() -> PackedScene:
 
 
 func _exit_tree() -> void:
+	if _batch_runner and is_instance_valid(_batch_runner): # Claude 2026-12-08: the batch runner is this level's, not the game's
+		GameMode.remove_module(_batch_runner) # frees it
+		_batch_runner = null
 	# Claude 2026-12-03: leaving mid-load mustn't leave the game held (removing the module begins play).
 	if _match_starter and _match_starter.get_state() in [MatchStarter.MatchState.LOADING, MatchStarter.MatchState.COUNTDOWN]:
 		GameMode.remove_module(_match_starter)

@@ -101,6 +101,9 @@ const GROUP_LOOK_AGAIN_TICKS := 120
 var values := PackedFloat64Array()
 ## Goes up by one whenever a kept input (a game's own) is written, so the C++ decider copies them again ([AIDeciderBridge]).
 var kept_version := 0
+## Goes up by one each time [method action_ready] asks the AbilityManager again, so the C++ decider's readiness column
+## ([method AIDeciderBridge.write_readiness]) is looked at again only then, or when the readiness_version moves.
+var ready_answers := 0
 
 var _context: AIManager = null
 var _decision := 0 # counts decisions; a worked-out value is fresh while its stamp matches
@@ -241,6 +244,8 @@ func set_slot(slot: int, amount: float) -> void:
 	values[slot] = amount
 	if _kinds[slot] == Kind.KEPT:
 		kept_version += 1
+		if _context:
+			_context.mark_facts_dirty()
 
 
 ## The value in a slot, working out a built-in one if it hasn't been yet this decision.
@@ -506,6 +511,17 @@ func nearest_in_group(group: StringName, tick: int) -> Node3D:
 	return point
 
 
+## [method action_ready]'s answer if it's known without asking the AbilityManager: 1 or 0 while the one kept is still current (its
+## readiness_version hasn't moved since, and the action's readiness doesn't follow the body); -1 otherwise. For the C++ decider's
+## readiness column: what's known goes in, the rest is asked as the walk reaches it, so nothing is asked that wouldn't be.
+func known_action_ready(action: StringName, abilities: AbilityManager) -> int:
+	var version: Variant = _ready_version.get(action)
+	if version == null or version != abilities.readiness_version or abilities.ready_follows_body(action):
+		return -1
+	var known: Variant = _ready_slot_of.get(action)
+	return 1 if known != null and values[known] > 0.5 else 0
+
+
 ## True if pressing the action could start an ability. Asks the AbilityManager again only after its readiness_version moved on, or
 ## every time for an action whose readiness follows the body (Jump).
 func action_ready(action: StringName) -> bool:
@@ -524,6 +540,7 @@ func action_ready(action: StringName) -> bool:
 	if version != abilities.readiness_version or abilities.ready_follows_body(action):
 		values[slot] = 1.0 if abilities.can_start(action) else 0.0
 		_ready_version[action] = abilities.readiness_version
+		ready_answers += 1
 	return values[slot] > 0.5
 
 

@@ -24,6 +24,7 @@ enum Ask {
 	SCORE, ## its score() (before modifiers)
 	INPUT, ## an input GDScript works out, by slot
 	STATE, ## whether a state fits (1 or 0), by its place in the state manager's checking order
+	TARGET, ## the batch's target query picked another target, at this memory row (-1: none): set it now (the answer is ignored)
 }
 
 ## The decisions made in C++ so far, by every pawn.
@@ -35,6 +36,10 @@ static var gdscript_answers := 0
 var decider: Object = null
 ## The behaviour manager it decides for.
 var manager: AIBehaviourManager = null
+## The batch runner whose shared decider holds this pawn's row, or null when the bridge has a decider of its own.
+var runner: AIBatchRunner = null
+## True while it waits on the runner's list of rows to write before the next decide call ([method mark_dirty]).
+var dirty := false
 
 var _row := -1
 var _tags_version := -1
@@ -45,6 +50,16 @@ var _kept_version := -1
 var _memory_table: Object = null # the tables written into the row, to see when they change
 var _blackboard: Object = null
 var _has_states := false
+var _pressing: Array = [] # the behaviours that press an action: [its bit, the action], flat
+var _ready_known := -1 # the readiness column as last written
+var _seen_readiness := -3 # the AbilityManager's readiness_version and AIInputs.ready_answers it was worked out at
+var _seen_answers := -1
+var _ready_bits := 0
+var _query: AIQuery = null # the target query written into the row (the batch), and its settings version and switch margin
+var _query_version := -1
+var _query_margin := NAN
+var _owned_watched: OwnedTags = null # the owned tags a batched row listens to (their changed signal marks it dirty)
+var _manager_id := 0 # the row's key in the decider
 
 static var _library := ClassDB.class_exists(&"AIDecider")
 static var _warned := {} # a reason -> true, so each is said once
@@ -57,12 +72,18 @@ static var _tag_count := -1
 static var _text_keys := {} # a description -> its text (text_key)
 
 
-## A bridge for this manager, or null if it decides in GDScript.
+## A bridge for this manager, or null if it decides in GDScript. A batched pawn's row goes in its batch runner's shared decider.
 static func make_for(for_manager: AIBehaviourManager) -> AIDeciderBridge:
 	if _gdscript_reason(for_manager) != "":
 		return null
-	var made := AIDeciderBridge.new(for_manager)
-	return made if made._row >= 0 else null
+	var batch := AIBatchRunner.active
+	var context := for_manager.pawn.ai
+	var into: AIBatchRunner = batch if batch and batch.decider and context.batched and batch.has_joined(context) else null
+	var made := AIDeciderBridge.new(for_manager, into)
+	if made._row < 0:
+		made.release()
+		return null
+	return made
 
 
 ## Where pawns decide changes when this does: diagnostics' switches, the tags the brains' masks were made with. A manager places
@@ -112,10 +133,12 @@ static func text_key(described: Variant) -> String:
 	return text
 
 
-func _init(for_manager: AIBehaviourManager) -> void:
+func _init(for_manager: AIBehaviourManager, batch: AIBatchRunner = null) -> void:
 	manager = for_manager
 	var started := PerfScopes.begin_detailed() # a new pawn's first decision builds this: timed in detail as ai.bridge.*
-	decider = ClassDB.instantiate(&"AIDecider")
+	runner = batch
+	_manager_id = manager.get_instance_id()
+	decider = batch.decider if batch else ClassDB.instantiate(&"AIDecider")
 	var description := manager.describe()
 	started = _lap(&"ai.bridge.describe", started)
 	var key := brain_key(description)
@@ -130,6 +153,9 @@ func _init(for_manager: AIBehaviourManager) -> void:
 	if _row < 0:
 		return
 	copy_state()
+	for behaviour in manager.get_behaviour_list(): # the brain is fixed for the bridge's life: a new brain makes a new bridge
+		if behaviour.settings.presses_action != &"":
+			_pressing.append_array([1 << behaviour.decision_index, behaviour.settings.presses_action])
 	decider.set_body(_row, pawn.get_instance_id())
 	decider.set_asker(_row, answer)
 	var states := context.state_manager
@@ -139,7 +165,95 @@ func _init(for_manager: AIBehaviourManager) -> void:
 		if state_set >= 0:
 			decider.set_state_set(_row, state_set)
 			_has_states = true
+	if runner:
+		# Facts are written through: each change marks the row (mark_dirty), and the runner writes the marked rows before its call.
+		_owned_watched = pawn.owned_tags
+		if _owned_watched:
+			_owned_watched.changed.connect(_on_owned_changed)
+		mark_dirty() # everything is written the first time
 	_lap(&"ai.bridge.row_and_states", started)
+
+
+## Lets go of the row: in the runner's shared decider it's removed (a decider of its own goes with the bridge). The behaviour manager
+## calls it before placing the pawn again and as it leaves.
+func release() -> void:
+	if _owned_watched and _owned_watched.changed.is_connected(_on_owned_changed):
+		_owned_watched.changed.disconnect(_on_owned_changed)
+	_owned_watched = null
+	if runner and _row >= 0:
+		decider.remove_pawn(_manager_id)
+	_row = -1
+
+
+## The decider's row for this pawn, or -1 once released.
+func row() -> int:
+	return _row
+
+
+## A fact the row holds changed: a batched row goes on its runner's list, written before the next decide call ([method flush]).
+func mark_dirty() -> void:
+	if runner and not dirty and _row >= 0:
+		dirty = true
+		runner.dirty_rows.append(self)
+
+
+## Writes the facts that changed into the row (the runner calls it for its dirty rows).
+func flush() -> void:
+	dirty = false
+	if _row >= 0:
+		_write_changed()
+
+
+func _on_owned_changed(_tag: StringName, _owned: bool) -> void:
+	mark_dirty()
+
+
+## The readiness column (action readiness, scaling spec 6.2): for each behaviour that presses an action, whether it could start, where
+## GDScript already knows it and it's still current ([method AIInputs.known_action_ready]), so C++ doesn't ask for it as it walks. The
+## rest (the AbilityManager's readiness_version moved since, or the action's readiness follows the body, Jump) is asked as before.
+# It never asks the AbilityManager itself: working every pressing behaviour's readiness out up front cost more than the asks it saved
+# (about 25 µs a decision in the mass battle, which moves readiness_version between most decisions); asking only what the walk reaches
+# keeps the same answers and the same calls as without the column.
+func write_readiness() -> void:
+	if _pressing.is_empty():
+		return
+	var abilities := manager.pawn.ability_manager
+	var inputs := manager.pawn.ai.inputs
+	# What's known changes only when the AbilityManager's readiness moves or GDScript asks it again: two numbers to look at.
+	var version: int = abilities.readiness_version if abilities else -2
+	if version == _seen_readiness and inputs.ready_answers == _seen_answers:
+		return
+	_seen_readiness = version
+	_seen_answers = inputs.ready_answers
+	var known := 0
+	var ready := 0
+	if abilities:
+		for i in range(0, _pressing.size(), 2):
+			var answer := inputs.known_action_ready(_pressing[i + 1], abilities)
+			if answer >= 0:
+				known |= _pressing[i]
+				if answer == 1:
+					ready |= _pressing[i]
+	if known != _ready_known or ready != _ready_bits:
+		_ready_known = known
+		_ready_bits = ready
+		decider.set_action_ready(_row, known, ready)
+
+
+## For the batch: writes the target selector's query into the row, again when its settings change. Returns true if C++ runs it
+## ([method AITargetSelector.runs_query_in_cpp]); false: the runner runs update_target in GDScript first.
+func write_target_query(selector: AITargetSelector) -> bool:
+	if selector == null or not selector.runs_query_in_cpp():
+		return false
+	var query := selector.query
+	var version := query.refresh_native_settings()
+	if query != _query or version != _query_version or query.switch_margin != _query_margin:
+		_query = query
+		_query_version = version
+		_query_margin = query.switch_margin
+		var settings := query.native_settings()
+		decider.set_target_query(_row, decider.add_target_query(settings, var_to_str(settings)))
+	return true
 
 
 # Ends a detailed scope and starts the next (0 stays 0 while nothing times in detail).
@@ -157,6 +271,7 @@ func decide(tick: int, event_priority: int, event_normal: bool) -> int:
 	_send_input_slots()
 	var writing := PerfScopes.begin_detailed() # the parts timed on their own, in detail: copying facts, and C++ deciding
 	_write_changed()
+	write_readiness()
 	PerfScopes.end(&"ai.decide.cpp.write", writing)
 	if AIDecisionChecks.active:
 		AIDecisionChecks.before_cpp_decision(self)
@@ -186,11 +301,23 @@ func pick_state(tick: int) -> int:
 ## C++'s questions during a decision, by [enum Ask] and the behaviour's slot (or, for an input, its slot). Only for behaviours still
 ## in the running, so a behaviour's code runs only when GDScript's own decider would run it.
 func answer(what: int, slot: int) -> float:
+	# Each answer is its own pawn's step, in a batch too: a request it makes of another pawn waits a tick (AIManager.stepping).
+	var outer := AIManager.stepping
+	AIManager.stepping = manager.pawn.ai
+	var answered := _answer(what, slot)
+	AIManager.stepping = outer
+	return answered
+
+
+func _answer(what: int, slot: int) -> float:
 	var context := manager.pawn.ai
 	if what == Ask.INPUT:
 		return context.inputs.value(slot)
 	if what == Ask.STATE:
 		return 1.0 if context.state_manager.state_fits(slot, context) else 0.0
+	if what == Ask.TARGET:
+		context.target_selector.apply_query_row(slot)
+		return 0.0
 	gdscript_answers += 1
 	var behaviour: AIBehaviourBase = manager.get_behaviour_list()[slot]
 	match what:
@@ -240,6 +367,12 @@ func last_inputs() -> PackedFloat64Array:
 
 
 # Every input slot's kind and selector, shared by every decider, sent again when slots were added.
+## Sends every input slot's kind and selector to the deciders' shared store, if slots were added since: before any decision.
+static func send_input_slots(decider_object: Object) -> void:
+	if AIInputs.input_count() != _kinds_sent:
+		_send_input_slots_to(decider_object)
+
+
 static func _send_input_slots_to(decider_object: Object) -> void:
 	_kinds_sent = AIInputs.input_count()
 	decider_object.set_input_kinds(AIInputs.kinds())
@@ -291,7 +424,8 @@ func _write_changed() -> void:
 # The target, the last hit and the swing coming at it: what C++ works the built-in inputs out from.
 func _write_facts(context: AIManager) -> void:
 	var target := context.current_target
-	decider.set_target(_row, target.get_instance_id() if is_instance_valid(target) else 0)
+	var valid_target := is_instance_valid(target)
+	decider.set_target(_row, target.get_instance_id() if valid_target else 0, EntityNumber.of(target) if valid_target else EntityNumber.NONE)
 	decider.note_hit(_row, context.last_hit_tick,
 		context.last_attacker.get_instance_id() if is_instance_valid(context.last_attacker) else 0)
 	var attacker := context.incoming_attacker

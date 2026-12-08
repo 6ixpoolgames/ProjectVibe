@@ -22,6 +22,9 @@
 ##                            a tiny budget (0.01) runs 1 tick a frame and drops the rest, budget 0 catches up to N. --compare with a
 ##                            --fixed-fps 60 run: the ticks must agree whatever the frames did
 ##   --dump=PATH --dump-from=T --dump-to=T   every row of those ticks, as text
+##   --record-decisions=FILE  (Claude 2026-12-08, AI batcher round 1) every decision record and order, a line each, per pawn
+##   --check-facts            the stale-fact check before every C++ decision (AIDecisionChecks.check_every_decision)
+##   --load-step=N            a fixed load step (default 1); --ai-batch=off (read by the sample) runs without the AI batch runner
 ## For finding where two machines part:
 ##   --trace=NAME --trace-from=T --trace-to=T   one pawn, unrounded, at each stage of those ticks (PATH.trace): position, velocity,
 ##                            its move input and path state, and every AI decision it makes
@@ -51,6 +54,9 @@ var _out_path := ""
 var _terrain_seed := -1
 var _ladder := false
 var _workers := -2 # -2: leave the machine's setting
+var _record_decisions_path := "" # Claude 2026-12-08: every decision and order, per pawn, for comparing the AI batch runner on and off
+var _decisions_out: FileAccess = null
+var _load_step := 1
 var _frame_delay_usec := 0 # Claude 2026-12-03: --frame-delay-ms, a slow machine's frames, so ticks fall behind and catch up
 
 
@@ -135,6 +141,12 @@ func _ready() -> void:
 				_record_orders_path = value
 			"replay-orders":
 				_replay_orders_path = value
+			"record-decisions": # Claude 2026-12-08 (AI batcher round 1)
+				_record_decisions_path = value
+			"check-facts": # Claude 2026-12-08: the stale-fact check before every C++ decision, not sampled
+				AIDecisionChecks.check_every_decision = true
+			"load-step": # Claude 2026-12-08: a fixed load step (1, 2 or 4) instead of 1
+				_load_step = int(value)
 	if _out_path == "":
 		push_error("determinism_check: give --out=PATH")
 		get_tree().quit(2)
@@ -148,6 +160,8 @@ func _ready() -> void:
 		if Engine.has_singleton(&"NavServer"):
 			Engine.get_singleton(&"NavServer").debug_log_path_steps(true)
 			_path_log = FileAccess.open(_out_path + ".pathlog", FileAccess.WRITE)
+	if _record_decisions_path != "":
+		_start_recording_decisions()
 	if _record_orders_path != "":
 		_start_recording_orders()
 	elif _replay_orders_path != "":
@@ -156,7 +170,7 @@ func _ready() -> void:
 	if _workers > -2:
 		TickJobs.set_worker_count(_workers)
 	if not _ladder:
-		TickDriver.load_step_override = 1 # every AI pawn every tick: the ladder follows the machine's load
+		TickDriver.load_step_override = _load_step # every AI pawn every tick (1): the ladder follows the machine's load
 	if GameMode.replay_recorder:
 		GameMode.replay_recorder.enabled = false # nothing to save; it doesn't change play either way
 	var arena: Node = load("res://assets/scenes/samples/mass_battle_sample.tscn").instantiate()
@@ -181,6 +195,23 @@ func _exit_tree() -> void:
 	AIManager.order_source = Callable()
 	if _path_log:
 		Engine.get_singleton(&"NavServer").debug_log_path_steps(false)
+
+
+## Claude 2026-12-08 (AI batcher round 1): every decision record (AIDecisionRecord.to_dict, without instance ids, which differ by
+## process) and every order the behaviours give, one line each: tick, pawn, kind, the rest. Within a tick the batch groups them by
+## phase, not pawn by pawn, so a comparison sorts by tick and pawn, keeping each pawn's own order (ai_batch_compare_selftest does).
+func _start_recording_decisions() -> void:
+	_decisions_out = FileAccess.open(_record_decisions_path, FileAccess.WRITE)
+	AIBehaviourManager.decision_listener = func(record: AIDecisionRecord, _manager: AIBehaviourManager) -> void:
+		if _decisions_out == null:
+			return
+		var described := record.to_dict()
+		described.erase("target_before") # instance ids, which differ by process; the names stay
+		described.erase("target_after")
+		_decisions_out.store_line("%d\t%s\tdecision\t%s" % [record.tick, record.pawn_name, JSON.stringify(described, "", true)])
+	AIBehaviourManager.order_listener = func(manager: AIBehaviourManager, event: StringName, args: Array) -> void:
+		if _decisions_out:
+			_decisions_out.store_line("%d\t%s\t%s\t%s" % [TickDriver.tick, manager.pawn.name, event, var_to_str(args.map(_plain_value)).replace("\n", " ")])
 
 
 # Recording: the AI thinks as usual, through an order source that notes whose step it is, and every order its behaviours give goes
@@ -399,6 +430,14 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 		if _orders_out:
 			_orders_out.close()
 			print("--- Orders recorded: %d, of which %d outside their pawn's own AI step ---" % [_orders_recorded, _orders_outside])
+		if _decisions_out:
+			var counts := AIDecisionChecks.get_counts()
+			_decisions_out.store_line("# batch rows decided %d, handed back %d; stale facts %d" % [AIBatchRunner.rows_decided,
+				AIBatchRunner.rows_handed_back, counts["stale_facts"]])
+			_decisions_out.close()
+			_decisions_out = null # the pawns leaving as the run quits stop their behaviours: those orders go unrecorded
+			print("--- Decisions recorded; batch rows decided %d, handed back %d; stale facts %d ---" % [AIBatchRunner.rows_decided,
+				AIBatchRunner.rows_handed_back, counts["stale_facts"]])
 		if _replay_orders_path != "":
 			print("--- Orders played: %d; skipped, given outside their pawn's AI step: %d ---" % [_orders_played, _orders_skipped])
 		print("--- Wrote %d ticks (%d to %d) in %d frames, %d dropped, sim_speed %.2f ---" % [_written, _first_tick, tick, Engine.get_process_frames(), TickDriver.dropped_ticks, TickDriver.sim_speed])

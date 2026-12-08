@@ -25,6 +25,7 @@ var pawn: Pawn = null
 
 var _states: Array[AIStateBase] = [] # highest priority first, then by name
 var _current: AIStateBase = null
+var _current_index := -1 # its place in _states
 var _warned_none_fits := false
 
 
@@ -73,6 +74,19 @@ func update_state(tick: int) -> void:
 			picked = gdscript_pick
 	else:
 		picked = _first_fitting(context)
+	apply_pick(picked, tick)
+
+
+## The place of the current state in the checking order, or -1 before the first pick: what the [AIBatchRunner] gives C++, so a row
+## whose state doesn't change is decided in the same call.
+func current_index() -> int:
+	return _current_index
+
+
+## The second half of [method update_state]: moves to the state in this place of the checking order (-1: none fits, which warns once
+## and stays). The [AIBatchRunner] calls it for a pawn whose state C++ found changed.
+func apply_pick(picked: int, tick: int) -> void:
+	var context := pawn.ai
 	if picked >= 0:
 		var state := _states[picked]
 		if state != _current:
@@ -124,6 +138,7 @@ func _change_to(state: AIStateBase, reason: String) -> void:
 	if old:
 		old.exit(context)
 	_current = state
+	_current_index = _states.find(state)
 	if pawn.owned_tags:
 		pawn.owned_tags.set_source(self, [state.get_tag()]) # the AI runs only where the pawn is decided, so this never rolls back
 	state.enter(context)

@@ -67,6 +67,24 @@ func update_target(tick: int) -> void:
 	_set_target(table.node_at(row) as Node3D if table and row >= 0 else null, "priority")
 
 
+## True when the [AIBatchRunner]'s C++ call can run this selector's query itself: the base's scoring (no [method target_priority] of its
+## own), on the AI's own memory, where the query would run in C++ anyway ([method AIQuery.run_and_write]). Otherwise the runner hands
+## the target back: [method update_target] runs here, before the call.
+func runs_query_in_cpp() -> bool:
+	if _custom_priority or query == null or query.source != &"" or not AIQuery.use_native or pawn == null or pawn.ai == null:
+		return false
+	var memory := pawn.ai.memory
+	var blackboard: Object = pawn.ai.blackboard
+	return memory != null and AIFactTables.is_native(memory.table) and (blackboard == null or AIFactTables.is_native(blackboard))
+
+
+## Sets the target to the entity in this row of the query's table (-1: none), as [method update_target] does with its query's winner.
+## The C++ decider asks it when the batch's query picked another target.
+func apply_query_row(row: int) -> void:
+	var table := query.table_for(pawn.ai) if query else null
+	_set_target(table.node_at(row) as Node3D if table and row >= 0 else null, "priority")
+
+
 ## This entry's target priority, for a game's own rules: override it. The base's is the default query's terms; the query's filter and
 ## switch margin apply either way.
 func target_priority(memory: AIMemory, index: int, tick: int) -> float:
