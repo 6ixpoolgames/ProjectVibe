@@ -150,9 +150,7 @@ func _exit_tree() -> void:
 ## the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain.
 ## A behaviour already there by its name is replaced (the later grant wins).
 func grant_behaviour(entry: Resource, source: StringName) -> void:
-	_pending.append([&"grant", entry, source])
-	if pawn:
-		pawn.wake()
+	_add_pending([&"grant", entry, source])
 
 
 ## Grants every behaviour of a set ([BehaviourSet]) by this source, at the pawn's next AI step.
@@ -165,18 +163,37 @@ func grant_set(behaviours: BehaviourSet, source: StringName) -> void:
 
 ## Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
 func revoke_set(source: StringName) -> void:
-	_pending.append([&"revoke", null, source])
+	_add_pending([&"revoke", null, source])
+
+
+# A grant or revoke, with the first tick it may apply: the next tick's when another pawn's AI step asks it (AIManager.stepping), so no
+# result depends on which pawn's step ran first.
+func _add_pending(change: Array) -> void:
+	var tick: int = TickDriver.tick
+	if pawn and pawn.ai and pawn.ai.is_from_another_ai_step():
+		change.append(tick + 1)
+		_pending.append(change)
+		pawn.wake_by(tick + 1)
+		return
+	change.append(tick)
+	_pending.append(change)
 	if pawn:
 		pawn.wake()
 
 
-## Applies the grants and revokes waiting since the last AI step: the AIManager calls it at the start of each step.
+## Applies the grants and revokes waiting since the last AI step that may apply by this tick (one another pawn's AI asked during this
+## tick's AI step waits for the next): the AIManager calls it at the start of each step.
 func apply_pending(tick: int) -> void:
 	if _pending.is_empty():
 		return
 	var changes := _pending
 	_pending = []
+	var applied := false
 	for change: Array in changes:
+		if change[3] > tick:
+			_pending.append(change)
+			continue
+		applied = true
 		if change[0] == &"grant":
 			var behaviour := _make_behaviour(change[1])
 			if behaviour == null:
@@ -191,6 +208,8 @@ func apply_pending(tick: int) -> void:
 				var behaviour := child as AIBehaviourBase
 				if behaviour and behaviour.get_meta(&"grant_source", &"") == change[2]:
 					_remove_behaviour(behaviour, tick)
+	if not applied:
+		return
 	_collect_behaviours()
 	_apply_always_modifiers()
 	_input_slots_known = false # the new behaviours' conditions read their own inputs

@@ -9,7 +9,8 @@
 ## tick, which runs [method think]. Behaviours and states get it as their "context" ([code]context.memory[/code],
 ## [code]context.current_tick[/code], [code]context.random_unit(salt)[/code]). Code outside the AI asks through its request inbox
 ## ([method add_modifier], [method remove_modifiers], [method set_input]): requests wait for the pawn's next AI step and apply in the
-## order asked, so no result depends on which pawn ran first. Design: pawn spec 10, 10.7, 10.9 and 16.5.
+## order asked; one another pawn's AI makes during its own step waits for the next tick's ([member stepping]), so no result depends on
+## which pawn ran first. Design: pawn spec 10, 10.7, 10.9 and 16.5.
 class_name AIManager
 extends Node
 
@@ -74,7 +75,11 @@ var blackboard: Object = null # an AIFactTable (C++) or AIFactTableGD, from AIFa
 ## The blackboard's one row.
 const BLACKBOARD_ROW := 0
 
-var _requests: Array = [] # the request inbox: [what, arguments], in the order asked
+## The AI whose step is running now, or null between AI steps. A request one pawn's AI makes of another during its step waits for the
+## next tick's AI step (see [method is_from_another_ai_step]); set by [method think] (and the batch runner) around each pawn's step.
+static var stepping: AIManager = null
+
+var _requests: Array = [] # the request inbox: [what, arguments, the first tick it may apply], in the order asked
 var _warned_client_request := false
 var _decision_waiting := false
 var _event_priority := 0 # the strongest reason for the waiting decision (pawn spec 10.7)
@@ -258,6 +263,9 @@ var last_hit_from := Vector3.ZERO
 
 ## Called for the AbilityManager's hit_arrived. Notes the hit and asks for a decision at once, so the pawn reacts this tick.
 func note_hit(hit: HitInfo) -> void:
+	if is_from_another_ai_step():
+		_defer(&"note_hit", [hit])
+		return
 	last_hit_tick = hit.tick
 	last_attacker = hit.attacker
 	last_hit_from = hit.attacker.global_position if is_instance_valid(hit.attacker) else last_hit_from
@@ -276,6 +284,9 @@ var incoming_hit_tick := -1
 ## Called by an enemy's MeleeAttackAbility or FireProjectileStep, on the server, when it starts an attack that may reach this pawn. Notes it and asks for a
 ## decision at once, since a swing's windup is shorter than the time between ordinary decisions.
 func note_incoming_attack(attacker: Pawn, start_tick: int, hit_tick: int) -> void:
+	if is_from_another_ai_step():
+		_defer(&"note_incoming_attack", [attacker, start_tick, hit_tick])
+		return
 	incoming_attacker = attacker
 	incoming_start_tick = start_tick
 	incoming_hit_tick = hit_tick
@@ -340,12 +351,15 @@ func run_ai(tick: int) -> void:
 	if tick < first_think_tick:
 		return
 	current_tick = tick
+	var outer := stepping
+	stepping = self
 	# REFACTOR: a prototype hook, one static source for every AI pawn, made for the order replay test; the order stream (netcode spec
 	# 19.3) settles its real shape (per world, which pawns it plays).
 	if order_source.is_valid():
 		order_source.call(self, tick)
-		return
-	think(tick)
+	else:
+		think(tick)
+	stepping = outer
 
 
 ## The AI thinking, in a fixed order (pawn spec 4, 10.9 and 16.5): the request inbox, sensing, a decision when one is due, the running
@@ -368,7 +382,7 @@ func think(tick: int) -> void:
 	# asked. Before anything else, and even while possessed.
 	if ai_behaviour_manager:
 		ai_behaviour_manager.apply_pending(tick)
-	apply_requests()
+	apply_requests(tick)
 	if has_player and while_possessed == WhilePossessed.OFF:
 		return
 	# Sensing writes into memory. MEMORY_ONLY stops after it.
@@ -440,14 +454,20 @@ func set_input(input_name: StringName, value: float) -> void:
 	_request(&"set_input", [input_name, value])
 
 
-## Applies the requests waiting in the inbox, in the order asked. [method think] calls it first; a test can call it directly.
-func apply_requests() -> void:
+## Applies the requests waiting in the inbox that may apply by this tick (-1: [member TickDriver.tick]), in the order asked; one another
+## pawn's AI made during this tick's AI step waits for the next. [method think] calls it first; a test can call it directly.
+func apply_requests(tick := -1) -> void:
 	if _requests.is_empty():
 		return
+	if tick < 0:
+		tick = TickDriver.tick
 	var waiting := _requests
 	_requests = []
 	var behaviours := behaviour_manager
 	for request: Array in waiting:
+		if request[2] > tick:
+			_requests.append(request) # asked by another pawn's AI step this tick: the next tick's
+			continue
 		var args: Array = request[1]
 		match request[0]:
 			&"add_modifier":
@@ -459,11 +479,24 @@ func apply_requests() -> void:
 			&"set_input":
 				if inputs:
 					inputs.set_input(args[0], args[1])
+			&"request_decision":
+				request_decision(args[0], args[1])
+			&"note_hit":
+				note_hit(args[0])
+			&"note_incoming_attack":
+				note_incoming_attack(args[0], args[1], args[2])
 
 
 ## How many requests are waiting for the pawn's next AI step.
 func waiting_requests() -> int:
 	return _requests.size()
+
+
+## True while another pawn's AI step runs ([member stepping]): a request made now is that AI's of this one, so it waits for the next
+## tick's AI step (docs/pawn/AI_BATCHER_PROPOSAL.md 2.6). Then no result depends on which pawn's step ran first, in the per-pawn path
+## or the batch.
+func is_from_another_ai_step() -> bool:
+	return stepping != null and stepping != self
 
 
 func _request(what: StringName, args: Array) -> void:
@@ -472,9 +505,22 @@ func _request(what: StringName, args: Array) -> void:
 			_warned_client_request = true
 			push_warning("AIManager: %s (on %s) is ignored here: the AI runs only on the server." % [what, pawn.name])
 		return
-	_requests.append([what, args])
+	if is_from_another_ai_step():
+		_defer(what, args)
+		return
+	_requests.append([what, args, TickDriver.tick])
 	if pawn:
 		pawn.wake()
+
+
+# A request another pawn's AI step made of this one: into the inbox for the next tick, and the pawn woken for that tick, not this one.
+# Waking it now would run a pawn that's later in the order this same tick, and not one that's earlier: the order dependence this rule
+# removes.
+func _defer(what: StringName, args: Array) -> void:
+	var tick: int = TickDriver.tick
+	_requests.append([what, args, tick + 1])
+	if pawn:
+		pawn.wake_by(tick + 1)
 
 
 # A source as a key, taken when asked: an object by its instance id, so one freed before the request applies still matches.
@@ -523,6 +569,9 @@ func decision_interval_now() -> int:
 ## change. normal is true only for an ordinary decision, the one kind a behaviour's min_run_ticks holds off. Several requests in one
 ## tick combine into one decision with the strongest reason.
 func request_decision(priority: int = 0, normal: bool = true) -> void:
+	if is_from_another_ai_step():
+		_defer(&"request_decision", [priority, normal])
+		return
 	if pawn:
 		pawn.wake() # a sleeping pawn decides on its next tick
 	if _decision_waiting:

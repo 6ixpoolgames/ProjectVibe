@@ -34,6 +34,7 @@ func _ready() -> void:
 	await _test_priority_order()
 	_test_fixed_order()
 	await _test_request_inbox() # Claude 2026-11-25 (pawn spec 16.10 step 6b): forcing is gone; outside requests go through the inbox
+	await _test_requests_between_pawns() # Claude 2026-12-08 (AI batcher round 1, rule 2.6)
 	_test_odd_cases()
 	await _test_cpp_twin() # Claude 2026-12-06 (simulation round 4)
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
@@ -135,6 +136,45 @@ func _test_request_inbox() -> void:
 	pawn._entity = real_entity
 	client_entity.free()
 	pawn.free()
+
+
+## Claude 2026-12-08 (AI batcher round 1, docs/pawn/AI_BATCHER_PROPOSAL.md 2.6): a request one pawn's AI makes of another during its AI
+## step applies at the start of the next tick's AI step, whichever pawn runs first: inbox requests, decisions asked for, hits and swings
+## noted, behaviour grants. The pawn asked is woken for the next tick, not this one. Its own step's requests of itself still apply now.
+func _test_requests_between_pawns() -> void:
+	var asker := _make_pawn([_state("Combat", 20)])
+	var asked := _make_pawn([_state("Combat", 20)])
+	await _ticks(2)
+	var tick: int = TickDriver.tick
+	asked.ai.clear_decision()
+	asked.ai.apply_requests(tick)
+	asked.due_tick = tick + 50 # asleep
+	var morale := AIInputs.slot_of(&"test_between_morale")
+	AIManager.stepping = asker.ai # as if inside the asker's AI step
+	asked.ai.set_input(&"test_between_morale", 0.5)
+	asked.ai.request_decision(30, false)
+	asked.ai.note_incoming_attack(asker, tick, tick + 10)
+	asked.ai.behaviour_manager.revoke_set(&"nobody")
+	asker.ai.request_decision(5, false) # the asker's own, during its own step: now
+	AIManager.stepping = null
+	_check(asker.ai.has_decision_waiting(), "a pawn's request of itself in its own step applies at once")
+	_check(not asked.ai.has_decision_waiting() and asked.ai.incoming_attacker == null and asked.ai.waiting_requests() == 3,
+			"another pawn's requests wait in the inbox, the decision and the swing noted too")
+	_check(asked.due_tick == tick + 1, "the pawn asked is woken for the next tick, not this one (due %d at tick %d)" % [asked.due_tick, tick])
+	asked.ai.apply_requests(tick)
+	asked.ai.behaviour_manager.apply_pending(tick)
+	_check(not asked.ai.has_decision_waiting() and asked.ai.waiting_requests() == 3, "a step later in the same tick still doesn't apply them")
+	asked.ai.apply_requests(tick + 1)
+	asked.ai.behaviour_manager.apply_pending(tick + 1)
+	_check(asked.ai.waiting_requests() == 0 and asked.ai.has_decision_waiting() and asked.ai.waiting_event_priority() == 30
+			and asked.ai.incoming_attacker == asker and is_equal_approx(asked.ai.inputs.value(morale), 0.5),
+			"the next tick's step applies them, in the order asked")
+	# Asked from outside any AI step (a hit in simulate, game code): applied at the pawn's next step, as before.
+	asked.ai.clear_decision()
+	asked.ai.request_decision()
+	_check(asked.ai.has_decision_waiting(), "outside an AI step a decision is asked for at once")
+	asker.free()
+	asked.free()
 
 
 func _test_odd_cases() -> void:

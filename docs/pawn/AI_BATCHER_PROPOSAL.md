@@ -319,3 +319,11 @@ Each round is shippable on its own. Each passes the affected suites, the arena s
 2. **How fine the opt-out is.** I propose three levels: the game, one pawn, and one handed-back piece. Is a per-pawn switch enough, or do you want a pawn definition to opt out of single phases too (say, batched decisions but its own sensing)?
 3. **The mass battle and arena with the batch on.** Should the samples turn the module on, so it's tested every day, while the base keeps it off by default?
 4. **Worker threads later.** The batch makes the decide call easy to move onto the workers (scaling spec 5e), at the cost of decisions a tick later. Keep that on the list for after round 3, or drop it?
+
+---
+
+## 9. Round 1, as built and measured
+
+*(Added 2026-12-08, as round 1 lands; sections 1 to 8 are the proposal as agreed.)*
+
+**Requests between pawns (2.6), first and on its own.** Built in both paths: a request another pawn's AI makes during its AI step (the inbox's requests, `request_decision`, `note_hit`, `note_incoming_attack`, behaviour grants and revokes) waits for the next tick's AI step, and wakes the pawn for that tick. Measured: nothing in the base makes such a request (swings and hits are noted from abilities, in simulate), so old and new play the same. The determinism fingerprints of the mass battle (size 20, 2400 ticks) and a recorded replay (size 40, 3000 ticks) agree, old against new, tick for tick.

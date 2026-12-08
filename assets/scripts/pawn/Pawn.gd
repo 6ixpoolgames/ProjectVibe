@@ -657,6 +657,12 @@ func wake() -> void:
 	due_tick = 0
 
 
+## Makes sure the pawn runs by this tick: a sleeping pawn due later runs then instead; one due sooner (or now) is left as it is.
+func wake_by(tick: int) -> void:
+	if due_tick > tick:
+		due_tick = tick
+
+
 ## The first tick after tick on which a rule that fires every interval ticks (where (tick + offset) is a multiple of interval) fires.
 ## Deadlines of schedules (the AI's sensing and decisions, check ticks), for sleeping until the next one.
 static func next_fire_after(tick: int, offset: int, interval: int) -> int:
