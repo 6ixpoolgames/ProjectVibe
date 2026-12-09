@@ -122,7 +122,7 @@ func _parchment() -> UISkin:
 	return skin
 
 
-# Runic (Codex's set from the art nexus, art/ready/ui/runic, the owner's pick): navy panels, plum plates, brass trim, teal
+# Runic (Codex's set from the art nexus, art/ui/runic, the owner's pick): navy panels, plum plates, brass trim, teal
 # gems. Margins from its BC_MEASURE.md; about 4 px of trim at 1280 x 720, so the panel at a quarter, plates a little larger.
 func _runic() -> UISkin:
 	var runic := "res://assets/ui/art/runic/runic_"
@@ -187,7 +187,7 @@ func _runic() -> UISkin:
 	return skin
 
 
-# Meridian (Codex's restrained sci-fi set, art/ready/ui/meridian, Minimal direction): graphite panels, hairline steel trim, a pale
+# Meridian (Codex's restrained sci-fi set, art/ui/meridian, Minimal direction): graphite panels, hairline steel trim, a pale
 # cyan accent for focus, burnt-orange tips on primary buttons. Margins from its BC_MEASURE.md; its 4 px source trim is meant as
 # 1 to 2 px at 1280 x 720, so frames at about a third and plates at about 0.3.
 func _meridian() -> UISkin:

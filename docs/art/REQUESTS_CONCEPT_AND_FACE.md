@@ -41,15 +41,15 @@ Two kinds of request:
 | **Head sheet** (required) | Front and profile of the head and neck, same scale, eyes on the same row in both views. | Eye line to chin at least 250 px. |
 | **Head, hair off** (required for a new head) | The same front and profile with the hair removed or slicked flat (a bald cap), ears showing. The hair hides the skull, temples and ears, which the head is built from. | As the head sheet. |
 | **Bust angle study** (optional, recommended) | The bust from about 25 degrees above and 10-15 below, each front, three-quarter one side, three-quarter the other. | 512 px per view or more. |
-| **Clean bust for mesh generation** (when a generated mesh is wanted) | One front view of the bust: bald, symmetric, smooth skin, **no eyes, no mouth, no brows** (the shader face draws them), ears showing, neck and a little of the shoulders. This is what made the courier's base head (see `art/wip/characters/night_courier/BC_FACE.md`, "New base head"). | 1024 px or more. |
+| **Clean bust for mesh generation** (when a generated mesh is wanted) | One front view of the bust: bald, symmetric, smooth skin, **no eyes, no mouth, no brows** (the shader face draws them), ears showing, neck and a little of the shoulders. This is what made the courier's base head (see `art/characters/night_courier/BC_FACE.md`, "New base head"). | 1024 px or more. |
 | **Expression sheet** | See section 2: face-shader art. | |
 
 ### 1.3 Where to put it
-- `art/wip/characters/<name>/concepts/codex/` (or `concepts/<author>/`), lower-case file names with hyphens, e.g. `head-turnaround.png`, `head-angle-study.png`.
+- `art/characters/<name>/concepts/codex/` (or `concepts/<author>/`), lower-case file names with hyphens, e.g. `head-turnaround.png`, `head-angle-study.png`.
 - Add one line to the character's `BC_STATUS.md` naming the new files; add the character to `art/INDEX.md` if it is new.
 
 ### 1.4 Marking up a sheet (owner or reviewer)
-To point out anatomy on a sheet, draw in MS Paint on a copy (`art/wip/characters/night_courier/concepts/markup/markup_legend.png`):
+To point out anatomy on a sheet, draw in MS Paint on a copy (`art/characters/night_courier/concepts/markup/markup_legend.png`):
 
 | Colour (Paint palette) | Mark |
 | :--- | :--- |
@@ -157,7 +157,7 @@ Sets made before this rule have manifests kept in `tools/blender_pipeline/face/s
 The hooks that read it: `tools/blender_pipeline/face/face_rig.py` (`load_set`, `apply_set`, `set_expression`).
 
 ### 2.7 Where to put it
-`art/wip/characters/<name>/textures/codex/expressions/` (or `textures/<author>/expressions/`), effects in `.../effects/`,
+`art/characters/<name>/textures/codex/expressions/` (or `textures/<author>/expressions/`), effects in `.../effects/`,
 the atlas beside the folder; one line in `BC_STATUS.md`.
 
 ### 2.8 How it is checked
@@ -190,7 +190,7 @@ A request (for Codex, Astra or a human) states:
 Put it in the character's folder as `BC_HANDOFF_<from>_to_<to>.md` (see `art/CONVENTIONS.md`) and remove it once delivered.
 
 Example:
-> Night Courier, face-shader set. Follow `art/wip/characters/night_courier/concepts/courier_head_ortho.jpg` (front) and
+> Night Courier, face-shader set. Follow `art/characters/night_courier/concepts/courier_head_ortho.jpg` (front) and
 > `concepts/codex/head-angle-study.png` for her eyes (amber), brows (navy) and mouth. Layout and content per
 > `docs/art/REQUESTS_CONCEPT_AND_FACE.md` section 2; the twelve expressions of 2.3; no effects yet. Deliver to
-> `art/wip/characters/night_courier/textures/codex/expressions/`, one PNG each, the atlas, and `face_set.json` (2.6).
+> `art/characters/night_courier/textures/codex/expressions/`, one PNG each, the atlas, and `face_set.json` (2.6).

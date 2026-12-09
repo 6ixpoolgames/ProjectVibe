@@ -1,6 +1,6 @@
 {
   "comment": "The reference character the preview stands in effects (VFX_STANDARDS.md section 3): the rigged courier, loaded at run time from art's folder outside the repository (without it the preview shows a mannequin). 'front' is the way the model faces as exported (+z, glTF's front); the preview turns it to face -z. 'height' is her game height (metres, floor to the top of the skull, barefoot); 'model_height' the same measure in the file's units. 'clip' plays when an effect's sidecar names none. 'sockets' maps each socket name to the bone the preview binds it to: the rig has a bone for each socket.",
-  "model": "../art/wip/characters/night_courier/exports/courier_rig.glb",
+  "model": "../art/characters/night_courier/exports/courier_rig.glb",
   "front": "+z",
   "height": 1.6,
   "clip": "Idle",

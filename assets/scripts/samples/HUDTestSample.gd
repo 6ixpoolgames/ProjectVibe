@@ -7,7 +7,7 @@
 #   - One goblin per player: the server gives each player their own PawnSpawner keeping one goblin alive, on a ring around the
 #     player start, removed when they leave. Goblins still fight whoever is nearest.
 #   - The HUD, on every machine, for the pawn this machine's player has, laid out as the owner's HUD concept
-#     (art/ready/ui/runic/concepts/hud.webp), its HP area as the Runeglass sheet's design A (runeglass_hud.webp): bottom left, the
+#     (art/ui/runic/concepts/hud.webp), its HP area as the Runeglass sheet's design A (runeglass_hud.webp): bottom left, the
 #     Duelist portrait, the name in spaced capitals with Health as numbers, HP and Mana meters with their icons and labels inside
 #     (Mana shown for pawns with a Mana stat), the effects above; bottom right, the abilities that
 #     answer to a key, keys boxed under them, a cooldown ring with the seconds left (ItemSlots on an InventoryViewModel); top
@@ -345,7 +345,7 @@ func _build_hud() -> void:
 	_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
 	UIManager.hud().add_child(_flash)
 	UIManager.hud().move_child(_flash, 0)
-	# Laid out as the HUD concept (art/ready/ui/runic/concepts/hud.webp). Top right: the objective, a title over a gold rule.
+	# Laid out as the HUD concept (art/ui/runic/concepts/hud.webp). Top right: the objective, a title over a gold rule.
 	var objective_back := PanelContainer.new() # a dark wash behind it, so it reads over a bright sky
 	var wash := StyleBoxFlat.new()
 	wash.bg_color = Color(0.04, 0.05, 0.08, 0.32)
@@ -376,7 +376,7 @@ func _build_hud() -> void:
 	_notice.add_theme_font_size_override(&"font_size", 34)
 	_notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	regions.add(_notice, ScreenRegions.Region.CENTER)
-	# Bottom left: the player, as the Runeglass HUD sheet's design A (art/ready/ui/runic/concepts/runeglass_hud.webp): the Duelist
+	# Bottom left: the player, as the Runeglass HUD sheet's design A (art/ui/runic/concepts/runeglass_hud.webp): the Duelist
 	# portrait; the name in spaced capitals with Health as numbers over the bars; the HP and Mana meters in the Runeglass art with
 	# their icon and label inside, overlapping the frame's edge, Mana set a little further left with its numbers beside it. The
 	# effects on the pawn above.

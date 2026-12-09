@@ -13,7 +13,7 @@ character with a different skin tone, fuller lips and a level chin.
 
 ## References
 
-| Use | File (under `art/wip/characters/briar/`) |
+| Use | File (under `art/characters/briar/`) |
 |---|---|
 | The face to match: front view | `concepts/codex/head.png`, the FRONT bust |
 | Acting range | `concepts/codex/facial-acting.png`, `concepts/codex/facial-expression-preview.png` |
@@ -28,7 +28,7 @@ resize or cut them into layers; redraw to the guide's anchors and boxes.
 2. **Stage B, the layers, manifest and preview** (guide sections 3 to 6), passing the check in section 8.
 
 Deliver each stage as a drop into the art hub with the studio's push tool (`art/DELIVERING.md`): asset
-`wip/characters/briar`, kind `concepts` for stage A and `textures` for stage B, the sheet or the preview as the cover.
+`characters/briar`, kind `concepts` for stage A and `textures` for stage B, the sheet or the preview as the cover.
 This replaces the fixed folder in the guide's section 7.
 
 ## Specific to Briar

@@ -46,7 +46,7 @@ front concept.
 | **Mixes** | Four assembled faces to prove the parts combine: `hurt` (one eye squeezed, the other half shut), `wink`, `laugh`, `callout` |
 | **Palette** | Swatches with hex values: skin, skin shadow, line, eye white, eye white shadow, iris main, iris dark, pupil, brow, lip, mouth interior, teeth, tongue |
 
-Put it in `art/wip/characters/<name>/concepts/codex/` and add one line to the character's `BC_STATUS.md`.
+Put it in `art/characters/<name>/concepts/codex/` and add one line to the character's `BC_STATUS.md`.
 
 ## 3. Stage B: the canvas
 
@@ -183,7 +183,7 @@ the proof that the layers register.
 ## 7. Where the files go
 
 ```
-art/wip/characters/<name>/textures/face_v2/
+art/characters/<name>/textures/face_v2/
     face_set.json
     face-set-preview.png
     eye_l_white_open.png  eye_l_line_open.png  ...      (canvas, 2048 x 2048)
@@ -200,7 +200,7 @@ Lower-case names, underscores, exactly as in the tables. Add one line to the cha
 Run the build tool's check (from the project folder); it must print `OK` with no errors:
 
 ```
-python tools/face/build_face_set.py check art/wip/characters/<name>/textures/face_v2
+python tools/face/build_face_set.py check art/characters/<name>/textures/face_v2
 ```
 
 It verifies what a person would otherwise have to measure:
