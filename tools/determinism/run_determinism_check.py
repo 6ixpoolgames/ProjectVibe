@@ -11,6 +11,8 @@
 # the run or the sample (--arg=--spawn-distance=40; --arg=--workers=0 runs every job on the main thread). --keep DIR keeps the files. Exit code 0: the runs agree; 1: they differ; 2: a run failed.
 # Claude 2026-11-23: --compare A.bin B.bin compares two fingerprint files made elsewhere (another machine or platform, each written by
 # the run scene with --out=PATH, its .names file beside it) and names the first difference, without running anything.
+# Claude 2026-12-10: the dump is read split on "\n" only; splitlines() also split rows whose values hold \r, \v or \f (ability cue
+# names), and the dump step crashed.
 # Godot is looked for beside the project folder, as tools/run_tests.sh does; set GODOT to use another.
 #
 # The run itself: assets/scripts/samples/tests/determinism_check.gd. Design: state store spec (deterministic replay).
@@ -94,7 +96,11 @@ def differing_columns(a, b, tick, labels):
 def read_dump(path):
     """(tick, handle, column) -> (owner, hash, value)"""
     out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # Split on "\n" alone: a value's text may hold \r, \v, \f or other characters that splitlines() and read_text() also take for
+    # line ends (a StringName of raw bytes, say), which cut a row in two.
+    for line in path.read_bytes().decode("utf-8", errors="replace").split("\n"):
+        if not line:
+            continue
         tick, handle, owner, column, value_hash, value = line.split("\t", 5)
         out[(int(tick), int(handle), column)] = (owner, value_hash, value)
     return out
