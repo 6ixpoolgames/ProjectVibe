@@ -7,6 +7,7 @@ says how to work with it; tools/README.md has the detail.
   python tools/test_lock.py status                            locks, the queue, Godot running, claims, the latest logbook lines
   python tools/test_lock.py who                               who's active, what each worktree changes, files two of them change
   python tools/test_lock.py note [--to NAME] "text"           a message, for everyone or for one instance
+        --need fyi | ask --by WHEN                           what it needs: FYI (no reply) or ASK <to> by <when>
   python tools/test_lock.py inbox                             what's new for you since you last looked
   python tools/test_lock.py claim PATH... --why "reason"      before editing a shared file; unclaim PATH... when committed
   python tools/test_lock.py check-commit [--strict]           what you've staged that someone claimed, or another worktree changes
@@ -430,9 +431,27 @@ def show_unread(who):
             print('  %s  %s%s: %s' % (n[1], n[2], ' to you' if n[3] else '', n[4]))
 
 
+NEED_TAGS = ('FYI', 'ASK ', 'DECISION')
+
+
 def note(args):
     os.makedirs(STATE, exist_ok=True)
     text = ' '.join(args.text).replace('\n', ' ')
+    # Every message says what it needs (WORKING_IN_PARALLEL.md, "Talking to each other"). An owner decision never goes on the
+    # board: it goes on the department's card, where the dashboard's decisions inbox gathers them.
+    if args.need == 'decision' or text.startswith('DECISION'):
+        print("Owner decisions go on your department card's review list, not the board (WORKING_IN_PARALLEL.md).",
+              file=sys.stderr)
+        return 2
+    if args.need == 'ask':
+        if not args.to or not args.by:
+            print('--need ask takes --to WHO and --by WHEN.', file=sys.stderr)
+            return 2
+        text = 'ASK %s by %s: %s' % (args.to, args.by, text)
+    elif args.need == 'fyi':
+        text = 'FYI: ' + text
+    elif not text.startswith(NEED_TAGS):
+        print('Note: say what it needs (--need fyi, or --need ask --by WHEN).', file=sys.stderr)
     with Guard():
         with open(NOTES, 'a', encoding='utf-8') as f:
             f.write('%s  %-12s  %s%s\n' % (now_text(), args.who, ('@%s  ' % args.to) if args.to else '', text))
@@ -694,6 +713,8 @@ def main():
     h.add_argument('--doing', default=None)
     n = command('note')
     n.add_argument('--to', default='')
+    n.add_argument('--need', choices=('fyi', 'ask', 'decision'), default=None)
+    n.add_argument('--by', default='')
     n.add_argument('text', nargs='+')
     command('inbox')
     c = command('claim')

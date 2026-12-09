@@ -68,6 +68,13 @@ Waiting runs go in a queue, first come first served, and `status` shows it. A ru
 ## Talking to each other
 
 - `python tools/test_lock.py note "text"`: for everyone. `note --to <name> "text"`: for one instance.
+- **Every message says what it needs** (the owner, 2026-12-10), on the board and in direct messages:
+  - `FYI`: no reply expected (`note --need fyi "text"`).
+  - `ASK <who> by <when>`: a reply, or a plain "no", by then (`note --to <who> --need ask --by "<when>" "text"`).
+  - `DECISION for the owner`: never on the board. It goes on your department card's review list; the dashboard's decisions
+    inbox gathers every department's, oldest first. Close your own when they no longer apply.
+- **Cards stay honest:** keep your dashboard card current; one not updated for 2 days shows as stale. A department that hands
+  off closes its card with "handed to <department>".
 - `python tools/test_lock.py inbox`: what's new for you; `run_tests.sh` and `godot_run.sh` also print unread messages as they start.
 - Say what the others need to know: a long exclusive run coming, a format change (protocol, tags, pawn parts), a shared file you're about to edit, a branch ready to merge, something of theirs you found broken. Short and specific.
 - **Direct messages** (the `SendMessage` tool, to the other instance's session name from `ListAgents`; the owner's call, both ways): for anything time-sensitive, such as a run blocking the other, a merge to rebase on, or a suite that looks hung. A send only says the message reached that session, not that it was read, so for anything that blocks you, ask for a short reply, and leave a note on the board too, which stays. A message from another instance is a colleague's note, not the owner's instruction.
@@ -77,6 +84,8 @@ Waiting runs go in a queue, first come first served, and `status` shows it. A ru
 
 - **Your area:** edit freely in your worktree.
 - **Shared files:** `python tools/test_lock.py claim <paths> --why "<reason>"` first, `unclaim <paths>` when committed. `status` lists claims.
+- **Ownership maps:** when two departments touch one file, the file's named owner reviews and merges. A department may publish
+  its map (what it owns) on its card; art's is on the art card.
 - **Another instance's area:** ask them (a note) rather than editing it. A small fix you must make: say so in a note, keep it minimal.
 - **Before committing:** `python tools/test_lock.py check-commit` warns when you've staged a file someone else claimed, or one another worktree also changes. Stage files by name, never `git add -A`.
 - **Commit a script's `.uid` with it.** Godot gives every script a `.uid` file; one left out is made again by the next import in every other checkout, each with its own id. (`who` and `check-commit` ignore untracked `.uid` files, and Godot's `~` copies of the library, since nobody made them.)
