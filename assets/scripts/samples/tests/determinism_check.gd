@@ -43,7 +43,9 @@
 ## handle (int64) and row hash (int64); then column count (int32) and one hash per column (int64): first the tick's landings
 ## (LandingLog: chunks and nav tiles), then each layout column across every entity, layout by layout. Beside it, PATH.names: each
 ## layout's column names, and each entity's node path the first time it's seen, so the driver can name what differs without running
-## again.
+## again. Claude 2026-12-10: and PATH.physics, a line per tick with pawns that moved by physics (move_and_slide, not the crowd
+## mover's batch): the tick, a tab, their handles split by commas (CrowdMover.moved_by_physics_last_tick, teleports left out). The
+## driver uses it to tell a difference that starts at a physics move (Jolt's contact order, an engine matter) from its own mismatches.
 extends Node
 
 const WORLD := AABB(Vector3(-100000, -10000, -100000), Vector3(200000, 20000, 200000)) # the whole level, for the nav dump
@@ -84,6 +86,7 @@ var _pawn_names := {} # replaying: pawn name -> pawn, refreshed each tick, for s
 var _pawn_names_tick := -1
 var _out: FileAccess = null
 var _names: FileAccess = null
+var _physics: FileAccess = null # Claude 2026-12-10: PATH.physics, the pawns moved by physics each tick
 var _dump: FileAccess = null
 var _trace: FileAccess = null
 var _paths: FileAccess = null
@@ -153,6 +156,7 @@ func _ready() -> void:
 		return
 	_out = FileAccess.open(_out_path, FileAccess.WRITE)
 	_names = FileAccess.open(_out_path + ".names", FileAccess.WRITE)
+	_physics = FileAccess.open(_out_path + ".physics", FileAccess.WRITE)
 	if _dump_path != "":
 		_dump = FileAccess.open(_dump_path, FileAccess.WRITE)
 	if _paths_to >= 0:
@@ -372,6 +376,23 @@ func _write_paths(tick: int) -> void:
 
 
 # After the commit: the frame's checksum and a hash of every entity's row, gathered a column at a time.
+# Claude 2026-12-10: this tick's pawns that moved by physics, by store handle (a line only when there are some). The crowd mover's
+# readout holds this tick's list from the end of its simulate until its next one, so it's read here, after the commit.
+func _write_physics_moves(tick: int) -> void:
+	var crowd := CrowdMover.current
+	if _physics == null or crowd == null:
+		return
+	var handles := PackedStringArray()
+	for pawn: Variant in crowd.moved_by_physics_last_tick:
+		if not is_instance_valid(pawn) or not (pawn is Pawn) or (pawn as Pawn).last_teleport_tick == tick:
+			continue
+		var handle: int = (pawn as Pawn).get_store_handle()
+		if handle >= 0:
+			handles.append(str(handle))
+	if not handles.is_empty():
+		_physics.store_line("%d\t%s" % [tick, ",".join(handles)])
+
+
 func _on_after_tick(_dt: float, tick: int) -> void:
 	if _first_tick < 0:
 		_first_tick = tick
@@ -412,6 +433,7 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	_out.store_32(column_hashes.size())
 	for column_hash in column_hashes:
 		_out.store_64(column_hash)
+	_write_physics_moves(tick)
 	if _dump and tick >= _dump_from and tick <= _dump_to:
 		for handle: int in handles:
 			var row: Array = rows[handle]
@@ -425,6 +447,8 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	if _written >= _ticks:
 		_out.close()
 		_names.close()
+		_physics.close()
+		_physics = null
 		if _dump:
 			_dump.close()
 		if _orders_out:

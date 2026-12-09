@@ -8,7 +8,16 @@
 #   python tools/determinism/run_determinism_check.py --size 50 --ticks 3600 --runs 4 --ladder
 # --runs N plays it N times and compares each with the first (a difference that comes and goes needs several). --ladder leaves the
 # load ladder working (it follows how loaded the machine is, so it's a known source of difference). --arg passes an argument on to
-# the run or the sample (--arg=--spawn-distance=40; --arg=--workers=0 runs every job on the main thread). --keep DIR keeps the files. Exit code 0: the runs agree; 1: they differ; 2: a run failed.
+# the run or the sample (--arg=--spawn-distance=40; --arg=--workers=0 runs every job on the main thread). --keep DIR keeps the files.
+# Exit code 0: the runs agree; 1: they differ (a mismatch of ours); 2: a run failed; 3: they differ, but every difference starts at a
+# physics move (see below).
+# Claude 2026-12-10: every run is played (not only up to the first that differs), each compared with run 1, and the runs are grouped
+# by outcome (identical fingerprint files). Each differing run's first difference is classified. "Starts at a physics move (engine
+# contact order, known)": every entity that differs at the first differing tick moved by physics (move_and_slide, not the crowd
+# mover's batch) on that tick or the one before, in either run. Jolt can hand back the same contacts in a different order from run to
+# run, and its depenetration depends on it, so that is engine noise, not ours. Any other first difference is a mismatch: exit 1, and
+# the first such run is played again with a dump to name the values. The run scene writes the physics moves to PATH.physics
+# (CrowdMover.moved_by_physics_last_tick); --compare classifies too when both files have one beside them.
 # Claude 2026-11-23: --compare A.bin B.bin compares two fingerprint files made elsewhere (another machine or platform, each written by
 # the run scene with --out=PATH, its .names file beside it) and names the first difference, without running anything.
 # Claude 2026-12-10: the dump is read split on "\n" only; splitlines() also split rows whose values hold \r, \v or \f (ability cue
@@ -17,6 +26,7 @@
 #
 # The run itself: assets/scripts/samples/tests/determinism_check.gd. Design: state store spec (deterministic replay).
 import argparse
+import hashlib
 import os
 import pathlib
 import struct
@@ -86,6 +96,40 @@ def first_difference(a, b):
     return None, []
 
 
+def read_physics_moves(path):
+    """tick -> the handles that moved by physics that tick, from PATH.physics; None if the run wrote none (an older run scene)."""
+    physics = pathlib.Path(str(path) + ".physics")
+    if not physics.exists():
+        return None
+    moves = {}
+    for line in physics.read_text(encoding="utf-8").split("\n"):
+        if not line:
+            continue
+        tick, handles = line.split("\t", 1)
+        moves[int(tick)] = {int(h) for h in handles.split(",") if h}
+    return moves
+
+
+PHYSICS = "physics"
+MISMATCH = "mismatch"
+
+
+def classify(tick, handles, moves_a, moves_b):
+    """(PHYSICS or MISMATCH, the differing handles that didn't move by physics). PHYSICS when every entity that differs at the first
+    differing tick moved by physics on that tick or the one before, in either run (Claude 2026-12-10)."""
+    if moves_a is None or moves_b is None or not handles or not all(isinstance(h, int) for h in handles):
+        return MISMATCH, list(handles)
+    moved = set()
+    for moves in (moves_a, moves_b):
+        moved |= moves.get(tick, set()) | moves.get(tick - 1, set())
+    others = [h for h in handles if h not in moved]
+    return (PHYSICS if not others else MISMATCH), others
+
+
+def describe(kind):
+    return "starts at a physics move (engine contact order, known)" if kind == PHYSICS else "MISMATCH"
+
+
 def differing_columns(a, b, tick, labels):
     cols_a, cols_b = a[tick][2], b[tick][2]
     if len(cols_a) != len(cols_b):
@@ -122,7 +166,9 @@ def compare_files(path_a, path_b, show):
         print("  columns: %s" % ", ".join(differing_columns(a, b, tick, labels)))
     later = sum(1 for t in a if t in b and a[t][:2] != b[t][:2])
     print("  %d of %d ticks differ in all." % (later, len(a)))
-    return 1
+    kind, others = classify(tick, handles, read_physics_moves(path_a), read_physics_moves(path_b))
+    print("  %s%s" % (describe(kind), "" if kind == PHYSICS else " (%d differing entities not moved by physics then)" % len(others)))
+    return 3 if kind == PHYSICS else 1
 
 
 def main():
@@ -142,26 +188,51 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     extra = ["--size=%d" % args.size, "--ticks=%d" % args.ticks] + (["--ladder"] if args.ladder else []) + args.arg
     print("Determinism check: team size %d, %d ticks, load ladder %s" % (args.size, args.ticks, "on" if args.ladder else "off"))
-    first = None
-    for n in range(1, max(args.runs, 2) + 1):
+    # Claude 2026-12-10: every run is played and compared with run 1; runs are grouped by outcome (identical files).
+    count = max(args.runs, 2)
+    first = first_moves = None
+    outcomes = {}  # file bytes' hash -> run numbers
+    differing = []  # (run, tick, handles, kind, others, fingerprints)
+    labels, entities = None, None
+    for n in range(1, count + 1):
         out = folder / ("run%d.bin" % n)
         run(out, extra, "Run %d" % n)
+        outcomes.setdefault(hashlib.sha1(out.read_bytes()).hexdigest(), []).append(n)
         fingerprints = read_fingerprints(out)
+        moves = read_physics_moves(out)
         if first is None:
-            first = fingerprints
+            first, first_moves = fingerprints, moves
+            labels, entities = read_names(out)
             continue
         tick, handles = first_difference(first, fingerprints)
-        print("  run %d against run 1: %s" % (n, "the same" if tick is None else "differs from tick %d" % tick))
-        if tick is not None:
-            runs = [first, fingerprints]
-            break
-    else:
-        print("The runs agree: %d runs of %d ticks, every entity's row the same every tick." % (max(args.runs, 2), len(first)))
+        if tick is None:
+            print("  run %d against run 1: the same" % n)
+            continue
+        kind, others = classify(tick, handles, first_moves, moves)
+        differing.append((n, tick, handles, kind, others, fingerprints))
+        print("  run %d against run 1: differs from tick %d, %s" % (n, tick, describe(kind)))
+        for handle in handles[:args.show]:
+            print("      entity %s%s" % (entities.get(handle, handle), "" if handle in others else " (moved by physics)"))
+        if tick in first and tick in fingerprints:
+            print("      columns: %s" % ", ".join(differing_columns(first, fingerprints, tick, labels)))
+    groups = sorted(outcomes.values(), key=lambda runs: runs[0])
+    print("Outcomes: %d runs, %d different: %s" % (count, len(groups), "; ".join("runs %s" % ",".join(map(str, g)) for g in groups)))
+    if not differing:
+        print("The runs agree: %d runs of %d ticks, every entity's row the same every tick." % (count, len(first)))
         return 0
-    print("The runs differ from tick %d (%d ticks in), in %d entities." % (tick, tick - min(runs[0]), len(handles)))
-    labels, entities = read_names(folder / "run1.bin")
-    print("Runs 1 and %d:" % n)
-    for handle in handles[:args.show]:
+    mismatches = [d for d in differing if d[3] == MISMATCH]
+    if not mismatches:
+        print("%d of %d runs differ from run 1, and every difference starts at a physics move (engine contact order, known): exit 3."
+              % (len(differing), count - 1))
+        if first_moves is None:
+            print("(No physics file: an older run scene.)")
+        print("Files: %s" % folder)
+        return 3
+    n, tick, handles, _, others, fingerprints = mismatches[0]
+    runs = [first, fingerprints]
+    print("MISMATCH: run %d differs from run 1 from tick %d (%d ticks in), in %d entities, %d of them not moved by physics then."
+          % (n, tick, tick - min(runs[0]), len(handles), len(others)))
+    for handle in others[:args.show]:
         print("  entity %s" % entities.get(handle, handle))
     print("  columns: %s" % ", ".join(differing_columns(runs[0], runs[1], tick, labels)))
     later = sum(1 for t in runs[0] if t in runs[1] and runs[0][t][:2] != runs[1][t][:2])

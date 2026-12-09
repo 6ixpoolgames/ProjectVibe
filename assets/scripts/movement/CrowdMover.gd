@@ -3,7 +3,8 @@
 ##
 ## A GameMode module (GameMode.crowd_mover), pawn spec 8.22. It's the [member Pawn.mover] of the pawns the PawnInitializer gives
 ## it (and of those already there when it's added). A pawn the AI drives hands its move for the tick to [method take_move] and waits; once every pawn has simulated (this runs last in TickDriver's simulate phase) it moves them all
-## (flat, pushed apart where they overlap, checked for walls and stood on the ground), then each pawn finishes its tick or, where a
+## (flat, pushed apart where they overlap, checked for walls and stood on the ground, resting on a slope rather than in it:
+## [method slope_lift]), then each pawn finishes its tick or, where a
 ## check failed, moves by physics. With the navcore library the batch runs in C++ ([member use_cpp_batch]: CrowdBatch, on worker
 ## threads, walls from the nav mesh); without it a GDScript twin uses physics sweeps and rays, and must give the same answer. A player's
 ## pawn, anything on a client and anything in the air always moves by physics. [member enabled] and [member separation_strength] are in
@@ -53,6 +54,9 @@ const TICK_ORDER := 1000000
 ## steep, no shape). For tests and diagnostics.
 var moved_last_tick := 0
 var fallbacks_last_tick := 0
+## The pawns that moved by physics (move_and_slide) or teleported in its last tick, as [method note_moved] heard of them; entries may
+## have been freed since. For tests and diagnostics: the determinism check tells engine contact noise from its own mismatches by it.
+var moved_by_physics_last_tick: Array = []
 
 var _driver: Node = null
 var _queued: Array[Pawn] = []
@@ -75,6 +79,7 @@ var _member_index := {} # Pawn -> its index
 var _member_handles := PackedInt64Array()
 var _member_ready := PackedByteArray()
 var _member_radii := PackedFloat32Array()
+var _member_foot_radii := PackedFloat32Array() # its rounded bottom's radius (capsule, sphere), 0 for a flat one (slope_lift)
 var _member_slopes := PackedFloat32Array()
 var _member_floor_normals := PackedFloat32Array()
 var _member_shapes: Array[Shape3D] = []
@@ -162,6 +167,7 @@ func add_pawn(pawn: Pawn) -> void:
 	_member_handles.append(-1)
 	_member_ready.append(0)
 	_member_radii.append(0.0)
+	_member_foot_radii.append(0.0)
 	_member_slopes.append(0.0)
 	_member_floor_normals.append(0.0)
 	_member_shapes.append(null)
@@ -183,6 +189,7 @@ func remove_pawn(pawn: Pawn) -> void:
 		_member_handles[i] = _member_handles[last]
 		_member_ready[i] = _member_ready[last]
 		_member_radii[i] = _member_radii[last]
+		_member_foot_radii[i] = _member_foot_radii[last]
 		_member_slopes[i] = _member_slopes[last]
 		_member_floor_normals[i] = _member_floor_normals[last]
 		_member_shapes[i] = _member_shapes[last]
@@ -192,6 +199,7 @@ func remove_pawn(pawn: Pawn) -> void:
 	_member_handles.resize(last)
 	_member_ready.resize(last)
 	_member_radii.resize(last)
+	_member_foot_radii.resize(last)
 	_member_slopes.resize(last)
 	_member_floor_normals.resize(last)
 	_member_shapes.resize(last)
@@ -231,7 +239,7 @@ func _tick_simulate(_dt: float, tick: int) -> void:
 	moved_last_tick = _queued.size()
 	fallbacks_last_tick = 0
 	if _queued.is_empty():
-		_moved_this_tick.clear()
+		_end_moved_this_tick()
 		return
 	var started := PerfScopes.begin()
 	var gather_started := started # gathering from the pawns, timed apart from the batch and the finishing (diagnostics)
@@ -248,7 +256,7 @@ func _tick_simulate(_dt: float, tick: int) -> void:
 	_motions = PackedVector3Array()
 	_seconds = PackedFloat32Array()
 	if pawns.is_empty(): # every queued pawn was freed: as with nothing queued
-		_moved_this_tick.clear()
+		_end_moved_this_tick()
 		PerfScopes.end(&"movement.crowd_gather", gather_started)
 		PerfScopes.end(&"movement.crowd", started)
 		return
@@ -257,6 +265,7 @@ func _tick_simulate(_dt: float, tick: int) -> void:
 	var count := pawns.size()
 	var positions := PackedVector3Array()
 	var radii := PackedFloat32Array()
+	var foot_radii := PackedFloat32Array()
 	var slopes := PackedFloat32Array()
 	var floor_normals := PackedFloat32Array()
 	var shapes: Array[Shape3D] = []
@@ -271,6 +280,7 @@ func _tick_simulate(_dt: float, tick: int) -> void:
 		if _member_ready[i] == 0:
 			_fill_member(i)
 		radii.append(_member_radii[i])
+		foot_radii.append(_member_foot_radii[i])
 		slopes.append(_member_slopes[i])
 		floor_normals.append(_member_floor_normals[i])
 		shapes.append(_member_shapes[i])
@@ -284,11 +294,11 @@ func _tick_simulate(_dt: float, tick: int) -> void:
 	var cpp_batch := _get_cpp_batch()
 	var moved: PackedVector3Array
 	if cpp_batch != null:
-		moved = _move_batch_cpp(cpp_batch, pawns, positions, motions, radii, seconds, slopes, floor_normals, shapes, shape_offsets, space,
-				moved_ok, tick)
+		moved = _move_batch_cpp(cpp_batch, pawns, positions, motions, radii, foot_radii, seconds, slopes, floor_normals, shapes,
+				shape_offsets, space, moved_ok, tick)
 	else:
-		moved = _move_batch(positions, motions, radii, seconds, slopes, floor_normals, shapes, shape_offsets, _obstacles(pawns, tick), space,
-				moved_ok)
+		moved = _move_batch(positions, motions, radii, foot_radii, seconds, slopes, floor_normals, shapes, shape_offsets,
+				_obstacles(pawns, tick), space, moved_ok)
 	var finish_started := PerfScopes.begin()
 	# The moved pawns with a row in the store get their position, velocity and grounded written through it (into their nodes and the
 	# row this tick's commit records) in three calls, and their Visuals told in one (VisualPlacer.note_runs): nothing calls each pawn
@@ -335,7 +345,7 @@ func _tick_simulate(_dt: float, tick: int) -> void:
 	PerfScopes.end(&"movement.crowd_finish", finish_started)
 	PerfScopes.end(&"movement.crowd", started)
 	# A pawn handed back to physics above noted itself too; next tick it's read from its node, which is still right.
-	_moved_this_tick.clear()
+	_end_moved_this_tick()
 	if fallbacks_last_tick > 0:
 		PerfScopes.add(&"movement.crowd_fallbacks", 0, fallbacks_last_tick)
 
@@ -389,6 +399,8 @@ func _fill_member(i: int) -> void:
 	var pawn := _members[i]
 	_member_ready[i] = 1
 	_member_radii[i] = pawn.get_body_radius()
+	var round_bottom := body_shape_is_round(pawn)
+	_member_foot_radii[i] = _member_radii[i] if round_bottom else 0.0
 	_member_slopes[i] = tan(pawn.floor_max_angle)
 	_member_floor_normals[i] = cos(pawn.floor_max_angle)
 	var body := pawn.get_body_shape()
@@ -409,9 +421,10 @@ func _store_handle_of(pawn: Pawn) -> int:
 
 ## The GDScript batch, a twin of the C++ CrowdBatch (same answer): where each pawn ends up, with moved_ok[i] set to 1 for each it moved.
 ## A pawn that fails a check keeps 0 and the caller moves it by physics. Filling moved_ok fills the caller's own array.
-# motions: only the flat part is used. slopes, floor_normals: each pawn's steepest walkable floor. shape_offsets: where the shapes sit
+# motions: only the flat part is used. foot_radii: each pawn's rounded bottom (slope_lift). slopes, floor_normals: each pawn's steepest walkable floor. shape_offsets: where the shapes sit
 # above the feet. obstacles: the other pawns' [positions, radii].
-func _move_batch(positions: PackedVector3Array, motions: PackedVector3Array, radii: PackedFloat32Array, seconds: PackedFloat32Array,
+func _move_batch(positions: PackedVector3Array, motions: PackedVector3Array, radii: PackedFloat32Array, foot_radii: PackedFloat32Array,
+		seconds: PackedFloat32Array,
 		slopes: PackedFloat32Array, floor_normals: PackedFloat32Array, shapes: Array[Shape3D], shape_offsets: PackedVector3Array,
 		obstacles: Array, space: PhysicsDirectSpaceState3D, moved_ok: PackedByteArray) -> PackedVector3Array:
 	var count := positions.size()
@@ -466,7 +479,8 @@ func _move_batch(positions: PackedVector3Array, motions: PackedVector3Array, rad
 	var queries_started := PerfScopes.begin() # the sweeps and rays alone, to tell them from the GDScript around them (diagnostics)
 	for i in count:
 		# The checks are in _walls_and_ground, which the C++ batch's hand-backs share.
-		var landed: Variant = _walls_and_ground(positions[i], pushed[i], slopes[i], floor_normals[i], shapes[i], shape_offsets[i], space, true)
+		var landed: Variant = _walls_and_ground(positions[i], pushed[i], foot_radii[i], slopes[i], floor_normals[i], shapes[i], shape_offsets[i],
+				space, true)
 		if landed != null:
 			result[i] = landed
 			moved_ok[i] = 1
@@ -477,7 +491,7 @@ func _move_batch(positions: PackedVector3Array, motions: PackedVector3Array, rad
 ## One pawn's wall and ground checks by physics: where it lands going from [code]from[/code] to [code]to[/code], or null if physics
 ## must move it instead. With sweep off, only the ground is checked (the C++ batch walked it along the nav mesh already, but couldn't
 ## tell the ground there).
-func _walls_and_ground(from: Vector3, to: Vector3, slope: float, floor_normal: float, shape: Shape3D, shape_offset: Vector3,
+func _walls_and_ground(from: Vector3, to: Vector3, foot_radius: float, slope: float, floor_normal: float, shape: Shape3D, shape_offset: Vector3,
 		space: PhysicsDirectSpaceState3D, sweep: bool) -> Variant:
 	_ray.collision_mask = ground_layers
 	_ray.hit_from_inside = false
@@ -511,8 +525,35 @@ func _walls_and_ground(from: Vector3, to: Vector3, slope: float, floor_normal: f
 		return null # too steep to walk on
 	var at: Vector3 = ground["position"]
 	# (A ray's answer differs from the floor by a hair, 3e-8 m on flat ground. The pawn rounds where it ends up as its rollback
-	# recording does, Pawn.finish_move, so a still pawn still lands exactly where it was.)
-	return Vector3(to.x, at.y, to.z)
+	# recording does, Pawn.finish_move, so a still pawn still lands exactly where it was.) Resting on a slope, not in it (slope_lift).
+	return Vector3(to.x, at.y + slope_lift(foot_radius, normal.y), to.z)
+
+
+## How far above the ground under its centre a pawn with a rounded bottom of [param foot_radius] stands on ground whose normal's y is
+## [param normal_y]: foot_radius (1 / normal_y - 1), so its bottom sphere just touches the slope's plane. 0 on flat ground, or for
+## a flat bottom (foot_radius 0). The twin of C++ CrowdBatch.slope_lift.
+static func slope_lift(foot_radius: float, normal_y: float) -> float:
+	# A capsule's bottom sphere touches a tilted plane toward -normal, not straight below its centre, so standing it at the height
+	# under its centre left it r (1 - cos) inside the uphill side (4.5 cm at 27 degrees for a 0.4 m pawn). The next move_and_slide
+	# (a jump, a wall) then had to push it out, and Jolt's answer depends on the order it reports the contacts in, which changes from
+	# run to run: the mass battle's determinism check parted there. Standard character-controller practice keeps the capsule on, or
+	# just off, the floor (Unreal's character movement), as move_and_slide itself leaves it.
+	if foot_radius <= 0.0 or normal_y <= 0.0 or normal_y >= 1.0:
+		return 0.0
+	return foot_radius * (1.0 / normal_y - 1.0)
+
+
+## Whether a pawn's body has a rounded bottom (a capsule or a sphere, whose bottom is taken to be at its feet, as the pawn scene has
+## it), which rests on a slope at [method slope_lift]. A cylinder, a box or no shape: no lift.
+static func body_shape_is_round(pawn: Pawn) -> bool:
+	var body := pawn.get_body_shape()
+	return body != null and (body.shape is CapsuleShape3D or body.shape is SphereShape3D)
+
+
+# Last tick's physics moves become the readout (moved_by_physics_last_tick), and this tick's list starts empty.
+func _end_moved_this_tick() -> void:
+	moved_by_physics_last_tick = _moved_this_tick
+	_moved_this_tick = []
 
 
 ## The state store to write the moved pawns through (StateStore.write_through), or null with write_moves_through off or no store.
@@ -540,8 +581,8 @@ func _get_cpp_batch() -> Object:
 ## The batch through CrowdBatch (statuses in crowd_batch.h), with physics for the pawns it hands back. Fills moved_ok as _move_batch
 ## does, and returns where each pawn ends up.
 func _move_batch_cpp(cpp_batch: Object, pawns: Array[Pawn], positions: PackedVector3Array, motions: PackedVector3Array,
-		radii: PackedFloat32Array, seconds: PackedFloat32Array, slopes: PackedFloat32Array, floor_normals: PackedFloat32Array,
-		shapes: Array[Shape3D], shape_offsets: PackedVector3Array, space: PhysicsDirectSpaceState3D, moved_ok: PackedByteArray,
+		radii: PackedFloat32Array, foot_radii: PackedFloat32Array, seconds: PackedFloat32Array, slopes: PackedFloat32Array,
+		floor_normals: PackedFloat32Array, shapes: Array[Shape3D], shape_offsets: PackedVector3Array, space: PhysicsDirectSpaceState3D, moved_ok: PackedByteArray,
 		tick: int) -> PackedVector3Array:
 	var others_started := PerfScopes.begin() # the nav tiers and every other pawn, gathered in GDScript (diagnostics)
 	var tiers := PackedInt32Array()
@@ -559,7 +600,7 @@ func _move_batch_cpp(cpp_batch: Object, pawns: Array[Pawn], positions: PackedVec
 	var obstacles := _obstacles(pawns, tick)
 	PerfScopes.end(&"movement.crowd_others", others_started)
 	cpp_batch.set_settings(separation_strength, separation_margin, max_push_speed, max_step, ground_layers, cell_size)
-	var result: PackedVector3Array = cpp_batch.move(positions, motions, radii, seconds, slopes, floor_normals, tiers, obstacles[0],
+	var result: PackedVector3Array = cpp_batch.move(positions, motions, radii, foot_radii, seconds, slopes, floor_normals, tiers, obstacles[0],
 			obstacles[1], tick)
 	var statuses: PackedByteArray = cpp_batch.get_statuses()
 	var queries_started := PerfScopes.begin()
@@ -568,8 +609,8 @@ func _move_batch_cpp(cpp_batch: Object, pawns: Array[Pawn], positions: PackedVec
 		if status == BATCH_MOVED:
 			moved_ok[i] = 1
 		elif status == BATCH_CHECK_WALLS or status == BATCH_CHECK_GROUND:
-			var landed: Variant = _walls_and_ground(positions[i], result[i], slopes[i], floor_normals[i], shapes[i], shape_offsets[i], space,
-					status == BATCH_CHECK_WALLS)
+			var landed: Variant = _walls_and_ground(positions[i], result[i], foot_radii[i], slopes[i], floor_normals[i], shapes[i],
+					shape_offsets[i], space, status == BATCH_CHECK_WALLS)
 			if landed != null:
 				result[i] = landed
 				moved_ok[i] = 1

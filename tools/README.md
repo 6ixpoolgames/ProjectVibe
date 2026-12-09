@@ -2,7 +2,7 @@
 
 # Tools
 
-Scripts run from the project folder. Each subfolder has its own notes: [docs/](docs/README.md) (references, link and privacy checks, the wiki), `determinism/`, `profiling/`, `tags/`, `audio/`.
+Scripts run from the project folder. Each subfolder has its own notes: [docs/](docs/README.md) (references, link and privacy checks, the wiki), `determinism/` (usage in `run_determinism_check.py`'s header; exit 0 the runs agree, 1 a mismatch, 2 a run failed, 3 differences only where pawns moved by physics, Jolt's contact order), `profiling/`, `tags/`, `audio/`.
 
 | Script | What it's for |
 |---|---|

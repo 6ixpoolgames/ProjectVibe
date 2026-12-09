@@ -35,7 +35,7 @@ The central record of play: every gameplay entity's state at the end of every ti
 - **Rollback.** The driver loads each predicted entity's row (`load_row`, which writes the nodes), re-runs the ticks, and rewrites their rows with `commit_entities`.
 - **The tripwire.** `TickDriver.verify_store_each_tick` checks, at the start of each tick, that every bound entity's nodes still hold what the last commit recorded. A mismatch is a write that went around the store (state store spec 4). Off by default.
 - **Checksums.** `frame_checksum(tick)` hashes every row held for a tick; the C++ store and the twin give the same number.
-- **Determinism.** `python tools/determinism/run_determinism_check.py` plays the mass battle several times from the same start and compares the store after every tick, naming the first entity and column that differ (spec 13.11). Work done off the tick lands on a tick fixed when it's asked for, and `LandingLog` records each landing (the landing schedule, spec 13.12).
+- **Determinism.** `python tools/determinism/run_determinism_check.py` plays the mass battle several times from the same start and compares the store after every tick, naming the first entity and column that differ (spec 13.11). A first difference on pawns that moved by physics that tick or the one before is reported apart, as engine contact order (exit 3), so a mismatch of ours (exit 1) stays visible; usage and exit codes in the tool's header. Work done off the tick lands on a tick fixed when it's asked for, and `LandingLog` records each landing (the landing schedule, spec 13.12).
 
 ## Using it
 

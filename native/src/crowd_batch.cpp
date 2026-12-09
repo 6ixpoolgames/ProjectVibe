@@ -24,6 +24,18 @@ constexpr float NAV_TOLERANCE = 0.1f;
 constexpr float TIER_RADIUS_SLACK = 0.01f;
 } // namespace
 
+double CrowdBatch::slope_lift(double foot_radius, double normal_y) {
+	// A round-bottomed body (capsule or sphere, its bottom at the feet) on a plane tilted to normal n touches it at the sphere's
+	// point toward -n, not straight below its centre: its centre must be r / n.y above the plane, measured straight up, so the feet
+	// go r (1 / n.y - 1) above the ground under the centre. Without this the body sat r (1 - cos) inside the uphill side, and the
+	// next move_and_slide (a jump, a wall) had to push it out, where Jolt's answer depends on the order it reports the contacts in,
+	// which isn't the same from run to run. Kept in double, the same sum as CrowdMover.slope_lift, so the twins agree.
+	if (foot_radius <= 0.0 || normal_y <= 0.0 || normal_y >= 1.0) {
+		return 0.0;
+	}
+	return foot_radius * (1.0 / normal_y - 1.0);
+}
+
 void CrowdBatch::setup(const Ref<JobScheduler> &scheduler, const Ref<SightGeometry> &geometry, Object *nav_server) {
 	_scheduler = scheduler;
 	_geometry = geometry;
@@ -46,7 +58,7 @@ void CrowdBatch::set_settings(double separation_strength, double separation_marg
 }
 
 PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const PackedVector3Array &motions, const PackedFloat32Array &radii,
-		const PackedFloat32Array &seconds, const PackedFloat32Array &slopes, const PackedFloat32Array &floor_normals,
+		const PackedFloat32Array &foot_radii, const PackedFloat32Array &seconds, const PackedFloat32Array &slopes, const PackedFloat32Array &floor_normals,
 		const PackedInt32Array &tiers, const PackedVector3Array &obstacle_positions, const PackedFloat32Array &obstacle_radii, int64_t tick) {
 	PackedVector3Array out;
 	_count = size_t(positions.size());
@@ -54,7 +66,7 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 	if (_count == 0) {
 		return out;
 	}
-	if (motions.size() != int64_t(_count) || radii.size() != int64_t(_count) || seconds.size() != int64_t(_count) ||
+	if (motions.size() != int64_t(_count) || radii.size() != int64_t(_count) || foot_radii.size() != int64_t(_count) || seconds.size() != int64_t(_count) ||
 			slopes.size() != int64_t(_count) || floor_normals.size() != int64_t(_count) || tiers.size() != int64_t(_count) ||
 			obstacle_positions.size() != obstacle_radii.size()) {
 		UtilityFunctions::push_error("CrowdBatch.move: the lists must all have one entry per pawn (and the obstacles' two match).");
@@ -70,6 +82,7 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 	_from.resize(_count);
 	_wanted.resize(_count);
 	_radii.resize(_count);
+	_foot_radii.resize(_count);
 	_seconds.resize(_count);
 	_slopes.resize(_count);
 	_floor_normals.resize(_count);
@@ -81,6 +94,7 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 		const Vector3 motion = motions[int64_t(i)];
 		_wanted[i] = _from[i] + Vector3(motion.x, 0.0f, motion.z); // 1. where it would go, flat
 		_radii[i] = radii[int64_t(i)];
+		_foot_radii[i] = foot_radii[int64_t(i)];
 		_seconds[i] = seconds[int64_t(i)];
 		_slopes[i] = slopes[int64_t(i)];
 		_floor_normals[i] = floor_normals[int64_t(i)];
@@ -231,7 +245,8 @@ void CrowdBatch::run_pawns(int32_t begin, int32_t end) {
 			_result[i] = from;
 			_status[i] = BY_PHYSICS; // no ground there, or too steep to walk on
 		} else {
-			_result[i] = Vector3(to.x, real_t(height), to.z);
+			// Resting on the slope, not in it (slope_lift).
+			_result[i] = Vector3(to.x, real_t(height + slope_lift(double(_foot_radii[i]), double(normal.y))), to.z);
 			_status[i] = MOVED;
 		}
 	}
@@ -265,9 +280,10 @@ void CrowdBatch::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_settings", "separation_strength", "separation_margin", "max_push_speed", "max_step", "ground_layers",
 								 "cell_size"),
 			&CrowdBatch::set_settings);
-	ClassDB::bind_method(D_METHOD("move", "positions", "motions", "radii", "seconds", "slopes", "floor_normals", "tiers",
+	ClassDB::bind_method(D_METHOD("move", "positions", "motions", "radii", "foot_radii", "seconds", "slopes", "floor_normals", "tiers",
 								 "obstacle_positions", "obstacle_radii", "tick"),
 			&CrowdBatch::move);
+	ClassDB::bind_static_method("CrowdBatch", D_METHOD("slope_lift", "foot_radius", "normal_y"), &CrowdBatch::slope_lift);
 	ClassDB::bind_method(D_METHOD("get_statuses"), &CrowdBatch::get_statuses);
 	ClassDB::bind_method(D_METHOD("get_stats"), &CrowdBatch::get_stats);
 	BIND_ENUM_CONSTANT(BY_PHYSICS);

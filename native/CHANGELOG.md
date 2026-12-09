@@ -20,6 +20,10 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | `NavHooks` settings that do nothing | `send_estimates`, `send_link_hints` in `nav_hooks.h` | A designer sees two switches in the inspector that change nothing. Hide them until the coarse planner (estimates) or link hints exist | S |
 
 
+## 2026-12-10
+
+- **`CrowdBatch` rests pawns on slopes, not in them**: `move` takes `foot_radii` (after `radii`: each pawn's rounded bottom, 0 for a flat one), and a pawn it moves stands `slope_lift(foot_radius, normal.y)` = r (1 / n.y - 1) above the ground under its centre, so its capsule touches the slope's plane instead of sinking into it; Jolt's depenetration of the sunk capsule depended on contact order and broke determinism. `slope_lift` is static and bound; twin `CrowdMover.slope_lift`. See the movement changelog. Library rebuilt.
+
 ## 2026-12-08
 
 - **`AIDecider.decide_batch`: many pawns' decisions in one call** (AI batcher round 1, docs/pawn/AI_BATCHER_PROPOSAL.md). For each row given, in order, what a per-pawn decision does: its target query on its own memory (`AIFactTable.run_query_and_write`, settings from the new shared store, `add_target_query` and `set_target_query`), telling GDScript of a new target at once (`ASK_TARGET`); its state (`pick_state_row`); and, unless the state changed (then the row stops: entering a state is GDScript), its behaviour (`decide_pawn_row`). `decide_pawn` and `pick_state` call the same row functions, which they were split into; the batch adds loops, not rules. Askers may run between rows, so nothing about a row is held across them, and a row whose vector moved fails with an error. Also: `set_target` takes the target's entity number (the query's "current"); the readiness column, `set_action_ready(row, known, ready)`, which the walk reads before asking `ASK_COULD_PRESS`. Library rebuilt.

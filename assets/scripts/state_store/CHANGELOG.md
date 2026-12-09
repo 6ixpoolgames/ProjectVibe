@@ -13,6 +13,10 @@ Code that works but doesn't yet fit the project's goals. Each is marked `REFACTO
 |---|---|---|---|
 | Typed columns instead of Variants | `Layout::cells` in `state_store.h`, `_Layout.cells` in the twin, `StateStoreGD` | Each cell is a Variant, so any value fits (today's state lists hold arrays and dictionaries). Worker jobs (sensing, snapshot encoding, replay packing) want plain typed lanes they can read without the engine. Comes with the first job that reads the store | M |
 
+## 2026-12-10
+
+- **The determinism check tells engine contact noise from its own mismatches.** `run_determinism_check.py` plays every run (not only up to the first that differs), compares each with run 1, groups the runs by outcome, and classifies each first difference: "starts at a physics move (engine contact order, known)" when every entity differing at that tick moved by physics (`move_and_slide`, not the crowd mover's batch) on it or the tick before, in either run; anything else is a MISMATCH. Exit 0 the runs agree, 1 a mismatch (dumped as before), 2 a run failed, 3 differences only at physics moves. The run scene writes the physics moves to `PATH.physics` from `CrowdMover.moved_by_physics_last_tick`; `--compare` classifies too when both files have one. Why: Jolt can return the same contacts in a different order from run to run, so a body it must push out of the ground can land differently, which would hide our own bugs behind noise. Alongside, the crowd mover stopped sinking pawns into slopes, the cause of the mass battle's 1-in-3 difference (movement changelog).
+
 ## 2026-12-05
 
 - **The readers lock is gone (C6).** Only the snapshot builder's overlapped mode read rows while the main thread committed; that mode is cut, so `clear`, `set_depth`, `define_layout`, `add_entity` and `remove_entity` no longer wait for readers. The store's depth now comes from the tick driver's history window (`TickDriver.get_history_depth`).
