@@ -108,6 +108,8 @@ func _ready() -> void:
 	# the AI batch runner, which the base leaves off; --ai-batch=off runs each pawn's AI on its own, for comparing.
 	if not OS.get_cmdline_user_args().has("--ai-batch=off") and GameMode.get_module(AIBatchRunner) == null:
 		_batch_runner = AIBatchRunner.new()
+		# Claude 2026-12-10 (AI batcher round 2): --ai-batch-sensing=off keeps the runner but senses each pawn on its own, for comparing.
+		_batch_runner.batch_sensing = not OS.get_cmdline_user_args().has("--ai-batch-sensing=off")
 		GameMode.add_module(_batch_runner)
 	for argument in OS.get_cmdline_user_args(): # Claude 2026-12-01 (animation v0)
 		if argument.begins_with("--look="):

@@ -41,6 +41,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <cstdint>
@@ -84,6 +85,8 @@ public:
 	PackedByteArray get_statuses() const;
 	// For readouts and tests: how many pawns got each status in the last move().
 	Dictionary get_stats() const;
+	// For diagnostics (PerfScopes): the time spent building the separation grid since the last call, and starts afresh: [µs, builds].
+	PackedInt64Array take_grid_timings();
 
 protected:
 	static void _bind_methods();
@@ -124,6 +127,7 @@ private:
 	std::vector<Vector3> _result;
 	std::vector<uint8_t> _status;
 	bool _warned_tier = false;
+	int64_t _grid_ns = 0, _grid_builds = 0; // take_grid_timings()'s counts
 };
 
 } // namespace godot

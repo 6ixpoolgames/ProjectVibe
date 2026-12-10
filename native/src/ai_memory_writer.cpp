@@ -154,17 +154,25 @@ Array AIMemoryWriter::apply(Object *batch, int64_t tick, int64_t continuous_tick
 
 Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &settings, int64_t notices, Object *geometry, int64_t tick,
 		int64_t continuous_ticks, int64_t observer_team) {
-	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
-	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
 	sight_rules::Settings sight;
-	if (job == nullptr || observer == nullptr || !observer->is_inside_tree() || _table.is_null() || !sight.read(settings)) {
+	if (!sight.read(settings) || !collect_sight(Object::cast_to<AISensingJob>(job_object), sight, notices, geometry, tick, observer_team)) {
 		return Array();
+	}
+	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+}
+
+// apply_sight's search: what it saw into _stimuli and _missed. False (nothing collected) without a job result for this pawn and tick.
+bool AIMemoryWriter::collect_sight(AISensingJob *job, const sight_rules::Settings &sight, int64_t notices, Object *geometry, int64_t tick,
+		int64_t observer_team) {
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	if (job == nullptr || observer == nullptr || !observer->is_inside_tree() || _table.is_null()) {
+		return false;
 	}
 	int64_t count = 0;
 	Vector3 eye;
 	const AISensingJob::Candidate *candidates = job->take(observer, tick, count, eye);
 	if (candidates == nullptr) {
-		return Array();
+		return false;
 	}
 	_stimuli.clear();
 	_missed.clear();
@@ -181,22 +189,31 @@ Array AIMemoryWriter::apply_sight(Object *job_object, const PackedFloat64Array &
 		sense_one(observer, target, candidate.key, team, sight, eye, candidate.aim, candidate.position, candidate.visibility, candidate.ray,
 				geometry, space, tick);
 	}
-	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+	return true;
 }
 
 Array AIMemoryWriter::refresh_sight(Object *target_object, int64_t entity, double eye_yaw, const PackedFloat64Array &settings,
 		int64_t notices, double detectability, Object *geometry, int64_t tick, int64_t continuous_ticks, int64_t observer_team) {
-	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
 	sight_rules::Settings sight;
-	if (observer == nullptr || !observer->is_inside_tree() || _table.is_null() || !sight.read(settings)) {
+	if (!sight.read(settings) || !collect_refresh(Object::cast_to<Node3D>(target_object), entity, eye_yaw, sight, notices, detectability,
+				geometry, tick, observer_team)) {
 		return Array();
+	}
+	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+}
+
+// refresh_sight's check: what it saw into _stimuli and _missed. False (nothing collected) if the observer or the table isn't there.
+bool AIMemoryWriter::collect_refresh(Node3D *target, int64_t entity, double eye_yaw, const sight_rules::Settings &sight, int64_t notices,
+		double detectability, Object *geometry, int64_t tick, int64_t observer_team) {
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	if (observer == nullptr || !observer->is_inside_tree() || _table.is_null()) {
+		return false;
 	}
 	_stimuli.clear();
 	_missed.clear();
 	if (SightGeometry *lines = Object::cast_to<SightGeometry>(geometry)) {
 		lines->sync(tick); // bodies added or moved since the last pass; nothing to do most ticks
 	}
-	Node3D *target = Object::cast_to<Node3D>(target_object);
 	int64_t team = 0;
 	if (may_see(observer, target, notices, observer_team, team)) {
 		// SightSense._check_all for one target: its eyes and aim as the full pass works them out, then visibility (sight_rules).
@@ -207,7 +224,7 @@ Array AIMemoryWriter::refresh_sight(Object *target_object, int64_t entity, doubl
 		PhysicsDirectSpaceState3D *space = nullptr;
 		sense_one(observer, target, entity, team, sight, eye, aim, position, visibility, -1, geometry, space, tick);
 	}
-	return apply_stimuli(tick, continuous_ticks, observer_team, true);
+	return true;
 }
 
 // The checks SightSense._check_all makes before looking: alive, in the tree, a foe by `notices` (AISenseBase.is_foe: hostile from the
@@ -273,7 +290,7 @@ Array AIMemoryWriter::apply_hearing(const Array &candidates, const PackedInt64Ar
 			continue;
 		}
 		// -1: its entity number is asked of it (Pawn.entity_number(), a call into GDScript) only once its footsteps need it.
-		hear_footsteps(observer, candidate, -1, notices, observer_team, from_tick, tick, rate, hearing, salt, seed, observer_entity);
+		hear_footsteps(observer, candidate, -1, notices, observer_team, from_tick, tick, rate, hearing.ptr(), salt, seed, observer_entity);
 	}
 	return hear_noises_and_apply(observer, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams, noise_team_known, hearing,
 			tick, salt, seed, observer_entity, continuous_ticks, observer_team);
@@ -284,16 +301,28 @@ Array AIMemoryWriter::apply_hearing_from_job(Object *job_object, const PackedInt
 		const PackedInt64Array &noise_teams, const PackedByteArray &noise_team_known, const PackedFloat64Array &hearing, int64_t notices,
 		int64_t from_tick, int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity, int64_t rate, int64_t continuous_ticks,
 		int64_t observer_team) {
-	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
 	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
-	if (job == nullptr || observer == nullptr || _table.is_null() || hearing.size() < 4) {
+	if (hearing.size() < 4 || !collect_footsteps(Object::cast_to<AISensingJob>(job_object), notices, observer_team, from_tick, tick, rate,
+				hearing.ptr(), salt, seed, observer_entity)) {
 		return Array();
+	}
+	return hear_noises_and_apply(observer, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams, noise_team_known, hearing,
+			tick, salt, seed, observer_entity, continuous_ticks, observer_team);
+}
+
+// apply_hearing_from_job's footsteps: the job's candidates' into _stimuli (cleared first). False (nothing collected) without a job
+// result for this pawn and tick.
+bool AIMemoryWriter::collect_footsteps(AISensingJob *job, int64_t notices, int64_t observer_team, int64_t from_tick, int64_t tick,
+		int64_t rate, const double *hearing, int64_t salt, int64_t seed, int64_t observer_entity) {
+	Node3D *observer = Object::cast_to<Node3D>(ObjectDB::get_instance(_observer));
+	if (job == nullptr || observer == nullptr || _table.is_null()) {
+		return false;
 	}
 	int64_t count = 0;
 	Vector3 eye;
 	const AISensingJob::Candidate *candidates = job->take(observer, tick, count, eye, false); // sight's take counted the pass
 	if (candidates == nullptr) {
-		return Array();
+		return false;
 	}
 	_stimuli.clear();
 	_missed.clear();
@@ -307,13 +336,12 @@ Array AIMemoryWriter::apply_hearing_from_job(Object *job_object, const PackedInt
 		hear_footsteps(observer, candidate, candidates[c].key, notices, observer_team, from_tick, tick, rate, hearing, salt, seed,
 				observer_entity);
 	}
-	return hear_noises_and_apply(observer, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams, noise_team_known, hearing,
-			tick, salt, seed, observer_entity, continuous_ticks, observer_team);
+	return true;
 }
 
 // entity: the candidate's entity number, or -1 to ask it (Pawn.entity_number) once it's known to be heard.
 void AIMemoryWriter::hear_footsteps(Node3D *observer, Node3D *candidate, int64_t entity, int64_t notices, int64_t observer_team,
-		int64_t from_tick, int64_t tick, int64_t rate, const PackedFloat64Array &hearing, int64_t salt, int64_t seed,
+		int64_t from_tick, int64_t tick, int64_t rate, const double *hearing, int64_t salt, int64_t seed,
 		int64_t observer_entity) {
 	// AIStimulusSource's defaults, for a pawn without one.
 	constexpr int64_t WALK_STEP_TICKS = 30, SPRINT_STEP_TICKS = 20;
@@ -373,8 +401,8 @@ Array AIMemoryWriter::hear_noises_and_apply(Node3D *observer, const PackedInt64A
 		if (source == nullptr) {
 			continue;
 		}
-		hear(observer, source, noise_numbers[n], noise_team_known[n] != 0, noise_teams[n], noise_positions[n], noise_loudness[n], hearing,
-				tick, salt, seed, observer_entity);
+		hear(observer, source, noise_numbers[n], noise_team_known[n] != 0, noise_teams[n], noise_positions[n], noise_loudness[n],
+				hearing.ptr(), tick, salt, seed, observer_entity);
 	}
 	if (_stimuli.empty()) {
 		return nothing_heard(); // HearingSense applies nothing when it heard nothing
@@ -383,7 +411,7 @@ Array AIMemoryWriter::hear_noises_and_apply(Node3D *observer, const PackedInt64A
 }
 
 void AIMemoryWriter::hear(Node3D *observer, Object *source, int64_t entity, bool has_team, int64_t team, const Vector3 &at, double loudness,
-		const PackedFloat64Array &hearing, int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity) {
+		const double *hearing, int64_t tick, int64_t salt, int64_t seed, int64_t observer_entity) {
 	const double reach = hearing[0] * loudness;
 	const double distance = double(observer->get_global_position().distance_to(at));
 	if (reach <= 0.0 || distance > reach) {
@@ -445,15 +473,22 @@ bool AIMemoryWriter::clear_line(Node3D *observer, Node3D *target, const Vector3 
 	return space != nullptr && space->intersect_ray(_ray).is_empty();
 }
 
-// AIMemory.apply's loop, on the stimuli and misses collected.
+// AIMemory.apply's loop, on the stimuli and misses collected: [a new entry was made, the entities that became certain].
 Array AIMemoryWriter::apply_stimuli(int64_t tick, int64_t continuous_ticks, int64_t observer_team, bool has_observer_team) {
 	Array result;
 	Array became_certain;
 	bool added = false;
+	apply_collected(tick, continuous_ticks, observer_team, has_observer_team, added, became_certain);
+	result.push_back(added);
+	result.push_back(became_certain);
+	return result;
+}
+
+// AIMemory.apply's loop: added is set if a new entry was made, and each entity that became certain is appended to became_certain.
+void AIMemoryWriter::apply_collected(int64_t tick, int64_t continuous_ticks, int64_t observer_team, bool has_observer_team, bool &added,
+		Array &became_certain) {
 	if (_table.is_null()) {
-		result.push_back(false);
-		result.push_back(became_certain);
-		return result;
+		return;
 	}
 	AIFactTable &table = **_table;
 	_order.clear();
@@ -506,8 +541,122 @@ Array AIMemoryWriter::apply_stimuli(int64_t tick, int64_t continuous_ticks, int6
 			table.write_ticks(row, _in_view, -1, tick);
 		}
 	}
-	result.push_back(added);
-	result.push_back(became_certain);
+}
+
+Array AIMemoryWriter::sense_batch(const Array &writers, const PackedInt32Array &row_op_ends, const PackedInt64Array &row_numbers,
+		const PackedByteArray &row_forget, const PackedByteArray &op_kinds, const PackedByteArray &op_notices,
+		const PackedInt32Array &op_settings_at, const PackedFloat64Array &settings, const PackedInt64Array &op_numbers,
+		const PackedFloat64Array &op_reals, const Array &op_targets, Object *job_object, Object *geometry, const PackedInt64Array &noise_ticks,
+		const PackedInt64Array &noise_ids, const PackedVector3Array &noise_positions, const PackedFloat64Array &noise_loudness,
+		const PackedInt64Array &noise_numbers, const PackedInt64Array &noise_teams, int64_t tick, int64_t rate) {
+	const int64_t rows = writers.size();
+	const int64_t ops = op_kinds.size();
+	PackedByteArray flags;
+	flags.resize(rows);
+	flags.fill(0);
+	Array certain;
+	Array result;
+	result.push_back(flags);
+	result.push_back(certain);
+	// The columns go together: a short one is a broken batch, not one to read past. Every row is handed back then, so GDScript runs
+	// each pawn's pass as before.
+	if (row_op_ends.size() != rows || row_numbers.size() < rows * 4 || row_forget.size() < rows || op_notices.size() < ops ||
+			op_settings_at.size() < ops || op_numbers.size() < ops * 2 || op_reals.size() < ops * 2 || op_targets.size() < ops) {
+		flags.fill(ROW_HANDED_BACK);
+		result[0] = flags;
+		ERR_FAIL_V_MSG(result, "AIMemoryWriter.sense_batch: the batch's columns don't match its rows and operations.");
+	}
+	const int64_t noises = std::min({ noise_ticks.size(), noise_ids.size(), noise_positions.size(), noise_loudness.size(),
+			noise_numbers.size(), noise_teams.size() });
+	AISensingJob *job = Object::cast_to<AISensingJob>(job_object);
+	Array row_certain; // reused
+	int64_t op = 0;
+	for (int64_t r = 0; r < rows; ++r) {
+		const int64_t first = op;
+		const int64_t end = std::clamp<int64_t>(row_op_ends[r], first, ops);
+		op = end;
+		Object *writer_object = writers[r];
+		AIMemoryWriter *writer = Object::cast_to<AIMemoryWriter>(writer_object);
+		Node3D *observer = writer ? Object::cast_to<Node3D>(ObjectDB::get_instance(writer->_observer)) : nullptr;
+		if (first == end) {
+			continue;
+		}
+		// Checked before any operation, so a row is either done whole here or handed back untouched: the per-pawn calls fall back to
+		// GDScript in the same cases (no job result for a full pass; the observer gone; no C++ table).
+		const bool full = op_kinds[first] != SIGHT_REFRESH;
+		if (writer == nullptr || observer == nullptr || !observer->is_inside_tree() || writer->_table.is_null() ||
+				(full && (job == nullptr || !job->has_result(observer, tick)))) {
+			flags.set(r, ROW_HANDED_BACK);
+			continue;
+		}
+		const int64_t seed = row_numbers[4 * r];
+		const int64_t entity = row_numbers[4 * r + 1];
+		const int64_t continuous = row_numbers[4 * r + 2];
+		const int64_t team = row_numbers[4 * r + 3];
+		bool added = false;
+		row_certain.clear();
+		for (int64_t o = first; o < end; ++o) {
+			const int64_t notices = op_notices[o];
+			const int64_t at = op_settings_at[o];
+			bool collected = false;
+			switch (op_kinds[o]) {
+				case SIGHT_FULL: {
+					sight_rules::Settings sight;
+					collected = sight.read_at(settings, at) && writer->collect_sight(job, sight, notices, geometry, tick, team);
+				} break;
+				case HEARING_FULL: {
+					if (at < 0 || settings.size() < at + 4) {
+						break;
+					}
+					const double *hearing = settings.ptr() + at;
+					const int64_t from_tick = op_numbers[2 * o];
+					const int64_t salt = op_numbers[2 * o + 1];
+					if (!writer->collect_footsteps(job, notices, team, from_tick, tick, rate, hearing, salt, seed, entity)) {
+						break;
+					}
+					// HearingSense._hear_natively's noise checks, per listener: after its last pass, not its own, from a foe.
+					const uint64_t own = observer->get_instance_id();
+					for (int64_t n = 0; n < noises; ++n) {
+						if (noise_ticks[n] <= from_tick || noise_ticks[n] > tick || uint64_t(noise_ids[n]) == own) {
+							continue;
+						}
+						const int64_t source_team = noise_teams[n];
+						const bool foe = notices == NOT_FRIENDLY ? hostility_cap(team, source_team) > 0.0 : hostility_floor(team, source_team) >= 1.0;
+						Object *source = foe ? ObjectDB::get_instance(uint64_t(noise_ids[n])) : nullptr;
+						if (source != nullptr) {
+							writer->hear(observer, source, noise_numbers[n], true, source_team, noise_positions[n], noise_loudness[n], hearing, tick,
+									salt, seed, entity);
+						}
+					}
+					collected = !writer->_stimuli.empty(); // HearingSense applies nothing when it heard nothing
+				} break;
+				case SIGHT_REFRESH: {
+					sight_rules::Settings sight;
+					Object *target = op_targets[o];
+					collected = sight.read_at(settings, at) &&
+							writer->collect_refresh(Object::cast_to<Node3D>(target), op_numbers[2 * o],
+									op_reals[2 * o], sight, notices, op_reals[2 * o + 1], geometry, tick, team);
+				} break;
+				default:
+					ERR_PRINT("AIMemoryWriter.sense_batch: an unknown operation; skipped.");
+					break;
+			}
+			if (collected) {
+				writer->apply_collected(tick, continuous, team, true, added, row_certain);
+			}
+		}
+		if (full && row_forget[r] != 0) {
+			writer->_table->forget(tick);
+		}
+		if (added || !row_certain.is_empty()) {
+			flags.set(r, ROW_WAKE);
+		}
+		for (int64_t i = 0; i < row_certain.size(); ++i) {
+			certain.push_back(r);
+			certain.push_back(row_certain[i]);
+		}
+	}
+	result[0] = flags; // a Packed array is copied into a Variant: the filled one goes in now
 	return result;
 }
 
@@ -533,6 +682,11 @@ void AIMemoryWriter::_bind_methods() {
 			"noise_teams", "noise_team_known", "hearing", "notices",
 			"from_tick", "tick", "salt", "seed", "observer_entity", "rate", "continuous_ticks", "observer_team"),
 			&AIMemoryWriter::apply_hearing_from_job);
+	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("sense_batch", "writers", "row_op_ends", "row_numbers", "row_forget", "op_kinds",
+										 "op_notices", "op_settings_at", "settings", "op_numbers", "op_reals", "op_targets", "job", "geometry",
+										 "noise_ticks", "noise_ids", "noise_positions", "noise_loudness", "noise_numbers", "noise_teams", "tick",
+										 "rate"),
+			&AIMemoryWriter::sense_batch);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("set_team_attitudes", "teams", "floors", "caps"), &AIMemoryWriter::set_team_attitudes);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_floor", "team", "other_team"), &AIMemoryWriter::hostility_floor);
 	ClassDB::bind_static_method("AIMemoryWriter", D_METHOD("hostility_cap", "team", "other_team"), &AIMemoryWriter::hostility_cap);

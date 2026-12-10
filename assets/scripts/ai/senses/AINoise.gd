@@ -46,6 +46,32 @@ static func between(from_tick: int, to_tick: int) -> Array:
 	return out
 
 
+## Every kept noise up to to_tick that a pawn could hear, as the AI batcher's call takes them ([AISenseBatch]), oldest first: [ticks,
+## source instance ids, positions, loudness, the sources' entity numbers, their teams]. Only sources that are live pawns and can be
+## heard ([method AIStimulusSource.can_be_heard]): [HearingSense] hears nothing else. Each listener's own checks (its window,
+## not itself, a foe) are made in C++.
+static func batch_columns(to_tick: int) -> Array:
+	var ticks := PackedInt64Array()
+	var ids := PackedInt64Array()
+	var positions := PackedVector3Array()
+	var loudness := PackedFloat64Array()
+	var numbers := PackedInt64Array()
+	var teams := PackedInt64Array()
+	for i in _ticks.size():
+		if _ticks[i] > to_tick:
+			continue
+		var source := _sources[i] as Pawn if is_instance_valid(_sources[i]) else null
+		if source == null or not AIStimulusSource.can_be_heard(source):
+			continue
+		ticks.append(_ticks[i])
+		ids.append(source.get_instance_id())
+		positions.append(_positions[i])
+		loudness.append(_loudness[i])
+		numbers.append(EntityNumber.of(source))
+		teams.append(source.team)
+	return [ticks, ids, positions, loudness, numbers, teams]
+
+
 ## Forgets every noise. For tests, and when the tick goes back.
 static func clear() -> void:
 	_ticks.clear()

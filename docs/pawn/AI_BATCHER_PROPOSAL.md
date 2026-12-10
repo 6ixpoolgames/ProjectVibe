@@ -1,8 +1,8 @@
-<!-- Written by Claude (claude-opus-5-5), 2026-12-08. A proposal, agreed by the owner; round 1 is built (section 9). -->
+<!-- Written by Claude (claude-opus-5-5), 2026-12-08. A proposal, agreed by the owner; rounds 1 and 2 are built (section 9). -->
 
 # An opt-in AI batcher (proposal)
 
-**Status:** agreed by the owner ("as long as we maintain flexibility"). Round 1 (decide only) is built and measured: section 9.
+**Status:** agreed by the owner ("as long as we maintain flexibility"). Rounds 1 (decide only) and 2 (sense and remember) are built and measured: section 9.
 
 **In short:**
 - One opt-in GameMode module, `AIBatchRunner`, runs the AI step of every pawn that joins it as a short list of **phases**: sense, remember, decide (target, state, behaviour), switch. Then each pawn acts, as today.
@@ -353,3 +353,35 @@ Each round is shippable on its own. Each passes the affected suites, the arena s
 - **Round 2 (sense and remember)** is where most of what's left is: `ai.sensing` is 1.02 ms at R9 with the runner on.
 
 **Same results.** `ai_batch_compare_selftest` (in the `commit` set) plays the mass battle with the runner off and on, at load steps 4 and 1: every entity's row every tick, every decision record and every order, pawn by pawn, are the same, and no fact was stale before any batched decision. Old code (before round 1) against new with the runner on: the determinism fingerprints (size 20, 2400 ticks) agree tick for tick, and a recorded replay (size 40, 3000 ticks) has every pawn the same every tick; its events differ only in their order within a tick (the decide phase's target and state events come grouped), as section 4 expected.
+
+### Round 2, sense and remember
+
+*(Added 2026-12-10.)*
+
+**Built.** The sense phase queues every batched pawn's due full pass or refresh (`AISenseBatch`) and runs them in one C++ call, `AIMemoryWriter.sense_batch`. Per row it runs sight's full pass from the sensing job, hearing's (footsteps, then the tick's noises), or sight's refresh of the current target, then forgetting. Each uses the functions the per-pawn calls use: those calls were split into their searches and `apply`'s loop, and the batch loops over the same pieces. Noises are gathered once a tick. A sense says what it is to the batch (`AISenseBase.batch_kind()`, standing in for section 2.5's `batch_processor()`). A game's own sense, or a subclass of the base's, keeps its pawn's passes in GDScript. So does a pawn the sensing job has no result for this tick: C++ hands its row back untouched. A tick deadline (`AISensingManager.next_sensing_tick`) lets a pawn with nothing due skip its schedule, in both paths.
+
+Where it differs from sections 2 and 7, and why:
+- **A pawn with a custom sense keeps all its sensing in GDScript**, not just that sense. Its senses run in tree order and each writes the same memory, so splitting them would change the order of writes.
+- **The schedule stays per pawn in GDScript**: which pass is due, and when to ask the sensing job. Moving it into the gather loop or into C++ is round 3's "only what's due".
+
+**Measured** (the mass battle, three single runs each, sensing batch off and on alternating, one session; detailed timers on; `build/profiles/*_R2_ab*`). Off is round 1 plus the deadline, which both paths have.
+
+| | R9: size 45, load step 4 | | | Size 25, load step 1 | | |
+|---|---|---|---|---|---|---|
+| | off | on | change | off | on | change |
+| `ai.sensing` | 1.27 | 1.03 | −0.24 | 0.72 | 0.70 | −0.01 |
+| → the C++ call (`ai.sense.batch`) | | 0.37 | | | 0.19 | |
+| → schedules and queueing (`ai.sense.schedule`) | | 0.57 | | | 0.47 | |
+| → applying the answers (`ai.sense.apply`) | | 0.08 | | | 0.04 | |
+| AI batch phase (`ai.batch`) | 2.76 | 2.27 | −0.49 | 2.11 | 1.93 | −0.18 |
+| Input phase | 5.72 | 4.91 | −0.81 | 5.54 | 5.34 | −0.20 |
+| Tick | 13.39 | 11.61 | −1.78 | 11.76 | 11.43 | −0.34 |
+| Worst tick | 61.6 | 49.5 | | 43.7 | 24.3 | |
+| 99th percentile | 26.26 | 20.62 | −5.65 | 17.84 | 17.01 | −0.83 |
+
+- **Noisy at R9.** The "off" runs' ticks were 13.4, 15.6 and 11.1 ms (other sessions shared the machine), so R9's tick, worst tick and 99th percentile changes are mostly noise. The scope rows are steadier. Size 25's runs were within 1 ms of each other.
+- **Against the aim:** `ai.sensing` went 1.27 to 1.03 at R9, short of the under 0.5 section 7 set. The batched passes cost 0.37 ms in C++: that's the real work, which section 5 couldn't time. It checks each of the job's candidates (alive, team, can be seen, through Godot property reads) and writes memory. The off path spent about 0.95 ms on the same passes, so batching saved about 0.6 ms there. The per-pawn GDScript left (each pawn's schedule, about 20 calls for a pawn that senses, and its row's columns) is 0.57, more than the 0.33 the schedule cost before, because queueing a row costs about what the old per-sense call did. The phase as a whole (`ai.batch`) saved 0.49 at R9 and 0.18 at size 25, because the per-pawn timers outside the sensing rows went too.
+- **What would close the gap:** round 3's deadlines in the gather loop, so only pawns with something due are visited. The candidate checks could read team and death from the entity table instead of the nodes, but the table is read once a tick and a pawn can die mid-tick, so results could change: only with a determinism check.
+- **The pawn grids** (the brief's part B) were timed first: the pawn grid's rebuilds 0.012 ms a tick at R9 (two a tick) and 0.007 at size 25; its main-thread queries (the hit checks' `find_touching`) 0.03 and 0.015; the crowd's separation grid 0.013 and 0.007. That's under 0.06 ms together, so neither the flat counting-sort grid nor a shared grid was built. A shared grid wouldn't fit anyway. The pawn grid holds the table's positions as read for the tick (8 m cells, by table slot). The crowd's holds this tick's wanted positions of the movers plus the other pawns (2 m cells, by its own list), built once the moves are known.
+
+**Same results.** `ai_batch_compare_selftest` passes with sensing batched: every entity's row every tick, every decision and every order, pawn by pawn, are the same with the runner off and on, at load steps 4 and 1, and rows were sensed in C++. The deadline's on/off fingerprints and decisions are byte-identical. The determinism check (8 runs of 1200 ticks, size 20) agreed in 7 runs of 8. One run had one pawn's velocity differ for 5 ticks from tick 795, positions the same. The same difference shows on master (7f47795) in 1 run of 12, so it predates round 2 and isn't part of it.

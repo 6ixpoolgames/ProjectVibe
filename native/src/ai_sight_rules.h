@@ -34,9 +34,15 @@ struct Settings {
 
 	// False (and nothing changes) when there are fewer than 11 numbers.
 	bool read(const PackedFloat64Array &s) {
-		if (s.size() < 11) {
+		return read_at(s, 0);
+	}
+
+	// The same, from the 11 numbers starting at `at` (a batch's settings, one row's after another).
+	bool read_at(const PackedFloat64Array &all, int64_t at) {
+		if (at < 0 || all.size() < at + 11) {
 			return false;
 		}
+		const double *s = all.ptr() + at;
 		fill_rate = s[0];
 		near_range = s[1];
 		sight_range = s[2];

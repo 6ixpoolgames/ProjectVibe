@@ -16,6 +16,14 @@ enum Notices {
 	NOT_FRIENDLY, ## any it isn't friendly with: neutrals too (the damage sense: an act brings them in)
 }
 
+## What a sense is to the AI batcher's sense phase ([AISenseBatch]), from [method batch_kind].
+enum BatchKind {
+	NONE, ## no batch form: its pawn's passes run on their own, in GDScript, as without the batcher
+	SIGHT, ## SightSense's passes, done in the batch's C++ call
+	HEARING, ## HearingSense's full pass, done in the batch's C++ call
+	NOTHING_ON_PASSES, ## does nothing on passes and refreshes (it senses events, as DamageSense does)
+}
+
 ## Which entities this sense notices.
 @export var notices := Notices.HOSTILE
 
@@ -54,6 +62,13 @@ func full_pass_prepared(_job: Object, tick: int) -> void:
 ## Between full passes, for the current target.
 func refresh(_tick: int) -> void:
 	pass
+
+
+## Its form in the AI batcher's sense phase ([AISenseBatch]). [constant BatchKind.NONE] here: a game's own sense keeps its pawn's
+## passes on their own, in GDScript, so its overrides run as written. The base's senses return theirs only when they are exactly that
+## class, so a subclass that changes a pass isn't batched past its override.
+func batch_kind() -> BatchKind:
+	return BatchKind.NONE
 
 
 ## The sensing manager has set [member manager] and [member pawn]. Connect to what the sense listens to here.

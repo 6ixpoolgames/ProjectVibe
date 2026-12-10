@@ -42,6 +42,35 @@ func get_range() -> float:
 	return hearing_range * AIStimulusSource.SPRINT_LOUDNESS
 
 
+## [constant AISenseBase.BatchKind.HEARING] for a HearingSense itself; [constant AISenseBase.BatchKind.NONE] for a subclass.
+func batch_kind() -> AISenseBase.BatchKind:
+	return AISenseBase.BatchKind.HEARING if get_script() == HearingSense else AISenseBase.BatchKind.NONE
+
+
+## For the AI batcher's call ([AISenseBatch]): the tick a full pass on tick hears from (sounds after it), as the pass works it out.
+func window_start(tick: int) -> int:
+	return _heard_until if _heard_until >= 0 else tick - (manager.full_interval_now() if manager else TickDriver.ticks_at_rate(10))
+
+
+## For the AI batcher: a full pass on tick was done in its call, so the next one hears from there.
+func heard_through(tick: int) -> void:
+	_heard_until = tick
+
+
+## Its settings in memory's order (range, awareness gain, certainty gain, precision), for the AI batcher's call.
+func batch_settings() -> PackedFloat64Array:
+	_hearing[0] = hearing_range
+	_hearing[1] = awareness_gain
+	_hearing[2] = certainty_gain
+	_hearing[3] = precision
+	return _hearing
+
+
+## The salt its blurred positions use (from its name).
+func salt() -> int:
+	return _salt
+
+
 func full_pass(candidates: Array[Pawn], tick: int) -> void:
 	_listen(null, candidates, tick)
 
@@ -58,7 +87,7 @@ func _listen(job: Object, given: Array[Pawn], tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
 	if memory == null:
 		return
-	var from := _heard_until if _heard_until >= 0 else tick - (manager.full_interval_now() if manager else TickDriver.ticks_at_rate(10))
+	var from := window_start(tick)
 	_heard_until = tick
 	if memory.writes_natively() and _hear_natively(memory, job, given, from, tick):
 		return
@@ -99,10 +128,7 @@ func _hear_natively(memory: AIMemory, job: Object, candidates: Array[Pawn], from
 		_noise_numbers.append(EntityNumber.of(source))
 		_noise_teams.append(source.team if source is Pawn else 0)
 		_noise_team_known.append(1 if source is Pawn else 0)
-	_hearing[0] = hearing_range
-	_hearing[1] = awareness_gain
-	_hearing[2] = certainty_gain
-	_hearing[3] = precision
+	batch_settings()
 	if job:
 		return memory.apply_hearing_from_job(job, _noise_ids, _noise_positions, _noise_loudness, _noise_numbers, _noise_teams,
 			_noise_team_known, _hearing, notices, from, tick, _salt)

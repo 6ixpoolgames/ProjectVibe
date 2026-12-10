@@ -1,4 +1,4 @@
-## Written by Claude (claude-opus-5-5), 2026-12-08: the AI batch runner's comparison test (AI batcher round 1, docs/pawn/
+## Written by Claude (claude-opus-5-5), 2026-12-08: the AI batch runner's comparison test (AI batcher rounds 1 and 2, docs/pawn/
 ## AI_BATCHER_PROPOSAL.md 2.7). Plays the same mass battle with the batch runner on and off, each a separate headless run of the
 ## determinism check (it starts Godot itself, one run at a time), and requires identical results: the state store's fingerprint every
 ## tick (every entity's row), every decision record and every order each pawn's behaviours give, in each pawn's own order. The batched
@@ -45,6 +45,10 @@ func _compare(step: int) -> void:
 	var decided := int(summary.get_slice("decided ", 1).get_slice(",", 0)) if summary.contains("decided ") else 0
 	var stale := int(summary.get_slice("stale facts ", 1)) if summary.contains("stale facts ") else -1
 	_check(decided > 0, "load step %d: the batch decided rows in C++ (%s)" % [step, summary.trim_prefix("# ")])
+	# Claude 2026-12-10 (AI batcher round 2): its sense phase sensed rows in C++ too, and with the runner off nothing was.
+	var sensed := int(summary.get_slice("sense rows batched ", 1).get_slice(",", 0)) if summary.contains("sense rows batched ") else 0
+	_check(sensed > 0, "load step %d: the batch sensed rows in C++" % step)
+	_check(String(off["summary"]).contains("sense rows batched 0,"), "load step %d: with the runner off, no row was sensed in a batch" % step)
 	_check(stale == 0, "load step %d: no fact was stale before any batched decision" % step)
 	_check(String(off["summary"]).contains("decided 0,"), "load step %d: with the runner off, nothing was batched" % step)
 

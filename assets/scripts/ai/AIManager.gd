@@ -469,12 +469,14 @@ func think_inbox(tick: int) -> Reach:
 	return Reach.ALL
 
 
-## The sense phase: sensing passes and refreshes that are due, written into memory, and forgetting ([AISensingManager]).
-func think_sense(tick: int) -> void:
+## The sense phase: sensing passes and refreshes that are due, written into memory, and forgetting ([AISensingManager]). batch: the
+## AI batcher's sense phase ([AISenseBatch]), which queues what it can for its one call and times the whole phase itself.
+func think_sense(tick: int, batch: AISenseBatch = null) -> void:
 	var ai_sensing_manager := sensing_manager
-	if ai_sensing_manager:
-		var sensing_started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
-		ai_sensing_manager.tick_sensing(tick, _covered)
+	# Nothing due (its deadline, AISensingManager.next_sensing_tick): no pass, no refresh, nothing forgotten, so nothing to work out again.
+	if ai_sensing_manager and ai_sensing_manager.sensing_due(tick, _covered):
+		var sensing_started := PerfScopes.begin() if batch == null else 0 # timed for diagnostics (PerfScopes)
+		ai_sensing_manager.tick_sensing(tick, _covered, batch)
 		# Sensing can forget rows, which moves the target's: anything read before it this tick (a request) is worked out again.
 		refresh_shared_inputs()
 		PerfScopes.end(&"ai.sensing", sensing_started)

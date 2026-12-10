@@ -7,7 +7,8 @@
 ## it runs for each pawn whose AI runs this tick, in the order the tick driver runs their input:
 ## [codeblock]
 ## inbox     grants and requests (AIManager.think_inbox)
-## sense     sensing passes and refreshes into memory, and forgetting (think_sense)
+## sense     each pawn's sensing schedule (think_sense), then every due pass, refresh and forgetting in ONE C++ call
+##           (AISenseBatch: AIMemoryWriter.sense_batch), each row as the pawn's own calls would do it
 ## decide    decision ticks and the running behaviour's check (think_prepare_decision), then ONE C++ call (AIDecider.decide_batch)
 ##           over every pawn with a decision waiting: its target query, state and behaviour, each row as decide_pawn would
 ## [/codeblock]
@@ -21,8 +22,9 @@
 ## Opting out, from the coarsest: the game (no runner); one pawn ([member AIManager.batched] off: its own step from its input); one
 ## piece handed back to GDScript, with the rest of its row batched: a target selector with its own target_priority() (its update_target
 ## runs before the call), a scripted behaviour or a state that isn't data (asked through the pawn's asker, as today), a pawn that
-## decides in GDScript or in shadow mode (its decision runs on its own), and a state change (entering a state is GDScript: that pawn's
-## behaviour is then decided on its own, in its turn). Facts reach C++ written through: each owner marks the pawn's row as it changes a
+## decides in GDScript or in shadow mode (its decision runs on its own), a state change (entering a state is GDScript: that pawn's
+## behaviour is then decided on its own, in its turn), and a pawn with a sense that has no batch form
+## ([method AISenseBase.batch_kind]) or no sensing job result this tick (its passes run on their own, in GDScript). Facts reach C++ written through: each owner marks the pawn's row as it changes a
 ## fact ([method AIDeciderBridge.mark_dirty]) and the runner writes the marked rows before its call. Design:
 ## docs/pawn/AI_BATCHER_PROPOSAL.md.
 class_name AIBatchRunner
@@ -46,6 +48,10 @@ enum Finish {
 	ON_ITS_OWN, ## the whole decision on its own (it decides in GDScript, has no C++ row, or something failed)
 }
 
+## On, the sense phase runs every batched pawn's due passes in one C++ call ([AISenseBatch]); off, each pawn's passes run on their own
+## in the phase, as [method AIManager.think] runs them (for comparing: the mass battle's [code]--ai-batch-sensing=off[/code]).
+@export var batch_sensing := true
+
 ## The C++ AIDecider every batched pawn's row lives in, or null without the navcore library (every pawn then decides on its own).
 var decider: Object = null
 ## Rows whose facts changed since the last call ([method AIDeciderBridge.mark_dirty]): written before the next.
@@ -64,6 +70,7 @@ var _normals := PackedByteArray()
 var _targets := PackedInt64Array()
 var _states := PackedInt32Array()
 var _deciding: Array[AIManager] = [] # the pawns behind the columns, in the same order
+var _sense_batch := AISenseBatch.new() # the sense phase's, reused
 
 
 func _init() -> void:
@@ -169,10 +176,21 @@ func _tick_input(_dt: float, tick: int) -> void:
 		AIManager.stepping = ai
 		ai.batch_reach = ai.think_inbox(tick)
 	phase = _lap(&"ai.batch.inbox", phase)
+	# The sense phase: each pawn's schedule here, and every pass that can be batched in one C++ call (AISenseBatch), timed as one.
+	var batch: AISenseBatch = _sense_batch if batch_sensing and AISenseBatch.available() else null
+	var sensing := 0 # without the batch, each pawn's own sensing is timed (AIManager.think_sense)
+	if batch:
+		sensing = PerfScopes.begin()
+		batch.clear()
+	var schedule := PerfScopes.begin_detailed()
 	for ai in running:
 		if ai.batch_reach != AIManager.Reach.INBOX:
 			AIManager.stepping = ai
-			ai.think_sense(tick)
+			ai.think_sense(tick, batch)
+	if batch:
+		PerfScopes.end(&"ai.sense.schedule", schedule) # each pawn's schedule, queueing rows, and passes not batched
+		batch.run(tick)
+	PerfScopes.end(&"ai.sensing", sensing)
 	phase = PerfScopes.begin_detailed()
 	for ai in running:
 		if ai.batch_reach == AIManager.Reach.ALL:

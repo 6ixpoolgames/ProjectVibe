@@ -20,6 +20,7 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIQueryFilter](#aiqueryfilter)
 - [AIQueryTerm](#aiqueryterm)
 - [AISenseBase](#aisensebase)
+- [AISenseBatch](#aisensebatch)
 - [AISensingManager](#aisensingmanager)
 - [AIStateBase](#aistatebase)
 - [AIStateManager](#aistatemanager)
@@ -72,20 +73,22 @@ A GameMode module, off unless a game adds it (the mass battle and arena samples 
 
 ```gdscript
 inbox     grants and requests (AIManager.think_inbox)
-sense     sensing passes and refreshes into memory, and forgetting (think_sense)
+sense     each pawn's sensing schedule (think_sense), then every due pass, refresh and forgetting in ONE C++ call
+          (AISenseBatch: AIMemoryWriter.sense_batch), each row as the pawn's own calls would do it
 decide    decision ticks and the running behaviour's check (think_prepare_decision), then ONE C++ call (AIDecider.decide_batch)
           over every pawn with a decision waiting: its target query, state and behaviour, each row as decide_pawn would
 ```
 
 Then each pawn's own input runs as before, and its AI step there only finishes the step: the switch to what C++ chose, then the act phase (the running behaviour's tick), then the pawn's controller input (`AIManager.run_ai()`). The switch and the act stay in each pawn's own turn because they start steps that use shared per-tick budgets (a path search now, PathFollower.paths_now_per_tick): in the batch they're spent in the same order as without it. The phase functions are the ones `AIManager.think()` calls in a row, so the per-pawn path stays the reference: the same battle with the runner on and off gives the same results (ai_batch_compare_selftest).
 
-Opting out, from the coarsest: the game (no runner); one pawn (`AIManager.batched` off: its own step from its input); one piece handed back to GDScript, with the rest of its row batched: a target selector with its own target_priority() (its update_target runs before the call), a scripted behaviour or a state that isn't data (asked through the pawn's asker, as today), a pawn that decides in GDScript or in shadow mode (its decision runs on its own), and a state change (entering a state is GDScript: that pawn's behaviour is then decided on its own, in its turn). Facts reach C++ written through: each owner marks the pawn's row as it changes a fact (`AIDeciderBridge.mark_dirty()`) and the runner writes the marked rows before its call. Design: docs/pawn/AI_BATCHER_PROPOSAL.md.
+Opting out, from the coarsest: the game (no runner); one pawn (`AIManager.batched` off: its own step from its input); one piece handed back to GDScript, with the rest of its row batched: a target selector with its own target_priority() (its update_target runs before the call), a scripted behaviour or a state that isn't data (asked through the pawn's asker, as today), a pawn that decides in GDScript or in shadow mode (its decision runs on its own), a state change (entering a state is GDScript: that pawn's behaviour is then decided on its own, in its turn), and a pawn with a sense that has no batch form (`AISenseBase.batch_kind()`) or no sensing job result this tick (its passes run on their own, in GDScript). Facts reach C++ written through: each owner marks the pawn's row as it changes a fact (`AIDeciderBridge.mark_dirty()`) and the runner writes the marked rows before its call. Design: docs/pawn/AI_BATCHER_PROPOSAL.md.
 
 ### Settings and properties
 
 - `active: AIBatchRunner` = `null`: The runner the game has now, or null. Static: pawns join it as they get ready.
 - `rows_decided: int` = `0`: Rows the runner decided in C++, and rows it handed back to be decided on their own, since the game started (for tests).
 - `rows_handed_back: int` = `0`
+- `batch_sensing: bool` = `true`: On, the sense phase runs every batched pawn's due passes in one C++ call ([`AISenseBatch`](#aisensebatch)); off, each pawn's passes run on their own in the phase, as `AIManager.think()` runs them (for comparing: the mass battle's `--ai-batch-sensing=off`).
 - `decider: Object` = `null`: The C++ AIDecider every batched pawn's row lives in, or null without the navcore library (every pawn then decides on its own).
 - `dirty_rows: AIDeciderBridge[]` = `[]`: Rows whose facts changed since the last call (`AIDeciderBridge.mark_dirty()`): written before the next.
 
@@ -798,7 +801,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `run_ai(tick: int) -> void`: The AI's step, called by the pawn in its input phase. Runs only where the AI runs (offline or the server), never while a rollback replays ticks. The pawn's orders for the tick come from `order_source` if one is set, else from `think()`. If the [`AIBatchRunner`](#aibatchrunner) ran this tick's inbox, sense and decide phases, it finishes the step instead: the decision, then the act phase.
 - `think(tick: int) -> void`: The AI thinking, in a fixed order (pawn spec 4, 10.9 and 16.5): the request inbox, sensing, a decision when one is due, the running behaviour. While a player has the pawn, only as far as `while_possessed` allows. `run_ai()` calls it; an `order_source` may too. It's made of the phase functions below, which the [`AIBatchRunner`](#aibatchrunner) calls for many pawns at once, phase by phase: `think_inbox()`, `think_sense()`, `think_prepare_decision()`, `think_decide()`, `think_act()`.
 - `think_inbox(tick: int) -> int`: The inbox phase: behaviours granted or revoked since the last step (`AIBehaviourManager.grant_set()`), then requests from outside the AI, in the order asked. Before anything else, and even while possessed. Returns how far this step goes (`Reach`).
-- `think_sense(tick: int) -> void`: The sense phase: sensing passes and refreshes that are due, written into memory, and forgetting ([`AISensingManager`](#aisensingmanager)).
+- `think_sense(tick: int, batch: AISenseBatch = null) -> void`: The sense phase: sensing passes and refreshes that are due, written into memory, and forgetting ([`AISensingManager`](#aisensingmanager)). batch: the AI batcher's sense phase ([`AISenseBatch`](#aisensebatch)), which queues what it can for its one call and times the whole phase itself.
 - `think_prepare_decision(tick: int) -> void`: Before deciding: a regular decision when one falls due, and the running behaviour checked (one whose tag requirements stopped passing, out of shots say, is replaced now, not at the next decision tick).
 - `think_decide(tick: int) -> void`: The decide phase, for this pawn alone: if a decision waits, the target, then the state, then the behaviour.
 - `decide_waiting(tick: int) -> void`: The decision waiting, if one is: the target, then the state, then the behaviour, each timed. `think_decide()` calls it, and the [`AIBatchRunner`](#aibatchrunner) for a pawn it can't batch.
@@ -887,6 +890,8 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 ### Functions
 
 - `writes_natively() -> bool`: True if memory's C++ half writes what senses notice (the table is C++ and `use_native_writer` is on).
+- `native_writer() -> Object`: Memory's C++ half (an AIMemoryWriter), or null: the AI batcher's call writes through it ([`AISenseBatch`](#aisensebatch)).
+- `follow_tick_rate() -> void`: Tells the table the match's tick rate if it changed, as every write does first; the AI batcher calls it before its call writes.
 - `entry_count() -> int`: How many entries there are.
 - `find(entity: Object) -> int`: The entry for this entity, or -1.
 - `entity_at(index: int) -> Node3D`: The entity of an entry, or null if it's been freed.
@@ -1009,6 +1014,10 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). A sense never dec
 
 - `Notices.HOSTILE = 0`: only those its team is hostile to from the start (another team, by default)
 - `Notices.NOT_FRIENDLY = 1`: any it isn't friendly with: neutrals too (the damage sense: an act brings them in)
+- `BatchKind.NONE = 0`: no batch form: its pawn's passes run on their own, in GDScript, as without the batcher
+- `BatchKind.SIGHT = 1`: SightSense's passes, done in the batch's C++ call
+- `BatchKind.HEARING = 2`: HearingSense's full pass, done in the batch's C++ call
+- `BatchKind.NOTHING_ON_PASSES = 3`: does nothing on passes and refreshes (it senses events, as DamageSense does)
 
 ### Functions
 
@@ -1016,9 +1025,40 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). A sense never dec
 - `full_pass(_candidates: Pawn[], _tick: int) -> void`: On each full pass. candidates are other-team pawns within the manager's query range.
 - `full_pass_prepared(_job: Object, tick: int) -> void`: A full pass whose candidates the sensing job found (`AISensingJob`, a tick ago, on worker threads). By default the same as `full_pass()` with the job's candidates (`AISensingManager.job_candidates()`); a sense whose memory half can read the job itself overrides it, so no candidate list is built in GDScript ([`SightSense`](#sightsense), [`HearingSense`](#hearingsense)).
 - `refresh(_tick: int) -> void`: Between full passes, for the current target.
+- `batch_kind() -> int`: Its form in the AI batcher's sense phase ([`AISenseBatch`](#aisensebatch)). `BatchKind.NONE` here: a game's own sense keeps its pawn's passes on their own, in GDScript, so its overrides run as written. The base's senses return theirs only when they are exactly that class, so a subclass that changes a pass isn't batched past its override.
 - `attached() -> void`: The sensing manager has set `manager` and `pawn`. Connect to what the sense listens to here.
 - `is_foe(entity: Node) -> bool`: True if the entity is one this sense notices: a pawn its team is hostile to, or (with `Notices.NOT_FRIENDLY`) any pawn it isn't friendly with. Only pawns are noticed in tier 0.
 - `blurred(position: Vector3, precision: float, distance: float, tick: int, salt: int) -> Vector3`: Where an entity seems to be when sensed this roughly: position itself at precision 1, else up to half its distance times (1 - precision) away, flat, in a direction from the AI's deterministic random numbers, so every machine and replay agrees.
+
+## AISenseBatch
+
+`res://assets/scripts/ai/AISenseBatch.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The AI batcher's sense phase: every batched pawn's sensing passes due this tick, run in one C++ call.
+
+The [`AIBatchRunner`](#aibatchrunner) makes one and hands it to each pawn's `AISensingManager.tick_sensing()` in its sense phase. A pawn whose pass can run in C++ (`AISensingManager.can_batch()`) is queued here as a row, with its senses as operations; the rest pass on their own, as before. Then `run()` makes one call, `AIMemoryWriter.sense_batch`, which does each row as the pawn's own calls would (sight's and hearing's full passes from the sensing job's results, or sight's refresh of the current target, then forgetting), and applies what came back: a decision woken, `AIMemory.entity_became_certain`, and the passes C++ handed back (a pawn with no job result this tick runs its pass in GDScript then). Noises ([`AINoise`](#ainoise)) are gathered once a tick, not once a listener. The batch adds loops, not rules: the GDScript twins are the senses' own passes. Design: docs/pawn/AI_BATCHER_PROPOSAL.md, round 2.
+
+### Settings and properties
+
+- `rows_sensed: int` = `0`: Rows run in C++ and rows handed back since the game started (for tests).
+- `rows_handed_back: int` = `0`
+
+### Constants
+
+- `SIGHT_FULL = 0`
+- `HEARING_FULL = 1`
+- `SIGHT_REFRESH = 2`
+- `ROW_WAKE = 1`
+- `ROW_HANDED_BACK = 2`
+
+### Functions
+
+- `available() -> bool` *(static)*: True when the C++ library is there to run a batch.
+- `clear() -> void`: Empties the batch for a new tick.
+- `is_empty() -> bool`: True if nothing is queued.
+- `add_full(manager: AISensingManager, tick: int) -> void`: Queues a pawn's full pass: each sense's, in tree order (`AISensingManager.full_pass()`), then forgetting.
+- `add_refresh(manager: AISensingManager, _tick: int) -> void`: Queues a pawn's refresh: sight's check of the current target (`SightSense.refresh()`). Nothing is queued without a target.
+- `run(tick: int) -> void`: Runs every queued row in one C++ call, then applies the answers row by row, in the order queued. tick: this tick.
 
 ## AISensingManager
 
@@ -1035,19 +1075,29 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 - `candidate_mask: int` = `2`: Physics layers the shared query looks on. Pawns are on layer 2.
 - `max_candidates: int` = `32`: The most pawns one query returns.
 - `use_native: bool` = `true`: Off, every sensing manager made from now on finds candidates with a physics query and checks sight on the main thread in GDScript, without the C++ pawn grid and sensing job. For tests comparing the two. Read once, when each manager is ready.
+- `skip_idle_ticks: bool` = `true`: Off, `sensing_due()` is always true: every run checks the schedule, as before the deadline. For tests comparing the two.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
+- `next_sensing_tick: int` = `0`: A tick deadline: the first tick after `scheduled_tick` on which `tick_sensing()` has anything to do (a full pass or a refresh due, or the sensing job to ask for the next run's pass). `AIManager.think_sense()` skips the ticks before it, which do nothing, so a pawn with nothing due costs one check. 0: worked out again at the next call.
+- `scheduled_tick: int` = `-1`: The tick `next_sensing_tick` was worked out on, and the tick rate it was worked out at: a tick at or before it (the tick went back) or another rate counts as due.
+- `scheduled_rate: int` = `-1`
+- `batch_senses: AISenseBase[]` = `[]`: For the AI batcher ([`AISenseBatch`](#aisensebatch)): the senses that do something on passes, in tree order, and each one's `AISenseBase.BatchKind`. Filled when ready.
+- `batch_kinds: int[]` = `[]`
 
 ### Functions
 
+- `can_batch() -> bool`: True if this pawn's passes can run in the AI batcher's one C++ call ([`AISenseBatch`](#aisensebatch)): every sense has a batch form, the sensing job serves it, and memory's C++ half writes. Else they run here, on their own.
+- `batch_pass_done(tick: int) -> void`: For the AI batcher: a full pass on tick was done in its call (the hearing senses hear from there next time).
 - `get_senses() -> AISenseBase[]`: Every sense, in tree order.
 - `full_interval_now() -> int`: The ticks between full passes now, at the match's tick rate: `sense_interval_ticks`, or the AI's `AIManager.interval_floor_ticks` if that's longer (a far-off pawn senses less often; SignificanceManager sets it).
 - `refresh_interval_now() -> int`: The ticks between refreshes now, at the match's tick rate: `refresh_interval_ticks`, or the AI's interval floor if longer.
 - `intervals_changed() -> void`: The AI's interval floor changed (`AIManager.interval_floor_ticks`): the schedule is worked out again at the next tick, and sight hands the new interval to memory's store.
 - `next_pass_after(tick: int) -> int`: `AIManager.think()` calls this each tick the pawn's AI runs. The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping pawn wakes for it.
-- `tick_sensing(tick: int, covered: int = 0) -> void`: The AI step's sensing: a full pass or a refresh when one falls due on this tick or one since the pawn's last run. covered: more ticks before this one to count as covered (the first step after the AI waited, `AIManager.wait_to_think()`).
+- `tick_sensing(tick: int, covered: int = 0, batch: AISenseBatch = null) -> void`: The AI step's sensing: a full pass or a refresh when one falls due on this tick or one since the pawn's last run. covered: more ticks before this one to count as covered (the first step after the AI waited, `AIManager.wait_to_think()`). batch: the AI batcher's sense phase, which queues the pass or refresh instead when it can (`can_batch()`); null: done here, now.
+- `sensing_due(tick: int, covered: int = 0) -> bool`: Whether `tick_sensing()` may have something to do on tick: false only between `scheduled_tick` and `next_sensing_tick` at the same tick rate, with no ticks covered past a wait.
 - `full_pass(tick: int) -> void`: One full pass now. `tick_sensing()` calls it on schedule; tests may call it directly.
 - `job_candidates(tick: int) -> Pawn[]`: The candidates the sensing job found for this pawn's full pass on this tick, as pawns, nearest first: what a sense's `AISenseBase.full_pass_prepared()` hands its `AISenseBase.full_pass()` when it doesn't read the job itself. Listed once a pass, on the first ask. Empty without a job result for this tick.
 - `get_range() -> float`: The longest range among the senses, in metres.
+- `shared_job() -> Object` *(static)*: The sensing job every pawn shares, or null without the C++ library or with TickJobs.enabled off. Made on first use.
 
 ## AIStateBase
 
@@ -1736,6 +1786,7 @@ AINoise.report(gun_owner, muzzle.global_position, 3.0)   # heard three times as 
 
 - `report(source: Node, position: Vector3, loudness: float = 1.0) -> void` *(static)*: Notes a noise source made at position this tick, loudness times its stimulus source's (1: heard within a listener's range).
 - `between(from_tick: int, to_tick: int) -> Array` *(static)*: The noises after from_tick up to to_tick, as [tick, source, position, loudness], oldest first. Sources may have been freed since.
+- `batch_columns(to_tick: int) -> Array` *(static)*: Every kept noise up to to_tick that a pawn could hear, as the AI batcher's call takes them ([`AISenseBatch`](#aisensebatch)), oldest first: [ticks, source instance ids, positions, loudness, the sources' entity numbers, their teams]. Only sources that are live pawns and can be heard (`AIStimulusSource.can_be_heard()`): [`HearingSense`](#hearingsense) hears nothing else. Each listener's own checks (its window, not itself, a foe) are made in C++.
 - `clear() -> void` *(static)*: Forgets every noise. For tests, and when the tick goes back.
 
 ## AIStimulusBatch
@@ -1836,6 +1887,7 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager), listening to the 
 ### Functions
 
 - `attached() -> void`
+- `batch_kind() -> int`: Nothing to do on passes, so the AI batcher's call can take its pawn's ([`AISenseBatch`](#aisensebatch)); a subclass that does something there is left out of it.
 - `full_pass_prepared(_job: Object, _tick: int) -> void`: It senses hits as they arrive, not on full passes, so it needs no candidates from the job.
 
 ## HearingSense
@@ -1857,6 +1909,11 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). On each full pass
 
 - `attached() -> void`
 - `get_range() -> float`: The range of the loudest common sound, a sprinting footstep, so the manager's one search finds every candidate it could hear.
+- `batch_kind() -> int`: `AISenseBase.BatchKind.HEARING` for a HearingSense itself; `AISenseBase.BatchKind.NONE` for a subclass.
+- `window_start(tick: int) -> int`: For the AI batcher's call ([`AISenseBatch`](#aisensebatch)): the tick a full pass on tick hears from (sounds after it), as the pass works it out.
+- `heard_through(tick: int) -> void`: For the AI batcher: a full pass on tick was done in its call, so the next one hears from there.
+- `batch_settings() -> PackedFloat64Array`: Its settings in memory's order (range, awareness gain, certainty gain, precision), for the AI batcher's call.
+- `salt() -> int`: The salt its blurred positions use (from its name).
 - `full_pass(candidates: Pawn[], tick: int) -> void`
 - `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's candidates: memory's C++ half reads them from the job itself (`AIMemory.apply_hearing_from_job()`), so no candidate list is built here and no entity number asked of each; the GDScript twin (and memory without its C++ half) hears the same pawns from `AISensingManager.job_candidates()`.
 
@@ -1906,6 +1963,9 @@ Ticks since the last check (capped at `max_gain_ticks`) make the checking rate n
 ### Functions
 
 - `get_range() -> float`: Its `sight_range`.
+- `batch_kind() -> int`: `AISenseBase.BatchKind.SIGHT` for a SightSense itself; `AISenseBase.BatchKind.NONE` for a subclass.
+- `batch_settings() -> PackedFloat64Array`: Its settings in the sensing job's order, for the AI batcher's call ([`AISenseBatch`](#aisensebatch)), as a pass reads them.
+- `eye_yaw() -> float`: Which way the eyes face now, as a yaw (a refresh's, for the AI batcher's call): the player's look, else where the AI was told to look, else the body's.
 - `full_pass(candidates: Pawn[], tick: int) -> void`: Checks every candidate here, with this sense's rule, and hands memory what it saw.
 - `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would. AISensingManager calls it. Memory's C++ half does the whole pass (`AIMemory.apply_sight()`); this is its GDScript twin.
 - `ask_job(job: Object, reach: float, max_candidates: int) -> void`: Asks the sensing job for next tick's full pass, with where the eyes face now and this sense's settings.

@@ -602,6 +602,9 @@ func _move_batch_cpp(cpp_batch: Object, pawns: Array[Pawn], positions: PackedVec
 	cpp_batch.set_settings(separation_strength, separation_margin, max_push_speed, max_step, ground_layers, cell_size)
 	var result: PackedVector3Array = cpp_batch.move(positions, motions, radii, foot_radii, seconds, slopes, floor_normals, tiers, obstacles[0],
 			obstacles[1], tick)
+	if PerfScopes.detailed:
+		var grid_timings: PackedInt64Array = cpp_batch.take_grid_timings() # its separation grid's build, inside the call
+		PerfScopes.add(&"movement.crowd_grid", grid_timings[0], grid_timings[1])
 	var statuses: PackedByteArray = cpp_batch.get_statuses()
 	var queries_started := PerfScopes.begin()
 	for i in pawns.size():

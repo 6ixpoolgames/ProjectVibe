@@ -12,6 +12,7 @@
 #include <DetourNavMeshQuery.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 using namespace godot;
@@ -122,6 +123,7 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 		_widest = std::max(_widest, _other_radii[j]);
 	}
 	// The grid for separation, on this thread before the workers start: movers where they'd go, the others where they stand.
+	const auto grid_started = std::chrono::steady_clock::now();
 	// Cells left empty last tick go (a crowd roaming far would grow the map for ever); the rest keep their memory.
 	for (auto cell = _grid.begin(); cell != _grid.end();) {
 		if (cell->second.empty()) {
@@ -145,6 +147,8 @@ PackedVector3Array CrowdBatch::move(const PackedVector3Array &positions, const P
 	for (size_t j = 0; j < others; ++j) {
 		add(_others[j], int32_t(_count + j));
 	}
+	_grid_ns += int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - grid_started).count());
+	_grid_builds += 1;
 	if (_geometry.is_valid()) {
 		_geometry->sync(tick); // what changed in the level, on this thread, before any worker reads it
 	}
@@ -262,6 +266,15 @@ PackedByteArray CrowdBatch::get_statuses() const {
 	return statuses;
 }
 
+PackedInt64Array CrowdBatch::take_grid_timings() {
+	PackedInt64Array timings;
+	timings.push_back(_grid_ns / 1000);
+	timings.push_back(_grid_builds);
+	_grid_ns %= 1000; // what's under a microsecond carries over
+	_grid_builds = 0;
+	return timings;
+}
+
 Dictionary CrowdBatch::get_stats() const {
 	int64_t counts[4] = { 0, 0, 0, 0 };
 	for (uint8_t status : _status) {
@@ -286,6 +299,7 @@ void CrowdBatch::_bind_methods() {
 	ClassDB::bind_static_method("CrowdBatch", D_METHOD("slope_lift", "foot_radius", "normal_y"), &CrowdBatch::slope_lift);
 	ClassDB::bind_method(D_METHOD("get_statuses"), &CrowdBatch::get_statuses);
 	ClassDB::bind_method(D_METHOD("get_stats"), &CrowdBatch::get_stats);
+	ClassDB::bind_method(D_METHOD("take_grid_timings"), &CrowdBatch::take_grid_timings);
 	BIND_ENUM_CONSTANT(BY_PHYSICS);
 	BIND_ENUM_CONSTANT(MOVED);
 	BIND_ENUM_CONSTANT(CHECK_WALLS);

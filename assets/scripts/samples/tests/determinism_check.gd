@@ -25,6 +25,7 @@
 ##   --record-decisions=FILE  (Claude 2026-12-08, AI batcher round 1) every decision record and order, a line each, per pawn
 ##   --check-facts            the stale-fact check before every C++ decision (AIDecisionChecks.check_every_decision)
 ##   --load-step=N            a fixed load step (default 1); --ai-batch=off (read by the sample) runs without the AI batch runner
+##   --sensing-deadline=off   (Claude 2026-12-10) every AI checks its sensing schedule every run (AISensingManager.skip_idle_ticks off)
 ## For finding where two machines part:
 ##   --trace=NAME --trace-from=T --trace-to=T   one pawn, unrounded, at each stage of those ticks (PATH.trace): position, velocity,
 ##                            its move input and path state, and every AI decision it makes
@@ -102,6 +103,8 @@ func _ready() -> void:
 		var parts := argument.trim_prefix("--").split("=", true, 1)
 		var value: String = parts[1] if parts.size() > 1 else ""
 		match parts[0]:
+			"sensing-deadline": # Claude 2026-12-10 (AI batcher round 2): off, every pawn checks its sensing schedule every run
+				AISensingManager.skip_idle_ticks = value != "off"
 			"size":
 				_size = int(value)
 			"ticks":
@@ -456,12 +459,15 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 			print("--- Orders recorded: %d, of which %d outside their pawn's own AI step ---" % [_orders_recorded, _orders_outside])
 		if _decisions_out:
 			var counts := AIDecisionChecks.get_counts()
-			_decisions_out.store_line("# batch rows decided %d, handed back %d; stale facts %d" % [AIBatchRunner.rows_decided,
-				AIBatchRunner.rows_handed_back, counts["stale_facts"]])
+			# Claude 2026-12-10 (AI batcher round 2): the sense phase's rows too.
+			_decisions_out.store_line("# batch rows decided %d, handed back %d; sense rows batched %d, handed back %d; stale facts %d" % [
+				AIBatchRunner.rows_decided, AIBatchRunner.rows_handed_back, AISenseBatch.rows_sensed, AISenseBatch.rows_handed_back,
+				counts["stale_facts"]])
 			_decisions_out.close()
 			_decisions_out = null # the pawns leaving as the run quits stop their behaviours: those orders go unrecorded
-			print("--- Decisions recorded; batch rows decided %d, handed back %d; stale facts %d ---" % [AIBatchRunner.rows_decided,
-				AIBatchRunner.rows_handed_back, counts["stale_facts"]])
+			print("--- Decisions recorded; batch rows decided %d, handed back %d; sense rows batched %d, handed back %d; stale facts %d ---" % [
+				AIBatchRunner.rows_decided, AIBatchRunner.rows_handed_back, AISenseBatch.rows_sensed, AISenseBatch.rows_handed_back,
+				counts["stale_facts"]])
 		if _replay_orders_path != "":
 			print("--- Orders played: %d; skipped, given outside their pawn's AI step: %d ---" % [_orders_played, _orders_skipped])
 		print("--- Wrote %d ticks (%d to %d) in %d frames, %d dropped, sim_speed %.2f ---" % [_written, _first_tick, tick, Engine.get_process_frames(), TickDriver.dropped_ticks, TickDriver.sim_speed])

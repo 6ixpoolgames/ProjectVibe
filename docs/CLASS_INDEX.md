@@ -2,7 +2,7 @@
 
 # Class index
 
-Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 357 classes.
+Every class in the production code, A to Z. Each name links to its entry in its system's reference; the system links to its overview. 358 classes.
 
 | Class | System | Extends | What it is |
 |---|---|---|---|
@@ -59,6 +59,7 @@ Every class in the production code, A to Z. Each name links to its entry in its 
 | [AISearchBehaviour](../assets/scripts/ai/REFERENCE.md#aisearchbehaviour) | [ai](../assets/scripts/ai/README.md) | AIBehaviourBase | Hunts around where an enemy it became certain of was last seen: "I know you were here". |
 | [AISearchDefinition](../assets/scripts/ai/REFERENCE.md#aisearchdefinition) | [ai](../assets/scripts/ai/README.md) | AIBehaviourDefinition | The settings of a Search behaviour ([AISearchBehaviour]), shared by every pawn whose Search uses it. |
 | [AISenseBase](../assets/scripts/ai/REFERENCE.md#aisensebase) | [ai](../assets/scripts/ai/README.md) | Node | The base for one AI sense, such as sight: notices other pawns and writes what it found into memory. |
+| [AISenseBatch](../assets/scripts/ai/REFERENCE.md#aisensebatch) | [ai](../assets/scripts/ai/README.md) | RefCounted | The AI batcher's sense phase: every batched pawn's sensing passes due this tick, run in one C++ call. |
 | [AISensingManager](../assets/scripts/ai/REFERENCE.md#aisensingmanager) | [ai](../assets/scripts/ai/README.md) | Node | Runs a pawn's AI senses on their turn, and finds the other-team pawns they may notice. |
 | [AIStateBase](../assets/scripts/ai/REFERENCE.md#aistatebase) | [ai](../assets/scripts/ai/README.md) | Node | The base for one AI state, such as Idle, Alert or Combat: "what situation am I in". |
 | [AIStateManager](../assets/scripts/ai/REFERENCE.md#aistatemanager) | [ai](../assets/scripts/ai/README.md) | Node | Picks the pawn's current AI state: the highest-priority state whose prerequisites hold. |

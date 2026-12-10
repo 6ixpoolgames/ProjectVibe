@@ -82,6 +82,22 @@ func get_range() -> float:
 	return sight_range
 
 
+## [constant AISenseBase.BatchKind.SIGHT] for a SightSense itself; [constant AISenseBase.BatchKind.NONE] for a subclass.
+func batch_kind() -> AISenseBase.BatchKind:
+	return AISenseBase.BatchKind.SIGHT if get_script() == SightSense else AISenseBase.BatchKind.NONE
+
+
+## Its settings in the sensing job's order, for the AI batcher's call ([AISenseBatch]), as a pass reads them.
+func batch_settings() -> PackedFloat64Array:
+	return _settings_now()
+
+
+## Which way the eyes face now, as a yaw (a refresh's, for the AI batcher's call): the player's look, else where the AI was told to
+## look, else the body's.
+func eye_yaw() -> float:
+	return _eye_yaw()
+
+
 ## Checks every candidate here, with this sense's rule, and hands memory what it saw.
 func full_pass(candidates: Array[Pawn], tick: int) -> void:
 	_check_all(candidates, tick)

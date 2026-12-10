@@ -19,6 +19,7 @@
 #include <godot_cpp/classes/ref.hpp> // godot-cpp 10: Ref<T> isn't pulled in by ref_counted.hpp
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
@@ -62,6 +63,10 @@ public:
 	size_t find_slots(const Vector3 &origin, double radius, int64_t own_team, int64_t exclude_slot, size_t max_results,
 			std::vector<std::pair<double, uint32_t>> &found) const;
 
+	// For diagnostics (PerfScopes): the main thread's time in the grid since the last call, and starts afresh. [rebuild µs, rebuilds,
+	// query and find_touching µs, their calls]. Workers' find_slots aren't counted (they run off the main thread).
+	PackedInt64Array take_timings();
+
 protected:
 	static void _bind_methods();
 
@@ -75,6 +80,8 @@ private:
 	double _cell_size = 8.0;
 	int64_t _built_version = -1; // the table's version the cells were built from
 	navcore::ChangeGuard _change_guard;
+	// take_timings()'s counts, in nanoseconds, so a build of a few µs isn't rounded away.
+	int64_t _build_ns = 0, _builds = 0, _query_ns = 0, _queries = 0;
 };
 
 } // namespace godot

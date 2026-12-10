@@ -197,6 +197,16 @@ func writes_natively() -> bool:
 	return _writer != null and use_native_writer
 
 
+## Memory's C++ half (an AIMemoryWriter), or null: the AI batcher's call writes through it ([AISenseBatch]).
+func native_writer() -> Object:
+	return _writer
+
+
+## Tells the table the match's tick rate if it changed, as every write does first; the AI batcher calls it before its call writes.
+func follow_tick_rate() -> void:
+	_follow_tick_rate()
+
+
 ## How many entries there are.
 func entry_count() -> int:
 	return table.row_count()
