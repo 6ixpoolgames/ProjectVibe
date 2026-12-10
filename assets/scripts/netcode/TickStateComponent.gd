@@ -343,6 +343,18 @@ func round_position(value: Vector3) -> Vector3:
 	return StateEncoding.quantize(value, encoding)
 
 
+## A velocity rounded the way the recording rounds the entity's own "velocity" entry, for code that sets velocity itself mid-tick
+## (Pawn's move by physics) so others reading it before the commit see what's recorded.
+## [br]Returned as is with no such entry (or one on a part), an unsettled encoding, or rounding off.
+func round_velocity(value: Vector3) -> Vector3:
+	if not quantize_each_tick or _velocity_index < 0 or _states[_velocity_index].node_path != "":
+		return value
+	var encoding := _states[_velocity_index].encoding
+	if encoding == StateEncoding.AUTO:
+		return value
+	return StateEncoding.quantize(value, encoding)
+
+
 # --- Called by the tick driver -----------------------------------------------------------------
 
 ## After every entity's input phase, before anything simulates.

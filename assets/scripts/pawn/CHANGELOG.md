@@ -15,6 +15,10 @@ None at the moment.
 
 
 
+## 2026-12-10
+
+- **A move by physics is rounded as it ends** (`Pawn._move_with_physics`): position and velocity, as the tick's commit would round them (`TickStateComponent.round_position`, new `round_velocity`), instead of only at the commit. Why: the mass battle's determinism check failed about 1 run in 10 with a crowd pawn's velocity 1 mm/s apart for a few ticks while its position agreed (seen: `swordsman_15` from tick 795), labelled a MISMATCH, not a physics move. Jolt's `move_and_slide` answer can differ below a millimetre from run to run (contact order); the recording rounds that away, but other pawns read the moved pawn before the commit (the crowd mover's separation reads a physics-moved pawn from its node, hits run after simulate, a Follow reads its target), so the sub-millimetre difference reached their velocity (60 times larger per tick, so it crossed a millimetre-per-second rounding step often). Proved by nudging every physics move by 2 micrometres on every 50th tick: before, 3 of 4 differing runs were MISMATCHes on a crowd pawn's velocity alone (as in the flake); after, none, only differences starting at a physics move that rounds a millimetre apart (state store changelog). Rounding earlier changes nothing a commit didn't already do to the pawn itself; the same as `finish_move` and `teleport` already did for position.
+
 ## 2026-12-08
 
 - **`Pawn.ai_run_order(tick)`** (AI batcher round 1): for the AI batch runner, which runs before any pawn's input: if this pawn's AI step would run in its own input this tick (registered, due, its load step worked out as its input would, alive, its AI runs here), its place in the tick driver's order, else -1. The pawn's AI step finishes in its own input turn as before (ai/CHANGELOG.md).

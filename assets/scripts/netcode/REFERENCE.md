@@ -571,6 +571,9 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `round_position(value: Vector3) -> Vector3`: A position rounded the way the recording rounds the "position" entry, for code that sets position itself (CrowdMover, pawn spec 8.22) so a still pawn stays still.
   
   Returned as is with no position entry, an unsettled encoding, or rounding off.
+- `round_velocity(value: Vector3) -> Vector3`: A velocity rounded the way the recording rounds the entity's own "velocity" entry, for code that sets velocity itself mid-tick (Pawn's move by physics) so others reading it before the commit see what's recorded.
+  
+  Returned as is with no such entry (or one on a part), an unsettled encoding, or rounding off.
 - `_tick_capture_input(tick: int) -> void`: After every entity's input phase, before anything simulates.
 - `_tick_record(tick: int) -> void`: After simulating: saves custom state (save_state). Everything else is recorded by the store's commit, which runs next.
 - `_store_gather(handle: int, tick: int) -> void`: Called by the tick driver for a tick the store couldn't read by itself (an entry not matched yet, or a node gone): gathers the row in GDScript, with MISSING for what isn't there, then tries to hand the reading back to the store.

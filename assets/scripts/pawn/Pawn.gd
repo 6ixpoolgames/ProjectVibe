@@ -536,6 +536,13 @@ func _move_with_physics() -> void:
 		CrowdMover.current.note_moved(self) # the store's last frame has it a tick behind now
 	velocity /= factor
 	grounded = is_on_floor()
+	if _tick_state:
+		# Rounded now, as this tick's commit will round them, not only at the commit. Jolt's answer can differ below a millimetre from
+		# run to run (the order it reports contacts in), which the rounded recording hides, but other pawns read this one before the
+		# commit: the crowd mover's separation, hits after simulate, a Follow. On unrounded values their own velocities parted by
+		# a millimetre a second while every recorded value of this pawn agreed.
+		position = _tick_state.round_position(position)
+		velocity = _tick_state.round_velocity(velocity)
 
 
 ## Its mover moved this pawn to at, over seconds: it stands there on the ground, its velocity is what it really moved (as

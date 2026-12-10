@@ -18,6 +18,9 @@
 # run, and its depenetration depends on it, so that is engine noise, not ours. Any other first difference is a mismatch: exit 1, and
 # the first such run is played again with a dump to name the values. The run scene writes the physics moves to PATH.physics
 # (CrowdMover.moved_by_physics_last_tick); --compare classifies too when both files have one beside them.
+# Claude 2026-12-10, later: a first difference where some entities moved by physics on that very tick and others didn't counts as a
+# physics move too: pawns read a physics-moved pawn later in the same tick (crowd separation, hits), so a millimetre's difference in
+# it reaches them that tick. The others are named "(the same tick, read from it)".
 # Claude 2026-11-23: --compare A.bin B.bin compares two fingerprint files made elsewhere (another machine or platform, each written by
 # the run scene with --out=PATH, its .names file beside it) and names the first difference, without running anything.
 # Claude 2026-12-10: the dump is read split on "\n" only; splitlines() also split rows whose values hold \r, \v or \f (ability cue
@@ -116,14 +119,19 @@ MISMATCH = "mismatch"
 
 def classify(tick, handles, moves_a, moves_b):
     """(PHYSICS or MISMATCH, the differing handles that didn't move by physics). PHYSICS when every entity that differs at the first
-    differing tick moved by physics on that tick or the one before, in either run (Claude 2026-12-10)."""
+    differing tick moved by physics on that tick or the one before, in either run (Claude 2026-12-10).
+    Claude 2026-12-10, later: also PHYSICS when some of them moved by physics on that very tick and the rest didn't: a physics move
+    that lands a millimetre apart is read by other pawns later in the same tick (the crowd mover's separation, which runs last; hits,
+    after simulate), so their first difference is the same tick's, downstream of it. The others are still returned, to be named."""
     if moves_a is None or moves_b is None or not handles or not all(isinstance(h, int) for h in handles):
         return MISMATCH, list(handles)
     moved = set()
+    moved_now = set()
     for moves in (moves_a, moves_b):
         moved |= moves.get(tick, set()) | moves.get(tick - 1, set())
+        moved_now |= moves.get(tick, set())
     others = [h for h in handles if h not in moved]
-    return (PHYSICS if not others else MISMATCH), others
+    return (PHYSICS if not others or any(h in moved_now for h in handles) else MISMATCH), others
 
 
 def describe(kind):
@@ -167,7 +175,7 @@ def compare_files(path_a, path_b, show):
     later = sum(1 for t in a if t in b and a[t][:2] != b[t][:2])
     print("  %d of %d ticks differ in all." % (later, len(a)))
     kind, others = classify(tick, handles, read_physics_moves(path_a), read_physics_moves(path_b))
-    print("  %s%s" % (describe(kind), "" if kind == PHYSICS else " (%d differing entities not moved by physics then)" % len(others)))
+    print("  %s%s" % (describe(kind), " (%d differing entities not moved by physics then)" % len(others) if others else ""))
     return 3 if kind == PHYSICS else 1
 
 
@@ -212,7 +220,8 @@ def main():
         differing.append((n, tick, handles, kind, others, fingerprints))
         print("  run %d against run 1: differs from tick %d, %s" % (n, tick, describe(kind)))
         for handle in handles[:args.show]:
-            print("      entity %s%s" % (entities.get(handle, handle), "" if handle in others else " (moved by physics)"))
+            note = " (moved by physics)" if handle not in others else (" (the same tick, read from it)" if kind == PHYSICS else "")
+            print("      entity %s%s" % (entities.get(handle, handle), note))
         if tick in first and tick in fingerprints:
             print("      columns: %s" % ", ".join(differing_columns(first, fingerprints, tick, labels)))
     groups = sorted(outcomes.values(), key=lambda runs: runs[0])
