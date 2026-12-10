@@ -9,6 +9,11 @@ Save and load is this folder: `SaveGame` (saving, loading and the file format). 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-10
+
+- **The AI's first-think wait is saved** (the AI changelog has how): save_load_selftest spawns a unit in play, saves while it waits to think, plays past the wait, loads, and checks the wait and the tick it waited from come back as saved, and that its AI doesn't think before then.
+
+
 ## 2026-12-04
 
 - **Format 2**: saved state uses the codec's protocol 9, where int arrays of up to 255 slots have their own compact encoding. Version 1 saves still load (their arrays are in Godot's encoding, which the reader still knows).

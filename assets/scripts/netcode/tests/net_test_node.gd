@@ -8,6 +8,8 @@
 ##   --latency=50 --jitter=10 --loss=0.05     one-way fake network conditions for this machine's sending
 ##   --mode=seek|strafe|shoot|lead|idle       what this machine's pawn does (see NetTestPawn.gd)
 ##   --delay=2           client: wait this long before joining
+##   --server-ready=<file> --launch-index=1   from NetRun: the server writes the file once listening; a client's clock starts, and
+##                       it joins, that many SERVER_READY_GAPs after (NetRun.server_ready_for). Claude 2026-12-10
 ##   --leave-after=4     client: leave after this long
 ##   --gravity=20        changes a physics setting on this machine, which should also get it refused
 ##   --garbage           client: also sends broken packets, and input for a pawn it doesn't own
@@ -80,6 +82,8 @@ var measure_from_tick := -1
 var result: Dictionary = {"joined": false, "refused": "", "spawned": [], "despawned": [], "disconnected": false}
 var _left := false
 var _finished := false
+var _waiting_for_server := false # a client before the server is listening (NetRun.server_ready_for)
+var _waiting_since_msec := 0
 var _next_slot := 0
 var _shoved := false
 var _garbage_sent := false
@@ -206,7 +210,23 @@ func _ready() -> void:
 		if error != OK:
 			result["refused"] = "host failed: %d" % error
 			_finish()
-	elif not settings.has("delay"):
+		else:
+			NetRun.say_server_ready(settings) # Claude 2026-12-10: listening now, so clients may join (NetRun)
+	else:
+		# Claude 2026-12-10: a client's clock starts, and it joins, once the server is listening (NetRun.server_ready_for).
+		_waiting_since_msec = Time.get_ticks_msec()
+		_waiting_for_server = true
+		_start_when_server_ready()
+
+
+# Claude 2026-12-10: a client waits for the server's ready file (NetRun), then starts its clock (everything timed by elapsed seconds
+# counts from here) and joins, unless it joins after a delay.
+func _start_when_server_ready() -> void:
+	if not NetRun.server_ready_for(settings, _waiting_since_msec):
+		return
+	_waiting_for_server = false
+	started_usec = Time.get_ticks_usec()
+	if not settings.has("delay"):
 		_join()
 
 
@@ -224,6 +244,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _waiting_for_server:
+		_start_when_server_ready()
+		if _waiting_for_server:
+			return
 	var elapsed := (Time.get_ticks_usec() - started_usec) / 1000000.0
 	if settings.has("hitch") and elapsed >= 3.0:
 		var parts := String(settings["hitch"]).split(":")

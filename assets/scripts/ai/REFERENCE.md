@@ -746,7 +746,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `decision_interval_ticks: int` = `15`: How often the AI decides, in ticks at 60 a second (15: four times a second). Each pawn is offset by its own number, so a crowd doesn't all decide on one tick. Some events wake a decision early (pawn spec 10.9).
 - `random_seed: int` = `0`: Part of every random number this AI uses, with the match seed; entity numbers still make two pawns differ.
 - `interval_floor_ticks: int` = `0`: The fewest ticks (at 60 a second) between this AI's sensing passes, refreshes and regular decisions, whatever their own intervals say: each keeps its own interval when that's longer. 0 (the default): none. The SignificanceManager sets it from how much the pawn matters now (far from every viewer, or the game overloaded), so far-off pawns sense and decide less often (scaling spec 7.1).
-- `first_think_tick: int` = `-1`: The AI doesn't think before this tick (-1: no wait), set by `wait_to_think()`.
+- `first_think_tick: int` = `-1`: The AI doesn't think before this tick (-1: no wait), set by `wait_to_think()`. A tick deadline in the pawn's state (pushed, server only), so a save made during the wait keeps it and a load restores it as it was.
 - `batched: bool` = `true`: Whether this pawn's AI runs in the game's [`AIBatchRunner`](#aibatchrunner), when it has one (on by default): its phases run with every other batched pawn's, and its decision in one C++ call with theirs. Off: it runs its own step, from its pawn's input, as with no runner. Switch it any time; it takes effect at the next tick. A pawn that decides in GDScript stays in the batch, but decides on its own there.
 - `batch_ran_tick: int` = `-1`: The tick the [`AIBatchRunner`](#aibatchrunner) last ran this AI's step: `run_ai()` does nothing on it.
 - `batch_reach: int` = `2`: How far this tick's step goes, for the [`AIBatchRunner`](#aibatchrunner)'s phases (`think_inbox()`).
@@ -1082,6 +1082,10 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 - `scheduled_rate: int` = `-1`
 - `batch_senses: AISenseBase[]` = `[]`: For the AI batcher ([`AISenseBatch`](#aisensebatch)): the senses that do something on passes, in tree order, and each one's `AISenseBase.BatchKind`. Filled when ready.
 - `batch_kinds: int[]` = `[]`
+
+### Constants
+
+- `FALLBACK_MAX_RESULTS = 64`: The physics fallback (no C++ grid) asks for at least this many hits before keeping the nearest `max_candidates`.
 
 ### Functions
 

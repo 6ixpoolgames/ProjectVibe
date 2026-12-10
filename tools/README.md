@@ -35,7 +35,7 @@ A headless Godot running with nobody holding the lock (someone not using it) cou
 
 **The logbook** (`.git/test_runs/logbook.md`) gets a line as each run starts and ends: who, mode, what, the result, how long, and the tree it ran on (commit plus a hash of every uncommitted change). `python tools/test_lock.py recent [suite]` marks runs made on the tree as it is now, so a suite another instance just passed on these exact files needn't run again.
 
-**Messages:** `note "text"` for everyone, `note --to <name> "text"` for one instance; `inbox` shows what's new for you and marks it read. A run that takes the lock prints your unread messages as it starts.
+**Messages:** `note --need fyi "text"` for everyone, `note --to <name> --need ask --by "<when>" "text"` for one instance wanting a reply (every message says what it needs; owner decisions go on department cards, and `note` refuses them); `inbox` shows what's new for you and marks it read. A run that takes the lock prints your unread messages as it starts.
 
 **Who's here:** `hello --doing "what you're on"` says you're active (every command also counts as a heartbeat); `who` lists the instances, what each worktree changes since `master`, and any file changed in more than one worktree, a merge conflict coming.
 

@@ -22,6 +22,7 @@ func _ready() -> void:
 	_arena._start_offline()
 	await _ticks(300)
 	await _test_round_trip()
+	await _test_first_think_wait()
 	await _test_frozen_and_owned()
 	_test_broken_files()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
@@ -81,6 +82,53 @@ func _test_round_trip() -> void:
 	_check(NetworkSession.get_next_entity_id() >= int(header.get("next_entity_id", 0)), "and new ids carry on after the saved ones")
 	await _ticks(60)
 	_check(TickDriver.tick == tick + 60, "the game plays on from there")
+
+
+# Claude 2026-12-10: a pawn spawned in play waits a few ticks before its AI first thinks (SpawnManager.setup_window_ticks); a save made
+# in that wait keeps it, and a load restores the same deadline (and the tick it waited from), so the AI doesn't think early.
+func _test_first_think_wait() -> void:
+	var near: Pawn = null
+	for entity: NetworkEntity in NetworkSession.get_entities():
+		var unit := entity.get_parent() as Pawn
+		if unit and unit.definition and unit.ai and not unit.is_dead():
+			near = unit
+			break
+	var can_spawn := near != null and GameMode.spawn_manager != null and GameMode.spawn_manager.setup_window_ticks > 0
+	_check(can_spawn, "(a unit to spawn beside, and a spawn manager with a setup window)")
+	if not can_spawn:
+		return
+	var spawned := GameMode.spawn_manager.spawn_unit_near(near.definition, near.faction, near, 4.0)
+	var waits := spawned != null and spawned.ai != null and spawned.ai.first_think_tick > TickDriver.tick
+	_check(waits, "(a unit spawned in play waits before it thinks)")
+	if not waits:
+		return
+	var id := spawned.get_network_entity().entity_id
+	var first_think := spawned.ai.first_think_tick
+	var waited_from: int = spawned.ai._waited_from
+	await _ticks(1)
+	var still_waiting := TickDriver.tick < first_think and spawned.ai.current_tick == 0
+	_check(still_waiting, "(still waiting at tick %d, until %d)" % [TickDriver.tick, first_think])
+	if not still_waiting:
+		return
+	var tick := TickDriver.tick
+	_check_equal(SaveGame.save_now(PATH, "waiting"), OK, "a save made while a new pawn waits to think is written")
+	await _ticks(first_think - tick + 10)
+	_check(spawned.ai.current_tick >= first_think, "(its AI thought after the wait, before the load)")
+	_check_equal(SaveGame.load_now(PATH), OK, "and loads after its wait ended")
+	var back := NetworkSession.get_entity(id)
+	var ai: AIManager = (back.get_parent() as Pawn).ai if back and back.get_parent() is Pawn else null
+	_check(ai != null, "(the waiting pawn is back)")
+	if ai == null:
+		return
+	_check(ai.first_think_tick == first_think and ai._waited_from == waited_from,
+		"its first-think wait is restored as saved (first think %d, waited from %d; expected %d, %d)" % [ai.first_think_tick, ai._waited_from, first_think, waited_from])
+	var thought_early := false
+	while TickDriver.tick < first_think - 1:
+		await get_tree().physics_frame
+		thought_early = thought_early or ai.current_tick != 0
+	_check(not thought_early, "its AI doesn't think before then")
+	await _ticks(3)
+	_check(ai.current_tick >= first_think, "and thinks from then on (tick %d)" % ai.current_tick)
 
 
 # Saved values compared as the store compares them: the same type and value (floats exactly: both were rounded the same way).

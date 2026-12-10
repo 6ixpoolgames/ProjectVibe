@@ -67,6 +67,9 @@ var _use_job := false # decided once, when ready
 var _batch_forms := false # every sense has a batch form (AISenseBase.batch_kind), decided when ready
 var _asked_for_tick := -1 # the tick at whose end this manager last asked the job, so it asks once
 var _sight: SightSense = null # the first sight sense, which the job serves
+## The physics fallback (no C++ grid) asks for at least this many hits before keeping the nearest [member max_candidates].
+const FALLBACK_MAX_RESULTS := 64
+
 var _candidates: Array[Pawn] = [] # reused every pass
 var _job_candidates_tick := -1 # the tick _candidates holds the job's candidates for (job_candidates), -1: not fetched
 # The two intervals at the match's tick rate, worked out once (and again when the rate or a setting changes), so a tick's schedule
@@ -393,10 +396,20 @@ func _find_candidates(tick: int) -> void:
 	_query.transform = Transform3D(Basis.IDENTITY, pawn.global_position)
 	_query.collision_mask = candidate_mask
 	_query.collide_with_areas = false
-	for hit in pawn.get_world_3d().direct_space_state.intersect_shape(_query, max_candidates):
+	# Jolt returns a query's hits in an order that can change from run to run (its docs say to sort them yourself), and a capped
+	# query keeps whichever came first. So ask for more than needed, then keep the nearest max_candidates, ties by entity number:
+	# the same pawns, in the same order, as the grid's query.
+	var found: Array[Pawn] = []
+	for hit in pawn.get_world_3d().direct_space_state.intersect_shape(_query, maxi(max_candidates * 4, FALLBACK_MAX_RESULTS)):
 		var other := hit.collider as Pawn
 		if other and other != pawn and other.team != pawn.team:
-			_candidates.append(other)
+			found.append(other)
+	var here := pawn.global_position
+	found.sort_custom(func(a: Pawn, b: Pawn) -> bool:
+		var da := here.distance_squared_to(a.global_position)
+		var db := here.distance_squared_to(b.global_position)
+		return da < db if da != db else a.entity_number() < b.entity_number())
+	_candidates.assign(found.slice(0, max_candidates))
 
 
 # True when no pawn anywhere is on another team, from the TeamRegistry module. Without the module, sensing looks every time.
