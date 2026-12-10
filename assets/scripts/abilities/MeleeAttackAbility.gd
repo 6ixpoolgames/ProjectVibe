@@ -14,6 +14,8 @@ extends AbilityBase
 var _melee: MeleeAttackDefinition = null
 var _warn_query: PhysicsShapeQueryParameters3D = null # the target warning's query and sphere, made once and reused
 var _warn_excluded := RID() # the body the query leaves out (its pawn's)
+## The most pawns one swing's warning reaches: more than a crowd puts in reach, so none is cut by Jolt's run-dependent order.
+const WARN_MAX_RESULTS := 64
 
 # Its settings, read from its definition (ability spec 3). Writing one is for a script's _init(); see AbilityBase._set.
 
@@ -160,7 +162,9 @@ func _warn_targets() -> void:
 	var facing := Vector3(-sin(hit_yaw), 0.0, -cos(hit_yaw))
 	var widest := deg_to_rad(_melee.sweep_degrees * 0.5 + 30.0)
 	var now: int = TickDriver.tick
-	for found in pawn.get_world_3d().direct_space_state.intersect_shape(query, 16):
+	# Each pawn found is warned on its own, so their order doesn't matter; but past the cap, which are kept depends on Jolt's
+	# run-dependent order, so the cap is above what a crowd puts in reach.
+	for found in pawn.get_world_3d().direct_space_state.intersect_shape(query, WARN_MAX_RESULTS):
 		var other := found.collider as Pawn
 		if other == null or TeamRegistry.is_friendly(pawn.team, other.team) or other.is_dead():
 			continue

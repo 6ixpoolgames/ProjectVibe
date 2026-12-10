@@ -40,9 +40,24 @@ var interval_floor_ticks := 0:
 		if sensing_manager:
 			sensing_manager.intervals_changed()
 
-## The AI doesn't think before this tick (-1: no wait), set by [method wait_to_think].
-var first_think_tick := -1
-var _waited_from := -1 # the first tick it waited ([method wait_to_think]), until its first step after the wait
+## The AI doesn't think before this tick (-1: no wait), set by [method wait_to_think]. A tick deadline in the pawn's state (pushed,
+## server only), so a save made during the wait keeps it and a load restores it as it was.
+var first_think_tick := -1:
+	set(value):
+		first_think_tick = value
+		if _tick_state:
+			_tick_state.push_value(_first_think_key, value)
+# The first tick it waited (wait_to_think), until its first step after the wait; in the pawn's state beside first_think_tick, since that
+# step covers the ticks from it.
+var _waited_from := -1:
+	set(value):
+		_waited_from = value
+		if _tick_state:
+			_tick_state.push_value(_waited_from_key, value)
+# The pawn's TickStateComponent and the two entries' keys there, set by _register_saved_state.
+var _tick_state: TickStateComponent = null
+var _first_think_key := ""
+var _waited_from_key := ""
 var _covered := 0 # the ticks this step covers past a wait, worked out by think_inbox for the phases after it
 
 ## Whether this pawn's AI runs in the game's [AIBatchRunner], when it has one (on by default): its phases run with every other batched
@@ -151,6 +166,24 @@ func _ready() -> void:
 		abilities.hit_arrived.connect(note_hit)
 	if AIBatchRunner.active and pawn and pawn.ai == self:
 		AIBatchRunner.active.join(self)
+	_register_saved_state()
+
+
+# The first-think wait goes in the pawn's state, pushed (recorded only when it changes, which is at a spawn and at the first step after)
+# and server only (no client runs the AI), so saves keep it ([SaveGame]). Every machine registers the same entries: the join check
+# compares them. The AI never rolls back (only clients do, and they don't run it), so a load of these is a save's, or the same value.
+func _register_saved_state() -> void:
+	if pawn == null or pawn.ai != self:
+		return
+	for child in pawn.get_children():
+		if child is TickStateComponent:
+			var path := String(pawn.get_path_to(self))
+			_first_think_key = "%s:first_think_tick" % path
+			_waited_from_key = "%s:_waited_from" % path
+			var entries: Array[String] = [_first_think_key + " pushed server_only", _waited_from_key + " pushed server_only"]
+			if child.add_state_properties(entries):
+				_tick_state = child
+			return
 
 
 func _exit_tree() -> void:

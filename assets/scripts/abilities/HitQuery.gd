@@ -9,6 +9,8 @@ extends RefCounted
 
 
 static var _query: PhysicsShapeQueryParameters3D = null # the physics fallback's, kept between calls
+## The most hits one sphere of the physics fallback takes: more than a crowd puts in one, so none is cut by Jolt's order.
+const MAX_RESULTS := 64
 
 
 ## The pawns these spheres touch on this tick, nearest the first centre first. The attacker is left out unless include_attacker. With
@@ -33,14 +35,20 @@ static func touching(centres: PackedVector3Array, radius: float, tick: int, atta
 	var along_of := {}
 	var start := centres[0]
 	var path := centres[centres.size() - 1] - start
+	var number_of := {}
 	for thing: Object in found:
 		var pawn := thing as Pawn
 		if pawn == null or (pawn == attacker and not include_attacker) or along_of.has(pawn):
 			continue
 		along_of[pawn] = (pawn.global_position - start).dot(path)
+		number_of[pawn] = pawn.entity_number()
 		out.append(pawn)
+	# Physics (Jolt) gives a query's hits in an order that changes from run to run, and sort_custom isn't stable, so pawns the same
+	# distance along tie-break on their entity number: the same on every machine and in every replay (never RIDs or instance ids,
+	# which follow creation history).
 	if out.size() > 1:
-		out.sort_custom(func(a: Pawn, b: Pawn) -> bool: return along_of[a] < along_of[b])
+		out.sort_custom(func(a: Pawn, b: Pawn) -> bool:
+			return along_of[a] < along_of[b] or (along_of[a] == along_of[b] and number_of[a] < number_of[b]))
 	return out
 
 
@@ -80,7 +88,9 @@ static func _plain_spheres(centres: PackedVector3Array, radius: float, leave_out
 	query.exclude = [leave_out.get_rid()] if leave_out else []
 	for centre in centres:
 		query.transform = Transform3D(Basis.IDENTITY, centre)
-		for hit in world.direct_space_state.intersect_shape(query, 8):
+		# Room for every pawn a sphere can touch in a crowd: past the cap, which hits are kept depends on Jolt's run-dependent order.
+		# touching() puts them in a stable order afterwards.
+		for hit in world.direct_space_state.intersect_shape(query, MAX_RESULTS):
 			if hit.collider is Pawn and not found.has(hit.collider):
 				found.append(hit.collider)
 	return found

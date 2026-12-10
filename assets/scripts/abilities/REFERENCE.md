@@ -110,6 +110,8 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 
 - `make_default_definition() -> AbilityDefinition`: The definition a new node of this kind runs with: a new definition of the kind's class, with its defaults. Each kind overrides it.
 - `prepare_settings() -> AbilityDefinition`: Works out `settings` from `definition`: its kind's defaults with none, or with one of another kind (warning). Settings written on the node (a script's _init(), old scene values, `make_definition_unique()`) go into a variant of its own on top. The manager calls it as it collects its abilities; reading a setting before then calls it too. Returns the settings.
+- `ensure_settings() -> AbilityDefinition`: Its settings, worked out only if they aren't yet, or its definition changed since (`prepare_settings()`). Every other change (its own settings written, `use_definition()`) works them out at once. The manager calls it as it gathers its abilities.
+- `kind_layout() -> AbilityBase.KindLayout`: Its kind's layout ([`KindLayout`](https://docs.godotengine.org/en/stable/classes/class_kindlayout.html)), found by `collect_steps()`; null when it has settings or steps of its own.
 - `use_definition(new_definition: AbilityDefinition) -> void`: Gives it another definition while playing (a weapon swap), and has the manager work out its masks and lists again. What rolls back was decided when the pawn started, so a definition that turns on a timer this ability didn't have won't roll it back.
 - `make_definition_unique() -> AbilityDefinition`: Gives it settings of its own, on top of its definition, which this node alone uses: Godot's "Make Unique", while playing. Its settings can be written after that. For prototyping and tests; a shipped game uses another definition.
 - `has_own_settings() -> bool`: True if it has settings of its own on top of its definition (`make_definition_unique()`, its script's _init(), or values a scene sets on the node), not only the shared ones.
@@ -166,6 +168,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `has_hit(target: Pawn) -> bool`: True if this run of the ability has already hit this pawn.
 - `note_hit_key(key: int) -> bool`: Notes that this run hit the pawn with this key (`Pawn.entity_number()`). False, with a warning once, if the run has hit `MAX_HITS_PER_RUN` already: then the pawn isn't hit.
 - `hit_definition() -> HitDefinition`: Who its hits may hit and what they do now: one swapped in while playing, else its definition's, else a hit on enemies.
+- `hit_swapped() -> bool`: True while a hit definition swapped in (`use_hit_definition()`) stands in for its definition's.
 - `use_hit_definition(hit: HitDefinition) -> void`: Swaps who its hits may hit and what they do, while playing (an empowered state); null goes back to its definition's.
 - `land_hit(target: Pawn, direction: Vector3, at_tick: int, _at: Vector3, with: HitDefinition = null) -> HitInfo`: The one place a hit is applied (ability spec 13.1): a [`HitInfo`](#hitinfo) with the effects of `with` (null: `hit_definition()`), delivered to the target, whose hit ability decides what it does; then `hit_landed`. Override it for an ability's own rules (damage falling off with distance), calling `super()`.
 - `get_hit_run() -> HitRun`: Its swing's record of this run: whom it hit and what it met. Made the first time it's asked for; cleared as the ability starts.
@@ -385,6 +388,10 @@ Which pawns a hit volume touches this tick: one question for a swing's sweep and
 
 Spheres of one radius along a path (no more than half a radius apart, so nothing is skipped) against the pawns' capsules, nearest the path's start first. Inside: the C++ pawn grid, physics without it, and lag compensation when the attacker saw other pawns in the past. The history query and one batched call a tick for every volume come in here later, so melee and projectiles get them at once.
 
+### Constants
+
+- `MAX_RESULTS = 64`: The most hits one sphere of the physics fallback takes: more than a crowd puts in one, so none is cut by Jolt's order.
+
 ### Functions
 
 - `touching(centres: PackedVector3Array, radius: float, tick: int, attacker: Pawn, view_ticks_behind: float = 0.0, include_attacker: bool = false) -> Pawn[]` *(static)*: The pawns these spheres touch on this tick, nearest the first centre first. The attacker is left out unless include_attacker. With view_ticks_behind above 0 and a session, as the attacker saw them (lag compensation).
@@ -498,6 +505,10 @@ A [`KnockbackEffector`](../effects/REFERENCE.md#knockbackeffector) sends it to t
 A melee swing: an action bound to &"primary", built from steps.
 
 A swing is a [`WindupStep`](#windupstep) with a [`TurnToFaceStep`](#turntofacestep) beside it, a [`MeleeSweepStep`](#meleesweepstep) (the hit window), then an [`ApplyEffectStep`](#applyeffectstep) (its combo window) and a [`WaitStep`](#waitstep) for recovery. With no [`AbilityStep`](#abilitystep) children of its own it makes those from the settings below, about 0.4 s with the defaults; place steps of your own for another pattern (these settings then only matter for `attack_range`, the AI's reach, and `warns_targets`). It locks out movement and other combat; Dash cancels it, Sprint and Jump don't. Hits happen on the server only, during the sweep, and a replay never hits again. What a hit does is its hit definition's effects (`AbilityDefinition.hit`), not the swing itself. Design: pawn spec 8.6, 8.9, 8.20.
+
+### Constants
+
+- `WARN_MAX_RESULTS = 64`: The most pawns one swing's warning reaches: more than a crowd puts in reach, so none is cut by Jolt's run-dependent order.
 
 ### Functions
 

@@ -190,6 +190,8 @@ Conditions are asked about the host. A host whose steps write a pawn's input als
 ### Functions
 
 - `build(new_steps: Step[], source: TimelineEntry[]) -> void`: Works out the entries from these steps and source entries (empty: the steps one after another in tree order) and checks them once: entries naming a step it doesn't have, an "after" naming no entry, labels used twice, and entries that follow each other in a loop. Then each step's `Step.setup()`.
+- `make_plan() -> StepTimeline.Plan`: What `build()` worked out from the entries and the steps' names, without the steps themselves: for every timeline of one kind (the same entries, and steps of the same names and classes), so the next is built from it with `build_from_plan()`, skipping the checks and lookups. Shares its lists with the timeline, which only reads them. Valid at the tick rate it was made at.
+- `build_from_plan(new_steps: Step[], plan: StepTimeline.Plan) -> void`: Builds it as `build()` would for these steps, from a plan another timeline of the same kind made (`make_plan()`): the steps must have the names and classes, in order, of that timeline's. Then each step's `Step.setup()`.
 - `has_steps() -> bool`: True if it has steps.
 - `begin(start_tick: int) -> void`: A run begins on this tick: clears the state and starts the entries due at once.
 - `run(dt: float, elapsed: int) -> int`: Every tick of a run, covering `elapsed` ticks (more than 1 for a pawn on a load step): ticks each running step in entry order, then starts the entries whose rules now hold. A step done or released starts what follows it; one that fails stops them all.

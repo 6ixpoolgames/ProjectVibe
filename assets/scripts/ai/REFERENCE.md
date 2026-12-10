@@ -220,11 +220,7 @@ A child of the pawn's [`AIBehaviourManager`](#aibehaviourmanager), which only ju
 
 Picks and runs the pawn's AI behaviour, judging between its behaviours by score.
 
-A component of the pawn's AIManager (added by PawnInitializer, or the game's AI brain) with its [`AIBehaviourBase`](#aibehaviourbase) nodes as children. At each decision
-it checks whether the running behaviour may be replaced, drops behaviours that fail a hard rule, works out each one's result (its
-score with behaviour modifiers, plus jitter), and walks them highest first until one is available; between decisions only the
-running behaviour's tick runs. Behaviours are kept sorted by name (the fixed order), never by the order added. Outside code only
-talks to the manager:
+A component of the pawn's AIManager (added by PawnInitializer, or the game's AI brain) with its [`AIBehaviourBase`](#aibehaviourbase) nodes as children. At each decision it checks whether the running behaviour may be replaced, drops behaviours that fail a hard rule, works out each one's result (its score with behaviour modifiers, plus jitter), and walks them highest first until one is available; between decisions only the running behaviour's tick runs. Behaviours are kept sorted by name (the fixed order), never by the order added. Outside code only talks to the manager:
 
 ```gdscript
 pawn.ai.behaviour_manager.get_running_behaviour()
@@ -232,24 +228,19 @@ pawn.ai.behaviour_manager.add_modifier(charge_shout, self)   # raise melee until
 pawn.ai.behaviour_manager.remove_modifiers(self)
 ```
 
-C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this manager is the backup
-(`decide()`). A game sets its defaults (jitter, ties) on the AI brain it gives every pawn (PawnDefaultsRes.ai_brain).
-Design: pawn spec 10.7, 10.8 and 16.5, scaling spec 6.2.
+C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this manager is the backup (`decide()`). A game sets its defaults (jitter, ties) on the AI brain it gives every pawn (PawnDefaultsRes.ai_brain). Design: pawn spec 10.7, 10.8 and 16.5, scaling spec 6.2.
 
 ### Settings and properties
 
-- `decision_listener: Callable` = `Callable()`: Called after every decision of every pawn: `func(record: AIDecisionRecord, manager: AIBehaviourManager)`. Static, so one
-  listener hears every pawn. For diagnostics and checking another decider (scaling spec 6.2). Empty (default): no record is made.
+- `decision_listener: Callable` = `Callable()`: Called after every decision of every pawn: `func(record: AIDecisionRecord, manager: AIBehaviourManager)`. Static, so one listener hears every pawn. For diagnostics and checking another decider (scaling spec 6.2). Empty (default): no record is made.
 - `order_listener: Callable` = `Callable()`
-- `decides_in: int` = `0`: Where this pawn's decisions are made: C++ (the default) or GDScript. The project setting
-  `AIDeciderBridge.ALL_IN_GDSCRIPT_SETTING` and diagnostics ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)) can move every pawn to GDScript.
+- `decides_in: int` = `0`: Where this pawn's decisions are made: C++ (the default) or GDScript. The project setting `AIDeciderBridge.ALL_IN_GDSCRIPT_SETTING` and diagnostics ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)) can move every pawn to GDScript.
 - `default_score_jitter: float` = `0.0`: The jitter for behaviours whose own score_jitter is -1, in score units. 0: no randomness.
 - `jitter_draw: int` = `0`: When jitter is drawn: at every decision, or once per pawn (a fixed personality). Replayable either way.
 - `randomize_ties: bool` = `false`: On: results that tie are picked between at random (replayably). Off: the fixed order decides.
 - `tie_margin: float` = `0.0001`: Results closer than this count as a tie.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
-- `cpp_decider: AIDeciderBridge` = `null`: Its link to its C++ decider, or null while it decides in GDScript. Made at its first decision, and again when its brain or
-  where it decides changes.
+- `cpp_decider: AIDeciderBridge` = `null`: Its link to its C++ decider, or null while it decides in GDScript. Made at its first decision, and again when its brain or where it decides changes.
 - `modifier_tick: int` = `0`: The tick the behaviour modifiers were last worked out for (`refresh_modifiers()`): what their time curves read.
 - `modifiers_version: int` = `0`: Goes up by one whenever what the behaviour modifiers do to any behaviour changes, so the C++ decider's copy is written again.
 - `enabled_version: int` = `0`: Goes up by one whenever a behaviour is switched on or off (`AIBehaviourBase.enabled`).
@@ -271,54 +262,32 @@ Design: pawn spec 10.7, 10.8 and 16.5, scaling spec 6.2.
 
 ### Functions
 
-- `grant_behaviour(entry: Resource, source: StringName) -> void`: Grants a behaviour from a definition (its kind's script is made and handed it) or a premade scene, by source. In play it waits for
-  the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain.
-  A behaviour already there by its name is replaced (the later grant wins).
+- `grant_behaviour(entry: Resource, source: StringName) -> void`: Grants a behaviour from a definition (its kind's script is made and handed it) or a premade scene, by source. In play it waits for the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain. A behaviour already there by its name is replaced (the later grant wins).
 - `grant_set(behaviours: BehaviourSet, source: StringName) -> void`: Grants every behaviour of a set ([`BehaviourSet`](#behaviourset)) by this source, at the pawn's next AI step.
 - `revoke_set(source: StringName) -> void`: Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
-- `apply_pending(tick: int) -> void`: Applies the grants and revokes waiting since the last AI step that may apply by this tick (one another pawn's AI asked during this
-  tick's AI step waits for the next): the AIManager calls it at the start of each step.
+- `apply_pending(tick: int) -> void`: Applies the grants and revokes waiting since the last AI step that may apply by this tick (one another pawn's AI asked during this tick's AI step waits for the next): the AIManager calls it at the start of each step.
 - `get_running_behaviour() -> AIBehaviourBase`: The behaviour running now, or null.
-- `next_deadline(tick: int) -> int`: The next tick after tick this manager needs to run (for `AIManager.next_deadline()`): the next tick while the running
-  behaviour's steps run or an event woke it; else the soonest of its next tick_interval tick, its wake_at tick and a modifier's
-  deadline. A large number when none is due.
+- `next_deadline(tick: int) -> int`: The next tick after tick this manager needs to run (for `AIManager.next_deadline()`): the next tick while the running behaviour's steps run or an event woke it; else the soonest of its next tick_interval tick, its wake_at tick and a modifier's deadline. A large number when none is due.
 - `get_behaviours() -> AIBehaviourBase[]`: Every behaviour, in the fixed order.
 - `get_behaviour_list() -> AIBehaviourBase[]`: The same list without a copy, for code that reads it often (the C++ decider's bridge). Don't change it.
-- `describe() -> Dictionary`: This brain as plain data: the manager's, the AI context's and each behaviour's settings, in the fixed order. Taken by
-  `AIDecider.add_brain()` and saved by [`AIDecisionRecorder`](https://docs.godotengine.org/en/stable/classes/class_aidecisionrecorder.html). Settings changed during play show in the next call.
-- `placed_decider() -> AIDeciderBridge`: The C++ decider's bridge where this pawn decides in C++, else null, settled first: the first time, and again only when something
-  changes where it decides (its brain, its decides_in, a switch). The state update asks it too, before the decision.
+- `describe() -> Dictionary`: This brain as plain data: the manager's, the AI context's and each behaviour's settings, in the fixed order. Taken by `AIDecider.add_brain()` and saved by [`AIDecisionRecorder`](https://docs.godotengine.org/en/stable/classes/class_aidecisionrecorder.html). Settings changed during play show in the next call.
+- `placed_decider() -> AIDeciderBridge`: The C++ decider's bridge where this pawn decides in C++, else null, settled first: the first time, and again only when something changes where it decides (its brain, its decides_in, a switch). The state update asks it too, before the decision.
 - `place_again() -> void`: Settles where this pawn decides again at its next decision (a pawn joining or leaving the batch runner, or switched batched).
 - `drop_decider() -> void`: Lets go of the C++ decider's row now (the batch runner going); the next decision places the pawn again.
-- `decide(tick: int, record: AIDecisionRecord = null) -> void`: Makes the waiting decision (`AIManager.request_decision()`) and starts what it chose. record: filled in while
-  `decision_listener` is set (null: made here). Twin of C++ `AIDecider`: same steps, a change goes in both.
-- `apply_cpp_choice(slot: int, kept: bool, tick: int, event_priority: int, event_is_normal: bool, record: AIDecisionRecord) -> void`: Starts what C++ chose (its slot, -1 nothing; kept: the interrupt rule kept the running one), as a C++ decision ends: the record
-  filled in (if any) and the switch. C++ has already applied the same switch to its own copy of the state. `decide()` calls it,
-  and the [`AIBatchRunner`](#aibatchrunner) for each pawn its one call decided (the waiting decision cleared first).
+- `decide(tick: int, record: AIDecisionRecord = null) -> void`: Makes the waiting decision (`AIManager.request_decision()`) and starts what it chose. record: filled in while `decision_listener` is set (null: made here). Twin of C++ `AIDecider`: same steps, a change goes in both.
+- `apply_cpp_choice(slot: int, kept: bool, tick: int, event_priority: int, event_is_normal: bool, record: AIDecisionRecord) -> void`: Starts what C++ chose (its slot, -1 nothing; kept: the interrupt rule kept the running one), as a C++ decision ends: the record filled in (if any) and the switch. C++ has already applied the same switch to its own copy of the state. `decide()` calls it, and the [`AIBatchRunner`](#aibatchrunner) for each pawn its one call decided (the waiting decision cleared first).
 - `tick_running(tick: int) -> void`: `AIManager.think()` calls this every tick the AI runs, after any decision. Ticks the running behaviour.
 - `stop_running(reason: String) -> void`: Stops the running behaviour, if any; its exit() gets this reason. Called with "died" when the pawn dies.
-- `inputs_changed() -> void`: Called when a behaviour's conditions change (`AIBehaviourBase.rebuild_conditions()`), so the inputs worked out at each
-  decision are listed again, and C++ gets the new brain.
-- `settings_changed() -> void`: Called when a behaviour's settings change in play (`AIBehaviourBase.use_definition()`): its inputs, the modifiers that count
-  for it (its tags may have changed), its own always-on modifier and C++'s brain are worked out again.
-- `enabled_changed() -> void`: Called when a behaviour is switched on or off (`AIBehaviourBase.enabled`): C++ is told at the next decision, and a running
-  behaviour switched off is replaced at the next AI step (`check_running()`). The brain stays the same.
-- `add_modifier(modifier: AIBehaviourModifier, source: Variant) -> void`: Adds a behaviour modifier (pawn spec 16.5), kept under this source: anything that names it, usually the node or effect that adds
-  it. A source may add several; `remove_modifiers()` takes all of its own away.
+- `inputs_changed() -> void`: Called when a behaviour's conditions change (`AIBehaviourBase.rebuild_conditions()`), so the inputs worked out at each decision are listed again, and C++ gets the new brain.
+- `settings_changed() -> void`: Called when a behaviour's settings change in play (`AIBehaviourBase.use_definition()`): its inputs, the modifiers that count for it (its tags may have changed), its own always-on modifier and C++'s brain are worked out again.
+- `enabled_changed() -> void`: Called when a behaviour is switched on or off (`AIBehaviourBase.enabled`): C++ is told at the next decision, and a running behaviour switched off is replaced at the next AI step (`check_running()`). The brain stays the same.
+- `add_modifier(modifier: AIBehaviourModifier, source: Variant) -> void`: Adds a behaviour modifier (pawn spec 16.5), kept under this source: anything that names it, usually the node or effect that adds it. A source may add several; `remove_modifiers()` takes all of its own away.
 - `remove_modifiers(source: Variant) -> void`: Takes away every behaviour modifier this source added.
-- `get_modifiers() -> Dictionary[]`: The behaviour modifiers now, in the order added: {modifier, source, ends, only, curved} each (ends is the tick it goes, -1 until
-  removed; only is the behaviour that gave it to itself, or null; curved is its live-curve entry, or null).
-- `refresh_modifiers(tick: int) -> void`: Works out again what the modifiers do to each behaviour's numbers and which they block, if anything they depend on changed: the
-  list, a deadline passing (one ending, a time curve settling), or the pawn's owned tags (their ongoing requirements). Every decision
-  calls it first; cheap when nothing changed. A curve still live is worked out at each read, not here.
-- `check_running(tick: int) -> void`: The AI step calls this every run, before deciding: if the owned tags, the modifiers or the behaviours switched on changed and the
-  running behaviour may no longer run (its tag requirements fail, a modifier blocks it, it was switched off), it asks for a decision
-  that its min_run_ticks don't hold off (its interrupt_threshold still does). A pawn out of shots leaves Keep Distance at once instead
-  of at its next decision tick.
-- `worked_out_inputs() -> PackedInt32Array`: The slots of the worked-out inputs any behaviour's conditions or any modifier's curve reads, listed again after
-  `inputs_changed()` and after the modifiers change.
-- `play_behaviour_started(behaviour_name: StringName, tick: int) -> void`: For playing back an order stream with the AI off: starts this behaviour as an order did, without its own code (no
-  `AIBehaviourBase.enter()`): its steps come from the stream too. Stops the one running first, likewise.
+- `get_modifiers() -> Dictionary[]`: The behaviour modifiers now, in the order added: {modifier, source, ends, only, curved} each (ends is the tick it goes, -1 until removed; only is the behaviour that gave it to itself, or null; curved is its live-curve entry, or null).
+- `refresh_modifiers(tick: int) -> void`: Works out again what the modifiers do to each behaviour's numbers and which they block, if anything they depend on changed: the list, a deadline passing (one ending, a time curve settling), or the pawn's owned tags (their ongoing requirements). Every decision calls it first; cheap when nothing changed. A curve still live is worked out at each read, not here.
+- `check_running(tick: int) -> void`: The AI step calls this every run, before deciding: if the owned tags, the modifiers or the behaviours switched on changed and the running behaviour may no longer run (its tag requirements fail, a modifier blocks it, it was switched off), it asks for a decision that its min_run_ticks don't hold off (its interrupt_threshold still does). A pawn out of shots leaves Keep Distance at once instead of at its next decision tick.
+- `worked_out_inputs() -> PackedInt32Array`: The slots of the worked-out inputs any behaviour's conditions or any modifier's curve reads, listed again after `inputs_changed()` and after the modifiers change.
+- `play_behaviour_started(behaviour_name: StringName, tick: int) -> void`: For playing back an order stream with the AI off: starts this behaviour as an order did, without its own code (no `AIBehaviourBase.enter()`): its steps come from the stream too. Stops the one running first, likewise.
 - `play_behaviour_stopped(_reason: String, tick: int) -> void`: For playing back an order stream: stops the running behaviour's steps without its own code.
 
 ## AIBehaviourModifier
@@ -743,7 +712,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `decision_interval_ticks: int` = `15`: How often the AI decides, in ticks at 60 a second (15: four times a second). Each pawn is offset by its own number, so a crowd doesn't all decide on one tick. Some events wake a decision early (pawn spec 10.9).
 - `random_seed: int` = `0`: Part of every random number this AI uses, with the match seed; entity numbers still make two pawns differ.
 - `interval_floor_ticks: int` = `0`: The fewest ticks (at 60 a second) between this AI's sensing passes, refreshes and regular decisions, whatever their own intervals say: each keeps its own interval when that's longer. 0 (the default): none. The SignificanceManager sets it from how much the pawn matters now (far from every viewer, or the game overloaded), so far-off pawns sense and decide less often (scaling spec 7.1).
-- `first_think_tick: int` = `-1`: The AI doesn't think before this tick (-1: no wait), set by `wait_to_think()`.
+- `first_think_tick: int` = `-1`: The AI doesn't think before this tick (-1: no wait), set by `wait_to_think()`. A tick deadline in the pawn's state (pushed, server only), so a save made during the wait keeps it and a load restores it as it was.
 - `batched: bool` = `true`: Whether this pawn's AI runs in the game's [`AIBatchRunner`](#aibatchrunner), when it has one (on by default): its phases run with every other batched pawn's, and its decision in one C++ call with theirs. Off: it runs its own step, from its pawn's input, as with no runner. Switch it any time; it takes effect at the next tick. A pawn that decides in GDScript stays in the batch, but decides on its own there.
 - `batch_ran_tick: int` = `-1`: The tick the [`AIBatchRunner`](#aibatchrunner) last ran this AI's step: `run_ai()` does nothing on it.
 - `batch_reach: int` = `2`: How far this tick's step goes, for the [`AIBatchRunner`](#aibatchrunner)'s phases (`think_inbox()`).

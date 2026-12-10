@@ -19,6 +19,12 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 | Drop or keep the dictionary form of server state | `receive_authoritative_state()` in `TickStateComponent` | Only tests call it (snapshots use `receive_authoritative_values`): a test-only door in production code. The tests could build the list themselves, or the owner may keep it as a by-name convenience | S |
 
 
+## 2026-12-10
+
+- **Lag compensation's sphere hits in entity id order, and room for all of them.** Jolt returns a shape query's hits in an order that changes from run to run (Godot doesn't sort them), so `LagCompensation.melee_spheres` (and `melee`) now sorts what it found by entity id, the same on every machine (never RIDs or instance ids, which follow creation history). Its query took Godot's default of 32 results, unmasked, so the level's bodies counted too: past the cap, which hits survived depended on that order; now `MAX_RESULTS` (128). `HitQuery.touching` sorts them by distance along the path again, now with a stable tie-break (abilities changelog).
+- **Network tests wait for the server to listen** (`NetRun`, `net_test_node`, the projectile test's node): the server writes a ready file once `host()` succeeds (`NetRun.say_server_ready`), and each client waits for it before its clock starts and it joins (`NetRun.server_ready_for`), up to 30 s. Was a fixed 0.3 s of real time between launches, which a slow start under load could outrun (the client joined before the server listened). The scenarios' timings keep their meaning: client k's clock starts k x 0.3 s after the server became ready (the time is in the file, as Unix time, which every process shares), which is where it started with a quick start before. An earlier try that launched the clients only once the server was ready broke the timing scenarios, because each client's own start-up time then came on top. A run with no server machine (clients joining one elsewhere) passes no ready file. The wait for the machines to finish allows the 30 s on top.
+
+
 ## 2026-12-08
 
 - **A unit's spawn timed in detail** (perf round S1, spawn spikes): `NetworkSession._create_entity` times instancing the body (`netcode.spawn.unit.build.instantiate`, about 0.69 of the build's 0.75 ms) and the `entity_spawned` listeners (`netcode.spawn.unit.enter_tree.signal`, 0.14 ms in the mass battle, the sample's own); a projectile's as `netcode.spawn.enter_tree.signal`. The game mode changelog has the whole split.

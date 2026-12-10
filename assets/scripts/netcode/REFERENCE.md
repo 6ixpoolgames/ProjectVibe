@@ -32,13 +32,17 @@ var hit := LagCompensation.hitscan(shooter_entity, origin, direction, 50.0, view
 
 Design: netcode spec 9.
 
+### Constants
+
+- `MAX_RESULTS = 128`: The most hits one sphere of `melee_spheres()` takes: more than a crowd and the level put in one, so none is cut by Jolt's order.
+
 ### Functions
 
 - `hitscan(shooter: NetworkEntity, origin: Vector3, direction: Vector3, length: float, view_ticks_behind: float) -> Dictionary` *(static)*: A ray from origin along direction. Returns {} for no hit, else {"position", "collider", "entity": NetworkEntity or null}.
   
   A wall in the way blocks it, because the world doesn't rewind.
 - `melee(shooter: NetworkEntity, centre: Vector3, radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: A sphere around centre, such as a melee swing. Returns every entity it touched, as an Array of NetworkEntity.
-- `melee_spheres(shooter: NetworkEntity, centres: Vector3[], radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once.
+- `melee_spheres(shooter: NetworkEntity, centres: Vector3[], radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once, in entity id order.
 - `would_rewind(shooter: NetworkEntity, view_ticks_behind: float) -> bool` *(static)*: True if a check for this shooter would move other entities back first; if not, it can use where pawns are now (as MeleeSweepStep does).
 
 ## NetChannels

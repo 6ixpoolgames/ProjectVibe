@@ -10,6 +10,11 @@ This folder holds the step core (pawn spec 16.7). Overview: [README.md](README.m
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-10
+
+- **A timeline built from a plan** (perf round S2): `StepTimeline.make_plan()` keeps what `build()` worked out from the entries and the steps' names (entries, after, at, delays, each step's entries and changed values, by the step's place), and `build_from_plan()` builds another timeline of the same kind from it, skipping the checks and lookups; abilities keep one per kind (`AbilityBase.KindLayout`). `build()` now makes new lists rather than clearing them, since a timeline built from a plan shares the plan's.
+
+
 ## 2026-12-08
 
 - **`HoldStep` looks its action's bit up when the action is set**, not every tick, and ORs it into its input itself (simulation round 8): `step.HoldStep` 2.2 -> 1.2 us a call, about 0.02 ms a tick at size 45.

@@ -926,12 +926,9 @@ func _collect_abilities() -> void:
 		if child is AbilityBase and child.granted: # a revoked one, switched off, is left out of everything
 			child.manager = self
 			child.pawn = pawn
-			child.prepare_settings() # its definition worked out, or its kind's defaults
-			child.category_mask = TagRegistry.mask_of(child.settings.category) if child.settings.category != &"" else 0
-			child.category_mask |= TagRegistry.full_mask_of_list(child.settings.extra_categories)
-			child.locks_out_mask = TagRegistry.mask_of_list(child.settings.locks_out)
-			child.cancelled_by_mask = TagRegistry.mask_of_list(child.settings.cancelled_by)
-			child.collect_steps()
+			child.ensure_settings() # its definition worked out, or its kind's defaults (once: granting worked them out already)
+			child.collect_steps() # finds its kind's layout too (AbilityBase.KindLayout): what every node of its kind shares
+			_set_masks(child)
 			child.prepare_record() # its fields in the ability section, once its steps are known
 			_collect_effects(child) # after its steps, which can carry running effects too
 			_abilities.append(child)
@@ -1058,9 +1055,35 @@ func _note_start_requirements() -> void:
 				break
 
 
+# Its tag masks from its settings, worked out once per kind (its kind's layout) when it has one.
+func _set_masks(ability: AbilityBase) -> void:
+	var layout := ability.kind_layout()
+	if layout and layout.has_masks:
+		ability.category_mask = layout.category_mask
+		ability.locks_out_mask = layout.locks_out_mask
+		ability.cancelled_by_mask = layout.cancelled_by_mask
+		return
+	var settings := ability.settings
+	ability.category_mask = TagRegistry.mask_of(settings.category) if settings.category != &"" else 0
+	ability.category_mask |= TagRegistry.full_mask_of_list(settings.extra_categories)
+	ability.locks_out_mask = TagRegistry.mask_of_list(settings.locks_out)
+	ability.cancelled_by_mask = TagRegistry.mask_of_list(settings.cancelled_by)
+	if layout:
+		layout.category_mask = ability.category_mask
+		layout.locks_out_mask = ability.locks_out_mask
+		layout.cancelled_by_mask = ability.cancelled_by_mask
+		layout.has_masks = true
+
+
 # Registers the effects its definition can apply (its start and running effects, a parry's reply, its hit's), so an over-time one in
 # the active list is recognised by id on every machine (Effect.register). Effects live in definitions (pawn spec 16.7).
 func _collect_effects(ability: AbilityBase) -> void:
+	# Once per kind: the registry is this machine's, and a kind's effects are its settings' and its default steps'.
+	var layout := ability.kind_layout() if not ability.hit_swapped() else null
+	if layout and layout.effects_registered:
+		return
+	if layout:
+		layout.effects_registered = true
 	var hit := ability.hit_definition()
 	for effect in ability.settings.start_effects + hit.target_effects + hit.attacker_effects:
 		if effect:
