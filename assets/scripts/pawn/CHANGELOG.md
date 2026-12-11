@@ -15,6 +15,25 @@ None at the moment.
 
 
 
+## 2026-12-10
+
+- **A move by physics is rounded as it ends** (`Pawn._move_with_physics`): position and velocity, as the tick's commit would round them (`TickStateComponent.round_position`, new `round_velocity`), instead of only at the commit. Why: the mass battle's determinism check failed about 1 run in 10 with a crowd pawn's velocity 1 mm/s apart for a few ticks while its position agreed (seen: `swordsman_15` from tick 795), labelled a MISMATCH, not a physics move. Jolt's `move_and_slide` answer can differ below a millimetre from run to run (contact order); the recording rounds that away, but other pawns read the moved pawn before the commit (the crowd mover's separation reads a physics-moved pawn from its node, hits run after simulate, a Follow reads its target), so the sub-millimetre difference reached their velocity (60 times larger per tick, so it crossed a millimetre-per-second rounding step often). Proved by nudging every physics move by 2 micrometres on every 50th tick: before, 3 of 4 differing runs were MISMATCHes on a crowd pawn's velocity alone (as in the flake); after, none, only differences starting at a physics move that rounds a millimetre apart (state store changelog). Rounding earlier changes nothing a commit didn't already do to the pawn itself; the same as `finish_move` and `teleport` already did for position.
+
+## 2026-12-08
+
+- **`Pawn.ai_run_order(tick)`** (AI batcher round 1): for the AI batch runner, which runs before any pawn's input: if this pawn's AI step would run in its own input this tick (registered, due, its load step worked out as its input would, alive, its AI runs here), its place in the tick driver's order, else -1. The pawn's AI step finishes in its own input turn as before (ai/CHANGELOG.md).
+- **`Pawn.wake_by(tick)`** (AI batcher round 1): makes sure a sleeping pawn runs by that tick, leaving one due sooner as it is. The AI's requests between pawns wake the pawn asked for the next tick with it (ai/CHANGELOG.md).
+- **A new pawn's setup timed in detail** (perf round S1, spawn spikes): `Pawn._enter_tree` times its initializer (`pawn.setup.initializer`, the default parts, about 0.42 ms for a mass battle unit) and its join (`pawn.setup.join`, 0.06 ms). The profile lists every `pawn.setup.*` inside `netcode.spawn.unit.enter_tree`.
+- **A Visual is written only when its place changes** (simulation round 9). `animation.smoothing` was already one C++ call a frame (`VisualPlacement.place`); what it spends is mostly the engine's own work when a Visual's transform is set (the change goes down the whole model). Now `place` (and its twin `VisualPlacementGD.place`) sets a Visual's position and its Model's yaw only when they differ from the node's own: a pawn standing still or a corpse costs a read. Compared with the node, not a value kept in the slot, so a Visual something else moved is still put back (visual_placement_selftest checks it, and both twins). Size 45, load step 4: 0.23 -> 0.20 ms a tick; most pawns in the mass battle move every frame, so the rest stays.
+
+## 2026-12-06
+
+- **`Pawn.drawn_tick` and `is_drawn_only`** (moved from PawnAnimator.drawn_tick, R2 review): the tick a pawn is drawn at, a little in the past for one this machine only draws; step timing and animation count from it.
+
+## 2026-12-05
+
+- **Profiling scopes** (detailed only): `pawn.bookkeeping.prepare`, `.awake`, `.asleep`, `.finish_input` (the pawn's own per-tick work), and `ai.run_covering.<N>`, the AI's run again by how many ticks it covers. They showed (mass battle size 45, ~165 pawns) that an AI run every 4th tick costs 130 µs against 45 every tick: the sensing passes (42 against 13 µs a run) and decisions (54 against 15) that fell due in the skipped ticks are all caught up, so per second they cost the same. New AI interval floor checks in `tick_step_selftest`.
+
 ## 2026-12-03
 
 - **`Pawn._begin_play()` and `play_began`**: play beginning for a pawn (EntityRegistry's begin play) goes to each of its direct children that has `_begin_play()`, in order, then `play_began` is sent. For work that needs the whole world in place, not just the pawn's own parts.

@@ -107,12 +107,39 @@ class FrameStartMarker extends Node:
 		process_physics_priority = -1000000
 
 	func _physics_process(_delta: float) -> void:
+		var now := Time.get_ticks_usec()
 		if manager._first_physics_usec == 0:
-			manager._first_physics_usec = Time.get_ticks_usec()
+			manager._first_physics_usec = now
 		manager._physics_steps += 1
+		manager._note_engine_step(now)
 
 	func _process(_delta: float) -> void:
 		manager._process_start_usec = Time.get_ticks_usec()
+		manager._note_engine_step(manager._process_start_usec)
+
+
+# Notes when each physics step's scripts end; it runs after everything else in physics. Godot steps its physics engine after every
+# node's _physics_process, so the time from here to the next physics step's or the frame's process start is the engine's own step
+# (collision, Jolt), timed as "physics.engine_step".
+class PhysicsEndMarker extends Node:
+	var manager: DiagnosticsManager
+
+	func _init() -> void:
+		process_physics_priority = 1000000
+
+	func _physics_process(_delta: float) -> void:
+		manager._physics_scripts_end_usec = Time.get_ticks_usec()
+
+
+var _physics_scripts_end_usec := 0 # when the last physics step's scripts ended, or 0 once its engine step is counted
+var _end_marker: Node = null
+
+
+# The engine's physics step since the last physics scripts ended, as the scope physics.engine_step (see PhysicsEndMarker).
+func _note_engine_step(now: int) -> void:
+	if _physics_scripts_end_usec > 0:
+		PerfScopes.add(&"physics.engine_step", now - _physics_scripts_end_usec)
+		_physics_scripts_end_usec = 0
 
 
 func _init() -> void:
@@ -149,6 +176,9 @@ func _on_module_added(game_mode: GameModeSingleton) -> void:
 	_marker = FrameStartMarker.new()
 	_marker.manager = self
 	add_child(_marker)
+	_end_marker = PhysicsEndMarker.new()
+	_end_marker.manager = self
+	add_child(_end_marker)
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	_panels = DiagnosticsPanels.new()
 	_panels.manager = self

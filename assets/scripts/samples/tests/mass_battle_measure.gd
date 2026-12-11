@@ -24,6 +24,17 @@
 ## line. --no-ranged switches the AI's shooting off and --melee-off its melee, to compare; projectiles suit smaller sizes (25 to 100).
 ## Claude 2026-11-27: --json=<file> writes each row as a line of JSON with every scope (detailed ones on), for
 ## tools/profiling/profile_mass_battle.py, which runs it several times and averages.
+## Claude 2026-12-05: --light (with --json) leaves the detailed scopes off; --ai-intervals=<step 2>,<step 4>[,<distant>] sets the
+## SignificanceManager's AI interval dials (ticks at 60 a second), to compare what sensing and deciding less often saves;
+## --load-step=N forces the load ladder's step.
+## Claude 2026-12-08 (simulation round 6): --senses-gdscript has memory's senses write in GDScript (AIMemory.use_native_writer off: the
+## twins of AIMemoryWriter's passes), to price what the C++ passes save.
+## Claude 2026-12-08 (spawn spikes, S1): each row also gives the worst ticks, not only the average: the worst tick and the 99th
+## percentile over the row's 10 s, and the ticks a unit spawned on (spawning.spawn), their mean and worst, beside the other ticks' mean.
+## The json rows carry them too (tick_worst_ms, tick_p99_ms, spawn_ticks, spawn_tick_ms, spawn_tick_worst_ms, calm_tick_ms), and
+## spawn_excess: for each scope, how much more a spawn tick spends in it than the other ticks (ms), where a spawn tick's extra goes.
+## worst_tick_scopes: the worst tick's costliest scopes (ms), to see what made it the worst.
+## The mass battle sample's --spawn-setup-window=N and --max-spawns-per-tick=N set the spawn manager's dials.
 extends Node
 
 var _size := 50
@@ -48,6 +59,7 @@ var _bolts_in_flight := {}
 var _bolts_most := 0
 var _json_path := "" # Claude 2026-11-27: --json=<file>: each row's numbers and scopes as a line of JSON, for tools/profiling
 var _json: FileAccess = null
+var _ai_intervals := PackedInt32Array() # Claude 2026-12-05: --ai-intervals=<at step 2>,<at step 4>[,<distant>], the SignificanceManager's AI interval dials
 
 
 func _ready() -> void:
@@ -79,6 +91,8 @@ func _ready() -> void:
 			_shadow = true
 		elif argument == "--ai-gdscript": # Claude 2026-11-18
 			_gdscript_only = true
+		elif argument == "--senses-gdscript": # Claude 2026-12-08 (simulation round 6)
+			AIMemory.use_native_writer = false
 		elif argument.begins_with("--decision-interval="): # Claude 2026-11-17
 			_decision_interval = int(argument.trim_prefix("--decision-interval="))
 		elif argument == "--no-ranged": # Claude 2026-11-18
@@ -89,7 +103,16 @@ func _ready() -> void:
 			PawnDefinition.cache_scenes = false
 		elif argument.begins_with("--json="): # Claude 2026-11-27: also switches the scopes on, detailed ones included
 			_json_path = argument.trim_prefix("--json=")
-			PerfScopes.detailed = true
+			PerfScopes.detailed = not OS.get_cmdline_user_args().has("--light")
+		elif argument.begins_with("--load-step="): # Claude 2026-12-05: forces the load ladder's step (1, 2 or 4), so a cheaper change
+			TickDriver.load_step_override = int(argument.trim_prefix("--load-step=")) # isn't measured at another step than before
+		elif argument.begins_with("--ai-intervals="): # Claude 2026-12-05
+			for part in argument.trim_prefix("--ai-intervals=").split(","):
+				_ai_intervals.append(int(part))
+		elif argument == "--light": # Claude 2026-12-05: with --json, the detailed scopes stay off, so tick times carry no timing cost
+			PerfScopes.detailed = false
+		elif argument == "--full-ability-records": # Claude 2026-12-06 (R2): no cue section, to price building it
+			NetworkSession.ability_cues_for_followers = false
 	if _json_path != "":
 		_json = FileAccess.open(_json_path, FileAccess.WRITE)
 		if _json == null:
@@ -172,6 +195,13 @@ func _ready() -> void:
 		"" if _visuals else ", no toy visuals", "" if _shadows else ", no shadows", ", max_slides %d" % _max_slides if _max_slides > 0 else "",
 		"" if _pawn_collision else ", no pawn-pawn collision", ", skipping still moves" if _skip_still_moves else ""])
 	# Claude 2026-11-16 (pawn spec 8.21): --no-steps runs every AI pawn every tick (no distance steps, no load ladder), for comparing.
+	if not _ai_intervals.is_empty() and GameMode.significance_manager: # Claude 2026-12-05
+		var significance: SignificanceManager = GameMode.significance_manager
+		significance.ai_interval_at_step_2_ticks = _ai_intervals[0]
+		significance.ai_interval_at_step_4_ticks = _ai_intervals[1] if _ai_intervals.size() > 1 else 0
+		significance.distant_ai_interval_ticks = _ai_intervals[2] if _ai_intervals.size() > 2 else 0
+		print("--- AI intervals: at most every %d ticks at step 2, %d at step 4, %d distant ---" % [significance.ai_interval_at_step_2_ticks,
+				significance.ai_interval_at_step_4_ticks, significance.distant_ai_interval_ticks])
 	if not _steps:
 		if GameMode.significance_manager:
 			GameMode.significance_manager.steps_by_distance = false
@@ -197,6 +227,16 @@ func _ready() -> void:
 		@warning_ignore("integer_division") # whole seconds on purpose
 		print("%4ds   %5d %6d %4d   %8.2f  %8.2f  %6.2f  %5.2f   %7.2f  %6d%%  %15.1f (%6.1f)  %13.1f  %9.1f" % [i / TickDriver.get_tick_rate(), n["pawns"], n["frozen"], n["dead"], n["input_ms"], n["simulate_ms"], n["record_ms"], n["other_ms"], n["tick_ms"], int(100.0 * n["tick_ms"] / n["budget_ms"]), n["physics_ms"], n["physics_worst_ms"], n["outside_ticks_ms"], n["dropped_per_second"]])
 		print("        load step %d   AI pawns at every tick/2nd/4th %s" % [s.get("load_step", 1), DiagnosticsManager.steps_text(s.get("step_counts", {}))]) # Claude 2026-11-16
+		var worst := _tick_extremes(diagnostics, int(s.get("frames", 0))) # Claude 2026-12-08 (S1)
+		n.merge(worst)
+		print("        ticks: worst %.2f ms, 99th percentile %.2f; %d with a spawn: %.2f ms mean, worst %.2f; the others %.2f ms mean" % [
+			worst["tick_worst_ms"], worst["tick_p99_ms"], worst["spawn_ticks"], worst["spawn_tick_ms"], worst["spawn_tick_worst_ms"], worst["calm_tick_ms"]])
+		var excess: Dictionary = worst["spawn_excess"]
+		var most := excess.keys()
+		most.sort_custom(func(a: String, b: String) -> bool: return excess[a] > excess[b])
+		print("        a spawn tick's extra, ms: " + ", ".join(most.slice(0, 8).map(func(scope: String) -> String: return "%s %+.2f" % [scope, excess[scope]])))
+		var in_worst: Dictionary = worst["worst_tick_scopes"]
+		print("        the worst tick's costliest parts, ms: " + ", ".join(in_worst.keys().map(func(scope: String) -> String: return "%s %.2f" % [scope, in_worst[scope]])))
 		var flight: Array = s.scopes.get(&"projectile.flight", [0.0, 0.0]) # Claude 2026-11-18
 		print("        bolts: %.1f fired a second, %d in flight now (most %d), flight %.2f ms a frame, %.1f us each" % [_bolts_fired / 10.0,
 			_bolts_in_flight.size(), _bolts_most, flight[0], 1000.0 * flight[0] / maxf(flight[1], 1.0)])
@@ -235,6 +275,12 @@ func _ready() -> void:
 			@warning_ignore("integer_division")
 			row["second"] = i / TickDriver.get_tick_rate()
 			row["load_step"] = s.get("load_step", 1)
+			# Claude 2026-12-05: AI pawns at every tick, 2nd and 4th, for the profile's ladder line
+			var counts: Dictionary = s.get("step_counts", {})
+			var by_step := {}
+			for step: Variant in counts:
+				by_step[str(step)] = counts[step]
+			row["step_counts"] = by_step
 			row["steps_per_frame"] = s.steps_per_frame
 			row["tick_parts"] = s.tick_parts
 			var scopes := {}
@@ -255,6 +301,9 @@ func _ready() -> void:
 	if _shadow:
 		print("shadow decider: %d of %d decisions agree (%.3f%%), %d differ" % [counts["agreed"], counts["checked"],
 			100.0 * counts["agreed"] / maxf(counts["checked"], 1.0), counts["differs"]])
+		# Claude 2026-12-06 (simulation round 4): the state checks C++ made beside GDScript's, and inputs worked out differently
+		print("shadow states: %d of %d state checks differ; inputs worked out differently: %d" % [counts["states_differ"],
+			counts["states_checked"], counts["stale_facts"]])
 	print("AI decisions made in C++: %d; answers GDScript gave for behaviours C++ can't judge: %d" % [counts["cpp"], counts["gdscript_answers"]])
 	# Claude 2026-11-17: the AI decisions, saved, with a summary
 	if _decisions:
@@ -265,6 +314,77 @@ func _ready() -> void:
 		_json.close()
 	print("--- done in %.0f s ---" % ((Time.get_ticks_msec() - started) / 1000.0))
 	get_tree().quit(0)
+
+
+# Claude 2026-12-08 (S1): the worst ticks of the last frames (a row's 10 s), from the diagnostics history: each frame's tick phases
+# ("tick." scopes) over the ticks it ran, the frames with a unit spawn (spawning.spawn) apart from the rest.
+const _TICK_PHASES: Array[StringName] = [&"tick.input", &"tick.capture", &"tick.simulate", &"tick.record", &"tick.commit",
+	&"tick.before_tick", &"tick.after_tick"]
+
+
+func _tick_extremes(diagnostics: DiagnosticsManager, frames: int) -> Dictionary:
+	var history := diagnostics.get_history()
+	var out := {"tick_worst_ms": 0.0, "tick_p99_ms": 0.0, "spawn_ticks": 0, "spawn_tick_ms": 0.0, "spawn_tick_worst_ms": 0.0, "calm_tick_ms": 0.0}
+	if history == null:
+		return out
+	var steps_at := history.column(&"steps")
+	var ticks := PackedFloat64Array()
+	var spawn_sum := 0.0
+	var calm_sum := 0.0
+	var calm := 0
+	var spawn_scopes := {} # scope -> microseconds summed over the spawn frames' ticks
+	var worst_age := -1
+	var worst_ms := -1.0
+	var calm_scopes := {}
+	for age in mini(frames, history.size()):
+		var steps := history.value(steps_at, age) if steps_at >= 0 else 1.0
+		if steps < 1.0:
+			continue # no tick ran in this frame
+		var scopes: Dictionary = history.scopes(age)
+		var usec := 0.0
+		for phase in _TICK_PHASES:
+			var entry: Variant = scopes.get(phase)
+			if entry != null:
+				usec += float(entry[0])
+		var ms := usec / 1000.0 / steps
+		ticks.append(ms)
+		if ms > worst_ms:
+			worst_ms = ms
+			worst_age = age
+		var spawned := scopes.has(&"spawning.spawn")
+		if spawned:
+			out["spawn_ticks"] += 1
+			spawn_sum += ms
+			out["spawn_tick_worst_ms"] = maxf(out["spawn_tick_worst_ms"], ms)
+		else:
+			calm += 1
+			calm_sum += ms
+		var sums: Dictionary = spawn_scopes if spawned else calm_scopes
+		for scope: StringName in scopes:
+			sums[scope] = float(sums.get(scope, 0.0)) + float(scopes[scope][0]) / steps
+	if ticks.is_empty():
+		return out
+	ticks.sort()
+	out["tick_worst_ms"] = ticks[ticks.size() - 1]
+	out["tick_p99_ms"] = ticks[mini(ticks.size() - 1, int(ticks.size() * 0.99))]
+	out["spawn_tick_ms"] = spawn_sum / out["spawn_ticks"] if out["spawn_ticks"] > 0 else 0.0
+	out["calm_tick_ms"] = calm_sum / calm if calm > 0 else 0.0
+	var excess := {}
+	if out["spawn_ticks"] > 0 and calm > 0:
+		for scope: StringName in spawn_scopes:
+			var more: float = (spawn_scopes[scope] / out["spawn_ticks"] - float(calm_scopes.get(scope, 0.0)) / calm) / 1000.0
+			if absf(more) >= 0.02:
+				excess[String(scope)] = more
+	out["spawn_excess"] = excess
+	var in_worst := {}
+	if worst_age >= 0:
+		var frame: Dictionary = history.scopes(worst_age)
+		var names := frame.keys().filter(func(scope: StringName) -> bool: return not String(scope).begins_with("tick."))
+		names.sort_custom(func(a: StringName, b: StringName) -> bool: return frame[a][0] > frame[b][0])
+		for scope: StringName in names.slice(0, 8):
+			in_worst[String(scope)] = float(frame[scope][0]) / 1000.0
+	out["worst_tick_scopes"] = in_worst
+	return out
 
 
 # Claude 2026-11-16: --no-visuals: each toy figure and sword is hidden once it's ready, and its per-frame script stopped, so the run

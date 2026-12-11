@@ -27,6 +27,11 @@ class Full extends RefCounted:
 		log.append("%s:rec:%d" % [id, t])
 
 
+## Claude 2026-12-05: a Full that can leave phases out (tick_phases_off), as NetworkEntity and TickStateComponent do.
+class Switchable extends Full:
+	var tick_phases_off := 0
+
+
 ## Only simulates: must not be asked for the other phases.
 class SimOnly extends Node:
 	var log: Array
@@ -40,6 +45,7 @@ func _ready() -> void:
 	_test_timing()
 	_test_catch_up_budget()
 	_test_registry_changes()
+	_test_phases_off()
 	_test_helpers()
 	_test_autoload()
 	_test_begin_play()
@@ -185,6 +191,31 @@ func _test_registry_changes() -> void:
 	d.step()
 	var simulated: Array = _log.filter(func(e): return e.contains(":sim:"))
 	_check(simulated == ["first:sim:3", "late:sim:3", "a:sim:3"], "and it runs once, after those that stayed, with a lower order still first (%s)" % str(simulated))
+	d.free()
+
+
+# Claude 2026-12-05: a participant's tick_phases_off leaves those phases out from the next tick (phases_changed), and only those.
+func _test_phases_off() -> void:
+	var d := _driver()
+	_log.clear()
+	var s := Switchable.new("s", _log)
+	s.tick_phases_off = TickDriverSingleton.PHASE_INPUT | TickDriverSingleton.PHASE_RECORD
+	d.register(s)
+	d.step()
+	_check(_log == ["s:sim:1"], "phases off at register: only simulate is called (%s)" % str(_log))
+	s.tick_phases_off = 0
+	_log.clear()
+	d.step()
+	_check(_log == ["s:sim:2"], "a change isn't seen before phases_changed (%s)" % str(_log))
+	d.phases_changed(s)
+	_log.clear()
+	d.step()
+	_check(_log == ["s:in:3", "s:sim:3", "s:rec:3"], "after phases_changed every phase is called again (%s)" % str(_log))
+	s.tick_phases_off = TickDriverSingleton.PHASE_SIMULATE
+	d.phases_changed(s)
+	_log.clear()
+	d.step()
+	_check(_log == ["s:in:4", "s:rec:4"], "simulate can be left out too (%s)" % str(_log))
 	d.free()
 
 

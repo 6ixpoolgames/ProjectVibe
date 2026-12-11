@@ -8,6 +8,15 @@ const CAST := "res://assets/vfx/courier/courier_missile_cast.vfx.json"
 const SHIELD := "res://assets/vfx/courier/courier_shield.vfx.json"
 
 
+## A pawn this client only draws, as far as VfxManager asks: its network entity follows snapshots.
+class DrawnSource extends Node3D:
+	func get_network_entity() -> Object:
+		return self
+
+	func follows_snapshots() -> bool:
+		return true
+
+
 func _ready() -> void:
 	var source := Node3D.new()
 	source.name = "Goblin"
@@ -21,6 +30,7 @@ func _ready() -> void:
 	_test_rollback(source)
 	_test_budgets(source)
 	_test_timing(source)
+	_test_drawn_timing(source)
 	_test_drawing(source)
 	TickDriver.tick = real_tick
 	_test_frame_rate()
@@ -142,6 +152,37 @@ func _test_timing(source: Node3D) -> void:
 	manager.seek_to_tick(now)
 	_check(not future.is_playing(), "a seek back before a cue's start ends it")
 	_check(manager.play(hit, source, now + 30) != null, "and it can play again when the replay reaches it")
+	GameMode.remove_module(manager)
+
+
+# On a client, a pawn it only draws is shown at the drawn tick (render_tick), behind its own predicted tick: one-shots on it
+# are timed on that clock, so a short one isn't skipped as over or started part way through.
+func _test_drawn_timing(source: Node3D) -> void:
+	var manager := _manager(false)
+	var hit := _cue(HIT)
+	var drawn := DrawnSource.new()
+	add_child(drawn)
+	var now := TickDriver.tick
+	var lag := 40 # the client's lead plus its interpolation delay, in ticks
+	var real_render_tick := NetworkSession.render_tick
+	NetworkSession.render_tick = float(now - lag)
+	_check_equal(manager.tick_for(drawn), now - lag, "a pawn this client only draws is on the drawn tick")
+	_check_equal(manager.tick_for(source), now, "anything else is on the driver's tick")
+	var length := ceili(manager._duration(HIT)[0] / TickDriver.get_tick_dt())
+	var start := now - lag - length / 2 # half way through on the drawn clock, long over on the predicted one
+	_check(now > start + length, "(the test's start would be over on the predicted tick)")
+	var on_drawn := manager.play(hit, drawn, start)
+	_check(on_drawn != null, "a one-shot on a drawn pawn, still running at the drawn tick, plays")
+	_check(manager.play(hit, source, start) == null, "the same start on a predicted pawn is over and isn't played")
+	var fresh := manager.play(hit, drawn, -1, null, 7)
+	_check(fresh != null and fresh.start_tick == now - lag, "a cue on a drawn pawn with no start starts at the drawn tick")
+	manager._process(0.0)
+	_check(on_drawn.is_playing(), "and isn't ended early by the predicted tick")
+	NetworkSession.render_tick = float(start + length + 1)
+	manager._process(0.0)
+	_check(not on_drawn.is_playing(), "it ends when the drawn tick passes its end")
+	NetworkSession.render_tick = real_render_tick
+	drawn.queue_free()
 	GameMode.remove_module(manager)
 
 

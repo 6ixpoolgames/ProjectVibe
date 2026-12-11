@@ -122,11 +122,20 @@ void VisualPlacement::place(int64_t tick, double fraction, double delta, bool sp
 		if (s.span > 1 && spans_runs) {
 			f = Math::clamp((double(tick - s.run_tick) + fraction) / double(s.span), 0.0, 1.0);
 		}
-		visual->set_global_position(s.previous_position.lerp(s.current_position, real_t(f)) + s.correction);
+		// Written only when it changes: a Visual that stays put (a pawn standing still, a corpse) would otherwise send a transform
+		// change down its whole model every frame. Compared with the node's own value, not one kept here, so whatever else moved it
+		// is put right as before. The Visual is top_level, so its global position is its own and reading it is cheap.
+		const Vector3 position = s.previous_position.lerp(s.current_position, real_t(f)) + s.correction;
+		if (visual->get_global_position() != position) {
+			visual->set_global_position(position);
+		}
 		if (Node3D *model = Object::cast_to<Node3D>(ObjectDB::get_instance(s.model_id))) {
 			Vector3 rotation = model->get_rotation();
-			rotation.y = real_t(Math::lerp_angle(s.previous_yaw, s.current_yaw, f));
-			model->set_rotation(rotation);
+			const real_t yaw = real_t(Math::lerp_angle(s.previous_yaw, s.current_yaw, f));
+			if (rotation.y != yaw) {
+				rotation.y = yaw;
+				model->set_rotation(rotation);
+			}
 		}
 	}
 }

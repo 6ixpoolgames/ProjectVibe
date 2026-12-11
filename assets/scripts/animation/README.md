@@ -25,9 +25,9 @@ Draws pawns as characters and animates them from gameplay, and gives VFX its hoo
 1. **A unit's look:** `PawnDefinition.look`, or its faction's `Faction.look`, names a `CharacterLook`. With none, the pawn keeps its
    toys. Two come with the base, in `resources/animation/`:
    - `mannequin_look.tres`: Quaternius's mannequin with the shared library (CC0, committed). Tests use it.
-   - `courier_look.tres` and `nightshade_look.tres`: art's rigged characters (`assets/vfx/samples/characters/*_rig.glb`, not
-     committed: copy art's exports from `art/wip/characters/*/exports/` there, as for the retarget sample) with their own clips, plus
-     the shared library.
+   - `courier_look.tres`, `nightshade_look.tres` and `inez_look.tres`: art's rigged characters
+     (`assets/vfx/samples/characters/*_rig.glb`, not committed: copy art's exports from `art/characters/*/exports/` there, as for
+     the retarget sample) with their own clips, plus the shared library.
 
    Clips are shared through Godot's humanoid retargeting (`assets/3d/animations/README.md`). Abilities name a clip once, such as
    `CastMissile`. A look maps that name to its own clip where they differ: the mannequin plays `Spell_Simple_Shoot`.

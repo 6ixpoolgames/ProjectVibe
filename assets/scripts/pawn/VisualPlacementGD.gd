@@ -139,10 +139,16 @@ func place(tick: int, fraction: float, delta: float, spans_runs: bool) -> void:
 		# A run longer than a tick is glided across in full, so a pawn on a load step moves steadily (pawn spec 8.21).
 		if _spans[slot] > 1 and spans_runs:
 			f = clampf((float(tick - _run_ticks[slot]) + fraction) / float(_spans[slot]), 0.0, 1.0)
-		visual.global_position = _previous_positions[slot].lerp(_current_positions[slot], f) + _corrections[slot]
+		# Written only when it changes, compared with the node's own value (see VisualPlacement::place).
+		var position: Vector3 = _previous_positions[slot].lerp(_current_positions[slot], f) + _corrections[slot]
+		if visual.global_position != position:
+			visual.global_position = position
 		if is_instance_valid(_models[slot]) and _models[slot] is Node3D:
 			var model: Node3D = _models[slot]
-			model.rotation.y = lerp_angle(_previous_yaws[slot], _current_yaws[slot], f)
+			# Through a 32-bit float, as the rotation keeps it, so the comparison is with what it would hold.
+			var yaw := lerp_angle(_previous_yaws[slot], _current_yaws[slot], f)
+			if model.rotation.y != Vector3(0.0, yaw, 0.0).y:
+				model.rotation.y = yaw
 
 
 ## Slots in use.

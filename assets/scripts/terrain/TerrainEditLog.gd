@@ -26,6 +26,11 @@ const FILE_HEADER := "PBTE"
 @export var load_on_start := true
 ## Also save every this many seconds while running. 0: only when the log leaves the tree, such as on quit.
 @export_range(0.0, 3600.0, 1.0, "or_greater") var save_every_seconds := 0.0
+## With the tick driver running: the most chunks rebuilt before one tick when the whole log changes (a saved log loaded, a late
+## joiner's log), so a big change is spread over ticks. Without it, the terrain rebuilds one a frame.
+# Each rebuild is a whole chunk (points, mesh, collision, nav): about 6.5 ms for a 256 m chunk, so 1 keeps a tick near its budget, and
+# matches the old one a frame at 60 ticks a second.
+@export_range(1, 64, 1, "or_greater") var max_rebuilds_per_tick := 1
 
 var _x := PackedFloat32Array()
 var _z := PackedFloat32Array()
@@ -36,6 +41,7 @@ var _by_chunk := {} # Vector2i -> PackedInt32Array of positions in the lists abo
 var _terrain: TerrainGenerator = null
 var _session: Node = null
 var _channel := ""
+var _driver: Node = null # the tick driver, which the terrain's rebuilds run on while it's active
 var _warned_about_client_edit := false
 var _since_save := 0.0 # seconds since the last timed save
 # On once the file at save_path was there but refused (broken, or made for ground with other settings).
@@ -50,6 +56,12 @@ func _enter_tree() -> void:
 		push_warning("TerrainEditLog: its parent isn't a TerrainGenerator, so it does nothing.")
 		return
 	_terrain.edit_log_arrived(self)
+	# Rebuilds after a log change go on ticks (the terrain itself knows nothing about ticks). Hooked up before loading the save
+	# below, so its rebuilds wait for ticks too.
+	_driver = get_node_or_null("/root/TickDriver")
+	if _driver:
+		_driver.before_tick.connect(_on_before_tick)
+		_terrain.rebuilds_wait_for_ticks = _ticks_running
 	_session = get_node_or_null("/root/NetworkSession")
 	if _session:
 		# The path is the same on every machine, so this names the same terrain everywhere.
@@ -68,8 +80,25 @@ func _exit_tree() -> void:
 	if _session and _channel != "":
 		_session.unregister_world_channel(_channel)
 	_channel = ""
+	if _driver and _driver.before_tick.is_connected(_on_before_tick):
+		_driver.before_tick.disconnect(_on_before_tick)
 	if _terrain != null:
+		# With the log gone nothing rebuilds on ticks, so the rebuilds back to the default ground run on frames. Taking a log out
+		# mid-game is a tool's or a test's move, not a gameplay one.
+		if _terrain.rebuilds_wait_for_ticks == Callable(self, &"_ticks_running"):
+			_terrain.rebuilds_wait_for_ticks = Callable()
 		_terrain.edit_log_left(self)
+
+
+# Before each tick: the terrain's waiting rebuilds, a few a tick in chunk order (see TerrainGenerator.rebuild_queued).
+func _on_before_tick(_dt: float, _tick: int) -> void:
+	if _terrain != null and _ticks_running():
+		_terrain.rebuild_queued(max_rebuilds_per_tick)
+
+
+# Set as the terrain's rebuilds_wait_for_ticks: while the driver runs, frames leave the rebuilds to the ticks.
+func _ticks_running() -> bool:
+	return is_instance_valid(_driver) and _driver.active
 
 
 ## Saves the log to a file: a temporary file first, then renamed over the old one. Returns OK, or why not; does nothing on a client.

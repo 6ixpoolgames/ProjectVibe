@@ -38,12 +38,33 @@
 // - "given": GDScript's answer (available_known and available in the columns; the asker for a pawn), for a behaviour with an
 //   is_available() of its own or a condition C++ doesn't read. Only that behaviour is GDScript's; C++ judges the rest of the brain.
 // A behaviour with a score() of its own (scripted_score) is asked for it the same ways (the score column; the asker).
+//
+// Selectors (AIInputs: [<source>:]<what>/<column>) are read here from the pawn's own fact tables (set_tables: its memory and its
+// blackboard, both C++ AIFactTables), as AIInputs._selector_value reads them: target, max, min, count, nearest and self, distance
+// worked out. The target's row is the one GDScript found for this tick (AIManager.current_target_index), given with each call. Asked
+// of GDScript instead: a selector naming a shared table, a table that's the GDScript twin, and the target's row when it isn't given.
+//
+// States (AIStateManager) as data: a state set (add_state_set) is the pawn's states in their checking order, each always fitting
+// (AIIdleState), fitting while its conditions pass (AIConditionState, the same conditions behaviours use) or asked of GDScript (any
+// other state, through the asker). pick_state() finds the first that fits, reading the inputs here as a decision does.
+//
+// The batch (AIBatchRunner, docs/pawn/AI_BATCHER_PROPOSAL.md): decide_batch() is one call over many pawns' rows in one decider, each
+// row getting what a per-pawn decision gets, in the same order: its target query (run_query_and_write, on its own memory), its state
+// (pick_state's row function) and its behaviour (decide_pawn's row function). It adds loops, not rules. A row whose state changes stops
+// there: entering a state is GDScript (its enter() and exit(), its tag), so GDScript applies it and finishes that row per pawn.
 #pragma once
+
+#include "ai_fact_table.h"
 
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/callable.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_float64_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/string_name.hpp>
 
 #include <godot_cpp/variant/vector3.hpp>
@@ -63,7 +84,20 @@ public:
 	// A behaviour's numbers behaviour modifiers change, as AIBehaviourModifier.Number.
 	enum Number : int { SCORE = 0, SCORE_JITTER, INTERRUPT_THRESHOLD, COOLDOWN_TICKS, MIN_RUN_TICKS, NUMBERS };
 	// What a pawn's asker is asked, as AIDeciderBridge.Ask: (what, slot) -> a float.
-	enum Ask : int { ASK_COULD_PRESS = 0, ASK_AVAILABLE, ASK_SCORE, ASK_INPUT };
+	// ASK_TARGET (the batch only): the row's target query picked another target, at this memory row (-1: none); GDScript sets it now,
+	// as the target selector would, so anything asked after reads the new one.
+	enum Ask : int { ASK_COULD_PRESS = 0, ASK_AVAILABLE, ASK_SCORE, ASK_INPUT, ASK_STATE, ASK_TARGET };
+	// decide_batch()'s current_state column: below 0, what the row's state update is instead of C++'s pick.
+	enum CurrentState : int { STATE_NONE_YET = -1, STATE_IN_GDSCRIPT = -3, STATE_NO_STATES = -4 };
+	// decide_batch()'s target_index column: run the row's own target query here (set_target_query).
+	static constexpr int64_t TARGET_QUERY_HERE = -3;
+	// decide_batch()'s status for each row.
+	enum BatchStatus : int {
+		BATCH_DECIDED = 0, // its behaviour was decided: chosen and kept hold the answer
+		BATCH_STATE_CHANGED, // its state changed (state holds the pick, -1 none fits): GDScript applies it and decides it per pawn
+		BATCH_STATE_IN_GDSCRIPT, // GDScript picks its state (STATE_IN_GDSCRIPT given) and decides it per pawn
+		BATCH_FAILED, // no pawn in that row, or a row moved while it was decided
+	};
 
 	// Adds a brain to the store every decider shares, from its description (AIBehaviourManager.describe()'s shape): tie_margin,
 	// randomize_ties, tie_salt, tick_rate, jitter_once (with jitter_once_salt and jitter_once_tick), and "behaviours", each with name,
@@ -123,6 +157,18 @@ public:
 	// by every decider, like the brains.
 	void set_input_kinds(const PackedInt32Array &kinds);
 	int get_input_kind_count() const;
+	// What each selector slot reads, by slot, shared like the kinds: selects (AIInputs.Selects, -1 for a slot that isn't a selector),
+	// columns (the column's name; "distance" is worked out) and shared_source (1 where the selector names a shared table: asked).
+	void set_selector_slots(const PackedInt32Array &selects, const Array &columns, const PackedByteArray &shared_source);
+	// A state set, from AIStateManager.describe(): its states in checking order, each {kind: "always", "never", "conditions" (with
+	// conditions, AICondition.describe(), and salt, the state's own number for chance rolls) or "given"}. Shared by every decider and
+	// compiled once per key, like brains. Returns its number, or -1 with an error.
+	int add_state_set(const Array &states, const String &key = String());
+	// The pawn's state set (-1: none, pick_state answers -1).
+	void set_state_set(int row, int state_set);
+	// The pawn's memory table and blackboard, which its selectors read. One that isn't a C++ AIFactTable (the GDScript twin) is read
+	// by asking GDScript; null reads as nothing there.
+	void set_tables(int row, Object *memory, Object *blackboard);
 	// Frees the store every decider shares; the library's unload calls it.
 	static void free_shared();
 	// --- Facts: what a decision is made from, written into the pawn's row when it changes; its owner (AIDeciderBridge) reads version
@@ -143,8 +189,27 @@ public:
 	void set_modifiers(int row, const PackedFloat64Array &changes, const Array &curves, int64_t blocked_mask);
 	// The behaviours switched off (a mask by slot): never chosen, and a running one is replaced, as if a modifier blocked them.
 	void set_disabled(int row, int64_t mask);
-	// Its target's instance id (0: none), from AIManager's current_target. A target that's gone counts as none.
-	void set_target(int row, int64_t target_id);
+	// Its target's instance id (0: none), from AIManager's current_target, and its entity number (-1: none), which the target query
+	// keeps unless beaten by its switch margin. A target that's gone counts as none.
+	void set_target(int row, int64_t target_id, int64_t target_entity = -1);
+	// Action readiness as a column (AIInputs.action_ready): for the behaviours in known, whether their action could start (ready), written
+	// when the AbilityManager's readiness_version moves. A behaviour not in known is asked (ASK_COULD_PRESS), as an action whose
+	// readiness follows the body always is.
+	void set_action_ready(int row, int64_t known_mask, int64_t ready_mask);
+	// A target query (AIQuery's run_and_write settings, by name) in the store every decider shares, compiled once per key: filter_names,
+	// filter_at_least, filter_or_names, term_names, term_kinds, term_weights, term_ranges, position_name, switch_margin, writes and
+	// writes_position. Returns its number.
+	int add_target_query(const Dictionary &settings, const String &key = String());
+	// The row's target query (-1: none; decide_batch's TARGET_QUERY_HERE then leaves the target as it is).
+	void set_target_query(int row, int query);
+	// The batch: for each row in rows, in order, what a per-pawn decision does, each from its own row's state and facts. target_index:
+	// the target's memory row as given (-1 none, -2 not given), or TARGET_QUERY_HERE to run the row's target query on its memory and
+	// write its blackboard first (AIQuery.run_and_write), telling GDScript of a new target (ASK_TARGET). current_state: the index of the
+	// row's state now in its state set (-1 none yet), or a CurrentState. event_priority and event_normal as decide_pawn's. Returns
+	// {status (PackedByteArray, BatchStatus), chosen (PackedInt32Array), kept (PackedByteArray), state (PackedInt32Array: the state
+	// picked, -1 none fits)}. The switch is applied to each decided row's state, as decide_pawn does.
+	Dictionary decide_batch(const PackedInt32Array &rows, int64_t tick, const PackedInt32Array &event_priority,
+			const PackedByteArray &event_normal, const PackedInt64Array &target_index, const PackedInt32Array &current_state);
 	// One input it keeps (a game's own), from AIInputs.set_input.
 	void set_input(int row, int slot, double value);
 	// The last hit's tick and attacker; the swing coming (attacker 0 when there's none), its attacker's pawn number, start and hit ticks.
@@ -156,7 +221,12 @@ public:
 	// Its inputs are worked out when first read: the memory-based ones from its memory store (as AIInputs does), the ones only GDScript
 	// knows through its asker, the rest are the inputs it keeps. Returns the chosen slot (-1 nothing) and applies the switch to the
 	// pawn's state. was_kept() says whether the interrupt rule kept the running one.
-	int decide_pawn(int row, int64_t tick, int64_t event_priority, bool event_normal);
+	// target_index: the target's row in its memory (AIManager.current_target_index(), -1 for none); -2 (not given): target selectors
+	// are asked of GDScript.
+	int decide_pawn(int row, int64_t tick, int64_t event_priority, bool event_normal, int64_t target_index = -2);
+	// The state update (AIStateManager.update_state's check): the first state in the pawn's set that fits now, by its place in the set,
+	// or -1 if none does. Inputs are worked out as for a decision, target_index likewise.
+	int pick_state(int row, int64_t tick, int64_t target_index = -2);
 	// The inputs the last decide_pawn read, with every other slot worked out now, for checks.
 	PackedFloat64Array get_last_inputs();
 	bool was_kept() const;
@@ -166,6 +236,8 @@ protected:
 
 private:
 	StringName _dead_name{"dead"}; // Pawn.dead, read for an incoming attack; built with the decider (not a static: see below)
+	StringName _distance_name{"distance"}; // AIInputs.DISTANCE, the worked-out selector column
+	StringName _last_known_name{"last_known"}; // AIMemory.LAST_KNOWN, where a row's distance is measured to
 	struct PawnRow;
 	// A pawn's inputs for one decision, each worked out when first read (scaling spec 6.2, as AIInputs.value()).
 	struct LazyInputs {
@@ -175,6 +247,7 @@ private:
 		int64_t tick = 0;
 		int64_t count = 0;
 		int64_t most_aware = -2; // not looked for yet
+		int64_t target_index = -2; // the target's memory row, as given; -2: not given
 		std::vector<double> values;
 		std::vector<uint8_t> known;
 		double get(int slot);
@@ -193,6 +266,14 @@ private:
 		const Callable *asker = nullptr; // a pawn's decision: GDScript's answers
 		double input(int slot) const;
 	};
+	// Starts a pawn's inputs for one call (decide_pawn, pick_state): none worked out yet, from where its body is now.
+	void begin_inputs(int row, int64_t tick, int64_t target_index);
+	// The row functions decide_pawn, pick_state and decide_batch share: one pawn's state pick and behaviour decision, inputs begun.
+	// rows_moved: set when an asker added a pawn or brain meanwhile (the result is then -1 and must be dropped).
+	int pick_state_row(int row, int64_t tick, bool &rows_moved);
+	int decide_pawn_row(int row, int64_t tick, int64_t event_priority, bool event_normal, bool &rows_moved);
+	// A selector slot's value from the pawn's tables (AIInputs._selector_value). False when GDScript has to answer (see the top).
+	bool selector_value(const PawnRow &p, const LazyInputs &lazy, int slot, double &out) const;
 	// How a behaviour's availability is judged. Registered by name (see scorer_by_name in the .cpp).
 	enum class Scorer : uint8_t {
 		GIVEN, // GDScript's answer: from the row, or the asker
@@ -220,6 +301,34 @@ private:
 		int salt_slot = -1;
 		int first_child = 0;
 		int child_count = 0;
+	};
+
+	// A target query's settings, as AIFactTable.run_query_and_write takes them (add_target_query).
+	struct TargetQuery {
+		Array filter_names;
+		PackedFloat64Array filter_at_least;
+		Array filter_or_names;
+		Array term_names;
+		PackedInt32Array term_kinds;
+		PackedFloat64Array term_weights;
+		PackedFloat64Array term_ranges;
+		StringName position_name;
+		double switch_margin = 0.3;
+		StringName writes;
+		StringName writes_position;
+	};
+
+	// One AI state in a state set (see add_state_set).
+	enum class StateKind : uint8_t { ALWAYS, NEVER, CONDITIONS, GIVEN };
+	struct State {
+		StateKind kind = StateKind::NEVER;
+		int first_condition = 0; // its top-level conditions: the set's conditions[first, first+count)
+		int condition_count = 0;
+		int64_t salt = 0;
+	};
+	struct StateSet {
+		std::vector<State> states;
+		std::vector<Condition> conditions;
 	};
 
 	struct Behaviour {
@@ -311,6 +420,10 @@ private:
 		uint64_t blocked = 0;
 		uint64_t disabled = 0;
 		uint64_t target_id = 0;
+		int64_t target_entity = -1; // the target's entity number, the query's "current"
+		uint64_t ready_known = 0; // the readiness column (set_action_ready)
+		uint64_t ready = 0;
+		int target_query = -1; // its target query in the shared store (set_target_query), -1 none
 		std::vector<double> kept_inputs; // by slot: the inputs it keeps
 		int64_t last_hit_tick = -1;
 		uint64_t last_attacker_id = 0;
@@ -318,6 +431,12 @@ private:
 		int64_t incoming_attacker_number = -1;
 		int64_t incoming_start_tick = -1;
 		int64_t incoming_hit_tick = -1;
+		int state_set = -1;
+		// Its tables (set_tables). The flags say one was given that isn't a C++ table, so its selectors are asked.
+		Ref<AIFactTable> memory;
+		Ref<AIFactTable> blackboard;
+		bool memory_elsewhere = false;
+		bool blackboard_elsewhere = false;
 	};
 	// The numbers the modifiers leave, worked out into the row's arrays (or into the given ones), with curves read at this tick and
 	// these inputs (no curves: view may be null).
@@ -342,6 +461,8 @@ private:
 		bool has_target = false;
 		uint64_t cooling = 0;
 		uint64_t can_press = 0; // the columns' mask, when there's no asker
+		uint64_t ready_known = 0; // a pawn's readiness column (set_action_ready): behaviours whose could-press is known without asking
+		uint64_t ready = 0;
 		// One per behaviour each, or null: the brain's own numbers.
 		const double *score_multiply = nullptr;
 		const double *score_add = nullptr;
@@ -367,9 +488,11 @@ private:
 	// A scripted_score behaviour's score() answer (the brain's score without one).
 	double asked_score(const Brain &brain, int slot, const RowView &row) const;
 	// One condition, as AICondition.passes(): behaviour_salt is the behaviour's name hash, for chance rolls.
-	bool passes(const Brain &brain, const Condition &condition, const RowView &row, int64_t behaviour_salt) const;
-	// Adds a list of described conditions to the brain, contiguously, and says where. False, with an error, for an unknown kind.
-	static bool add_conditions(const Array &list, Brain &brain, int &first, int &count);
+	// conditions: the list the condition and its children are in (a brain's or a state set's).
+	bool passes(const std::vector<Condition> &conditions, const Condition &condition, const RowView &row, int64_t behaviour_salt) const;
+	// Adds a list of described conditions to a brain's or a state set's list, contiguously, and says where. False, with an error, for
+	// an unknown kind.
+	static bool add_conditions(const Array &list, std::vector<Condition> &conditions, int &first, int &count);
 
 	// What every decider shares: the brains, by number and by key, and the input slots' kinds. Made on first use; freed by
 	// free_shared() as the library unloads, before Godot's own teardown (a static Dictionary or StringName left to the C++ runtime's
@@ -379,6 +502,13 @@ private:
 		Dictionary by_key; // key -> brain number
 		int stride = 0; // the most behaviours any brain has
 		std::vector<int32_t> input_kinds; // AIInputs.Kind by slot
+		std::vector<int32_t> selects; // AIInputs.Selects by slot, -1 for a slot that isn't a selector
+		std::vector<StringName> selector_columns; // by slot
+		std::vector<uint8_t> shared_source; // by slot: 1 where a selector reads a shared table
+		std::vector<StateSet> state_sets;
+		Dictionary state_sets_by_key; // key -> state set number
+		std::vector<TargetQuery> queries;
+		Dictionary queries_by_key; // key -> query number
 	};
 	static Shared *s_shared;
 	static Shared &shared();

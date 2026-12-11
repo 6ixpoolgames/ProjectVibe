@@ -13,7 +13,7 @@ Every visual effect made for this project follows these rules, whoever makes it:
 | **The owner** | Approving looks (from the preview GIFs) |
 | **The art agents** (Antigravity, which keeps the art hub and its conventions; Codex; the Claude art and animation session) | House style and palettes; textures, flipbooks and glyph sheets; the character side: sockets, clip names, markers (the clip sidecar), proportion profiles; reviewing looks against the house style |
 | **The VFX lead** (the `vfx` instance) | The runtime (`addons/maneki_vfx/`, a fork), the effect format, the tools, budgets, gameplay hooks (cues, seeding, release); making drafts game-ready and moving them into the repo |
-| **Anyone making effects** (Codex, Antigravity, Claude, people) | Drafts in `art/wip/vfx/`, checked and previewed with the tools here, handed to the VFX lead |
+| **Anyone making effects** (Codex, Antigravity, Claude, people) | Drafts in `art/vfx/`, checked and previewed with the tools here, handed to the VFX lead |
 
 Nobody outside the VFX lead edits `ProjectBase/addons/maneki_vfx/`, `ProjectBase/assets/vfx/` or `ProjectBase/tools/vfx/` directly. Ask for a change in a handoff note (§8).
 
@@ -21,8 +21,8 @@ Nobody outside the VFX lead edits `ProjectBase/addons/maneki_vfx/`, `ProjectBase
 
 - **One effect, one file:** `<name>.vfx.json`, with `name` in snake_case. The file's `"name"` field is the same `<name>`.
 - **Name by owner, then what it is:** `<character or system>_<what>_<part>`, such as `courier_missile_cast`, `courier_missile_hit`, `footstep_dust_stone`.
-- **Drafts:** `art/wip/vfx/<name>/`, holding `<name>.vfx.json`, `renders/` (the previews), any textures it needs, and a `BC_STATUS.md` (the art hub's convention, `art/CONVENTIONS.md`: stage, last agent and date, next step, blockers, 15 lines at most).
-- **Ready for review:** the same folder under `art/ready/vfx/<name>/`, once it validates clean and has previews.
+- **Drafts:** `art/vfx/<name>/`, holding `<name>.vfx.json`, `renders/` (the previews), any textures it needs, and a `BC_STATUS.md` (the art hub's convention, `art/CONVENTIONS.md`: tier, last agent and date, next step, blockers, 15 lines at most).
+- **Ready for review:** the same folder, its tier set to validated (status note and INDEX row), once it validates clean and has previews.
 - **In the game:** `ProjectBase/assets/vfx/<group>/<name>.vfx.json`, put there by the VFX lead. Textures go in `ProjectBase/assets/vfx/textures/<set>/`, and house styles in `ProjectBase/assets/vfx/styles/`.
 - **Textures:** PNG, power-of-two sizes, at most 1024 px on a side (flipbook sheets included). Runes, glyph atlases and whole seals come from `tools/vfx/make_runes.py` (see `tools/vfx/README.md`); keep the command that made a texture in the effect's make script, so it can be made again. Licence CC0 or our own; note the source in `BC_STATUS.md`.
 - **No local paths** (anything under a user folder), keys, emails or other private details in anything that goes into `ProjectBase/`. The repository is public.
@@ -118,8 +118,8 @@ All commands run from `ProjectBase/`, in Git Bash. Set `TEST_LOCK_WHO` to your n
 
 ```bash
 export TEST_LOCK_WHO=codex
-bash tools/vfx/validate.sh ../art/wip/vfx/<name>/<name>.vfx.json
-VFX_PREVIEW_OUT=../art/wip/vfx/<name>/renders bash tools/vfx/preview.sh ../art/wip/vfx/<name>/<name>.vfx.json
+bash tools/vfx/validate.sh ../art/vfx/<name>/<name>.vfx.json
+VFX_PREVIEW_OUT=../art/vfx/<name>/renders bash tools/vfx/preview.sh ../art/vfx/<name>/<name>.vfx.json
 ```
 
 1. **Plan in words first:** what it is, where it's spawned, its points and cues, held or one-shot, how long. Start from the closest effect in `ProjectBase/assets/vfx/` (this project's) or `ProjectBase/addons/maneki_vfx/examples/` (upstream's, minus their screen flashes and shakes).
@@ -127,7 +127,7 @@ VFX_PREVIEW_OUT=../art/wip/vfx/<name>/renders bash tools/vfx/preview.sh ../art/w
 3. **Validate:** `validate.sh`. Fix every error. Explain every warning in `BC_STATUS.md`.
 4. **Preview:** `preview.sh` writes `<name>.gif` and `<name>_sheet.png`. Look at the contact sheet before calling it done, and revise. Several effects in one call share one Godot launch. The courier stands in for the character when the effect stands on the ground, playing the clip the effect's sidecar names, with socket points bound to her bones as in the game. For a projectile or beam, add a preview sidecar (`<name>.preview.json`) that moves its points, so it's seen in flight (`tools/vfx/README.md`). For a revision, `preview.sh --compare` writes the old and new side by side.
 5. **Hand off:**
-   - Move the folder to `art/ready/vfx/<name>/`.
+   - Set its tier to validated in its `BC_STATUS.md` and `art/INDEX.md` row (the folder stays where it is).
    - Update its `BC_STATUS.md`.
    - Leave a `BC_HANDOFF_<you>_to_vfx.md` saying what it's for and which clip or ability it goes with.
    - Tell the owner where the GIF is; they approve looks.

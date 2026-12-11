@@ -14,7 +14,8 @@
 //   3. Walls and the ground. Walls belong in navigation (the owner's call). So a pawn on the nav mesh walks along it
 //      (Detour's moveAlongSurface for its nav tier, what Unreal calls NavWalking): it slides along the nav mesh's edge, which is the
 //      walls less the tier's radius, instead of crossing it. Then the ground under where it ends up, from SightGeometry's copy of the
-//      level (the same triangles and shapes physics has), within the step it may climb.
+//      level (the same triangles and shapes physics has), within the step it may climb. On a slope it stands where its round bottom
+//      just touches the ground's plane (slope_lift), not at the height under its centre, which would leave it partly inside the slope.
 //
 // What each pawn's status says (get_statuses):
 //   MOVED (1): done; the position returned is where it stands.
@@ -40,6 +41,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_int64_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <cstdint>
@@ -68,17 +70,23 @@ public:
 	void set_settings(double separation_strength, double separation_margin, double max_push_speed, double max_step, int64_t ground_layers,
 			double cell_size);
 
-	// One tick's batch. positions, motions, radii, seconds, slopes (steepest walkable rise per metre) and floor_normals (the least
-	// upward normal it can stand on) as CrowdMover._move_batch has them, plus each pawn's nav tier; obstacle_positions and
-	// obstacle_radii are the other pawns. tick is the tick, for the geometry's sync. Returns a position for each pawn; see the top.
+	// One tick's batch. positions, motions, radii, foot_radii (the radius of its rounded bottom, 0 for a flat one), seconds, slopes
+	// (steepest walkable rise per metre) and floor_normals (the least upward normal it can stand on) as CrowdMover._move_batch has
+	// them, plus each pawn's nav tier; obstacle_positions and obstacle_radii are the other pawns. tick is the tick, for the geometry's
+	// sync. Returns a position for each pawn; see the top.
 	PackedVector3Array move(const PackedVector3Array &positions, const PackedVector3Array &motions, const PackedFloat32Array &radii,
-			const PackedFloat32Array &seconds, const PackedFloat32Array &slopes, const PackedFloat32Array &floor_normals,
+			const PackedFloat32Array &foot_radii, const PackedFloat32Array &seconds, const PackedFloat32Array &slopes, const PackedFloat32Array &floor_normals,
 			const PackedInt32Array &tiers, const PackedVector3Array &obstacle_positions, const PackedFloat32Array &obstacle_radii,
 			int64_t tick);
+	// How far above the ground under its centre a body with a rounded bottom of foot_radius stands on ground whose normal's y is
+	// normal_y: foot_radius (1 / normal_y - 1); 0 on flat ground or for a flat bottom. The twin of CrowdMover.slope_lift.
+	static double slope_lift(double foot_radius, double normal_y);
 	// What move() decided for each pawn, one Status per pawn.
 	PackedByteArray get_statuses() const;
 	// For readouts and tests: how many pawns got each status in the last move().
 	Dictionary get_stats() const;
+	// For diagnostics (PerfScopes): the time spent building the separation grid since the last call, and starts afresh: [µs, builds].
+	PackedInt64Array take_grid_timings();
 
 protected:
 	static void _bind_methods();
@@ -105,6 +113,7 @@ private:
 	std::vector<Vector3> _from;
 	std::vector<Vector3> _wanted;
 	std::vector<float> _radii;
+	std::vector<float> _foot_radii;
 	std::vector<float> _seconds;
 	std::vector<float> _slopes;
 	std::vector<float> _floor_normals;
@@ -118,6 +127,7 @@ private:
 	std::vector<Vector3> _result;
 	std::vector<uint8_t> _status;
 	bool _warned_tier = false;
+	int64_t _grid_ns = 0, _grid_builds = 0; // take_grid_timings()'s counts
 };
 
 } // namespace godot

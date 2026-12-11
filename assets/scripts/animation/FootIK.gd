@@ -183,7 +183,19 @@ func _process_modification_with_delta(delta: float) -> void:
 		held[s * 2 + 1] = kept_toes
 		_targets[s].global_position = to_world * tipped.origin
 		knees[s] = skeleton.get_bone_global_pose(bones[1]).origin
-		aims[s] = Vector3(toe.x - heel.x, 0.0, toe.z - heel.z).normalized()
+		# The knee bends toward where the foot points, while the foot is near level. A foot pitched steeply (hanging in a jog's
+		# swing, flat and bare) has a heel-to-toe direction that says little and can point sideways or back, which crossed the
+		# legs; there the knee bends the way the clip bends it instead: toward its side of the line from hip to ankle.
+		var heel_to_toe := toe - heel
+		var foot_aim := Vector3(heel_to_toe.x, 0.0, heel_to_toe.z)
+		var level := foot_aim.length() / maxf(heel_to_toe.length(), 0.0001)
+		foot_aim = foot_aim.normalized()
+		var hip_at: Vector3 = skeleton.get_bone_global_pose(bones[0]).origin
+		var leg := foot.origin - hip_at
+		var along_leg := clampf((knees[s] - hip_at).dot(leg) / maxf(leg.length_squared(), 0.0001), 0.0, 1.0)
+		var bend: Vector3 = knees[s] - (hip_at + leg * along_leg)
+		var use_bend := (1.0 - smoothstep(0.5, 0.8, level)) * smoothstep(0.01, 0.04, bend.length())
+		aims[s] = foot_aim.lerp(bend.normalized(), use_bend).normalized() if use_bend > 0.0 else foot_aim
 	# The hips drop as far as the lower foot's ground is below the pawn's feet, so that leg can reach it; smoothed, and back to 0 in
 	# the air or on flat ground.
 	var target := needs_drop if grounded else 0.0
@@ -193,7 +205,7 @@ func _process_modification_with_delta(delta: float) -> void:
 		var hips := skeleton.get_bone_global_pose(_hips)
 		skeleton.set_bone_global_pose(_hips, Transform3D(hips.basis, hips.origin + drop))
 	for s in 2:
-		# The knee bends toward where the foot points.
+		# The pole sits half a metre out from the knee, the way it bends.
 		_poles[s].global_position = to_world * (knees[s] + drop + aims[s] * 0.5)
 
 

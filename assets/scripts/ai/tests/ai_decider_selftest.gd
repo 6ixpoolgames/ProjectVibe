@@ -87,6 +87,7 @@ func _ready() -> void:
 	add_child(_recorder)
 	_test_random_numbers()
 	_test_brains()
+	_test_text_keys()
 	_test_made_up_brains()
 	_test_gates_and_modifiers()
 	await _test_real_fight()
@@ -110,6 +111,24 @@ func _test_random_numbers() -> void:
 					all_same = all_same and decider.random_unit(seed, key, tick, salt) == DeterministicRandom.unit_seeded(seed, key, tick, salt)
 	_check(all_same, "C++ random numbers equal GDScript's (the AI's and DeterministicRandom's), bit for bit (negative seeds and salts over 2^31 included)")
 	pawn.free()
+
+
+## Claude 2026-12-08 (simulation round 7): a brain's or state set's key text is kept and found again by the description's value, so it
+## must be exactly the JSON it was before, for any description equal to one seen, and change with any value, also deep inside.
+func _test_text_keys() -> void:
+	var made := func(score: float, reach: float) -> Dictionary:
+		return {"tie_margin": 0.05, "behaviours": [{"name": "Attack", "base_score": score, "conditions": [{"kind": "compare", "value": reach}]}]}
+	var first: Dictionary = made.call(0.5, 2.0)
+	var text := AIDeciderBridge.text_key(first)
+	_check_equal(text, JSON.stringify(first, "", true, true), "a key is the description's JSON, keys sorted")
+	_check_equal(AIDeciderBridge.text_key(made.call(0.5, 2.0)), text, "an equal description made again finds the same text")
+	first["behaviours"][0]["conditions"][0]["value"] = 3.0 # the caller changing its own copy doesn't change what was kept
+	_check_equal(AIDeciderBridge.text_key(made.call(0.5, 2.0)), text, "what's kept is a copy: changing the caller's description after doesn't touch it")
+	var deeper: Dictionary = made.call(0.5, 2.5)
+	_check(AIDeciderBridge.text_key(deeper) == JSON.stringify(deeper, "", true, true) and AIDeciderBridge.text_key(deeper) != text,
+		"a value changed deep inside gives its own text")
+	var states := [{"kind": "always"}, {"kind": "conditions", "salt": 7, "conditions": []}]
+	_check_equal(AIDeciderBridge.text_key(states), JSON.stringify(states, "", true, true), "a state set's list works the same way")
 
 
 func _test_brains() -> void:

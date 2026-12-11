@@ -11,7 +11,8 @@
 ## due after simulate (hits), [signal after_simulate], record, commit, [signal after_tick]. Within a
 ## phase, lower [code]order[/code] runs first, then registration order. The commit writes every entity's state into [member store], the
 ## record of play at tick boundaries. A participant with a [code]due_tick[/code] property (a pawn) isn't called in input or simulate
-## before that tick, so a pawn on a load step costs nothing on the ticks it skips. Rollback and the load ladder are in the README.
+## before that tick, so a pawn on a load step costs nothing on the ticks it skips. One with a [code]tick_phases_off[/code] property isn't
+## called in the phases it leaves out ([method phases_changed]). Rollback and the load ladder are in the README.
 ## Design: state store spec 4 and 9, netcode spec 3 (rollback 3.5), scaling spec 7, pawn spec 8.21 (load ladder).
 extends Node
 class_name TickDriverSingleton
@@ -72,13 +73,14 @@ const REFERENCE_RATE := 60
 @export var physics_follows_tick_rate := true
 ## False pauses ticking.
 @export var active: bool = true
-## Ticks of history [member store] keeps: the deepest any reader needs (rollback, lag compensation, snapshot baselines). Applies while
-## the store is empty, so set it before entities arrive.
-@export_range(8, 1024, 1) var history_depth: int = 64:
+## Ticks of history [member store] keeps: the deepest any reader needs (rollback, lag compensation, snapshot baselines). 0 (the
+## default) sizes it from the history window at this tick rate ([method get_history_ticks]): 64 at 60 a second, 128 at 80. Applies while
+## the store is empty, so set it (and the tick rate) before entities arrive.
+@export_range(0, 1024, 1) var history_depth: int = 0:
 	set(value):
 		history_depth = value
 		if store:
-			store.set_depth(value)
+			store.set_depth(get_history_depth())
 ## On, the start of each tick checks every bound entity's nodes still hold what the last commit recorded, and warns about the ones that
 ## don't: something wrote around the store (state store spec 4). Costs a read of every gathered value; for finding such writes.
 @export var verify_store_each_tick := false
@@ -171,6 +173,13 @@ const _PHASE_SYNCING := 8
 const _PHASE_SIMULATE := 16
 const _PHASE_RECORD := 32
 const _PHASE_DUE := 64 # it has a due_tick, and isn't called in input or simulate before that tick
+const _PHASE_SWITCHABLE := 128 # it has a tick_phases_off, read each time the phases are rebuilt
+## The per-tick phases a participant can leave out while it has nothing to do in them, as bits of its [code]tick_phases_off[/code]
+## property: input ([code]_tick_input[/code]), capture ([code]_tick_capture_input[/code]), simulate and record. See [method phases_changed].
+const PHASE_INPUT := _PHASE_INPUT
+const PHASE_CAPTURE := _PHASE_CAPTURE
+const PHASE_SIMULATE := _PHASE_SIMULATE
+const PHASE_RECORD := _PHASE_RECORD
 var _input: Array = []        # participants per phase, rebuilt when the registry changes
 var _capture: Array = []
 var _simulate: Array = []
@@ -297,7 +306,7 @@ func register(participant: Object, order: int = 0) -> void:
 func replace_store(new_store: Object) -> void:
 	if new_store == null:
 		new_store = ClassDB.instantiate(&"StateStore") if use_native_store and ClassDB.class_exists(&"StateStore") else StateStoreGD.new()
-	new_store.set_depth(history_depth)
+	new_store.set_depth(get_history_depth())
 	store = new_store
 
 
@@ -329,6 +338,13 @@ func is_registered(participant: Object) -> bool:
 	return participant != null and _registered.has(participant.get_instance_id())
 
 
+## The participant's place in the registration order (-1: not registered). Among participants of the same order, the phases call them
+## in this order; a participant registered again goes to the end. For one that does others' work ahead of them in their own order (the
+## AI batch runner).
+func registration_seq(participant: Object) -> int:
+	return _registered.get(participant.get_instance_id(), -1) if participant != null else -1
+
+
 ## How many participants are registered.
 func get_participant_count() -> int:
 	return _registered.size()
@@ -351,7 +367,18 @@ func _phases_of(o: Object) -> int:
 		phases |= _PHASE_RECORD
 	if &"due_tick" in o:
 		phases |= _PHASE_DUE
+	if &"tick_phases_off" in o:
+		phases |= _PHASE_SWITCHABLE
 	return phases
+
+
+## A participant's [code]tick_phases_off[/code] changed: the phases it leaves out (bits of [constant PHASE_INPUT],
+## [constant PHASE_CAPTURE], [constant PHASE_SIMULATE], [constant PHASE_RECORD]) aren't called from the next tick on. For a
+## participant with nothing to do in a phase most of the time (a server's AI pawn's NetworkEntity has no input to hand over), so a
+## crowd doesn't pay a call each that does nothing. Rollback replays and collision syncs still reach it.
+func phases_changed(participant: Object) -> void:
+	if is_registered(participant):
+		_dirty = true
 
 
 # --- Time --------------------------------------------------------------------------------------
@@ -450,6 +477,28 @@ func step() -> void:
 ## Ticks per second this match runs at.
 func get_tick_rate() -> int:
 	return _rate
+
+
+## The oldest past tick netcode reaches for, counted in ticks at 60 a second (0.8 s): a snapshot delta's baseline may be this old. The
+## histories (the store, each TickStateComponent's rings, a client's baselines) are sized from it, at this match's rate.
+const BASELINE_WINDOW_TICKS := 48
+## Room past that window, counted at 60 a second, so a ring never wraps onto a baseline still in use.
+const HISTORY_MARGIN_TICKS := 16
+
+
+## The oldest baseline a snapshot delta may use, in ticks at this rate: [constant BASELINE_WINDOW_TICKS] converted once.
+func get_baseline_age() -> int:
+	return ticks_at_rate(BASELINE_WINDOW_TICKS)
+
+
+## Ticks a history ring holds at this rate: the baseline window and its margin, rounded up to a power of two (64 at 60, 128 at 80).
+func get_history_ticks() -> int:
+	return nearest_po2(get_baseline_age() + ticks_at_rate(HISTORY_MARGIN_TICKS))
+
+
+## Ticks of history the store keeps: [member history_depth], or [method get_history_ticks] when that's 0.
+func get_history_depth() -> int:
+	return history_depth if history_depth > 0 else get_history_ticks()
 
 
 ## A setting counted in ticks at the reference rate (60 a second) as ticks at this match's rate, so it lasts the same time: round(ticks
@@ -714,44 +763,11 @@ func _run_tick(dt: float) -> void:
 	before_tick.emit(dt, tick)
 	mark = _profile_phase(&"before_tick", mark)
 	_in_phases = true # rollback is refused from here until the phases end
-	# A participant with a due_tick (a pawn on a load step) isn't called before it: pawns grouped by step (state store spec 9).
-	for i in _input.size():
-		var p = _input[i] # untyped: a freed one can't go in an Object variable, and is dropped below
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _input_due[i] == 1 and p.due_tick > tick:
-			continue
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_input(dt, tick)
-	mark = _profile_phase(&"input", mark)
-	# Inputs are saved here, after all of them are written and before simulate can consume them
-	for p in _capture:
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_capture_input(tick)
-	mark = _profile_phase(&"capture", mark)
-	_in_simulate = true
-	for i in _simulate.size():
-		var p = _simulate[i]
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _simulate_due[i] == 1 and p.due_tick > tick:
-			continue
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_simulate(dt, tick)
-	_in_simulate = false
-	var hits_started := PerfScopes.begin() # timed for diagnostics, as pawn.hits
-	if scheduler.run_due(TickScheduler.Point.AFTER_SIMULATE, tick) > 0: # hits booked during simulate, in a fixed order (pawn spec 15.1)
-		PerfScopes.end(&"pawn.hits", hits_started)
-	after_simulate.emit(dt, tick)
-	mark = _profile_phase(&"simulate", mark)
-	for p in _record:
-		if not is_instance_valid(p):
-			_dirty = true
-		elif _removed_now.is_empty() or not _removed_now.has(p):
-			p._tick_record(tick)
-	mark = _profile_phase(&"record", mark)
+	_run_phases(dt, mark, tick_started, PerfScopes.detailed and PerfScopes.enabled)
+
+
+# The tick's end, after its phases: the commit, after_tick, the load ladder.
+func _finish_tick_phases(dt: float, mark: int, tick_started: int) -> void:
 	_commit(tick)
 	mark = _profile_phase(&"commit", mark)
 	# Cleared before after_tick, so the finished tick counts as finished for a rollback from that signal
@@ -763,6 +779,97 @@ func _run_tick(dt: float) -> void:
 		profile["ticks"] += 1
 	_removed_now.clear()
 	_note_tick_cost(Time.get_ticks_usec() - tick_started, dt) # the load ladder
+
+
+# The tick's phases: input, capture, simulate (then hits and after_simulate), record, then _finish_tick_phases. A participant with a
+# due_tick (a pawn on a load step) isn't called before it: pawns grouped by step (state store spec 9). With timed on, for profiling
+# (PerfScopes.detailed), each call adds to "driver.<phase>.<kind>", the kind being the participant's class (a pawn's: pawn_ai or
+# pawn_player, as it is on that tick), and each participant passed over before its due_tick counts a call of "driver.<phase>.not_due"
+# with no time. One loop for both, so they can't drift apart; the plain path pays a branch per call.
+func _run_phases(dt: float, mark: int, tick_started: int, timed: bool) -> void:
+	for i in _input.size():
+		var p = _input[i] # untyped: a freed one can't go in an Object variable, and is dropped below
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _input_due[i] == 1 and p.due_tick > tick:
+			if timed:
+				PerfScopes.add(&"driver.input.not_due", 0)
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_input(dt, tick)
+				PerfScopes.end(_timed_name(&"input", p), started)
+			else:
+				p._tick_input(dt, tick)
+	mark = _profile_phase(&"input", mark)
+	# Inputs are saved here, after all of them are written and before simulate can consume them
+	for p in _capture:
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_capture_input(tick)
+				PerfScopes.end(_timed_name(&"capture", p), started)
+			else:
+				p._tick_capture_input(tick)
+	mark = _profile_phase(&"capture", mark)
+	_in_simulate = true
+	for i in _simulate.size():
+		var p = _simulate[i]
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _simulate_due[i] == 1 and p.due_tick > tick:
+			if timed:
+				PerfScopes.add(&"driver.simulate.not_due", 0)
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_simulate(dt, tick)
+				PerfScopes.end(_timed_name(&"simulate", p), started)
+			else:
+				p._tick_simulate(dt, tick)
+	_in_simulate = false
+	var hits_started := PerfScopes.begin() # timed for diagnostics, as pawn.hits
+	if scheduler.run_due(TickScheduler.Point.AFTER_SIMULATE, tick) > 0: # hits booked during simulate, in a fixed order (pawn spec 15.1)
+		PerfScopes.end(&"pawn.hits", hits_started)
+	after_simulate.emit(dt, tick)
+	mark = _profile_phase(&"simulate", mark)
+	for p in _record:
+		if not is_instance_valid(p):
+			_dirty = true
+		elif _removed_now.is_empty() or not _removed_now.has(p):
+			if timed:
+				var started := Time.get_ticks_usec()
+				p._tick_record(tick)
+				PerfScopes.end(_timed_name(&"record", p), started)
+			else:
+				p._tick_record(tick)
+	mark = _profile_phase(&"record", mark)
+	_finish_tick_phases(dt, mark, tick_started)
+
+
+var _timed_names := {} # "<phase>" -> {kind: the scope's name}, made as kinds turn up
+
+
+# The scope a participant's call is timed under in _run_phases (timed): "driver.<phase>.<kind>". A pawn's kind is pawn_player while a
+# player has it, else pawn_ai with an AI, else pawn; anything else's is its script's class name (or its engine class).
+func _timed_name(phase: StringName, p: Object) -> StringName:
+	var kind: StringName
+	if &"controller_manager" in p and &"ai" in p: # a pawn, asked without naming its class (the autoload loads before it)
+		var controllers: Object = p.controller_manager
+		kind = &"pawn_player" if controllers and controllers.has_player() else (&"pawn_ai" if p.ai else &"pawn")
+	else:
+		var script: Script = p.get_script()
+		kind = script.get_global_name() if script and script.get_global_name() != &"" else StringName(p.get_class())
+	var names: Dictionary = _timed_names.get(phase, {})
+	if names.is_empty():
+		_timed_names[phase] = names
+	var name: Variant = names.get(kind)
+	if name == null:
+		name = StringName("driver.%s.%s" % [phase, kind])
+		names[kind] = name
+	return name
 
 
 ## The settings a start menu may offer before a match (MatchOptionsPanel.add_from_autoloads): forcing the load step. The ladder's own
@@ -841,6 +948,8 @@ func _rebuild_phases() -> void:
 	for e in _entries:
 		var o: Object = e.object
 		var phases: int = e.phases
+		if phases & _PHASE_SWITCHABLE: # only the per-tick phases can be left out; rollback and collision syncs still reach it
+			phases &= ~(int(o.tick_phases_off) & (_PHASE_INPUT | _PHASE_CAPTURE | _PHASE_SIMULATE | _PHASE_RECORD))
 		var due := 1 if phases & _PHASE_DUE else 0
 		if phases & _PHASE_INPUT:
 			_input.append(o)
@@ -866,6 +975,10 @@ func _refresh_rate() -> void:
 		r = Engine.physics_ticks_per_second
 	_rate = maxi(1, r)
 	_apply_physics_rate()
+	# The history follows the rate. Only while the store is empty (set_depth refuses otherwise): a match's rate is set before its
+	# entities arrive (a client's at the server's WELCOME).
+	if store and history_depth <= 0:
+		store.set_depth(get_history_depth())
 
 
 # Sets Godot's physics rate and catch-up limit to the driver's. Only the autoload (not a test's own driver), and only in the tree.

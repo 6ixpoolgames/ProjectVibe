@@ -75,7 +75,16 @@ var missed_inputs: int = 0
 
 ## The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap
 ## ([member NetworkSessionSingleton.rewind_cap_seconds]) at the tick rate when the entity is ready, and never smaller than this.
+## An entity whose position is in the state store reads its past positions from there and keeps no record of its own.
 const HIT_HISTORY_MIN := 16
+## The tick phases this entity leaves out while it has nothing to do in them ([method TickDriverSingleton.phases_changed]): input
+## unless it hands over a client's input (or runs its own unpredicted pawn's), record unless it keeps its own record of positions.
+## Worked out when its role changes; read it, don't set it.
+var tick_phases_off := 0
+# Where _position_at reads past positions: the state store when it holds them, else this entity's own record (_tick_record). Set with
+# the phases (_refresh_tick_phases), from what the store holds, rather than read back off the record phase's bit: that bit is also
+# off on a client, where nothing is recorded, and it flipping says nothing about which record holds this tick.
+var _positions_from_store := false
 var _driver: Node = null
 var _root: Node = null
 var _hit_ticks := PackedInt64Array()
@@ -98,6 +107,7 @@ func configure(new_id: int, new_type: String, new_owner: int, new_role: Role, lo
 		push_warning("[NetworkEntity] %s has no TickStateComponent, so it has nothing to send" % _root.name)
 	elif not state.layout_changed.is_connected(_tell_snapshots):
 		state.layout_changed.connect(_tell_snapshots)
+		state.native_follow_ended.connect(_on_native_follow_ended)
 	_apply_role_to_state()
 	_root.set_meta(&"network_entity", self)
 	if _root.has_method(&"_on_network_role"):
@@ -115,10 +125,19 @@ func _exit_tree() -> void:
 		_driver.unregister(self)
 
 
+func _notification(what: int) -> void:
+	# However it goes (freed directly, not despawned), the receiver stops placing it.
+	if what == NOTIFICATION_PREDELETE and session and session.get(&"snapshot_receiver"):
+		session.snapshot_receiver.forget_follower(self)
+
+
 func _ready() -> void:
 	_root = get_parent()
 	if state == null:
 		state = _find_state()
+	# Its TickState joins the store when the root is ready, after this: whether its positions are there is worked out again then.
+	if state and not state.layout_changed.is_connected(_refresh_tick_phases):
+		state.layout_changed.connect(_refresh_tick_phases)
 	var size := _hit_history_size()
 	_hit_ticks.resize(size)
 	_hit_ticks.fill(-1)
@@ -169,6 +188,14 @@ func _apply_role_to_state() -> void:
 	state.rollback_mode = TickStateComponent.RollbackMode.FOLLOW_SERVER if follows_snapshots() else TickStateComponent.RollbackMode.RESIMULATE
 	state.keep_input_history = is_local
 	refresh_input_saving()
+	if session and session.get(&"snapshot_receiver"):
+		session.snapshot_receiver.note_follow_role(self)
+
+
+# The C++ follower let go of it: the receiver places it until it's handed over again.
+func _on_native_follow_ended(id: int) -> void:
+	if session and session.get(&"snapshot_receiver"):
+		session.snapshot_receiver.note_native_follow_ended(self, id)
 
 
 ## Works out which inputs the TickStateComponent saves: a server only those a client predicting it needs; offline none unless
@@ -215,6 +242,22 @@ func _apply_role_to_driver() -> void:
 	if state:
 		_driver.register(state)
 	_driver.register(self)
+	_refresh_tick_phases()
+
+
+# Which tick phases it can leave out now (tick_phases_off): the same tests _tick_input and _tick_record make before doing anything,
+# so leaving them out changes nothing but the calls. Most entities (every AI pawn on a server or offline) need neither.
+func _refresh_tick_phases() -> void:
+	if _root == null:
+		return
+	var needs_input := (role == Role.LOCAL_UNPREDICTED and _root.has_method(&"_tick_input")) 			or (role == Role.AUTHORITY and not is_local and owner_peer != 0 and state != null)
+	_positions_from_store = _positions_in_store()
+	var needs_record := role == Role.AUTHORITY and _root is Node3D and not _positions_from_store
+	var off := (0 if needs_input else TickDriverSingleton.PHASE_INPUT) | (0 if needs_record else TickDriverSingleton.PHASE_RECORD)
+	if off != tick_phases_off:
+		tick_phases_off = off
+		if _driver:
+			_driver.phases_changed(self)
 
 
 # --- Called by the tick driver -----------------------------------------------------------------
@@ -237,7 +280,8 @@ func _tick_input(dt: float, tick: int) -> void:
 			owner_node._network_input_missing()
 
 
-## Server: remembers where this entity was, so lag compensation can look back.
+## Server: remembers where this entity was, so lag compensation can look back. Only for an entity whose position isn't in the state
+## store: the store's history is the record otherwise, and the driver leaves this phase out (tick_phases_off).
 func _tick_record(tick: int) -> void:
 	if role != Role.AUTHORITY or not (_root is Node3D):
 		return
@@ -248,11 +292,12 @@ func _tick_record(tick: int) -> void:
 
 # --- Called by NetworkSession ------------------------------------------------------------------
 
-## Client: places a snapshot-driven entity between snapshots for this render tick.
-func follow_server(render_tick: float, allow_extrapolation: bool = true) -> void:
+## Client: places a snapshot-driven entity between snapshots for this render tick. newest_snapshot_tick: the newest snapshot this
+## client has (see [method TickStateComponent.follow_server_at]).
+func follow_server(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void:
 	if state == null:
 		return
-	state.follow_server_at(render_tick, allow_extrapolation)
+	state.follow_server_at(render_tick, allow_extrapolation, newest_snapshot_tick)
 	if _root.has_method(&"_on_network_interpolated"):
 		_root._on_network_interpolated()
 
@@ -285,11 +330,11 @@ func rewind_to(view_tick: float) -> bool:
 	if not (_root is Node3D):
 		return false
 	var before := floori(view_tick)
-	var found_before: Variant = _hit_position_at(before)
+	var found_before: Variant = _position_at(before)
 	if found_before == null:
 		return false
 	var position: Vector3 = found_before
-	var found_after: Variant = _hit_position_at(before + 1)
+	var found_after: Variant = _position_at(before + 1)
 	if found_after != null:
 		position = position.lerp(found_after, view_tick - before)
 	_live_position = _root.global_position
@@ -313,6 +358,19 @@ func _hit_history_size() -> int:
 	if session == null or _driver == null:
 		return HIT_HISTORY_MIN
 	return maxi(HIT_HISTORY_MIN, ceili(session.rewind_cap_seconds * float(_driver.get_tick_rate())) + 2)
+
+
+# True if the state store holds this entity's positions as far back as a rewind can go, so it needs no record of its own.
+func _positions_in_store() -> bool:
+	return state != null and state.has_position_history(_hit_ticks.size() if not _hit_ticks.is_empty() else _hit_history_size())
+
+
+# Where it was at the end of a tick, in world space, or null if nothing is kept for that tick: from the store when it holds the
+# positions, else from its own record.
+func _position_at(tick: int) -> Variant:
+	if _positions_from_store:
+		return state.get_position_at(tick) if state else null
+	return _hit_position_at(tick)
 
 
 func _hit_position_at(tick: int) -> Variant:

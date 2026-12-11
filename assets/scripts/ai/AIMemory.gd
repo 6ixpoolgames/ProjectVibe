@@ -197,6 +197,16 @@ func writes_natively() -> bool:
 	return _writer != null and use_native_writer
 
 
+## Memory's C++ half (an AIMemoryWriter), or null: the AI batcher's call writes through it ([AISenseBatch]).
+func native_writer() -> Object:
+	return _writer
+
+
+## Tells the table the match's tick rate if it changed, as every write does first; the AI batcher calls it before its call writes.
+func follow_tick_rate() -> void:
+	_follow_tick_rate()
+
+
 ## How many entries there are.
 func entry_count() -> int:
 	return table.row_count()
@@ -331,6 +341,20 @@ func apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, 
 	return true
 
 
+## Sight's refresh of one target in C++ ([code]AIMemoryWriter.refresh_sight[/code]): what [method SightSense.refresh]'s GDScript check
+## and [method apply] do together, without a stimulus batch. False if memory's C++ half isn't there, so the refresh runs in GDScript.
+func refresh_sight(target: Pawn, eye_yaw: float, sight_settings: PackedFloat64Array, notices: int, detectability: float, tick: int) -> bool:
+	if not writes_natively() or pawn == null:
+		return false
+	_follow_tick_rate()
+	var result: Array = _writer.refresh_sight(target, target.entity_number(), eye_yaw, sight_settings, notices, detectability,
+		SightGeometryFeeder.get_geometry(), tick, TickDriver.ticks_at_rate(continuous_sighting_ticks), pawn.team)
+	if result.is_empty():
+		return false
+	_after_apply(result[0], result[1])
+	return true
+
+
 ## Hearing's full pass in C++ ([code]AIMemoryWriter.apply_hearing[/code]): footsteps of the candidates, then the noises (sources
 ## already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node).
 ## False if memory's C++ half isn't there, so the pass runs in GDScript.
@@ -344,6 +368,25 @@ func apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positio
 		noise_team_known, hearing, notices, from_tick, tick,
 		salt, pawn.ai.effective_seed(), pawn.entity_number(), TickDriver.get_tick_rate(), TickDriver.ticks_at_rate(continuous_sighting_ticks),
 		pawn.team)
+	_after_apply(result[0], result[1])
+	return true
+
+
+## The same pass with the candidates straight from the sensing job's result ([code]AIMemoryWriter.apply_hearing_from_job[/code]): no
+## candidate list from GDScript, and each one's entity number from the job. False if memory's C++ half isn't there or the job has no
+## result for this pawn and tick, so the pass runs as [method apply_hearing] or in GDScript.
+func apply_hearing_from_job(job: Object, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array,
+		noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array,
+		noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool:
+	if not writes_natively() or pawn == null or pawn.ai == null:
+		return false
+	_follow_tick_rate()
+	var result: Array = _writer.apply_hearing_from_job(job, noise_ids, noise_positions, noise_loudness, noise_numbers, noise_teams,
+		noise_team_known, hearing, notices, from_tick, tick,
+		salt, pawn.ai.effective_seed(), pawn.entity_number(), TickDriver.get_tick_rate(), TickDriver.ticks_at_rate(continuous_sighting_ticks),
+		pawn.team)
+	if result.is_empty():
+		return false
 	_after_apply(result[0], result[1])
 	return true
 

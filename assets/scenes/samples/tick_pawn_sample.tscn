@@ -3,6 +3,8 @@
 [ext_resource type="PackedScene" path="res://assets/scenes/samples/tick_sample_pawn.tscn" id="1_pawn"]
 [ext_resource type="Script" uid="uid://cq66r6u6driau" path="res://assets/scripts/samples/TickSampleHud.gd" id="2_hud"]
 
+[ext_resource type="PackedScene" path="res://assets/scenes/rendering/rendering_rig.tscn" id="rig_1"]
+
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
 size = Vector3(40, 1, 40)
 
@@ -19,10 +21,6 @@ size = Vector3(8, 2, 1)
 size = Vector3(8, 2, 1)
 
 [node name="TickPawnSample" type="Node3D"]
-
-[node name="Sun" type="DirectionalLight3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.5, 0.866, 0, -0.866, 0.5, 0, 10, 0)
-shadow_enabled = true
 
 [node name="Camera3D" type="Camera3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.643, 0.766, 0, -0.766, 0.643, 0, 16, 13)
@@ -77,3 +75,5 @@ offset_top = 10.0
 offset_right = 600.0
 offset_bottom = 140.0
 script = ExtResource("2_hud")
+
+[node name="RenderingRig" parent="." instance=ExtResource("rig_1")]

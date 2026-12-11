@@ -10,6 +10,22 @@ This folder holds the step core (pawn spec 16.7). Overview: [README.md](README.m
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-10
+
+- **A timeline built from a plan** (perf round S2): `StepTimeline.make_plan()` keeps what `build()` worked out from the entries and the steps' names (entries, after, at, delays, each step's entries and changed values, by the step's place), and `build_from_plan()` builds another timeline of the same kind from it, skipping the checks and lookups; abilities keep one per kind (`AbilityBase.KindLayout`). `build()` now makes new lists rather than clearing them, since a timeline built from a plan shares the plan's.
+
+
+## 2026-12-08
+
+- **`HoldStep` looks its action's bit up when the action is set**, not every tick, and ORs it into its input itself (simulation round 8): `step.HoldStep` 2.2 -> 1.2 us a call, about 0.02 ms a tick at size 45.
+- **Behaviour steps in C++: tried, measured, not kept** (simulation round 8). The brief was to move Follow, LookAt, MoveTo, Hold and KeepAwayFrom to C++ with GDScript twins. Measured first (size 45, load step 4, ~0.67 ms a tick in `pawn.input.behaviour_steps`): about 0.25 ms of it is the timelines' own work, and of the steps, Follow ~0.23 (of which nav's path search, already C++, ~0.08, and its `PathFollower` ~0.06), LookAt ~0.08, MoveTo ~0.05 (its PathFollower and the search), Hold ~0.05, KeepAwayFrom ~0.01. A C++ `BehaviourStepMath.follow` (Follow's and KeepAwayFrom's sums, bit-identical to GDScript over 2000 random cases) measured 15.0 against 15.3 us a call on the GDScript path: handing it eight values costs what the sums did, so it went. LookAt's look is two `atan2` calls, and the library's `atan2` differed from the engine's in the last bit in 5 of 2000 cases, so a C++ twin couldn't match it exactly, for about 1 us a pawn. MoveTo and Hold have no sums of their own to move.
+
+## 2026-12-06
+
+- **Step time on a drawn pawn counts from its drawn tick (R2 review).** `StepTimeline.step_ticks_of`, and `Step.progress` through the new `Step.drawn_ticks`, count from `Pawn.drawn_tick` on a pawn this machine only draws (whose steps don't run here), as whole-ability clips did. Counting from the driver's own tick ran step clips, marker cues and a sword's swing ahead by the client's lead plus the interpolation delay.
+
+- **`RunQueryStep` runs its query with `AIQuery.run_and_write`** (simulation round 5): one C++ call on a C++ memory and blackboard, the same row and writes as before.
+
 ## 2026-11-30
 
 - **Code review fixes** (code review, 2026-11-30): `StepTimeline.run` notices a step's tick that stopped its own entry (it isn't written again, which started it again) or ended the whole timeline (nothing more runs, and it answers RUNNING so its owner doesn't end the run twice) (H8). New `drop_run()` (a rollback's quiet end) and `ticks_this_run()`. `WaitUntilStep` times out counting every tick the run covers, so a pawn on a load step fails it rather than finishing it as done (H10). `build` breaks a round of `after` rules where it warns, so asking whether an entry is due never recurses for ever (M21). `RepeatStep._runs` rolls back (M22). `loaded()` puts the steps' own values back first, so a value from an entry not running in the loaded state goes. `Step.read_selected_values` leaves out a value an object setting can't take (an entity memory doesn't know, as a number) (M19).

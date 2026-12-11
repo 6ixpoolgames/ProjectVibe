@@ -81,7 +81,8 @@ public:
 	void reset_stats();
 
 	// For AIMemoryWriter: observer's result on this tick, finishing the run first. Null if there's none. eye is where the eyes were.
-	const Candidate *take(Object *observer, int64_t tick, int64_t &count, Vector3 &eye);
+	// counted: the result counts as taken in the stats (sight's take; hearing reads the same pass's candidates again, uncounted).
+	const Candidate *take(Object *observer, int64_t tick, int64_t &count, Vector3 &eye, bool counted = true);
 
 protected:
 	static void _bind_methods();

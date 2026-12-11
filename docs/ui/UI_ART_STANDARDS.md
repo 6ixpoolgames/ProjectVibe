@@ -99,7 +99,7 @@ A fill is drawn **without** its track's border, the same height, so it sits insi
 Every set lives in the **art nexus**, the shared art hub beside the project (`art/`, rules in `art/CONVENTIONS.md`): its sheets, its pieces and its measurements stay there for good. The game holds copies of the pieces it uses.
 
 
-1. **Drafts:** `art/wip/ui/<set>/`, with the generator's sheets in `source/` and the cut pieces in `exports/`.
+1. **Drafts:** `art/ui/<set>/`, with the generator's sheets in `source/` and the cut pieces in `exports/`.
 2. **Cut sheets** into pieces with the slicer, from `ProjectBase/` (it takes the shared run lock; never run Godot yourself):
    ```bash
    export TEST_LOCK_WHO=<your name>
@@ -118,7 +118,7 @@ Every set lives in the **art nexus**, the shared art hub beside the project (`ar
    - **Content margins:** how far in from each edge text and contents may start without touching the drawing (a header band, the
      end caps, a corner flourish, room kept under a tab for its selected marker). Give all four sides: text is centred in the
      area they leave, so a plate whose body isn't centred in its canvas needs uneven top and bottom margins.
-4. **Ready:** move the folder to `art/ready/ui/<set>/`, add a row to `art/INDEX.md`, and tell the UI lead (a `BC_HANDOFF_<you>_to_ui-dialogue.md`, or the owner
+4. **Ready:** set the set's tier to validated (its `BC_STATUS.md` and its `art/INDEX.md` row; the folder stays where it is), and tell the UI lead (a `BC_HANDOFF_<you>_to_ui-dialogue.md`, or the owner
    tells it). The UI lead copies the pieces into `ProjectBase/assets/ui/art/<set>/`, builds a skin preset from them, and sends the
    owner screenshots.
 

@@ -252,7 +252,7 @@ func _test_walks_along_nav_mesh() -> void:
 	await _ticks(20)
 	var fell_back := 0
 	var walked := 0
-	for i in 120:
+	for i in TickDriver.ticks_at_rate(120): # Claude 2026-12-06 (C10): two seconds at any tick rate
 		_drive(pawn, Vector3(1, 0, 0.5)) # into the wall, at an angle
 		await _ticks(1)
 		fell_back += _mover.fallbacks_last_tick
@@ -264,9 +264,59 @@ func _test_walks_along_nav_mesh() -> void:
 	_check(absf(at.y) < 0.02 and pawn.grounded, "standing on the ground, from the sight geometry's copy of it (y %.3f)" % at.y)
 	pawn.free()
 	wall.free()
+	await _test_rests_on_slope(nav, layer)
 	ground.free()
 	nav.remove_interest(interest)
 	nav.remove_input_layer(layer)
+
+
+# Claude 2026-12-10: on a slope a pawn's capsule rests on the ground's plane, its feet CrowdMover.slope_lift above the ground under its
+# centre, not sunk into the uphill side (which left the next move_and_slide to push it out, differently from run to run). Checked for
+# both twins walking across a 25 degree ramp: the C++ batch (ground from the sight geometry) and the GDScript one (physics rays).
+func _test_rests_on_slope(nav: Object, layer: int) -> void:
+	var tilt := deg_to_rad(25.0)
+	var centre := Vector3(-15, 0, 0)
+	var ramp := _make_box(centre, Vector3(20, 1, 40), tilt)
+	var ramp_transform := Transform3D(Basis(Vector3(0, 0, 1), tilt), centre)
+	nav.submit_mesh(layer, 3, _box_faces(Vector3(-10, -0.5, -20), Vector3(10, 0.5, 20)), ramp_transform)
+	for i in 2000:
+		nav.tick(1.0 / 60.0)
+		if i > 2 and nav.is_idle():
+			break
+		OS.delay_msec(2)
+	var lift := CrowdMover.slope_lift(0.4, cos(tilt))
+	_check(absf(lift - 0.4 * (1.0 / cos(tilt) - 1.0)) < 1e-9 and CrowdMover.slope_lift(0.4, 1.0) == 0.0 and CrowdMover.slope_lift(0.0, 0.8) == 0.0,
+			"the lift on a slope is r (1 / n.y - 1): %.4f m for a 0.4 m pawn at 25 degrees, none on flat ground or for a flat bottom" % lift)
+	var twins_agree := true
+	for normal_y in [1.0, 0.99, 0.9, 0.8, 0.7, 0.643, 0.2]:
+		var native_lift: float = ClassDB.class_call_static(&"CrowdBatch", &"slope_lift", 0.4, normal_y)
+		twins_agree = twins_agree and native_lift == CrowdMover.slope_lift(0.4, normal_y)
+	_check(twins_agree, "the C++ CrowdBatch.slope_lift gives the same lift as the GDScript twin")
+	var rest_heights := []
+	for use_cpp in [true, false]:
+		_mover.use_cpp_batch = use_cpp
+		var pawn := _make_pawn(Vector3(-15, 0.7, -15))
+		await _ticks(20)
+		var walked := 0
+		var fell_back := 0
+		for i in 40:
+			_drive(pawn, Vector3(0, 0, 1)) # across the slope, at one height
+			await _ticks(1)
+			fell_back += _mover.fallbacks_last_tick
+			walked += int(_mover._cpp_batch.get_stats().moved) if use_cpp and _mover._cpp_batch else 0
+		var at := pawn.global_position
+		var ground_y := 0.5 / cos(tilt) + (at.x - centre.x) * tan(tilt) # the ramp's top plane under its centre
+		rest_heights.append(at.y - ground_y)
+		var twin := "C++" if use_cpp else "GDScript"
+		_check(fell_back == 0 and (walked > 30 or not use_cpp),
+				"(%s: crossing the ramp it's moved by the crowd mover: %d C++ moves, %d handed to physics)" % [twin, walked, fell_back])
+		_check(absf(at.y - ground_y - lift) < 0.004 and pawn.grounded,
+				"%s: on a 25 degree slope its feet rest %.4f m above the ground under its centre (its capsule on the slope: %.4f), not in it" % [twin, at.y - ground_y, lift])
+		pawn.free()
+	_mover.use_cpp_batch = true
+	_check(absf(float(rest_heights[0]) - float(rest_heights[1])) < 0.002,
+			"the twins rest it at the same height (C++ %.4f m, GDScript %.4f m above the ground)" % rest_heights)
+	ramp.free()
 
 
 # The pawns the crowd keeps clear of stand where the state store's last frame has them (one call for all), except those that moved

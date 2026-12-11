@@ -39,6 +39,7 @@ An optional child of the [`TerrainGenerator`](#terraingenerator). Without it the
 - `save_path: String` = `""`: Where edits are saved, such as "user://world_edits.tedits". Empty: no file.
 - `load_on_start: bool` = `true`: On, the edits in `save_path` are loaded when this log enters the tree (on the server or offline).
 - `save_every_seconds: float` = `0.0`: Also save every this many seconds while running. 0: only when the log leaves the tree, such as on quit.
+- `max_rebuilds_per_tick: int` = `1`
 
 ### Constants
 
@@ -100,6 +101,7 @@ It knows nothing about nav building, networks or streaming, so it works with or 
 - `build_on_start: bool` = `true`
 - `build_meshes: bool` = `true`
 - `generate_button: Callable` = `generate`: Rebuilds the terrain from the current settings. Any edits are lost, including ones in a TerrainEditLog.
+- `rebuilds_wait_for_ticks: Callable` = `Callable()`
 
 ### Signals
 
@@ -127,6 +129,7 @@ It knows nothing about nav building, networks or streaming, so it works with or 
 
 ### Functions
 
+- `rebuild_queued(count: int) -> void`
 - `generate() -> void`: Builds the terrain from the current settings, replacing anything already built. Call this again after changing settings from code. It runs by itself once when the node enters the scene.
 - `start_empty() -> void`
 - `chunk_of(world_position: Vector3) -> Vector2i`: Which chunk a position in the world is over.

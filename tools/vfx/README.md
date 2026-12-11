@@ -2,7 +2,7 @@
 
 # VFX tools
 
-Tools for making visual effects. The rules they check are in [docs/vfx/VFX_STANDARDS.md](../../docs/vfx/VFX_STANDARDS.md). Both take the run lock through `tools/godot_run.sh` in shared mode, so they run beside tests. Set `TEST_LOCK_WHO` first. Effect paths may be inside the project or anywhere else (drafts in `art/wip/vfx/`).
+Tools for making visual effects. The rules they check are in [docs/vfx/VFX_STANDARDS.md](../../docs/vfx/VFX_STANDARDS.md). Both take the run lock through `tools/godot_run.sh` in shared mode, so they run beside tests. Set `TEST_LOCK_WHO` first. Effect paths may be inside the project or anywhere else (drafts in `art/vfx/`).
 
 | Command | What it does |
 |---|---|

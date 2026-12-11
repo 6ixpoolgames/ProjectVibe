@@ -68,9 +68,10 @@ func _test_walkthrough() -> void:
 	goblin.ai.memory.certain_fade = _straight_line(400) # shorter than the default 1200, to keep the test quick
 	var vanished_at: Vector3 = intruder.global_position
 	intruder.global_position = FAR_AWAY
-	await _ticks(100)
+	# Claude 2026-12-06 (C10): seconds, not raw ticks (160 raw ticks is exactly the 2 s at 80 a second).
+	await _ticks(TickDriver.ticks_at_rate(100))
 	_check(_state(goblin) == &"Combat", "out of sight for under 2 s: still Combat")
-	ticks = await _until(func() -> bool: return _state(goblin) == &"Alert", 60)
+	ticks = await _until(func() -> bool: return _state(goblin) == &"Alert", TickDriver.ticks_at_rate(60))
 	_check(ticks >= 0, "after 2 s unseen: back to Alert")
 	await _ticks(2)
 	_check(_running(goblin) == &"Search", "searching, because it became certain (Search, not Investigate)")

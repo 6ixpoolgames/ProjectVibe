@@ -25,6 +25,8 @@ func _ready() -> void:
 	await _test_memory()
 	await _test_held_in_view()
 	await _test_sight()
+	await _test_refresh_twins()
+	await _test_full_pass_twins()
 	await _test_eyes()
 	await _test_scheduled_sensing()
 	await _test_target_selection()
@@ -131,6 +133,25 @@ func _test_sight() -> void:
 	_check(is_equal_approx(memory.awareness_at(i, 5005), 0.5), "a pass 5 ticks later adds 5 ticks' worth: the checking rate doesn't matter")
 	observer.ai.sensing_manager.full_pass(5020)
 	_check(memory.is_certain_at(i), "after 20 ticks in front, close: certain (basically instant)")
+	# Claude 2026-12-05: the AI's interval floor (SignificanceManager's AI intervals) widens the passes, refreshes and decisions,
+	# and a first sighting counts the wider interval; 0 leaves each its own.
+	# These pawns never refresh or decide on schedule (NEVER, set as they're made): a decision interval is lent for the check, with no
+	# tick in between to use it.
+	observer.ai.interval_floor_ticks = 20
+	observer.ai.decision_interval_ticks = 15
+	var sensing := observer.ai.sensing_manager
+	var widened := [sensing.full_interval_now(), observer.ai.decision_interval_now(), sensing.refresh_interval_now()]
+	observer.ai.decision_interval_ticks = NEVER
+	_check(widened == [TickDriver.ticks_at_rate(20), TickDriver.ticks_at_rate(20), TickDriver.ticks_at_rate(NEVER)],
+			"an interval floor of 20 widens passes (10) and decisions (15) to 20, and a longer interval (refreshes, never) stays (%s)" % str(widened))
+	memory.clear()
+	sensing.full_pass(5050)
+	i = memory.find(front)
+	_check(i >= 0 and is_equal_approx(memory.awareness_at(i, 5050), 20.0 / 30.0), "and a first sighting counts the 20 ticks since the last pass (%.3f)" % memory.awareness_at(i, 5050))
+	observer.ai.interval_floor_ticks = 5
+	_check(sensing.full_interval_now() == TickDriver.ticks_at_rate(10) and observer.ai.decision_interval_now() == TickDriver.ticks_at_rate(observer.ai.decision_interval_ticks),
+			"a floor under the own intervals changes nothing")
+	observer.ai.interval_floor_ticks = 0
 	front.free()
 	memory.clear()
 	# Claude 2026-11-24: no scheduled passes from here on (the passes below are made by hand): which ticks they'd land on depends on
@@ -297,6 +318,134 @@ func _remember(memory: AIMemory, first: Pawn, first_awareness: float, second: Pa
 
 
 ## A pawn with the default parts, on a team, that never senses or decides on its own unless a test changes that.
+## Claude 2026-12-06: sight's refresh writes into memory through its C++ half (AIMemoryWriter.refresh_sight); SightSense._check_all is
+## its GDScript twin. The same refreshes, run once each way from the same memory, leave every entry exactly the same: in front, to the
+## side, far, half detectable, behind a wall, out of view, on its own team, beyond sight range, and again ticks later.
+func _test_refresh_twins() -> void:
+	if not ClassDB.class_exists(&"AIMemoryWriter"):
+		_check(true, "skipped: no C++ library, so no refresh twin to compare")
+		return
+	var observer := await _make_pawn(1, Vector3.ZERO) # faces -Z
+	var sight: SightSense = observer.ai.sensing_manager.get_node("Sight")
+	var memory := observer.ai.memory
+	_check(memory.writes_natively(), "memory writes through its C++ half here")
+	var target := await _make_pawn(0, Vector3(0, 0, -5))
+	var wall := _make_box(Vector3(60, 1, 0), Vector3(4, 2, 0.5)) # out of the way until the step that puts it between them
+	await _ticks(2)
+	# Each step: where the target is, its detectability and team, the ticks it's refreshed at, and where the wall is.
+	var away := Vector3(60, 1, 0)
+	var steps := [
+		[Vector3(0, 0, -5), 1.0, 0, [7000, 7004, 7010], away],
+		[Vector3(5.0 * sin(deg_to_rad(60.0)), 0, -5.0 * cos(deg_to_rad(60.0))), 1.0, 0, [7020, 7023], away], # the periphery
+		[Vector3(0, 0, -20), 0.5, 0, [7040, 7041, 7080], away], # far and half detectable, then a long gap (max_gain_ticks)
+		[Vector3(0, 0, -6), 1.0, 0, [7100, 7110], Vector3(0, 1, -2.5)], # behind the wall: misses
+		[Vector3(0, 0, 6), 1.0, 0, [7120], away], # behind the observer: out of view
+		[Vector3(0, 0, -5), 1.0, 1, [7130], away], # on its own team: not a foe
+		[Vector3(0, 0, -30), 1.0, 0, [7140], away], # beyond sight_range
+	]
+	var differ := 0
+	var compared := 0
+	var runs := []
+	for native in [true, false]:
+		AIMemory.use_native_writer = native
+		memory.clear()
+		var snapshots := []
+		for step: Array in steps:
+			target.teleport(step[0])
+			SelfTest.set_detectability(target, step[1])
+			target.team = step[2]
+			wall.global_position = step[4]
+			await _ticks(2) # bodies move in the physics world
+			observer.ai.current_target = target
+			for tick: int in step[3]:
+				sight.refresh(tick)
+				snapshots.append(_memory_snapshot(memory, tick))
+		runs.append(snapshots)
+	AIMemory.use_native_writer = true
+	for i in runs[0].size():
+		compared += 1
+		if runs[0][i] != runs[1][i]:
+			differ += 1
+			print("        differ at %d: C++ %s, GDScript %s" % [i, str(runs[0][i]), str(runs[1][i])])
+	var seen_any: bool = runs[0].any(func(entries: Array) -> bool: return not entries.is_empty())
+	_check(seen_any and differ == 0, "a refresh through memory's C++ half remembers exactly what the GDScript twin does (%d of %d differ)" % [differ, compared])
+	observer.ai.current_target = null
+	target.free()
+	observer.free()
+	wall.free()
+	await _ticks(2)
+
+
+## Claude 2026-12-08 (simulation round 6): a full pass from the sensing job through memory's C++ half (sight's
+## AIMemoryWriter.apply_sight, hearing's apply_hearing_from_job) remembers exactly what the GDScript twins remember from the same job
+## result (SightSense.full_pass_prepared's own loop, HearingSense's pass over AISensingManager.job_candidates): foes near, far, to the
+## side and behind, walking, sprinting and standing, one behind a wall, a friend, and a noise, over several passes.
+func _test_full_pass_twins() -> void:
+	var observer := await _make_pawn(1, Vector3.ZERO) # faces -Z
+	var sensing := observer.ai.sensing_manager
+	var job: Object = AISensingManager._shared_job()
+	if not ClassDB.class_exists(&"AIMemoryWriter") or job == null or not sensing._use_job:
+		_check(true, "skipped: no C++ library or sensing job, so no full-pass twin to compare")
+		observer.free()
+		return
+	var sight: SightSense = sensing.get_node("Sight")
+	var hearing: HearingSense = sensing.get_node("Hearing")
+	var memory := observer.ai.memory
+	var others: Array[Pawn] = []
+	for spot: Array in [[0, Vector3(0, 0, -5)], [0, Vector3(4, 0, -9)], [0, Vector3(-12, 0, -3)], [0, Vector3(0, 0, 8)],
+			[0, Vector3(3, 0, -21)], [0, Vector3(0, 0, -14)], [1, Vector3(2, 0, -4)]]:
+		others.append(await _make_pawn(spot[0], spot[1]))
+	var wall := _make_box(Vector3(0, 1, -12), Vector3(4, 2, 0.5)) # hides the one 14 m ahead
+	await _ticks(3) # the table and the physics world have everyone where they stand
+	var first := TickDriver.tick
+	var ticks := [first, first + 10, first + 20, first + 35, first + 50, first + 90]
+	var runs := []
+	for native in [true, false]:
+		AIMemory.use_native_writer = native
+		memory.clear()
+		AINoise.clear()
+		AINoise.report(others[2], others[2].global_position, 2.0) # on the driver's tick, heard on the first pass
+		hearing._heard_until = first - 1
+		var snapshots := []
+		for i in ticks.size():
+			# Walking, sprinting or standing, changing from pass to pass the same way in both runs.
+			for o in others.size():
+				var speed: float = [0.0, 4.0, 9.0][(o + i) % 3]
+				others[o].velocity = Vector3(speed, 0, 0)
+			sight.ask_job(job, sensing.get_range(), sensing.max_candidates)
+			job.start(ticks[i] - 1) # the job's answer is for the tick after
+			sensing.full_pass(ticks[i])
+			snapshots.append(_memory_snapshot(memory, ticks[i]))
+		runs.append(snapshots)
+	AIMemory.use_native_writer = true
+	AINoise.clear()
+	var differ := 0
+	for i in runs[0].size():
+		if runs[0][i] != runs[1][i]:
+			differ += 1
+			print("        differ at pass %d: C++ %s, GDScript %s" % [i, str(runs[0][i]), str(runs[1][i])])
+	var seen := 0
+	for entries: Array in runs[0]:
+		seen = maxi(seen, entries.size())
+	_check(seen >= 3 and differ == 0, "a full pass through memory's C++ half remembers exactly what the GDScript twins do (%d of %d passes differ, up to %d entries)" % [differ, runs[0].size(), seen])
+	for other in others:
+		other.free()
+	observer.free()
+	wall.free()
+	await _ticks(2)
+
+
+# Every entry in memory now, exactly: who, awareness, certainty, last known position, last seen, last checked, in view.
+func _memory_snapshot(memory: AIMemory, tick: int) -> Array:
+	var entries := []
+	var table := memory.table
+	for e in memory.entry_count():
+		entries.append([memory.entity_at(e).name, memory.awareness_at(e, tick), memory.is_certain_at(e, tick), memory.last_known_position_at(e),
+			memory.ticks_since_seen_at(e, tick), table.ticks_at(e, table.column_index(AIMemory.LAST_CHECKED)),
+			table.ticks_at(e, table.column_index(AIMemory.IN_VIEW_UNTIL))])
+	return entries
+
+
 func _make_pawn(team: int, at: Vector3, schedule := false) -> Pawn:
 	var pawn: Pawn = load(PAWN_SCENE).instantiate()
 	pawn.team = team

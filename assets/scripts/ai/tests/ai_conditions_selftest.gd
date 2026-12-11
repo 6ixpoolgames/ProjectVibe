@@ -61,6 +61,17 @@ func _test_inputs() -> void:
 	_check_equal(inputs.value_of(&"test_never_written"), 0.0, "an input never written reads 0")
 	inputs.set_input(&"test_morale", 0.4)
 	_check_equal(inputs.value_of(&"test_morale"), 0.4, "set_input writes a kept input")
+	# Claude 2026-12-06: a state update that changed nothing lets the decision on the same tick keep the worked-out inputs, once.
+	inputs.begin_decision(10)
+	var decision: int = inputs._decision
+	inputs.keep_for_decision(10)
+	inputs.begin_decision(10)
+	_check_equal(inputs._decision, decision, "a decision after keep_for_decision on its tick keeps the worked-out inputs")
+	inputs.begin_decision(10)
+	_check_equal(inputs._decision, decision + 1, "the keep is used up by one decision")
+	inputs.keep_for_decision(10)
+	inputs.begin_decision(11)
+	_check_equal(inputs._decision, decision + 2, "a keep from another tick doesn't count")
 
 
 func _test_compare() -> void:

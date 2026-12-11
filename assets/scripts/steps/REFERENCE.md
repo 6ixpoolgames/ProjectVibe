@@ -78,6 +78,7 @@ Rollback: whether it runs and its count live in its timeline's state, which its 
 - `has_length() -> bool`: True if it has a length of its own (`length()`), so its timeline ends it once that's up. A cheap check, asked every tick.
 - `released_now() -> bool`: True if it should end now, before its tick, with "released" (which starts what follows it, as done does). Never by default; [`AbilityStep`](../abilities/REFERENCE.md#abilitystep) ends when its action is let go.
 - `progress() -> float`: How far through its length it is, 0 to 1, with how far the tick driver is toward the next tick, for smooth visuals. 0 with no length.
+- `drawn_ticks() -> float`: Ticks since it started as drawn now: `step_ticks` and how far toward the next tick, for smooth visuals. On a pawn this machine only draws, both count from its drawn tick (`Pawn.drawn_tick()`), a little in the past, as its whole-ability clips do; counting from the driver's own tick ran its step clips, marker cues and a sword's swing ahead by the lead and the interpolation delay.
 - `enter() -> void`: Once, when it starts.
 - `tick(_dt: float) -> int`: Every tick it runs: RUNNING to go on, DONE when finished (what follows it in the timeline starts), FAILED to end the whole run.
 - `exit(_reason: String) -> void`: Once, when it stops; reason is "done", "released", "failed" or "cancelled" (its owner ended, an interrupt, or another step).
@@ -189,6 +190,8 @@ Conditions are asked about the host. A host whose steps write a pawn's input als
 ### Functions
 
 - `build(new_steps: Step[], source: TimelineEntry[]) -> void`: Works out the entries from these steps and source entries (empty: the steps one after another in tree order) and checks them once: entries naming a step it doesn't have, an "after" naming no entry, labels used twice, and entries that follow each other in a loop. Then each step's `Step.setup()`.
+- `make_plan() -> StepTimeline.Plan`: What `build()` worked out from the entries and the steps' names, without the steps themselves: for every timeline of one kind (the same entries, and steps of the same names and classes), so the next is built from it with `build_from_plan()`, skipping the checks and lookups. Shares its lists with the timeline, which only reads them. Valid at the tick rate it was made at.
+- `build_from_plan(new_steps: Step[], plan: StepTimeline.Plan) -> void`: Builds it as `build()` would for these steps, from a plan another timeline of the same kind made (`make_plan()`): the steps must have the names and classes, in order, of that timeline's. Then each step's `Step.setup()`.
 - `has_steps() -> bool`: True if it has steps.
 - `begin(start_tick: int) -> void`: A run begins on this tick: clears the state and starts the entries due at once.
 - `run(dt: float, elapsed: int) -> int`: Every tick of a run, covering `elapsed` ticks (more than 1 for a pawn on a load step): ticks each running step in entry order, then starts the entries whose rules now hold. A step done or released starts what follows it; one that fails stops them all.
@@ -200,7 +203,7 @@ Conditions are asked about the host. A host whose steps write a pawn's input als
 - `start_step(step: Step) -> void`: Starts a step from code, as a bespoke script does (ability spec 6.4): its first entry not running, started again if it already ran. Steps no entry names have a manual entry for this.
 - `stop_step(step: Step, reason: String = "cancelled") -> void`: Stops a running step, passing the reason ("done", "released", "failed", "cancelled") to its `Step.exit()`.
 - `running_entry_of(step: Step) -> int`: The entry this step runs in now, or -1.
-- `step_ticks_of(step: Step) -> int`: Ticks a running step has counted: since it started, less the ticks that didn't count (`Step.counts_this_tick()`). Inside its own `Step.tick()`, the ticks before this one. 0 when not running.
+- `step_ticks_of(step: Step) -> int`: Ticks a running step has counted: since it started, less the ticks that didn't count (`Step.counts_this_tick()`). Inside its own `Step.tick()`, the ticks before this one. 0 when not running. On a pawn this machine only draws (whose steps don't run here), since it started as drawn now (`Pawn.drawn_tick()`).
 - `start_entry(e: int) -> void`: Starts this entry now: its values onto its step, then the step's enter(). Rules call it; code can too.
 - `stop_entry(e: int, reason: String = "cancelled") -> void`: Stops this running entry with this reason ("done", "released", "failed" or "cancelled").
 - `get_running_step_names() -> PackedStringArray`: The names of the steps running now, in tree order. For readouts and debug tools.

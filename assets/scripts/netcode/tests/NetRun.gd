@@ -31,6 +31,44 @@ const BANDWIDTH_HOST_TARGET := 750 * 1024 # 6 Mbit/s: a host's whole upload
 static var bandwidth_trips: PackedStringArray = []
 
 
+## Claude 2026-12-10: how much later than the server's each client's clock starts, per client in launch order: the gap the launches used
+## to have (0.3 s of real time each), kept so scenario timings measure from the same moment. See [method wait_for_server].
+const SERVER_READY_GAP := 0.3
+## The longest a client waits for the server's ready file before it starts anyway (and its join then fails, which the test reports).
+const SERVER_READY_TIMEOUT := 30.0
+
+
+## A server machine calls this once it's listening: writes the ready file NetRun named (--server-ready), holding the time it became
+## ready (Unix seconds, the clock every process shares). Nothing without that setting.
+static func say_server_ready(settings: Dictionary) -> void:
+	if not settings.has("server-ready"):
+		return
+	var path := String(settings["server-ready"])
+	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(str(Time.get_unix_time_from_system()))
+	file.close()
+	DirAccess.rename_absolute(path + ".tmp", path) # whole or not there, never half written
+
+
+## A client machine asks this each frame before it starts: true once it may start its clock and join, which is when the server's ready
+## file is there and launch-index times [constant SERVER_READY_GAP] has passed since the server became ready, or once
+## [constant SERVER_READY_TIMEOUT] has passed since waited_since_msec (its own start). True at once without the setting.
+static func server_ready_for(settings: Dictionary, waited_since_msec: int) -> bool:
+	if not settings.has("server-ready"):
+		return true
+	if Time.get_ticks_msec() - waited_since_msec > int(SERVER_READY_TIMEOUT * 1000.0):
+		push_warning("NetRun: the server wasn't ready after %.0f s; starting anyway." % SERVER_READY_TIMEOUT)
+		return true
+	var path := String(settings["server-ready"])
+	if not FileAccess.file_exists(path):
+		return false
+	var ready_at := FileAccess.get_file_as_string(path).to_float()
+	var offset := float(settings.get("launch-index", 1)) * SERVER_READY_GAP
+	return Time.get_unix_time_from_system() >= ready_at + offset
+
+
 ## A range of ports for this run of a test, so two runs at once can't connect to each other. Each test adds to this as it goes.
 static func first_port() -> int:
 	return 24500 + (OS.get_process_id() % 400) * 50
@@ -50,6 +88,12 @@ static func run(owner: Node, run_name: String, machines: Dictionary, port: int, 
 	var pids: Dictionary = {}
 	var outs: Dictionary = {}
 	var longest := 0.0
+	var ready_path := "%s/server.ready" % folder
+	DirAccess.remove_absolute(ready_path)
+	var client_index := 0
+	var has_server := false # a run whose clients join a server elsewhere (--address) has nothing to wait for
+	for machine_name: String in machines:
+		has_server = has_server or String((machines[machine_name] as Dictionary).get("role", "server")) == "server"
 	for machine_name: String in machines:
 		var settings: Dictionary = machines[machine_name]
 		var out_path := "%s/%s.json" % [folder, machine_name]
@@ -72,17 +116,22 @@ static func run(owner: Node, run_name: String, machines: Dictionary, port: int, 
 			arguments.append("--build-id=netrun-%d-%s" % [OS.get_process_id(), run_name])
 		# Claude 2026-11-09 (scaling spec step 6): a test run with "-- --tick-rate=30" runs its machines at that rate too. The server
 		# chooses it; clients get it in the handshake anyway.
+		# Claude 2026-12-05 (C6): unless the scenario gives a machine its own rate (a test of a server at another rate): that wins.
 		for user_argument in OS.get_cmdline_user_args():
-			if user_argument.begins_with("--tick-rate="):
+			if user_argument.begins_with("--tick-rate=") and not settings.has("tick-rate"):
 				arguments.append(user_argument)
+		# Claude 2026-12-10: the server has to be listening before anyone joins. It writes a ready file once it is (say_server_ready),
+		# and each client waits for that file before its clock starts and it joins (server_ready_for). Was a fixed 0.3 s between
+		# launches, which a slow start under load outran. A client's clock still starts where it did with a quick start: its launch index
+		# times SERVER_READY_GAP after the server's, so the scenarios' timings mean what they did.
+		if has_server:
+			arguments.append("--server-ready=%s" % ready_path)
+		if has_server and String(settings.get("role", "server")) != "server":
+			client_index += 1
+			arguments.append("--launch-index=%d" % client_index)
 		longest = maxf(longest, float(settings.get("seconds", 8)) + float(settings.get("delay", 0)))
 		pids[machine_name] = OS.create_process(OS.get_executable_path(), arguments, false)
-		# The server has to be listening before anyone joins. Claude 2026-11-25: 0.3 s of real time; a timer counts game time, which a
-		# test run with --fixed-fps plays out in about 2 ms.
-		var launched := Time.get_ticks_msec()
-		while Time.get_ticks_msec() - launched < 300:
-			await owner.get_tree().process_frame
-	var deadline := Time.get_ticks_msec() + int((longest + EXTRA_SECONDS) * 1000.0)
+	var deadline := Time.get_ticks_msec() + int((longest + EXTRA_SECONDS + SERVER_READY_TIMEOUT) * 1000.0)
 	while Time.get_ticks_msec() < deadline:
 		var all_done := true
 		for machine_name: String in pids:
@@ -124,6 +173,11 @@ static func bandwidth_targets() -> Array:
 	var down := BANDWIDTH_DOWN_TARGET
 	var up := BANDWIDTH_UP_TARGET
 	var host := BANDWIDTH_HOST_TARGET
+	# Claude 2026-12-06: the upload target is written for 60 ticks. A client sends one input packet a tick, so above 60 it grows
+	# with the rate (sending every other tick instead would add a tick of input delay); below 60 it stays.
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--tick-rate="):
+			up = int(up * maxf(1.0, float(argument.trim_prefix("--tick-rate=")) / TickDriverSingleton.REFERENCE_RATE))
 	for argument in OS.get_cmdline_user_args():
 		if argument.begins_with("--bandwidth-down-kb="):
 			down = int(argument.trim_prefix("--bandwidth-down-kb=")) * 1024

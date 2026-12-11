@@ -238,16 +238,22 @@ How much each AI pawn matters now, and so how much work it gets (Unreal's signif
 
 A module of GameMode (GameMode.significance_manager), server or offline only. An AI pawn runs only while every chunk within `edge_margin` of it is built; a pawn that keeps the world loaded (`Pawn.is_keeping_world_loaded()`) is always left on, and a possession is checked at once. A pawn that's off stops its NetworkEntity and TickState and is left out of snapshots. Pawns register with `add_pawn()` and `remove_pawn()` (Pawn does both) and need a `set_frozen(frozen)`.
 
-It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_rate_within_chunks` chunks of the nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to `every_4th_tick_beyond_chunks`, every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one chunk share a rate. A pawn a player has always runs every tick. A game can listen to `ai_deactivated` and `ai_activated` to simulate switched-off pawns more cheaply. Design: pawn spec 8.21, scaling spec 7.1.
+It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_rate_within_chunks` chunks of the nearest viewer (pawns a player has, and this machine's player's camera), every 2nd up to `every_4th_tick_beyond_chunks`, every 4th beyond, and never less often than TickDriver.load_step. Distance is in whole chunk rings, not metres, so pawns in one chunk share a rate. A pawn a player has always runs every tick. A game can listen to `ai_deactivated` and `ai_activated` to simulate switched-off pawns more cheaply.
+
+Its AI can sense and decide less often too (`AIManager.interval_floor_ticks`): at most every `ai_interval_at_step_2_ticks` while it runs every 2nd tick, `ai_interval_at_step_4_ticks` every 4th, and `distant_ai_interval_ticks` beyond `distant_beyond_chunks`. All 0 by default: the AI's own intervals. Design: pawn spec 8.21, scaling spec 7.1.
 
 ### Settings and properties
 
 - `edge_margin: float` = `2.0`: How close a pawn may get to unbuilt ground, in metres. It has to be further than the pawn moves between its checks, about 0.5 m for a walking pawn at the default of 6 ticks.
-- `spread_over_ticks: int` = `6`: Each pawn is checked once in this many ticks (physics frames without the tick driver), so a big horde isn't all checked at once.
+- `spread_over_ticks: int` = `6`: Each pawn is checked once in this many ticks, at 60 a second (converted to the tick rate), so a big horde isn't all checked at once.
 - `max_checks_per_tick: int` = `500`: The most pawns checked in one tick, however many there are. A very large horde takes longer to get through, so with a lot of fast pawns, raise edge_margin too. A removed chunk is always handled at once, so this only delays walking to an edge.
 - `steps_by_distance: bool` = `true`: On, AI pawns far from every viewer run every 2nd or 4th tick (pawn spec 8.21). Off, distance changes nothing (the load ladder still applies).
 - `full_rate_within_chunks: float` = `2.0`: Within this many chunks of the nearest viewer, an AI pawn runs every tick. Counted in whole rings of chunks.
 - `every_4th_tick_beyond_chunks: float` = `4.0`: Beyond this many chunks of the nearest viewer, every 4th tick; between the two, every 2nd.
+- `ai_interval_at_step_2_ticks: int` = `0`: While an AI pawn runs every 2nd tick, its sensing passes, refreshes and regular decisions come at most this often, in ticks at 60 a second (each keeps its own interval when that's longer). 0: their own intervals.
+- `ai_interval_at_step_4_ticks: int` = `0`: The same while it runs every 4th tick (far off, or the load ladder at step 4). A run every 4th tick already covers 4 ticks, so an interval under about 8 changes little; 0: their own intervals.
+- `distant_beyond_chunks: float` = `8.0`: Beyond this many chunks of the nearest viewer, an AI pawn is distant, and `distant_ai_interval_ticks` applies. Counted in whole rings of chunks, as the steps are.
+- `distant_ai_interval_ticks: int` = `0`: A distant AI pawn's sensing and regular decisions come at most this often, in ticks at 60 a second (a step's own setting still applies if longer). 0: as for its step.
 - `load_ladder: LoadLadder`: The load ladder's rule: how often every AI pawn may run, from how loaded the ticks are. Empty: the base's numbers.
 - `load_ladder_enabled: bool`: The load ladder on or off: a match option (`LoadLadder.enabled`).
 
@@ -268,6 +274,7 @@ It also sets `Pawn.tick_step` for each running AI pawn: every tick within `full_
 - `get_inactive_count() -> int`: How many pawns are off right now.
 - `get_watched_count() -> int`: How many pawns are watched, on or off.
 - `step_for(pawn: Node3D) -> int`: How often this pawn should run now: 1 (every tick), 2 or 4. See the class description.
+- `interval_floor_for(pawn: Node3D) -> int`: The fewest ticks (at 60 a second) between this pawn's AI sensing passes and decisions now, from its step and distance (the "AI intervals" settings): 0 for none. See the class description.
 - `_has_ground_around(at: Vector3) -> bool`: True if some terrain has all the chunks around this position, or if there are no terrains to ask.
 - `_refresh_terrains() -> void`: Finds the terrains again, and listens for chunks going away on any new ones.
 - `_on_chunk_removed(_key: Vector2i) -> void`: A pawn could be standing on it, and can't wait for its turn in the staggered checks. During a tick (chunks unload in before_tick, at most one a tick) everyone is checked at once, before the tick runs; without the tick driver, at the next check.
@@ -299,8 +306,11 @@ Points are chosen by team and group, shuffled with the tick's random numbers (re
 - `ground_lift: float` = `0.3`: How far above the ground a pawn appears on terrain, in metres, so it never starts inside it.
 - `pawn_layers: int` = `2`: The physics layers pawns are on, for the free-spot check. Pawns use layer 2.
 - `claim_ticks: int` = `2`: For how many ticks a spot it handed out counts as taken, until physics has stepped and sees the pawn there itself. 2 covers a frame that runs two ticks.
-- `max_spawns_per_tick: int` = `4`: The most pawns spawners ([`PawnSpawner`](../spawning/REFERENCE.md#pawnspawner)) may spawn in one tick; the rest wait for the next ticks, so a big wave is spread out instead of landing in one frame (a pawn costs about 3 ms to spawn; a client builds it too, NetworkSession.max_introductions_per_tick). Lower is smoother, higher fills faster. 0: no limit. Players' pawns (`spawn_player()`) are never held back, but count towards it.
+- `max_spawns_per_tick: int` = `1`: The most pawns spawners ([`PawnSpawner`](../spawning/REFERENCE.md#pawnspawner)) may spawn in one tick; the rest wait for the next ticks, so a big wave is spread out instead of landing in one frame. A unit costs about 4 ms to spawn (its abilities most of it), so at 60 ticks a second one a tick keeps a busy battle's tick inside its budget and two put it over (a client builds it too, NetworkSession.max_introductions_per_tick). Lower is smoother, higher fills faster (one a tick is still 60 a second). 0: no limit. Players' pawns (`spawn_player()`) are never held back, but count towards it.
 - `max_spawns_per_loading_frame: int` = `4`: In a loading phase (before play begins, `TickDriverSingleton.wait_to_begin_play()`) no ticks run, so spawners spawn this many a frame instead, behind the loading screen. 0: no limit.
+- `setup_window_ticks: int` = `2`: Ticks at 60 a second a pawn spawned in play waits before its AI first thinks, while the setup that can wait (its C++ decider's bridge) is done over those ticks ([`SpawnSetupQueue`](../spawning/REFERENCE.md#spawnsetupqueue)), so neither its spawn tick nor its first decision is a spike. 0: no wait; that setup is done when the AI first needs it, in the tick it first thinks.
+- `setup_budget_ms: float` = `1.0`: How long the setup that can wait may take a tick, in milliseconds (`SpawnSetupQueue.budget_ms`). At least one step runs a tick, and a pawn's whole setup by the end of its window, whatever this says.
+- `setup_queue: SpawnSetupQueue` = `<unknown>`: The setup of new pawns that can wait (`setup_window_ticks`), run at the start of each tick.
 
 ### Signals
 

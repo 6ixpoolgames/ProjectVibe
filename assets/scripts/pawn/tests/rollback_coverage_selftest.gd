@@ -26,6 +26,8 @@ const NOT_ROLLED_BACK := {
 	"AbilityManager:_locks_dirty": "worked out from the timers",
 	"AbilityManager:_timed": "worked out from the timers",
 	"AbilityManager:_timers_dirty": "worked out from the timers",
+	"AbilityManager:_running_actions": "worked out from the timers: ends_at's setter keeps it, a rollback's load included. Claude 2026-12-08 (simulation round 8)",
+	"AbilityManager:_work": "this tick's list of actions with work, made again each tick. Claude 2026-12-08 (simulation round 8)",
 	# For drawing: the body's place and facing at the last two ticks, so Visual moves smoothly between them. Never read by the
 	# simulation, except that a stale one only stops a pawn sleeping for a tick (Pawn._can_sleep), which is safe.
 	# Claude 2026-11-19: smoothing moved to VisualSmoother (drawing only); what's left on the pawn is where its last run left it.
@@ -36,6 +38,8 @@ const NOT_ROLLED_BACK := {
 	# Worked out fresh every tick from rolled-back state (Pawn._can_sleep: "nothing remembered"); kept for readouts.
 	"Pawn:is_sleeping": "worked out each tick",
 	"AbilityManager:_records": "the ability section as last pushed or loaded, which is the rolled-back entry itself (ability_records)",
+	"AbilityManager:_cues": "the cue section as last pushed or loaded, made from the ability section; the entry itself (ability_cues). Claude 2026-12-06 (R2)",
+	"AbilityManager:_cue_of": "each ability's last cue record, a cache made from its record; a load marks it stale (_cues_stale) and the next flush makes it again. Claude 2026-12-06 (R2 review)",
 	"AbilityManager:_record_of": "each ability's last record, built from fields that roll back, to make the section; set again by a load",
 	"Pawn:facing": "yaw and pitch, which roll back, read as one direction: it holds no state of its own (Claude 2026-11-29, step 9g)",
 	# Claude 2026-11-22: read once from the pawn's collision shape, which doesn't change in play (the crowd mover asks for it).
@@ -83,6 +87,8 @@ const NOT_ROLLED_BACK := {
 	# Who this swing has already hit, so each pawn is hit once. Hits are decided on the authority only and never in a replay, and the
 	# server never rolls back, so this is never needed on a machine that does. Hidden before 2026-11-10 by the shared keys.
 	"MeleeAttackAbility:_hit_this_swing": "on the server only, which never rolls back",
+	"MeleeAttackAbility:_warn_query": "the target warning's reused query and sphere, made on first use; set again before every query",
+	"MeleeAttackAbility:_warn_excluded": "the body the reused warning query leaves out, its own pawn's; checked before every query",
 	# Claude 2026-11-22 (ability spec 8): AbilityBase.pawns_hit_this_run rolls back now, as entity ids, so it's no longer excused.
 	# Claude 2026-11-16 (pawn spec 8.21): worked out at the start of each tick from _last_run_tick and tick_step, which roll back, and
 	# cleared when a rollback loads state (_on_state_loaded), so a replay works them out again.

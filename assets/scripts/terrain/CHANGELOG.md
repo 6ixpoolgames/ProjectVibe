@@ -15,6 +15,11 @@ None in this folder yet. Related: `TerrainSettings`, which describes a terrain, 
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-10
+
+- **Edit-log rebuilds happen on ticks, in chunk order** (determinism). A change to the edit log (a saved log loaded, a late joiner's whole log, the log removed) queued its chunks and `_process` rebuilt one a frame, popped from the back of the order they were queued in. A rebuild replaces a chunk's points (`height_at`), collision and nav, so a fast machine changed the physics world a few ticks before a slow one, and Jolt's query order follows when bodies change: a jump or a ray could differ between two runs with the same gameplay. With the tick driver running, the queue now drains in `before_tick`, at most `TerrainEditLog.max_rebuilds_per_tick` (new, default 1, which matches the old one a frame at 60 ticks a second), sorted by chunk (x, then z). The log does the hooking up, since the terrain stands alone (`world_coordinator_selftest` checks it never names the tick driver): it sets the terrain's new `rebuilds_wait_for_ticks` and calls its new `rebuild_queued(count)` before each tick. Without the driver (the editor, tests that don't tick), or once the log itself is removed (the rebuilds back to default ground), it stays one a frame. Meshes are rebuilt with their chunk on the same tick, so what you see still matches what you stand on.
+- **A fixed order wherever chunks reach physics together:** an edit's changed chunks and the bodies put back when the terrain re-enters the tree go in chunk order, not the order the chunks were loaded in. Streamed chunks already landed on ticks (`ChunkStreamer`, state store spec 13.12) with their bodies out of the scene until then, so streaming is unchanged.
+
 ## 2026-12-03
 
 - **A held chunk's collision body no longer leaks when the terrain is freed.** Built but not yet published, it's out of the scene (`_rebuild_collision` with live off), so freeing the terrain didn't free it: 4 bodies and shapes leaked when `match_starter_selftest` left the mass battle soon after it started. Freed on `NOTIFICATION_PREDELETE` now.

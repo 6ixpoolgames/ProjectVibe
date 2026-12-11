@@ -920,7 +920,7 @@ The owner's call: the landing-tick pattern (state store spec 13.12) becomes the 
 
 ### 19.6 Keeping the stream manageable at full co-relevancy
 
-Options, most general first. Built (2026-12-04): packet compression (ENet's range coder, on by default), deltas per value, int array patches, a per-client byte budget (512 KB/s), and send rates by distance (every snapshot near, every 3rd far, Unreal's net update frequency) in place of a full priority accumulator. The rest is open; 19.11 says which shape the code takes so they stay possible.
+Options, most general first. Built (2026-12-04): packet compression (ENet's range coder, on by default; since 2026-12-05 off, snapshots packed by the game's own coder on the workers), deltas per value, int array patches, a per-client byte budget (512 KB/s), and send rates by distance (every snapshot near, every 3rd far, Unreal's net update frequency) in place of a full priority accumulator. The rest is open; 19.11 says which shape the code takes so they stay possible.
 
 1. **Fewer bytes per update** (general): coarser precision with distance (centimetres and a byte of yaw for a far soldier; 1 mm stays for your own pawn); only changed fields, bit-packed, in the C++ codec; compressing each packet (zstd or ENet's own).
 2. **Fewer updates: a bandwidth budget with priorities** (general; the big one). Each client gets a fixed budget; every entity builds up priority each tick, faster when near, in view, targeting you or changing a lot; each packet sends the highest first until the budget is spent. Near and important things update every tick, far crowds every few ticks, and quality degrades gracefully instead of breaking. Unreal's net priority works this way (a priority accumulator).

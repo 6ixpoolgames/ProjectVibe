@@ -82,6 +82,22 @@ func get_range() -> float:
 	return sight_range
 
 
+## [constant AISenseBase.BatchKind.SIGHT] for a SightSense itself; [constant AISenseBase.BatchKind.NONE] for a subclass.
+func batch_kind() -> AISenseBase.BatchKind:
+	return AISenseBase.BatchKind.SIGHT if get_script() == SightSense else AISenseBase.BatchKind.NONE
+
+
+## Its settings in the sensing job's order, for the AI batcher's call ([AISenseBatch]), as a pass reads them.
+func batch_settings() -> PackedFloat64Array:
+	return _settings_now()
+
+
+## Which way the eyes face now, as a yaw (a refresh's, for the AI batcher's call): the player's look, else where the AI was told to
+## look, else the body's.
+func eye_yaw() -> float:
+	return _eye_yaw()
+
+
 ## Checks every candidate here, with this sense's rule, and hands memory what it saw.
 func full_pass(candidates: Array[Pawn], tick: int) -> void:
 	_check_all(candidates, tick)
@@ -89,7 +105,7 @@ func full_pass(candidates: Array[Pawn], tick: int) -> void:
 
 ## The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the
 ## line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would.
-## AISensingManager calls it.
+## AISensingManager calls it. Memory's C++ half does the whole pass ([method AIMemory.apply_sight]); this is its GDScript twin.
 func full_pass_prepared(job: Object, tick: int) -> void:
 	var memory := pawn.ai.memory if pawn and pawn.ai else null
 	if memory == null:
@@ -128,6 +144,10 @@ func refresh(tick: int) -> void:
 	# script error.
 	var target := context.current_target as Pawn if context and context.has_target() else null
 	if target and target.is_inside_tree():
+		# Memory's C++ half checks the one target and writes what it saw (no batch, no per-check calls into GDScript); _check_all is
+		# its twin, and runs when that half isn't there. Most of a refresh's cost was those calls, for a single stimulus.
+		if context.memory and context.memory.refresh_sight(target, _eye_yaw(), _settings_now(), notices, StatusManager.detectability_of(target), tick):
+			return
 		_one_target[0] = target
 		_check_all(_one_target, tick)
 
@@ -136,7 +156,7 @@ func refresh(tick: int) -> void:
 ## 0 when it's out of range or outside the periphery. Public so tests and debug readouts can show it.
 func visibility_of(target: Pawn) -> float:
 	_begin_checks()
-	return _visibility(target)
+	return _visibility(target, target.global_position + Vector3(0.0, target_height, 0.0))
 
 
 ## True if nothing in sight_blocking_mask is between the eyes and the target.
@@ -163,12 +183,13 @@ func _begin_checks() -> void:
 	_eye = pawn.global_position + Vector3(0.0, pawn.eye_height, 0.0)
 	var yaw := _eye_yaw()
 	_facing = Vector2(-sin(yaw), -cos(yaw)) # Godot's forward is -Z, so yaw 0 faces -Z
-	_cos_central = cos(deg_to_rad(central_cone_degrees * 0.5))
-	_cos_periphery = cos(deg_to_rad(periphery_degrees * 0.5))
+	var settings := _settings_now() # the cones' cosines, worked out only when a setting changes
+	_cos_central = settings[3]
+	_cos_periphery = settings[4]
 
 
-func _visibility(target: Pawn) -> float:
-	var aim := target.global_position + Vector3(0.0, target_height, 0.0)
+# aim: the point on the target the ray aims at (its feet plus target_height).
+func _visibility(target: Pawn, aim: Vector3) -> float:
 	var distance := _eye.distance_to(aim)
 	if distance > sight_range:
 		return 0.0
@@ -202,8 +223,9 @@ func _check_all(targets: Array, tick: int) -> void:
 		var target := candidate as Node3D
 		if target == null or not target.is_inside_tree() or _is_dead(target) or not is_foe(target) or not AIStimulusSource.can_be_seen(target):
 			continue
-		var aim := target.global_position + Vector3(0.0, target_height, 0.0)
-		_sense_one(memory, target, _eye, aim, target.global_position, _visibility(target), -1, tick)
+		var position := target.global_position # read once: each read works the transform out again
+		var aim := position + Vector3(0.0, target_height, 0.0)
+		_sense_one(memory, target, _eye, aim, position, _visibility(target, aim), -1, tick)
 	memory.apply(_batch, tick)
 
 
@@ -244,6 +266,9 @@ func _clear_line(from: Vector3, to: Vector3, target: Node3D) -> bool:
 
 # Dead pawns aren't seen, and are forgotten.
 static func _is_dead(entity: Object) -> bool:
+	var other := entity as Pawn
+	if other:
+		return other.is_dead() # a pawn, as sight's targets nearly always are: no need to ask for the method by name
 	return entity.has_method(&"is_dead") and entity.is_dead()
 
 
@@ -270,7 +295,7 @@ func _fill_settings() -> void:
 	_settings[7] = pawn.eye_height if pawn else 1.6
 	_settings[8] = target_height
 	_settings[9] = sight_blocking_mask
-	_settings[10] = TickDriver.ticks_at_rate(manager.sense_interval_ticks if manager else 10) # the manager marks a change
+	_settings[10] = manager.full_interval_now() if manager else TickDriver.ticks_at_rate(10) # the manager marks a change
 
 
 # Which way the eyes face, as a yaw: the player's look, else where the AI was told to look, else the body's.

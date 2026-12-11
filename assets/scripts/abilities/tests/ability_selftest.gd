@@ -74,6 +74,7 @@ func _ready() -> void:
 	await _test_rollback_restores_ability_state()
 	await _test_gates() # Claude 2026-11-09
 	await _test_restart_and_first_tick() # Claude 2026-11-16 (wider audit)
+	await _test_active_list() # Claude 2026-12-08 (simulation round 8)
 	_test_odd_setups()
 	print("--- ALL PASSED ---" if _failures == 0 else "--- %d FAILED ---" % _failures)
 	get_tree().quit(0 if _failures == 0 else 1)
@@ -393,6 +394,66 @@ func _test_restart_and_first_tick() -> void:
 	_check(strong.ticked == 1, "first tick: its first tick is the next one")
 	pawn.free()
 	floor_body.free()
+
+
+# Claude 2026-12-08 (simulation round 8): starts another ability from its own start(), as an event or an effect could.
+class StarterAction extends CountedAction:
+	var then_start: AbilityBase = null
+
+	func start() -> void:
+		super()
+		if then_start:
+			manager.start_ability(then_start)
+
+
+# Claude 2026-12-08 (simulation round 8): the manager visits only the actions with work each tick (its active list). Checks it still
+# does what a scan of every action did: an action started during the pass, later in the run order, is ticked in that same pass; and
+# the running list matches the abilities' own state through starts, ends, a restart and a rollback.
+func _test_active_list() -> void:
+	var floor_body := _make_floor(400.0)
+	var pawn: Pawn = load(PAWN_SCENE).instantiate()
+	pawn.position = Vector3(0, 0.1, 0)
+	var manager := AbilityManager.new()
+	manager.name = "AbilityManager"
+	var starter := StarterAction.new()
+	starter.name = "Starter"
+	starter.trigger_action = &"primary"
+	starter.priority = 10 # first in the run order
+	starter.duration_ticks = 20
+	manager.add_child(starter)
+	var chained := CountedAction.new()
+	chained.name = "Chained"
+	chained.category = &"ability.movement.knockback" # no lockout between the two
+	chained.duration_ticks = 10
+	manager.add_child(chained)
+	starter.then_start = chained
+	pawn.add_child(manager)
+	add_child(pawn)
+	await _ticks(20)
+	_check(starter.action_order < chained.action_order, "(the starter comes first in the run order)")
+	_check(_running_list_matches(manager), "active list: nothing running, nothing listed")
+	_ai(pawn).press(&"primary")
+	await _ticks(1)
+	_check(starter.starts == 1 and chained.starts == 1, "(the press starts the starter, which starts the chained one)")
+	_check(starter.ticked == 0 and chained.ticked == 1, "active list: an action started during the pass, later in the order, is ticked in that pass as a full scan did (%d, %d)" % [starter.ticked, chained.ticked])
+	_check(_running_list_matches(manager), "active list: both listed as running")
+	await _ticks(12)
+	_check(not chained.is_running_timed() and starter.is_running_timed() and _running_list_matches(manager), "active list: one that ended leaves the list")
+	var tick_before := TickDriver.tick
+	await _ticks(10)
+	_check(not starter.is_running_timed() and _running_list_matches(manager), "active list: empty again once both ended")
+	var went_back: bool = TickDriver.rollback(tick_before)
+	_check(went_back and starter.is_running_timed() == (starter.ends_at >= 0) and _running_list_matches(manager), "active list: a rollback that loads a run back lists it again (starter running: %s)" % starter.is_running_timed())
+	pawn.free()
+	floor_body.free()
+
+
+func _running_list_matches(manager: AbilityManager) -> bool:
+	var scanned := PackedInt32Array()
+	for i in manager._actions.size():
+		if manager._actions[i].is_running_timed():
+			scanned.append(i)
+	return scanned == manager._running_actions
 
 
 func _test_odd_setups() -> void:

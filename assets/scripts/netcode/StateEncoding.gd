@@ -25,6 +25,10 @@ const ANGLE_U16 := &"angle_u16"
 const ANGLE_BYTE := &"angle_byte"
 ## A 32-bit float.
 const FLOAT := &"float"
+## Not for state_properties: how a millimetre vector goes to a client that only draws its entity
+## ([member TickStateComponent.coarser_for_followers]): in centimetres, and its changes as centimetre steps, which a reader turns back
+## into millimetre steps (so the client rebuilds it with the entry's own encoding, not knowing it was sent coarser).
+const DRAWN_CM := &"drawn_cm"
 ## Left alone: ints, bools, bitmasks, StringNames.
 const RAW := &"raw"
 
@@ -68,7 +72,7 @@ static func quantize(value: Variant, encoding: StringName) -> Variant:
 		VECTOR2_MM:
 			if value is Vector2:
 				return value.snapped(Vector2(MM, MM))
-		VECTOR3_CM:
+		VECTOR3_CM, DRAWN_CM:
 			if value is Vector3:
 				return value.snapped(Vector3(CM, CM, CM))
 		ANGLE_U16:

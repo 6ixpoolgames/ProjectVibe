@@ -120,7 +120,11 @@ var _edited_chunks := {} # Vector2i -> true, used only to warn when an unload is
 var _warned_about_lost_edits := false
 # The two below are for TerrainEditLog, an optional module.
 var _edit_log: TerrainEditLog = null
-var _rebuild_queue: Array[Vector2i] = [] # chunks to rebuild, one per frame, because the log changed
+var _rebuild_queue: Array[Vector2i] = [] # chunks to rebuild because the log changed, in chunk order (_chunk_before)
+## While this is set and returns true, chunks queued for rebuilding wait for [method rebuild_queued] instead of being rebuilt one a
+## frame. [TerrainEditLog] sets it, and calls rebuild_queued before each tick, while the tick driver runs.
+# A Callable, so this script needs to know nothing about ticks (world_coordinator_selftest checks the terrain stands alone).
+var rebuilds_wait_for_ticks := Callable()
 
 
 ## Everything a half-built chunk needs to remember between steps.
@@ -185,16 +189,40 @@ func _ready() -> void:
 func _enter_tree() -> void:
 	add_to_group(GROUP) # see GROUP
 	if _has_generated:
-		for key in _points:
+		var keys: Array[Vector2i] = []
+		keys.assign(_points.keys())
+		keys.sort_custom(_chunk_before) # bodies enter the physics world in chunk order (see _chunk_before)
+		for key in keys:
 			_rebuild_solid(key)
 
 
-# A change to the edit log rebuilds chunks one a frame, so it doesn't stall a frame.
+# A change to the edit log rebuilds chunks one a frame, so it doesn't stall a frame, unless they wait for ticks
+# (rebuilds_wait_for_ticks).
 func _process(_delta: float) -> void:
 	if _rebuild_queue.is_empty():
 		set_process(false)
 		return
-	_rebuild_chunk_now(_rebuild_queue.pop_back())
+	if rebuilds_wait_for_ticks.is_valid() and rebuilds_wait_for_ticks.call():
+		return # kept on, so a queue left when the ticks stop still drains on frames
+	_rebuild_chunk_now(_rebuild_queue.pop_front())
+
+
+## Rebuilds up to [param count] of the chunks waiting since the edit log changed, in chunk order. [TerrainEditLog] calls it before each
+## tick.
+# A rebuild replaces a chunk's points (height_at), collision and nav, which gameplay reads, so with ticks it must happen on a tick, in a
+# fixed order: then the same log change gives the same ground and physics world on the same tick on every run and at any frame rate.
+# Frame-driven, a fast machine rebuilt a chunk a few ticks before a slow one, and Jolt's query order follows when bodies change, so a
+# jump or a ray could differ between two runs with the same gameplay.
+func rebuild_queued(count: int) -> void:
+	if not is_inside_tree():
+		return
+	for i in mini(count, _rebuild_queue.size()):
+		_rebuild_chunk_now(_rebuild_queue.pop_front())
+
+
+# The one order chunks are visited in when the order reaches the physics world: by x, then by z.
+static func _chunk_before(a: Vector2i, b: Vector2i) -> bool:
+	return a.x < b.x if a.x != b.x else a.y < b.y
 
 
 # --- Things other scripts can call ---
@@ -514,7 +542,9 @@ func _apply_edit_to_loaded_chunks(x: float, z: float, radius: float, amount: flo
 			_edited_chunks[key] = true # so unloading it can warn that the edit is lost
 
 	# Then rebuild. A chunk next to the patch can need new smooth lighting even when none of its own points moved.
-	# Collision and nav only care about its own points.
+	# Collision and nav only care about its own points. In chunk order, not load order, so the physics world changes the same way
+	# whatever order the chunks were loaded in.
+	changed_chunks.sort_custom(_chunk_before)
 	for key in nearby_chunks:
 		_rebuild_mesh(key)
 	for key in changed_chunks:
@@ -606,6 +636,8 @@ func rebuild_chunks_for_log(chunks: Array) -> void:
 	for key: Vector2i in chunks:
 		if has_chunk(key) and not _rebuild_queue.has(key):
 			_rebuild_queue.append(key)
+	# The callers' lists come from dictionaries (the log's chunks, the edited ones), so they're put in one fixed order here.
+	_rebuild_queue.sort_custom(_chunk_before)
 	if not _rebuild_queue.is_empty():
 		set_process(true)
 
@@ -625,7 +657,7 @@ func _rebuild_chunk_now(key: Vector2i) -> void:
 ## Finishes any rebuilds still waiting, for a test or a loading screen.
 func finish_rebuilds() -> void:
 	while not _rebuild_queue.is_empty():
-		_rebuild_chunk_now(_rebuild_queue.pop_back())
+		_rebuild_chunk_now(_rebuild_queue.pop_front())
 
 
 # --- Building: the grid points ---

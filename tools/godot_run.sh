@@ -4,7 +4,8 @@
 # Alone by default; --shared lets it overlap other shared runs (a single-process run whose timings don't matter). Waits for the lock,
 # logs the run in .git/test_runs/logbook.md under TEST_LOCK_WHO, and releases it with Godot's exit code. A stale class cache
 # (tools/check_import.py) is imported first, and Godot runs under tools/godot_watch.py: stopped at once if a script fails to load,
-# or when this script has gone (no idle limit: a measure may be quiet for long).
+# or when this script has gone (no idle limit: a measure may be quiet for long). Its RAM is booked first with the studio's shared
+# free-RAM gate (tools/ram_booking.sh): exit 4 if there's no room within RAMGATE_WAIT seconds.
 #   bash tools/godot_run.sh --headless --path . res://assets/scripts/samples/tests/net_cost_measure.tscn
 #   bash tools/godot_run.sh --headless --import --path .
 #   bash tools/godot_run.sh --shared --headless --path . res://some_quick_check.tscn
@@ -22,9 +23,13 @@ stale_classes=""
 if [ "$TEST_LOCK_HELD" != "1" ]; then
   lock_pid=$runner_pid
   python -I tools/test_lock.py acquire --mode "$mode" --what "godot $*" --pid "$lock_pid" || exit 3
-  trap 'python -I tools/test_lock.py release --pid "$lock_pid" --result "exit $code"' EXIT
+  trap 'ram_release; python -I tools/test_lock.py release --pid "$lock_pid" --result "exit $code"' EXIT
   export TEST_LOCK_HELD=1
 fi
+# The RAM it needs, booked with the shared gate (tools/ram_booking.sh) once the lock is held: 1 GB, about twice a size-60 mass battle.
+source tools/ram_booking.sh
+[ -n "$lock_pid" ] || trap 'ram_release' EXIT
+ram_book 1 "godot $*" "$runner_pid" || { code=4; exit 4; }
 if [ -n "$stale_classes" ]; then
   echo "godot_run: the class cache is out of date ($(echo "$stale_classes" | head -1)...): importing first."
   python -I tools/godot_watch.py --limit 900 --idle 300 --starter "$runner_pid" -- "$GODOT" --headless --import --path . > /dev/null 2>&1

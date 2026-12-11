@@ -7,11 +7,16 @@
 #include <godot_cpp/core/object.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace {
 // The most cells a query reaches either way: a reach past it (say 1e5 m for "unlimited" sight) is clamped to it.
 constexpr int64_t MAX_SPAN_CELLS = 64;
+
+int64_t now_ns() {
+	return int64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 } // namespace
 
 using namespace godot;
@@ -39,6 +44,7 @@ double AIPawnGrid::get_cell_size() const {
 // From the table's rows, in slot order: live pawns only (the table holds every kind of entity).
 void AIPawnGrid::rebuild() {
 	_change_guard.before_change(); // no job may be reading the cells while they change
+	const int64_t started = now_ns();
 	// Cells left empty by the last build go, so a crowd roaming a big map doesn't grow the map for ever; the rest keep their memory.
 	for (auto cell = _cells.begin(); cell != _cells.end();) {
 		if (cell->second.empty()) {
@@ -59,6 +65,8 @@ void AIPawnGrid::rebuild() {
 		_cells[cell_key(x, z)].push_back(uint32_t(slot));
 	}
 	_built_version = _table->version();
+	_build_ns += now_ns() - started;
+	_builds += 1;
 }
 
 // prepare() then find_slots(), the same two steps the worker jobs use, so the answers are the same.
@@ -68,12 +76,15 @@ Array AIPawnGrid::query(const Vector3 &origin, double radius, int64_t own_team, 
 		return result;
 	}
 	prepare(tick);
+	const int64_t started = now_ns(); // after prepare: a rebuild is counted as one
 	const int64_t exclude_slot = exclude ? _table->get_slot(exclude) : -1;
 	const size_t keep = find_slots(origin, radius, own_team, exclude_slot, size_t(std::max<int64_t>(max_results, 0)), _found);
 	result.resize(int64_t(keep));
 	for (size_t i = 0; i < keep; ++i) {
 		result[int64_t(i)] = _table->node_at(_found[i].second);
 	}
+	_query_ns += now_ns() - started;
+	_queries += 1;
 	return result;
 }
 
@@ -157,6 +168,7 @@ Array AIPawnGrid::find_touching(const PackedVector3Array &centres, double radius
 		return result;
 	}
 	prepare(tick);
+	const int64_t started = now_ns();
 	const EntityTable *table = _table.ptr();
 	// Who's near any centre, by the grid: a box around all the centres, grown by how far a body reaches and may have moved.
 	const double reach = radius + double(table->max_body_reach()) + MOVED_SINCE_READ;
@@ -217,7 +229,23 @@ Array AIPawnGrid::find_touching(const PackedVector3Array &centres, double radius
 			}
 		}
 	}
+	_query_ns += now_ns() - started;
+	_queries += 1;
 	return result;
+}
+
+PackedInt64Array AIPawnGrid::take_timings() {
+	PackedInt64Array timings;
+	timings.push_back(_build_ns / 1000);
+	timings.push_back(_builds);
+	timings.push_back(_query_ns / 1000);
+	timings.push_back(_queries);
+	// What's under a microsecond carries over to the next call.
+	_build_ns %= 1000;
+	_query_ns %= 1000;
+	_builds = 0;
+	_queries = 0;
+	return timings;
 }
 
 void AIPawnGrid::_bind_methods() {
@@ -227,4 +255,5 @@ void AIPawnGrid::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_cell_size"), &AIPawnGrid::get_cell_size);
 	ClassDB::bind_method(D_METHOD("query", "origin", "radius", "own_team", "exclude", "max_results", "tick"), &AIPawnGrid::query);
 	ClassDB::bind_method(D_METHOD("find_touching", "centres", "radius", "exclude", "tick"), &AIPawnGrid::find_touching);
+	ClassDB::bind_method(D_METHOD("take_timings"), &AIPawnGrid::take_timings);
 }

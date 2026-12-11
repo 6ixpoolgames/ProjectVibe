@@ -68,6 +68,8 @@ var ends_at := -1:
 		push_state(&"ends_at", value)
 		if manager and flips:
 			manager.timers_changed()
+			if action_order >= 0:
+				manager.action_running_changed(self, value >= 0)
 		if flips:
 			_set_owned_tags(value >= 0)
 			_running_changed(value >= 0)
@@ -137,6 +139,9 @@ var locks_out_mask := 0
 var cancelled_by_mask := 0
 ## trigger_action's input bit ([InputActions]), or 0 with none. Worked out once by the manager (pawn spec 15.2).
 var trigger_bit := 0
+## Its place in the manager's run order of actions, or -1 for a locomotion ability. Set by the manager, which visits only the actions
+## with work each tick, in this order.
+var action_order := -1
 ## The event starting it, while it starts from its trigger event ([member AbilityDefinition.trigger_event]): read it in
 ## [method start] (the hit, a push). Null otherwise.
 var trigger_data: GameplayEventData = null
@@ -151,6 +156,31 @@ var step_runner := StepTimeline.new()
 ## number instead of its own; -1 otherwise. Set and cleared by [method AbilityManager.start_from_event].
 var event_interrupt_priority := -1
 var _made_default_steps := false # true when it had no steps of its own and made its kind's defaults (collect_steps)
+# Its kind's layout (KindLayout), or null when it has settings or steps of its own; found by collect_steps.
+var _layout: KindLayout = null
+var _settings_from: AbilityDefinition = null # the definition its settings were worked out from (prepare_settings)
+var _charges_tag_set := false # it has owned its has_charges_tag at some point (update_charges_tag)
+## What gathering an ability works out that is the same for every node of its kind: one script, one settings resource (its definition,
+## resolved, with no settings of its own) and its kind's own default steps, at one tick rate. Its built timeline, its record's layout and
+## whether its effects are registered (and its tag masks): the first node of a kind works them out, the rest reuse them, so a new
+## pawn does only its own part. A kind's record layout comes from [method get_pushed_properties] and its steps' rolled-back properties, which
+## the built-in abilities work out from their settings; an ability script whose lists depend on anything else should have settings
+## of its own ([method make_definition_unique]) or steps of its own, either of which leaves it out.
+class KindLayout:
+	var timeline: StepTimeline.Plan = null
+	var has_record := false
+	var record_fields := PackedStringArray()
+	var record_encodings: Array[StringName] = []
+	var record_properties: Array[StringName] = []
+	var record_target_steps := PackedInt32Array() # per field: the step holding it, by its place in steps; -1 for the ability
+	var record_reads_nodes := false
+	var cue_fields := PackedInt32Array()
+	var effects_registered := false
+	var category_mask := 0
+	var locks_out_mask := 0
+	var cancelled_by_mask := 0
+	var has_masks := false
+static var _layouts := {} # [script, settings, tick rate] -> KindLayout
 ## The entries its timeline runs (ability spec 6.2): its definition's [member AbilityDefinition.step_timeline], else its kind's default
 ## ([method default_timeline]), else its steps one after another in tree order; plus a manual entry for each step none names.
 var timeline: Array[TimelineEntry]:
@@ -201,6 +231,11 @@ var _record_encodings: Array[StringName] = []
 var _record_targets: Array[Object] = [] # per field: the ability or the step that holds it
 var _record_properties: Array[StringName] = [] # per field: the property's name on that object
 var _loading_record := false # applying a loaded record: its setters don't mark it changed again
+# Where started_at, ends_at and timeline_state are among its record's fields (-1: not there), for its cue record (make_cue_record).
+var _cue_fields := PackedInt32Array([-1, -1, -1])
+## True if some field of its record is read from its node rather than pushed by a setter ([method get_rollback_properties], its own
+## or a step's, such as a sweep's world anchor): only such an ability is read again each tick it runs. Set by [method prepare_record].
+var record_reads_nodes := false
 
 
 func _init() -> void:
@@ -218,8 +253,35 @@ func make_default_definition() -> AbilityDefinition:
 ## The manager calls it as it collects its abilities; reading a setting before then calls it too. Returns the settings.
 func prepare_settings() -> AbilityDefinition:
 	settings = _definition_settings.resolve(definition) as AbilityDefinition
+	_settings_from = definition
 	_settings_changed()
 	return settings
+
+
+## Its settings, worked out only if they aren't yet, or its definition changed since ([method prepare_settings]). Every other change
+## (its own settings written, [method use_definition]) works them out at once. The manager calls it as it gathers its abilities.
+func ensure_settings() -> AbilityDefinition:
+	if settings == null or _settings_from != definition:
+		return prepare_settings()
+	return settings
+
+
+## Its kind's layout ([KindLayout]), found by [method collect_steps]; null when it has settings or steps of its own.
+func kind_layout() -> KindLayout:
+	return _layout
+
+
+# Finds its kind's layout, made the first time a node of the kind gathers: none with settings or steps of its own.
+func _find_layout() -> KindLayout:
+	_layout = null
+	if has_own_settings() or (not steps.is_empty() and not _made_default_steps):
+		return null
+	var key := [get_script(), settings, TickDriver.get_tick_rate()]
+	_layout = _layouts.get(key)
+	if _layout == null:
+		_layout = KindLayout.new()
+		_layouts[key] = _layout
+	return _layout
 
 
 ## Gives it another definition while playing (a weapon swap), and has the manager work out its masks and lists again. What rolls back
@@ -400,11 +462,14 @@ func update_charges_tag() -> void:
 	var owned: OwnedTags = pawn.owned_tags if pawn else null
 	if owned == null:
 		return
+	if settings.has_charges_tag == &"" and not _charges_tag_set:
+		return # never owned it: nothing to take off (most abilities, as every pawn is gathered)
 	var source := "charges:%d" % get_instance_id()
 	if settings.has_charges_tag == &"" or (uses_charges() and charges_left() <= 0):
 		owned.clear_source(source)
 	else:
 		owned.set_source(source, [settings.has_charges_tag])
+		_charges_tag_set = true
 
 
 ## Takes its has_charges_tag off the pawn, whatever its charges: it was revoked or replaced.
@@ -436,14 +501,19 @@ func push_state(_property: StringName, _value: Variant) -> void:
 ## Works out the fields of its record: [method get_pushed_properties], [method get_rollback_properties] and its steps' rolled-back
 ## properties, each with the encoding written after it ("dash_direction @vec3_mm"). The manager calls it as it gathers the abilities.
 func prepare_record() -> void:
-	_record_fields.clear()
-	_record_encodings.clear()
-	_record_targets.clear()
-	_record_properties.clear()
+	if _layout and _layout.has_record:
+		_use_layout_record()
+		return
+	# New lists, not cleared ones: a kind's layout may share the last ones.
+	_record_fields = PackedStringArray()
+	_record_encodings = []
+	_record_targets = []
+	_record_properties = []
 	var listed: Array[String] = get_pushed_properties()
 	var targets: Array[Object] = []
 	for i in listed.size():
 		targets.append(self)
+	var pushed_count := listed.size()
 	for property in get_rollback_properties():
 		listed.append(property)
 		targets.append(self)
@@ -458,6 +528,32 @@ func prepare_record() -> void:
 		_record_encodings.append(StringName(parts[1].strip_edges()) if parts.size() > 1 else StateEncoding.AUTO)
 		_record_targets.append(targets[i])
 		_record_properties.append(StringName(field.substr(field.find("/") + 1)) if targets[i] != self else StringName(field))
+	record_reads_nodes = listed.size() > pushed_count
+	_cue_fields = PackedInt32Array([_record_fields.find("started_at"), _record_fields.find("ends_at"), _record_fields.find("timeline_state")])
+	if _layout:
+		_layout.record_fields = _record_fields
+		_layout.record_encodings = _record_encodings
+		_layout.record_properties = _record_properties
+		_layout.record_target_steps.resize(_record_targets.size())
+		for i in _record_targets.size():
+			_layout.record_target_steps[i] = -1 if _record_targets[i] == self else steps.find(_record_targets[i])
+		_layout.record_reads_nodes = record_reads_nodes
+		_layout.cue_fields = _cue_fields
+		_layout.has_record = true
+
+
+# Its record's layout from its kind's (prepare_record): the lists shared (only read; packed ones are copied if written), the targets its own.
+func _use_layout_record() -> void:
+	_record_fields = _layout.record_fields
+	_record_encodings = _layout.record_encodings
+	_record_properties = _layout.record_properties
+	_record_targets = []
+	_record_targets.resize(_layout.record_target_steps.size())
+	for i in _layout.record_target_steps.size():
+		var at := _layout.record_target_steps[i]
+		_record_targets[i] = self if at < 0 else steps[at]
+	record_reads_nodes = _layout.record_reads_nodes
+	_cue_fields = _layout.cue_fields
 
 
 ## Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its
@@ -476,6 +572,73 @@ func make_record() -> Array:
 			value = rounded
 		record.append(StateEncoding.copy_value(value))
 	return record
+
+
+## Its cue record, from its record (a [method make_record]): [code][name, origin uid, source, started_at, ends_at, running][/code],
+## with -1 and an empty running list where it has no such field. What a client that only draws the pawn is sent instead of the record
+## (bandwidth R2): all its animation, effects and death read (when it started and ends, which step runs since when), and no cooldowns,
+## charges, buffers or hit lists. running is its timeline's running entries only, as [code][entry, origin][/code] pairs
+## ([method cue_timeline]): that's all a drawn pawn reads of its timeline (which step runs, and since when).
+func make_cue_record(record: Array) -> Array:
+	var cue: Array = [record[0], record[1], record[2], -1, -1, PackedInt32Array()]
+	for k in 2:
+		if _cue_fields[k] >= 0 and _cue_fields[k] + 3 < record.size():
+			cue[3 + k] = record[_cue_fields[k] + 3]
+	if _cue_fields[2] >= 0 and _cue_fields[2] + 3 < record.size():
+		cue[5] = cue_timeline(record[_cue_fields[2] + 3])
+	return cue
+
+
+## A timeline's state ([member StepTimeline.state]: four numbers an entry) as its running entries only, [code][entry, origin][/code]
+## pairs (bandwidth, C9): a melee swing's 12-16 numbers become 2 while one step runs. [method full_timeline] makes it whole again.
+static func cue_timeline(state: PackedInt32Array) -> PackedInt32Array:
+	var running := PackedInt32Array()
+	for e in state.size() / 4:
+		if state[e * 4] >= 0 and state[e * 4 + 1] < 0: # started, not ended
+			running.append(e)
+			running.append(state[e * 4 + 3])
+	return running
+
+
+## A timeline's state whole again from its running entries ([method cue_timeline]), for [param entry_count] entries: those running
+## started at their origin (which is all a drawn pawn reads of them), the rest never started.
+static func full_timeline(running: PackedInt32Array, entry_count: int) -> PackedInt32Array:
+	var state := PackedInt32Array()
+	state.resize(entry_count * 4)
+	for e in entry_count:
+		state[e * 4] = -1
+		state[e * 4 + 1] = -1
+		state[e * 4 + 2] = 0
+		state[e * 4 + 3] = 0
+	for i in range(0, running.size() - 1, 2):
+		var e := running[i]
+		if e >= 0 and e < entry_count:
+			state[e * 4] = running[i + 1]
+			state[e * 4 + 3] = running[i + 1]
+	return state
+
+
+## True if [param record]'s cue fields (started_at, ends_at, timeline_state) differ from [param last]'s, another of its records (null:
+## none yet). Compared in place, so a record whose cue is the same (a cooldown or a charge changed) costs no new cue record.
+func cue_differs(record: Array, last: Variant) -> bool:
+	if not (last is Array) or (last as Array).size() != record.size():
+		return true
+	for k in 3:
+		var at := _cue_fields[k] + 3
+		if at >= 3 and at < record.size() and record[at] != last[at]:
+			return true
+	return false
+
+
+## Puts a loaded cue record's values back ([method make_cue_record]), through the same setters as [method apply_record].
+func apply_cue_record(cue: Array) -> void:
+	_loading_record = true
+	for k in 2:
+		if _cue_fields[k] >= 0 and 3 + k < cue.size():
+			_write_field(_cue_fields[k], StateEncoding.copy_value(cue[3 + k]))
+	if _cue_fields[2] >= 0 and cue.size() >= 6 and cue[5] is PackedInt32Array:
+		_write_field(_cue_fields[2], full_timeline(cue[5], step_runner.entries.size()))
+	_loading_record = false
 
 
 ## Puts a loaded record's values back (a rollback, a snapshot). Its setters run, so timers and tags follow, without marking it changed.
@@ -690,6 +853,11 @@ func hit_definition() -> HitDefinition:
 	return settings.hit.resolved() as HitDefinition if settings.hit else _default_hit()
 
 
+## True while a hit definition swapped in ([method use_hit_definition]) stands in for its definition's.
+func hit_swapped() -> bool:
+	return _hit_swap != null
+
+
 ## Swaps who its hits may hit and what they do, while playing (an empowered state); null goes back to its definition's.
 func use_hit_definition(hit: HitDefinition) -> void:
 	_hit_swap = hit.resolved() as HitDefinition if hit else null
@@ -762,7 +930,13 @@ func collect_steps() -> void:
 	as_steps.assign(steps)
 	step_runner.host = self
 	step_runner.owner_name = name
-	step_runner.build(as_steps, settings.step_timeline if not settings.step_timeline.is_empty() else default_timeline())
+	var layout := _find_layout()
+	if layout and layout.timeline:
+		step_runner.build_from_plan(as_steps, layout.timeline) # its kind's, built once (KindLayout)
+	else:
+		step_runner.build(as_steps, settings.step_timeline if not settings.step_timeline.is_empty() else default_timeline())
+		if layout:
+			layout.timeline = step_runner.make_plan()
 	if _made_default_steps:
 		_sync_default_steps()
 

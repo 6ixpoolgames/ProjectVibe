@@ -8,6 +8,8 @@
 ##   --latency=50 --jitter=10 --loss=0.05     one-way fake network conditions for this machine's sending
 ##   --mode=seek|strafe|shoot|lead|idle       what this machine's pawn does (see NetTestPawn.gd)
 ##   --delay=2           client: wait this long before joining
+##   --server-ready=<file> --launch-index=1   from NetRun: the server writes the file once listening; a client's clock starts, and
+##                       it joins, that many SERVER_READY_GAPs after (NetRun.server_ready_for). Claude 2026-12-10
 ##   --leave-after=4     client: leave after this long
 ##   --gravity=20        changes a physics setting on this machine, which should also get it refused
 ##   --garbage           client: also sends broken packets, and input for a pawn it doesn't own
@@ -16,6 +18,7 @@
 ##   --bonus-at=240      server: sets the first pawn's bonus on this tick, which no client can predict
 ##   --no-rewind         server: turns lag compensation off, to compare
 ##   --script-encoding   this machine's snapshots go through NetPackets rather than C++
+##   --coarse-for-followers  server: its pawns go to clients that only draw them in centimetres and byte yaw (R4). Claude 2026-12-06
 ##   --off=a,b  --on=a,b      turn NetworkSession features off or on at the start
 ##   --switch=5:lag_compensation_enabled:0    turn a feature on or off after this many seconds
 ##   --allow-debug       server: obey test switches sent by clients
@@ -79,6 +82,8 @@ var measure_from_tick := -1
 var result: Dictionary = {"joined": false, "refused": "", "spawned": [], "despawned": [], "disconnected": false}
 var _left := false
 var _finished := false
+var _waiting_for_server := false # a client before the server is listening (NetRun.server_ready_for)
+var _waiting_since_msec := 0
 var _next_slot := 0
 var _shoved := false
 var _garbage_sent := false
@@ -205,7 +210,23 @@ func _ready() -> void:
 		if error != OK:
 			result["refused"] = "host failed: %d" % error
 			_finish()
-	elif not settings.has("delay"):
+		else:
+			NetRun.say_server_ready(settings) # Claude 2026-12-10: listening now, so clients may join (NetRun)
+	else:
+		# Claude 2026-12-10: a client's clock starts, and it joins, once the server is listening (NetRun.server_ready_for).
+		_waiting_since_msec = Time.get_ticks_msec()
+		_waiting_for_server = true
+		_start_when_server_ready()
+
+
+# Claude 2026-12-10: a client waits for the server's ready file (NetRun), then starts its clock (everything timed by elapsed seconds
+# counts from here) and joins, unless it joins after a delay.
+func _start_when_server_ready() -> void:
+	if not NetRun.server_ready_for(settings, _waiting_since_msec):
+		return
+	_waiting_for_server = false
+	started_usec = Time.get_ticks_usec()
+	if not settings.has("delay"):
 		_join()
 
 
@@ -223,6 +244,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _process(_delta: float) -> void:
+	if _waiting_for_server:
+		_start_when_server_ready()
+		if _waiting_for_server:
+			return
 	var elapsed := (Time.get_ticks_usec() - started_usec) / 1000000.0
 	if settings.has("hitch") and elapsed >= 3.0:
 		var parts := String(settings["hitch"]).split(":")
@@ -366,6 +391,7 @@ func _on_player_connected(peer: int) -> void:
 	var first_pawn: Node = null
 	for i in int(settings.get("walkers", 1)):
 		var spawned: Node = session.spawn("pawn", peer, _next_spawn_point())
+		_coarsen_for_followers(spawned)
 		if first_pawn == null:
 			first_pawn = spawned
 	if settings.has("possess") and first_pawn is Pawn:
@@ -373,7 +399,16 @@ func _on_player_connected(peer: int) -> void:
 	if not _ai_spawned:
 		_ai_spawned = true
 		for i in int(settings.get("ai", 0)):
-			session.spawn("pawn", 0, _next_spawn_point())
+			_coarsen_for_followers(session.spawn("pawn", 0, _next_spawn_point()))
+
+
+# Claude 2026-12-06 (R4): --coarse-for-followers. Set before the pawn's first snapshot, when the builder takes its encodings.
+func _coarsen_for_followers(pawn: Node) -> void:
+	if not settings.has("coarse-for-followers") or pawn == null:
+		return
+	for child in pawn.get_children():
+		if child is NetworkEntity and (child as NetworkEntity).state:
+			(child as NetworkEntity).state.coarser_for_followers = true
 
 
 ## Spread out in a growing ring around the middle, starting with the four original spots.

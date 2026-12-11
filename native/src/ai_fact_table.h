@@ -25,6 +25,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/resource.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
+#include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/callable.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
@@ -130,6 +131,15 @@ public:
 			const PackedInt32Array &term_columns,
 			const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights, const PackedFloat64Array &term_ranges,
 			int64_t position_column, const Vector3 &from, int64_t current, double switch_margin, int64_t tick) const;
+	// run_query with the columns named (resolved here; a distance or nearness term reads position_name, a filter's empty or-name is
+	// none; at most 16 filters and 16 terms), then AIQuery.write_result's writes on `blackboard` (an AIFactTable) at blackboard_row:
+	// the winner's entity number (-1 for none) to `writes`, and with a winner its position_name position to `writes_position`. No
+	// blackboard or an empty `writes`: nothing written. Returns the row. The target selector's whole query in one call; AIQuery's
+	// GDScript run() and write_result() are its twin.
+	int64_t run_query_and_write(const Array &filter_names, const PackedFloat64Array &filter_at_least, const Array &filter_or_names,
+			const Array &term_names, const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights, const PackedFloat64Array &term_ranges,
+			const StringName &position_name, const Vector3 &from, int64_t current, double switch_margin, int64_t tick, Object *blackboard,
+			int64_t blackboard_row, const StringName &writes, const StringName &writes_position);
 
 	// For C++ readers (memory's store, the query): checked once by the caller, so no bounds checks. Not bound.
 	int64_t instance_id_at(size_t row) const { return _instance_ids[row]; }
@@ -178,6 +188,22 @@ private:
 	bool at_least_one(int64_t row, int64_t column, int64_t tick) const;
 	void warn_once(const String &key, const String &message);
 	bool valid_cell(int64_t row, int64_t column) const;
+
+	// A query's settings as plain arrays, for best_row: run_query's from its packed arrays, run_query_and_write's from the stack.
+	struct QuerySettings {
+		int filters = 0;
+		const int32_t *filter_columns = nullptr;
+		const double *filter_at_least = nullptr;
+		const int32_t *filter_or_columns = nullptr;
+		int filter_or_count = 0;
+		int terms = 0;
+		const int32_t *term_columns = nullptr;
+		const int32_t *term_kinds = nullptr;
+		const double *term_weights = nullptr;
+		const double *term_ranges = nullptr;
+		int64_t position_column = -1;
+	};
+	int64_t best_row(const QuerySettings &settings, const Vector3 &from, int64_t current, double switch_margin, int64_t tick) const;
 
 	std::vector<Column> _columns;
 	HashMap<StringName, int> _column_index;

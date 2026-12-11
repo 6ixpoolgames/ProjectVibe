@@ -214,6 +214,20 @@ func _test_steps_by_distance() -> void:
 			"with a player: every tick within 2 chunks, every 2nd up to 4, every 4th beyond (%d, %d, %d)" % [near.tick_step, middle.tick_step, far.tick_step])
 	var counts := _activation.get_step_counts()
 	_check(counts.get(1, 0) >= 2 and counts.get(2, 0) >= 1 and counts.get(4, 0) >= 1, "get_step_counts says how many run at each step (%s)" % str(counts))
+	# Claude 2026-12-05: the AI interval floors, by step and distance; 0 (the defaults) leaves the AI's own intervals.
+	_check(_activation.interval_floor_for(near) == 0 and _activation.interval_floor_for(far) == 0, "AI interval floors are off by default")
+	_activation.ai_interval_at_step_2_ticks = 10
+	_activation.ai_interval_at_step_4_ticks = 20
+	_activation.distant_beyond_chunks = 5.0
+	_activation.distant_ai_interval_ticks = 40
+	var floors := [_activation.interval_floor_for(player), _activation.interval_floor_for(near), _activation.interval_floor_for(middle),
+			_activation.interval_floor_for(far)]
+	_check(floors == [0, 0, 10, 40], "AI interval floors: none for the player's pawn and at every tick, the step's at 2nd, the distant one beyond its ring (%s)" % str(floors))
+	_activation.distant_ai_interval_ticks = 0
+	_check(_activation.interval_floor_for(far) == 20, "a distant pawn with no distant floor takes its step's (%d)" % _activation.interval_floor_for(far))
+	_activation.ai_interval_at_step_2_ticks = 0
+	_activation.ai_interval_at_step_4_ticks = 0
+	_activation.distant_beyond_chunks = 8.0
 	coordinator.possess(far)
 	await _ticks(2)
 	_check(far.tick_step == 1, "a pawn a player takes runs every tick at once, however far it was")

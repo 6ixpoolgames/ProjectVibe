@@ -121,12 +121,14 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
+	var started := PerfScopes.begin_detailed()
 	# The unit's own behaviour sets (its PawnDefinition), before the first gathering, as if the scene had them.
 	if pawn and pawn.definition:
 		for behaviours in pawn.definition.behaviour_sets:
 			_add_set(behaviours, pawn.definition.source())
 	_collect_behaviours()
 	_apply_always_modifiers()
+	PerfScopes.end(&"pawn.setup.ai.behaviours", started)
 	# The running behaviour stops when the pawn dies (the AbilityManager's died). Its exit's orders are ignored: a dead pawn's controller
 	# takes none and lets go of everything itself, so an order stream holds only AI-step orders (netcode spec 19.10).
 	var abilities := pawn.ability_manager if pawn else null
@@ -140,7 +142,9 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _running and pawn:
 		_stop_running("removed", pawn.ai.current_tick if pawn.ai else 0)
-	cpp_decider = null # its C++ row goes with it
+	if cpp_decider:
+		cpp_decider.release() # its C++ row goes with it
+	cpp_decider = null
 	_placed_version = -1
 
 
@@ -148,9 +152,7 @@ func _exit_tree() -> void:
 ## the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain.
 ## A behaviour already there by its name is replaced (the later grant wins).
 func grant_behaviour(entry: Resource, source: StringName) -> void:
-	_pending.append([&"grant", entry, source])
-	if pawn:
-		pawn.wake()
+	_add_pending([&"grant", entry, source])
 
 
 ## Grants every behaviour of a set ([BehaviourSet]) by this source, at the pawn's next AI step.
@@ -163,18 +165,37 @@ func grant_set(behaviours: BehaviourSet, source: StringName) -> void:
 
 ## Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
 func revoke_set(source: StringName) -> void:
-	_pending.append([&"revoke", null, source])
+	_add_pending([&"revoke", null, source])
+
+
+# A grant or revoke, with the first tick it may apply: the next tick's when another pawn's AI step asks it (AIManager.stepping), so no
+# result depends on which pawn's step ran first.
+func _add_pending(change: Array) -> void:
+	var tick: int = TickDriver.tick
+	if pawn and pawn.ai and pawn.ai.is_from_another_ai_step():
+		change.append(tick + 1)
+		_pending.append(change)
+		pawn.wake_by(tick + 1)
+		return
+	change.append(tick)
+	_pending.append(change)
 	if pawn:
 		pawn.wake()
 
 
-## Applies the grants and revokes waiting since the last AI step: the AIManager calls it at the start of each step.
+## Applies the grants and revokes waiting since the last AI step that may apply by this tick (one another pawn's AI asked during this
+## tick's AI step waits for the next): the AIManager calls it at the start of each step.
 func apply_pending(tick: int) -> void:
 	if _pending.is_empty():
 		return
 	var changes := _pending
 	_pending = []
+	var applied := false
 	for change: Array in changes:
+		if change[3] > tick:
+			_pending.append(change)
+			continue
+		applied = true
 		if change[0] == &"grant":
 			var behaviour := _make_behaviour(change[1])
 			if behaviour == null:
@@ -189,6 +210,8 @@ func apply_pending(tick: int) -> void:
 				var behaviour := child as AIBehaviourBase
 				if behaviour and behaviour.get_meta(&"grant_source", &"") == change[2]:
 					_remove_behaviour(behaviour, tick)
+	if not applied:
+		return
 	_collect_behaviours()
 	_apply_always_modifiers()
 	_input_slots_known = false # the new behaviours' conditions read their own inputs
@@ -309,6 +332,33 @@ func describe() -> Dictionary:
 	}
 
 
+## The C++ decider's bridge where this pawn decides in C++, else null, settled first: the first time, and again only when something
+## changes where it decides (its brain, its decides_in, a switch). The state update asks it too, before the decision.
+func placed_decider() -> AIDeciderBridge:
+	var placement := AIDeciderBridge.placement_version()
+	if _placed_version != placement:
+		_placed_version = placement
+		# The old row goes first: in a batch runner's shared decider the new one has the same key.
+		if cpp_decider:
+			cpp_decider.release()
+		cpp_decider = null
+		cpp_decider = AIDeciderBridge.make_for(self)
+	return cpp_decider
+
+
+## Settles where this pawn decides again at its next decision (a pawn joining or leaving the batch runner, or switched batched).
+func place_again() -> void:
+	_placed_version = -1
+
+
+## Lets go of the C++ decider's row now (the batch runner going); the next decision places the pawn again.
+func drop_decider() -> void:
+	if cpp_decider:
+		cpp_decider.release()
+	cpp_decider = null
+	_placed_version = -1
+
+
 ## Makes the waiting decision ([method AIManager.request_decision]) and starts what it chose. record: filled in while
 ## [member decision_listener] is set (null: made here). Twin of C++ [code]AIDecider[/code]: same steps, a change goes in both.
 func decide(tick: int, record: AIDecisionRecord = null) -> void:
@@ -322,25 +372,17 @@ func decide(tick: int, record: AIDecisionRecord = null) -> void:
 		return
 	if record == null and decision_listener.is_valid():
 		record = AIDecisionRecord.new()
-	# Where it decides is settled the first time, and again only when something changes it: its brain, its decides_in, a switch.
-	var placement := AIDeciderBridge.placement_version()
-	if _placed_version != placement:
-		_placed_version = placement
-		cpp_decider = AIDeciderBridge.make_for(self)
-	# The inputs the conditions read start afresh, each worked out when first read (scaling spec 6.2). A record needs them all.
-	context.inputs.begin_decision(tick)
+	placed_decider()
+	# The inputs the conditions read start afresh, each worked out when first read (scaling spec 6.2), unless the state update just
+	# before kept them (AIInputs.keep_for_decision). A record needs them all. After the modifiers, whose granted tags the inputs' keep
+	# rule looks at.
 	refresh_modifiers(tick)
+	context.inputs.begin_decision(tick)
 	# C++, the main path: it decides, from its own copy of the state and the facts written into it, and this starts what it chose.
 	var checking := AIDecisionChecks.check_against_gdscript
 	if cpp_decider and not checking:
 		var slot := cpp_decider.decide(tick, event_priority, event_is_normal)
-		var chosen: AIBehaviourBase = _behaviours[slot] if slot >= 0 and slot < _behaviours.size() else null
-		if record:
-			_fill_record(record, tick, event_priority, event_is_normal, cpp_decider.was_kept(), false)
-			record.chosen = chosen.name if chosen else &""
-		_switch_to(chosen, event_is_normal, tick)
-		if record:
-			decision_listener.call(record, self)
+		apply_cpp_choice(slot, cpp_decider.was_kept(), tick, event_priority, event_is_normal, record)
 		return
 	# Shadow mode: C++ decides beside GDScript from its own copy of the state, and is checked once GDScript has decided.
 	var cpp_choice := cpp_decider.decide(tick, event_priority, event_is_normal) if cpp_decider and checking else -2
@@ -428,6 +470,19 @@ func decide(tick: int, record: AIDecisionRecord = null) -> void:
 		AIDecisionChecks.compare(self, cpp_choice, tick)
 
 
+## Starts what C++ chose (its slot, -1 nothing; kept: the interrupt rule kept the running one), as a C++ decision ends: the record
+## filled in (if any) and the switch. C++ has already applied the same switch to its own copy of the state. [method decide] calls it,
+## and the [AIBatchRunner] for each pawn its one call decided (the waiting decision cleared first).
+func apply_cpp_choice(slot: int, kept: bool, tick: int, event_priority: int, event_is_normal: bool, record: AIDecisionRecord) -> void:
+	var chosen: AIBehaviourBase = _behaviours[slot] if slot >= 0 and slot < _behaviours.size() else null
+	if record:
+		_fill_record(record, tick, event_priority, event_is_normal, kept, false)
+		record.chosen = chosen.name if chosen else &""
+	_switch_to(chosen, event_is_normal, tick)
+	if record:
+		decision_listener.call(record, self)
+
+
 ## [method AIManager.think] calls this every tick the AI runs, after any decision. Ticks the running behaviour.
 func tick_running(tick: int) -> void:
 	if _running == null or pawn == null:
@@ -494,6 +549,8 @@ func settings_changed() -> void:
 ## behaviour switched off is replaced at the next AI step ([method check_running]). The brain stays the same.
 func enabled_changed() -> void:
 	enabled_version += 1
+	if cpp_decider:
+		cpp_decider.mark_dirty()
 	if pawn and is_instance_valid(pawn):
 		pawn.wake() # a sleeping pawn would otherwise keep running a behaviour switched off until its next decision
 
@@ -604,6 +661,8 @@ func refresh_modifiers(tick: int) -> void:
 	_modifier_values_set = any_set
 	if changed:
 		modifiers_version += 1
+		if cpp_decider:
+			cpp_decider.mark_dirty()
 
 
 ## The AI step calls this every run, before deciding: if the owned tags, the modifiers or the behaviours switched on changed and the

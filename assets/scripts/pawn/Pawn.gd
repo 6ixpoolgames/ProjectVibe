@@ -181,6 +181,8 @@ const MAX_TICK_STEP := 4
 ## The Godot group every pawn is in while it's in the tree: the one list of "all pawns" (crowd mover, kill floor, team registry,
 ## diagnostics, replay).
 const GROUP := &"pawns"
+# The detailed scopes of an AI run by the ticks it covers (ticks_elapsed), indexed by it.
+const _AI_RUN_SCOPES: Array[StringName] = [&"", &"ai.run_covering.1", &"ai.run_covering.2", &"ai.run_covering.3", &"ai.run_covering.4"]
 var _last_run_tick := -1 # the tick this pawn last simulated; rolls back. -1: not yet
 var _prepared_tick := -1 # the tick _runs_this_tick and ticks_elapsed were worked out for
 var _runs_this_tick := true
@@ -221,12 +223,16 @@ func _enter_tree() -> void:
 	# Default parts next, so they're children before anything below or any _ready looks for them. A node may add children to itself
 	# here: Godot enters them right after, and each pawn part sets its reference on the pawn as it enters.
 	var game_mode: Node = get_node_or_null("/root/GameMode")
+	var started := PerfScopes.begin_detailed() # a new pawn's setup, timed in detail as pawn.setup.* (PerfScopes)
 	if game_mode and game_mode.pawn_initializer:
 		game_mode.pawn_initializer.initialize(self)
+	PerfScopes.end(&"pawn.setup.initializer", started)
 	_driver = get_node_or_null("/root/TickDriver")
 	# One join point (EntityRegistry): the entity table, the tick driver, the crowd mover, AI activation and the team counts hear about
 	# it, in that order, every time it enters the tree; AI activation once it's ready.
+	started = PerfScopes.begin_detailed()
 	EntityRegistry.join(self)
+	PerfScopes.end(&"pawn.setup.join", started)
 
 
 func _exit_tree() -> void:
@@ -274,6 +280,7 @@ func _begin_play() -> void:
 
 ## True while this pawn keeps the world loaded around it on this machine: its [member streaming_source] counts (a player has it, or
 ## its keeps_world_loaded is on, and it's simulated here). The AI switch-off leaves such a pawn on.
+# The replay's C++ motion packer (ReplayMotionPacker) does the same with the members: a change here goes there too.
 func is_keeping_world_loaded() -> bool:
 	return streaming_source != null and streaming_source.counts_on_this_machine()
 
@@ -328,6 +335,7 @@ func set_frozen(frozen: bool) -> void:
 
 
 ## True while frozen.
+# The replay's C++ motion packer reads _frozen directly, which is much cheaper than calling this.
 func is_frozen() -> bool:
 	return _frozen
 
@@ -376,6 +384,20 @@ func get_network_entity() -> NetworkEntity:
 	return _entity
 
 
+## True if this machine only draws this pawn (it follows snapshots, drawn a little in the past): its abilities' steps don't run here,
+## so what reads their timing counts from [method drawn_tick].
+func is_drawn_only() -> bool:
+	return _entity != null and _entity.follows_snapshots() and NetworkSession.render_tick >= 0.0
+
+
+## The tick this pawn is drawn at now, with how far toward the next: for one this machine only draws, where it draws others
+## ([member NetworkSessionSingleton.render_tick]); else the tick driver's own tick. Animation and step timing count from it.
+func drawn_tick() -> float:
+	if is_drawn_only():
+		return NetworkSession.render_tick + TickDriver.get_interpolation_fraction()
+	return float(TickDriver.tick) + TickDriver.get_interpolation_fraction()
+
+
 ## Sends a gameplay event to this pawn (pawn spec 16.9; Unreal's "send gameplay event to actor"): [param tag] is an event tag
 ## ([code]Tags.EVENT[/code]), [param data] what goes with it. Listeners connect to [signal gameplay_event_received]; the ability manager
 ## starts Death on [code]event.health.depleted[/code], and the AI notes threat from [code]event.damage.taken[/code].
@@ -414,7 +436,10 @@ func _notification(what: int) -> void:
 ## A script that writes input itself, such as a test brain, can still do so later in the same phase and win.
 func _tick_input(_dt: float, tick: int) -> void:
 	# A pawn that runs every Nth tick skips the others: no AI, no input (pawn spec 8.21).
+	var prepare_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 	_prepare_run(tick)
+	if prepare_started != 0:
+		PerfScopes.end(&"pawn.bookkeeping.prepare", prepare_started)
 	if not _runs_this_tick:
 		return
 	# The AI first (step 1 of pawn spec section 4), before the controller in charge is asked for input. Its ordered step is in its
@@ -423,6 +448,10 @@ func _tick_input(_dt: float, tick: int) -> void:
 		var ai_started := PerfScopes.begin() # timed for diagnostics (PerfScopes)
 		ai.run_ai(tick)
 		PerfScopes.end(&"ai", ai_started)
+		# In detail, the same time again by how many ticks the run covers, so a stepping pawn's run (which catches up on the sensing
+		# passes and decisions due in the ticks it skipped) compares with an every-tick one.
+		if ai_started != 0 and PerfScopes.detailed:
+			PerfScopes.add(_AI_RUN_SCOPES[clampi(ticks_elapsed, 1, MAX_TICK_STEP)], Time.get_ticks_usec() - ai_started)
 	# The ControllerManager asks the controller in charge and writes the input, where it's decided here.
 	if controller_manager:
 		var input_started := PerfScopes.begin()
@@ -433,8 +462,12 @@ func _tick_input(_dt: float, tick: int) -> void:
 func _tick_simulate(dt: float, tick: int) -> void:
 	# Skipped on ticks it doesn't run; on those it does, a step as long as the ticks since its last (pawn spec 8.21). A rollback
 	# replay calls only this, not _tick_input, so it works out the same thing here.
+	# The pawn's own bookkeeping (when it runs, sleeping, finishing) is timed in detail as pawn.bookkeeping.*.
+	var bookkeeping_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 	_prepare_run(tick)
 	if not _runs_this_tick:
+		if bookkeeping_started != 0:
+			PerfScopes.end(&"pawn.bookkeeping.prepare", bookkeeping_started)
 		return
 	dt *= ticks_elapsed
 	_last_run_tick = tick
@@ -453,7 +486,11 @@ func _tick_simulate(dt: float, tick: int) -> void:
 			due_tick = maxi(due_tick, _sleeps_until(tick)) # the driver skips it until then, unless something wakes it
 		_finish_input()
 		_finish_tick()
+		if bookkeeping_started != 0:
+			PerfScopes.end(&"pawn.bookkeeping.asleep", bookkeeping_started)
 		return
+	if bookkeeping_started != 0:
+		PerfScopes.end(&"pawn.bookkeeping.awake", bookkeeping_started)
 	# Abilities steer, then gravity, then one move_and_slide. Gravity goes by whether it was on the ground when the tick began, so a
 	# jump that starts this tick isn't pulled down in the same tick.
 	var was_grounded := grounded
@@ -467,7 +504,10 @@ func _tick_simulate(dt: float, tick: int) -> void:
 	if ability_manager:
 		ability_manager.tick_abilities(dt)
 	PerfScopes.end(&"pawn.abilities", abilities_started)
+	var finish_started := PerfScopes.begin_detailed() if PerfScopes.detailed else 0
 	_finish_input() # the abilities were the last to read this tick's input
+	if finish_started != 0:
+		PerfScopes.end(&"pawn.bookkeeping.finish_input", finish_started)
 	if not was_grounded:
 		velocity.y -= _gravity_strength() * dt
 	# Standing still with nothing to move it: skip the solve (see skip_move_when_still).
@@ -496,6 +536,13 @@ func _move_with_physics() -> void:
 		CrowdMover.current.note_moved(self) # the store's last frame has it a tick behind now
 	velocity /= factor
 	grounded = is_on_floor()
+	if _tick_state:
+		# Rounded now, as this tick's commit will round them, not only at the commit. Jolt's answer can differ below a millimetre from
+		# run to run (the order it reports contacts in), which the rounded recording hides, but other pawns read this one before the
+		# commit: the crowd mover's separation, hits after simulate, a Follow. On unrounded values their own velocities parted by
+		# a millimetre a second while every recorded value of this pawn agreed.
+		position = _tick_state.round_position(position)
+		velocity = _tick_state.round_velocity(velocity)
 
 
 ## Its mover moved this pawn to at, over seconds: it stands there on the ground, its velocity is what it really moved (as
@@ -524,6 +571,12 @@ func move_by_physics_now() -> void: # public, since its mover calls it
 ## pawns' runs by slot, all at once.
 func get_visual_slot() -> int:
 	return _smoother.slot if _smoother else -1
+
+
+## The [VisualPlacer]'s placement its Visual's slot is in (a C++ VisualPlacement or its twin), or null without a Visual. The C++
+## RemoteFollower tells it the body moved directly, as [method _on_network_interpolated] does.
+func get_visual_placement() -> Object:
+	return _smoother.get_placement() if _smoother and _smoother.slot >= 0 else null
 
 
 ## Its handle in the state store (TickStateComponent.get_store_handle), or -1 without one.
@@ -609,6 +662,25 @@ func _is_check_tick(tick: int) -> bool:
 ## that could change a still pawn calls it; calling it on an awake pawn changes nothing.
 func wake() -> void:
 	due_tick = 0
+
+
+## For the [AIBatchRunner], which runs before any pawn's input: if this pawn's AI step would run in its own input this tick, its place in
+## the tick driver's order ([method TickDriver.registration_seq]); else -1. It does if the driver calls it (registered, due), it runs
+## this tick (its load step: worked out here as its input would, once a tick), and it's alive with an AI that runs here.
+func ai_run_order(tick: int) -> int:
+	if ai == null or due_tick > tick or _frozen:
+		return -1
+	var order := TickDriver.registration_seq(self)
+	if order < 0:
+		return -1
+	_prepare_run(tick)
+	return order if _runs_this_tick and not is_dead() and runs_ai_here() else -1
+
+
+## Makes sure the pawn runs by this tick: a sleeping pawn due later runs then instead; one due sooner (or now) is left as it is.
+func wake_by(tick: int) -> void:
+	if due_tick > tick:
+		due_tick = tick
 
 
 ## The first tick after tick on which a rule that fires every interval ticks (where (tick + offset) is a multiple of interval) fires.

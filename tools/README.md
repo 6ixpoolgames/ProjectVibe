@@ -2,13 +2,14 @@
 
 # Tools
 
-Scripts run from the project folder. Each subfolder has its own notes: [docs/](docs/README.md) (references, link and privacy checks, the wiki), `determinism/`, `profiling/`, `tags/`, `audio/`.
+Scripts run from the project folder. Each subfolder has its own notes: [docs/](docs/README.md) (references, link and privacy checks, the wiki), `determinism/` (usage in `run_determinism_check.py`'s header; exit 0 the runs agree, 1 a mismatch, 2 a run failed, 3 differences only where pawns moved by physics, Jolt's contact order), `profiling/`, `tags/`, `audio/`.
 
 | Script | What it's for |
 |---|---|
 | `run_tests.sh` | The test runner: suites, the commit set, the full suite (see its header) |
 | `test_lock.py` | Working in parallel: the run lock and its queue, the logbook, messages, who's active and what each worktree changes, claims on shared files, the integration lock ([docs/agents/WORKING_IN_PARALLEL.md](../docs/agents/WORKING_IN_PARALLEL.md)) |
 | `godot_run.sh` | Runs Godot under the run lock: measures, profiles, imports, samples |
+| `ram_booking.sh` | Sourced by both runners: books a run's RAM with the studio's shared free-RAM gate (`studio-tools/ramgate`, beside the checkout) once the lock is held; exit 4 if there's no room. `RAMGATE_GB`, `RAMGATE_WAIT`, `RAMGATE_SKIP=1` |
 | `godot_watch.py` | Runs one Godot command and stops it early when it's broken: a script error, no output for too long, past its limit, or its runner gone |
 | `check_import.py` | Says whether this checkout's Godot class cache is out of date (a `class_name` the cache doesn't know, or one that moved) |
 
@@ -34,7 +35,7 @@ A headless Godot running with nobody holding the lock (someone not using it) cou
 
 **The logbook** (`.git/test_runs/logbook.md`) gets a line as each run starts and ends: who, mode, what, the result, how long, and the tree it ran on (commit plus a hash of every uncommitted change). `python tools/test_lock.py recent [suite]` marks runs made on the tree as it is now, so a suite another instance just passed on these exact files needn't run again.
 
-**Messages:** `note "text"` for everyone, `note --to <name> "text"` for one instance; `inbox` shows what's new for you and marks it read. A run that takes the lock prints your unread messages as it starts.
+**Messages:** `note --need fyi "text"` for everyone, `note --to <name> --need ask --by "<when>" "text"` for one instance wanting a reply (every message says what it needs; owner decisions go on department cards, and `note` refuses them); `inbox` shows what's new for you and marks it read. A run that takes the lock prints your unread messages as it starts.
 
 **Who's here:** `hello --doing "what you're on"` says you're active (every command also counts as a heartbeat); `who` lists the instances, what each worktree changes since `master`, and any file changed in more than one worktree, a merge conflict coming.
 
@@ -57,6 +58,8 @@ Two safeguards in `run_tests.sh` and `godot_run.sh`, after a stale class cache m
 
 ## History
 
+- **2026-12-10:** `note --need fyi | ask --by WHEN`: every message says what it needs, and owner decisions are refused on the board (they go on department cards), from art's comms audit, which the owner approved. A note with no tag gets a reminder.
+- **2026-12-09:** `ram_booking.sh`, wired into `run_tests.sh` and `godot_run.sh`: the studio's shared free-RAM gate, so Godot runs, Blender sessions and local model loads starting at once see each other's RAM (the owner approved the gate). Measured: a run with network suites peaks at about 1.1 GB across its processes, a size-60 mass battle at about 0.5 GB; runs book 1.5 GB with network suites, else 1. Without the gate the run goes ahead unbooked.
 - **2026-12-02:** `run --lock NAME -- COMMAND`, which holds a lock exactly while a command runs. The merge steps used `acquire`, merge, `release` as separate commands, and `acquire`'s default holder (the caller's parent) is a short-lived helper under Git Bash, so the integration lock went stale within a second and two merges raced (VFX's quality presets missed master). A bare `acquire` of a named lock now warns.
 - **2026-11-30 (evening):** `cancel`, and a run that stops when its starting shell goes (a stopped tool call left a runner starting suite after suite on its own); `who` and `check-commit` skip submodules, untracked `.uid` files and Godot's `~` library copies, which nobody made; `who` forgets instances quiet for a day; direct messages ask for a reply on anything blocking. Raised in use, per the owner: coordination problems are brought up and planned for.
 - **2026-11-30 (later still):** `godot_watch.py` and `check_import.py`, wired into both scripts, after a run of the dialogue suites in a worktree not re-imported since a rebase sat for 10 minutes per suite (the scenes failed to parse and never quit), and a runtime error in a `_ready` did the same to another run. The owner asked for a more robust system.

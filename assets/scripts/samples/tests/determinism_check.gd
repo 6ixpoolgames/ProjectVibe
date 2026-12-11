@@ -22,6 +22,10 @@
 ##                            a tiny budget (0.01) runs 1 tick a frame and drops the rest, budget 0 catches up to N. --compare with a
 ##                            --fixed-fps 60 run: the ticks must agree whatever the frames did
 ##   --dump=PATH --dump-from=T --dump-to=T   every row of those ticks, as text
+##   --record-decisions=FILE  (Claude 2026-12-08, AI batcher round 1) every decision record and order, a line each, per pawn
+##   --check-facts            the stale-fact check before every C++ decision (AIDecisionChecks.check_every_decision)
+##   --load-step=N            a fixed load step (default 1); --ai-batch=off (read by the sample) runs without the AI batch runner
+##   --sensing-deadline=off   (Claude 2026-12-10) every AI checks its sensing schedule every run (AISensingManager.skip_idle_ticks off)
 ## For finding where two machines part:
 ##   --trace=NAME --trace-from=T --trace-to=T   one pawn, unrounded, at each stage of those ticks (PATH.trace): position, velocity,
 ##                            its move input and path state, and every AI decision it makes
@@ -40,7 +44,9 @@
 ## handle (int64) and row hash (int64); then column count (int32) and one hash per column (int64): first the tick's landings
 ## (LandingLog: chunks and nav tiles), then each layout column across every entity, layout by layout. Beside it, PATH.names: each
 ## layout's column names, and each entity's node path the first time it's seen, so the driver can name what differs without running
-## again.
+## again. Claude 2026-12-10: and PATH.physics, a line per tick with pawns that moved by physics (move_and_slide, not the crowd
+## mover's batch): the tick, a tab, their handles split by commas (CrowdMover.moved_by_physics_last_tick, teleports left out). The
+## driver uses it to tell a difference that starts at a physics move (Jolt's contact order, an engine matter) from its own mismatches.
 extends Node
 
 const WORLD := AABB(Vector3(-100000, -10000, -100000), Vector3(200000, 20000, 200000)) # the whole level, for the nav dump
@@ -51,6 +57,9 @@ var _out_path := ""
 var _terrain_seed := -1
 var _ladder := false
 var _workers := -2 # -2: leave the machine's setting
+var _record_decisions_path := "" # Claude 2026-12-08: every decision and order, per pawn, for comparing the AI batch runner on and off
+var _decisions_out: FileAccess = null
+var _load_step := 1
 var _frame_delay_usec := 0 # Claude 2026-12-03: --frame-delay-ms, a slow machine's frames, so ticks fall behind and catch up
 
 
@@ -78,6 +87,7 @@ var _pawn_names := {} # replaying: pawn name -> pawn, refreshed each tick, for s
 var _pawn_names_tick := -1
 var _out: FileAccess = null
 var _names: FileAccess = null
+var _physics: FileAccess = null # Claude 2026-12-10: PATH.physics, the pawns moved by physics each tick
 var _dump: FileAccess = null
 var _trace: FileAccess = null
 var _paths: FileAccess = null
@@ -93,6 +103,8 @@ func _ready() -> void:
 		var parts := argument.trim_prefix("--").split("=", true, 1)
 		var value: String = parts[1] if parts.size() > 1 else ""
 		match parts[0]:
+			"sensing-deadline": # Claude 2026-12-10 (AI batcher round 2): off, every pawn checks its sensing schedule every run
+				AISensingManager.skip_idle_ticks = value != "off"
 			"size":
 				_size = int(value)
 			"ticks":
@@ -135,12 +147,19 @@ func _ready() -> void:
 				_record_orders_path = value
 			"replay-orders":
 				_replay_orders_path = value
+			"record-decisions": # Claude 2026-12-08 (AI batcher round 1)
+				_record_decisions_path = value
+			"check-facts": # Claude 2026-12-08: the stale-fact check before every C++ decision, not sampled
+				AIDecisionChecks.check_every_decision = true
+			"load-step": # Claude 2026-12-08: a fixed load step (1, 2 or 4) instead of 1
+				_load_step = int(value)
 	if _out_path == "":
 		push_error("determinism_check: give --out=PATH")
 		get_tree().quit(2)
 		return
 	_out = FileAccess.open(_out_path, FileAccess.WRITE)
 	_names = FileAccess.open(_out_path + ".names", FileAccess.WRITE)
+	_physics = FileAccess.open(_out_path + ".physics", FileAccess.WRITE)
 	if _dump_path != "":
 		_dump = FileAccess.open(_dump_path, FileAccess.WRITE)
 	if _paths_to >= 0:
@@ -148,6 +167,8 @@ func _ready() -> void:
 		if Engine.has_singleton(&"NavServer"):
 			Engine.get_singleton(&"NavServer").debug_log_path_steps(true)
 			_path_log = FileAccess.open(_out_path + ".pathlog", FileAccess.WRITE)
+	if _record_decisions_path != "":
+		_start_recording_decisions()
 	if _record_orders_path != "":
 		_start_recording_orders()
 	elif _replay_orders_path != "":
@@ -156,7 +177,7 @@ func _ready() -> void:
 	if _workers > -2:
 		TickJobs.set_worker_count(_workers)
 	if not _ladder:
-		TickDriver.load_step_override = 1 # every AI pawn every tick: the ladder follows the machine's load
+		TickDriver.load_step_override = _load_step # every AI pawn every tick (1): the ladder follows the machine's load
 	if GameMode.replay_recorder:
 		GameMode.replay_recorder.enabled = false # nothing to save; it doesn't change play either way
 	var arena: Node = load("res://assets/scenes/samples/mass_battle_sample.tscn").instantiate()
@@ -181,6 +202,23 @@ func _exit_tree() -> void:
 	AIManager.order_source = Callable()
 	if _path_log:
 		Engine.get_singleton(&"NavServer").debug_log_path_steps(false)
+
+
+## Claude 2026-12-08 (AI batcher round 1): every decision record (AIDecisionRecord.to_dict, without instance ids, which differ by
+## process) and every order the behaviours give, one line each: tick, pawn, kind, the rest. Within a tick the batch groups them by
+## phase, not pawn by pawn, so a comparison sorts by tick and pawn, keeping each pawn's own order (ai_batch_compare_selftest does).
+func _start_recording_decisions() -> void:
+	_decisions_out = FileAccess.open(_record_decisions_path, FileAccess.WRITE)
+	AIBehaviourManager.decision_listener = func(record: AIDecisionRecord, _manager: AIBehaviourManager) -> void:
+		if _decisions_out == null:
+			return
+		var described := record.to_dict()
+		described.erase("target_before") # instance ids, which differ by process; the names stay
+		described.erase("target_after")
+		_decisions_out.store_line("%d\t%s\tdecision\t%s" % [record.tick, record.pawn_name, JSON.stringify(described, "", true)])
+	AIBehaviourManager.order_listener = func(manager: AIBehaviourManager, event: StringName, args: Array) -> void:
+		if _decisions_out:
+			_decisions_out.store_line("%d\t%s\t%s\t%s" % [TickDriver.tick, manager.pawn.name, event, var_to_str(args.map(_plain_value)).replace("\n", " ")])
 
 
 # Recording: the AI thinks as usual, through an order source that notes whose step it is, and every order its behaviours give goes
@@ -341,6 +379,23 @@ func _write_paths(tick: int) -> void:
 
 
 # After the commit: the frame's checksum and a hash of every entity's row, gathered a column at a time.
+# Claude 2026-12-10: this tick's pawns that moved by physics, by store handle (a line only when there are some). The crowd mover's
+# readout holds this tick's list from the end of its simulate until its next one, so it's read here, after the commit.
+func _write_physics_moves(tick: int) -> void:
+	var crowd := CrowdMover.current
+	if _physics == null or crowd == null:
+		return
+	var handles := PackedStringArray()
+	for pawn: Variant in crowd.moved_by_physics_last_tick:
+		if not is_instance_valid(pawn) or not (pawn is Pawn) or (pawn as Pawn).last_teleport_tick == tick:
+			continue
+		var handle: int = (pawn as Pawn).get_store_handle()
+		if handle >= 0:
+			handles.append(str(handle))
+	if not handles.is_empty():
+		_physics.store_line("%d\t%s" % [tick, ",".join(handles)])
+
+
 func _on_after_tick(_dt: float, tick: int) -> void:
 	if _first_tick < 0:
 		_first_tick = tick
@@ -381,6 +436,7 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	_out.store_32(column_hashes.size())
 	for column_hash in column_hashes:
 		_out.store_64(column_hash)
+	_write_physics_moves(tick)
 	if _dump and tick >= _dump_from and tick <= _dump_to:
 		for handle: int in handles:
 			var row: Array = rows[handle]
@@ -394,11 +450,24 @@ func _on_after_tick(_dt: float, tick: int) -> void:
 	if _written >= _ticks:
 		_out.close()
 		_names.close()
+		_physics.close()
+		_physics = null
 		if _dump:
 			_dump.close()
 		if _orders_out:
 			_orders_out.close()
 			print("--- Orders recorded: %d, of which %d outside their pawn's own AI step ---" % [_orders_recorded, _orders_outside])
+		if _decisions_out:
+			var counts := AIDecisionChecks.get_counts()
+			# Claude 2026-12-10 (AI batcher round 2): the sense phase's rows too.
+			_decisions_out.store_line("# batch rows decided %d, handed back %d; sense rows batched %d, handed back %d; stale facts %d" % [
+				AIBatchRunner.rows_decided, AIBatchRunner.rows_handed_back, AISenseBatch.rows_sensed, AISenseBatch.rows_handed_back,
+				counts["stale_facts"]])
+			_decisions_out.close()
+			_decisions_out = null # the pawns leaving as the run quits stop their behaviours: those orders go unrecorded
+			print("--- Decisions recorded; batch rows decided %d, handed back %d; sense rows batched %d, handed back %d; stale facts %d ---" % [
+				AIBatchRunner.rows_decided, AIBatchRunner.rows_handed_back, AISenseBatch.rows_sensed, AISenseBatch.rows_handed_back,
+				counts["stale_facts"]])
 		if _replay_orders_path != "":
 			print("--- Orders played: %d; skipped, given outside their pawn's AI step: %d ---" % [_orders_played, _orders_skipped])
 		print("--- Wrote %d ticks (%d to %d) in %d frames, %d dropped, sim_speed %.2f ---" % [_written, _first_tick, tick, Engine.get_process_frames(), TickDriver.dropped_ticks, TickDriver.sim_speed])

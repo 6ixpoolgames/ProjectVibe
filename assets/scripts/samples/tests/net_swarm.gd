@@ -400,6 +400,10 @@ class FakeClient extends Node:
 					_send(NetworkSession.loaded_packet(_known.size()), true)
 			NetPackets.Type.SNAPSHOT:
 				_on_snapshot(bytes)
+			NetPackets.Type.PACKED: # Claude 2026-12-05 (N1): packed by the game's own compression
+				var raw := NetPackets.unpack_part(bytes)
+				if not raw.is_empty():
+					_on_snapshot(raw)
 
 	func _on_snapshot(bytes: PackedByteArray) -> void:
 		var header := NetSnapshotReceiver.read_header(NetPackets.reader(bytes))

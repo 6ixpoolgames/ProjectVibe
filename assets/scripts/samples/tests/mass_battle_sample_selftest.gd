@@ -73,7 +73,8 @@ func _test_filling() -> void:
 
 func _test_march() -> void:
 	var before := _average_distance()
-	await _ticks(600)
+	# Claude 2026-12-06 (C10): ten seconds at any tick rate (600 raw ticks was 7.5 s at 80; the march itself is the same per second).
+	await _ticks(TickDriver.ticks_at_rate(600))
 	var after := _average_distance()
 	_check(after < before - 30.0, "everyone marches toward the middle (%.0f m on average, then %.0f m)" % [before, after])
 

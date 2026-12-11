@@ -85,6 +85,7 @@ func _ready() -> void:
 	await _test_cancel_windows()
 	await _test_invulnerable_step()
 	await _test_rollback()
+	await _test_drawn_step_time() # Claude 2026-12-06 (R2 review)
 	await _test_loop_in_one_tick()
 	await _test_going_along()
 	await _test_released()
@@ -266,6 +267,40 @@ func _test_rollback() -> void:
 	pawn.free()
 
 
+# Claude 2026-12-06 (R2 review): on a pawn this machine only draws, a step's time counts from the pawn's drawn tick, a little in the
+# past, as whole-ability clips do; counting from the driver's own tick ran step clips, marker cues and a sword's swing ahead.
+func _test_drawn_step_time() -> void:
+	var attack := StepAttack.new()
+	attack.name = "StepAttack"
+	var a := _step(attack, "A", [])
+	a.length_ticks = 100
+	var pawn := _make_pawn([attack])
+	await _ticks(5)
+	_ai(pawn).press(&"primary")
+	await _ticks(20)
+	var own := a.step_ticks
+	var entity := pawn.get_network_entity()
+	var render_before := NetworkSession.render_tick
+	var role_before := entity.role
+	entity.role = NetworkEntity.Role.REMOTE_FOLLOWING
+	NetworkSession.render_tick = float(TickDriver.tick - 10)
+	var drawn := a.step_ticks
+	var drawn_progress := a.progress()
+	# Claude 2026-12-06 (C9): a drawn pawn's cue carries only the running entries, [entry, origin]; applied, the step runs and its
+	# drawn time is the same.
+	var cue: Array = attack.make_cue_record(attack.make_record())
+	attack.apply_cue_record(cue)
+	var from_cue := a.step_ticks
+	var cue_running: bool = a.running
+	NetworkSession.render_tick = render_before
+	entity.role = role_before
+	_check((cue[5] as PackedInt32Array).size() == 2, "a cue's timeline is its running entries only, [entry, origin] (%s)" % str(cue[5]))
+	_check(cue_running and from_cue == drawn, "applied on a drawn pawn, the same step runs with the same drawn time (%d, was %d)" % [from_cue, drawn])
+	_check(a.running and own >= 15 and absi(drawn - (own - 10)) <= 1, "a pawn it only draws: a step's time counts from its drawn tick (%d drawn 10 ticks behind, %d on its own tick)" % [drawn, own])
+	_check(absf(drawn_progress - (float(own - 10) / 100.0)) < 0.02, "and so does its progress (%.3f)" % drawn_progress)
+	pawn.free()
+
+
 # The safeguard: code that stops Loop when it starts and starts it again when it stops would go round forever in one tick.
 func _test_loop_in_one_tick() -> void:
 	var log: Array = []
@@ -379,6 +414,32 @@ func _test_start_rules() -> void:
 	_check(_tick_of(log, "Delayed", "enter") == _tick_of(log, "A", "exit:done") + 3, "a delay: 3 ticks after A is done")
 	_check(_tick_of(log, "OnCondition", "enter") == start + 4, "a condition: the first tick it holds (+%d)" % (_tick_of(log, "OnCondition", "enter") - start))
 	_check(_count(log, "Late", "exit:done") == 1 and attack.stops == 1, "nothing ran between ticks 5 and 8, yet the ability waited for the entry still due")
+	pawn.free()
+	# Claude 2026-12-06: the same times and delay with no condition entry, so the rule pass is skipped on ticks where nothing changed
+	# and must still wake on the right tick: at_tick, a delay after an end, and a delay after a start.
+	log.clear()
+	var quiet := StepAttack.new()
+	quiet.name = "StepAttack"
+	var qa := _step(quiet, "A", log)
+	qa.length_ticks = 2
+	_step(quiet, "Late", log).length_ticks = 1
+	_step(quiet, "Delayed", log).length_ticks = 1
+	_step(quiet, "AfterStart", log).length_ticks = 1
+	var quiet_delay := TimelineEntry.after_end_of(&"Delayed", &"A")
+	quiet_delay.delay_ticks = 3
+	var after_start := TimelineEntry.after_end_of(&"AfterStart", &"A")
+	after_start.after_event = TimelineEntry.After.STARTS
+	after_start.delay_ticks = 5
+	quiet.step_timeline = [TimelineEntry.at(&"A"), TimelineEntry.at(&"Late", 8), quiet_delay, after_start]
+	pawn = _make_pawn([quiet])
+	await _ticks(10)
+	_ai(pawn).press(&"primary")
+	await _ticks(14)
+	start = _tick_of(log, "A", "enter")
+	_check(_tick_of(log, "Late", "enter") == start + 8, "with no condition, at_tick 8 still starts on time (+%d)" % (_tick_of(log, "Late", "enter") - start))
+	_check(_tick_of(log, "Delayed", "enter") == _tick_of(log, "A", "exit:done") + 3, "with no condition, a delay after an end still starts on time")
+	_check(_tick_of(log, "AfterStart", "enter") == start + 5, "with no condition, a delay after a start still starts on time (+%d)" % (_tick_of(log, "AfterStart", "enter") - start))
+	_check(_count(log, "Late", "exit:done") == 1 and quiet.stops == 1, "and the ability waited for every entry still due")
 	pawn.free()
 	# Cut, A ends "cancelled": what follows its end (done or released) doesn't start, so a cancelled windup doesn't swing.
 	log.clear()

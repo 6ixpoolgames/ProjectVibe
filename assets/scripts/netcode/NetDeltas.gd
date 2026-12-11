@@ -53,6 +53,8 @@ static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_b
 			var b: Variant = then[i]
 			if skip.has(i) or (typeof(a) == typeof(b) and a == b):
 				continue
+			if same_on_the_wire(a, b, encodings[i] if i < encodings.size() else StateEncoding.RAW):
+				continue # a change finer than its encoding carries: the client holds the same value either way
 			@warning_ignore("integer_division") # whole numbers on purpose: which mask
 			values[1 + i / MASK_BITS] |= 1 << (i % MASK_BITS)
 			if is_record_section(a) and is_record_section(b):
@@ -70,7 +72,9 @@ static func delta_state_lists(now: Array, then: Array, encodings: Array, ticks_b
 				var d := Vector3i(_steps_of(a.x, step) - _steps_of(b.x, step), _steps_of(a.y, step) - _steps_of(b.y, step), _steps_of(a.z, step) - _steps_of(b.z, step))
 				if absi(d.x) <= 32767 and absi(d.y) <= 32767 and absi(d.z) <= 32767:
 					values.append(d)
-					codes.append(StateEncoding.RAW)
+					# Centimetre steps of a millimetre entry get their own tags, which read back as millimetre steps.
+					var drawn: bool = i < encodings.size() and StringName(encodings[i]) == StateEncoding.DRAWN_CM
+					codes.append(StateEncoding.DRAWN_CM if drawn else StateEncoding.RAW)
 					continue
 			values.append(a)
 			codes.append(encodings[i] if i < encodings.size() else StateEncoding.RAW)
@@ -84,9 +88,30 @@ static func _vector_step(encoding: Variant) -> float:
 	match StringName(encoding):
 		StateEncoding.VECTOR3_MM, StateEncoding.AUTO:
 			return StateEncoding.MM
-		StateEncoding.VECTOR3_CM:
+		StateEncoding.VECTOR3_CM, StateEncoding.DRAWN_CM:
 			return StateEncoding.CM
 	return 0.0
+
+
+## True if a and b go over the wire as the same value: centimetre vectors with the same steps, byte angles with the same step. Such a
+## change isn't sent (the client holds the value at that precision already), and as the server works out every change from its own
+## values in those steps, nothing builds up. Twin of NetCodec's same_on_the_wire.
+static func same_on_the_wire(a: Variant, b: Variant, encoding: Variant) -> bool:
+	match StringName(encoding):
+		StateEncoding.VECTOR3_CM, StateEncoding.DRAWN_CM:
+			if a is Vector3 and b is Vector3 and _in_step_range(a, StateEncoding.CM) and _in_step_range(b, StateEncoding.CM):
+				return _steps_of(a.x, StateEncoding.CM) == _steps_of(b.x, StateEncoding.CM) \
+					and _steps_of(a.y, StateEncoding.CM) == _steps_of(b.y, StateEncoding.CM) \
+					and _steps_of(a.z, StateEncoding.CM) == _steps_of(b.z, StateEncoding.CM)
+		StateEncoding.ANGLE_BYTE:
+			if a is float and b is float:
+				return _byte_steps(a) == _byte_steps(b)
+	return false
+
+
+# An angle's step as angle_byte writes it (NetPackets.write_value).
+static func _byte_steps(angle: float) -> int:
+	return NetPackets._wrap_steps(roundi(wrapf(angle, -PI, PI) / StateEncoding.BYTE_STEP), 128)
 
 
 ## Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the
@@ -285,6 +310,8 @@ static func apply_record_patch(base: Variant, patch: Array) -> Variant:
 	for at: Variant in patch[3]:
 		if typeof(at) != TYPE_INT or at < 0 or at >= listed.size():
 			return null
+		if typeof(listed[at]) != TYPE_ARRAY or (listed[at] as Array).is_empty():
+			return null # a removal of something that isn't a record: a broken patch
 		by_name.erase(listed[at][0])
 	var names: Array = by_name.keys()
 	names.sort()

@@ -13,6 +13,72 @@ a day, L more.
 | What | Where | Why | Size |
 |---|---|---|---|
 
+## 2026-12-06
+
+- **PawnAnimator: step clips on drawn pawns follow the drawn tick (R2 review).** `drawn_tick` now asks the pawn (`Pawn.drawn_tick`), and step clip times come from `Step.drawn_ticks`, so a pawn this machine only draws plays its step clips and marker cues where it's drawn, not ahead by the lead and the interpolation delay.
+
+- **Recordings at the art hub's preview settings:** `tools/animation/frames_to_mp4.py` writes 720p at most, CRF 26 with the slow
+  preset (about 0.5 MB a second), so its MP4s go into hub drops as they are.
+
+## 2026-12-05
+
+- **Spring kinds per chain** (`CharacterLook.spring_kinds`, `CharacterSpringBones`): a look can give a chain another kind by its
+  root bone, and a kind may ease its stiffness from root to tip (a fifth number). New kinds: `bust_soft` and `butt_soft`, a slower,
+  heavier jiggle than `jiggle` (Inez, tuned with the owner: about half the swing of the first soft try, then the bust 10% less;
+  in blend check's bounce the bust moves 1.9 cm on the slow bounce and 2.1 on the hops, the glutes 1.6 and 2.9), and `ponytail` and `tendril` for styled hair (from art's tuning on Inez).
+- **One-bone chains swing along their bone.** The simulator aimed a one-bone chain's tip from its parent joint, so each glute
+  swung along a line out to the side and up instead of straight back; such chains now use the bone's own +Y (the courier's glutes
+  too).
+- **Only chains with a radius collide.** The simulator lets every chain collide by default: jiggle, inside the body, was pushed
+  off its pose by the hips' sphere (a glute 5.6 cm out at rest) and damped by it. Chains with radius 0 now skip collisions.
+- **Glute jiggle on the thigh too:** new chains `J_Sec_L/R_ButtLeg1`, a second jiggle bone per glute hanging off the thigh. A rig
+  gives each glute vertex's thigh share to it and its hip share to `J_Sec_L/R_Butt1`, so the underside of the glute can jiggle and
+  still follow the leg (with the hips' bone alone, the glute's lower half stepped and creased in strides and lunges). Rigs without
+  it are unchanged.
+- **Blend check's bounce scenario:** `--only bounce --twin` freezes the graph and bounces the whole body (slow, then quick hops),
+  with a springs-off twin beside it; `BLENDCHECK_LAG_LOG=<file>` writes each frame's spring lag in cm per point.
+- **Blend check plays any clip:** `--clip <scene>` adds a `clip` scenario that plays that scene's first clip (retargeted onto the
+  humanoid) on the pawn and its twin, in place of the game's graph for the scenario, and `--turns "2.5-4:160,10.8-12.3:0"` turns
+  her while it plays, so a dance can be watched from the side the springs show on. New close view `torso_front`. The clip goes
+  through the animator's own graph: a second player would pose the skeleton twice a frame (the animator advances its graph even
+  when paused), which whipped the springs and flattened the bust; and the springs restart from the clip's first pose.
+- **Check tools lit from the camera** (`tools/animation/view_lights.gd`): blend check, clip check, heel IK check and the foot IK
+  slope check use three-point lighting that turns with the camera (a key light 30° to the camera's right and 35° up, with shadows,
+  a dim fill from the left, a rim light from behind) and a lower ambient. The fixed sun lit some views from behind, which left the
+  side being watched flat (the owner: the light should always be at a slight angle to what's being looked at).
+- **Recordings to MP4 only:** `tools/animation/frames_to_mp4.py <folder>` turns blend check's and clip check's recordings into
+  MP4s with no GIF (`tools/vfx/make_previews.py` also writes GIFs, for effects).
+
+## 2026-12-04
+
+- **Inez's look** (`resources/animation/inez_look.tres`): art's new Meshy base body, rigged by animation with Godot's humanoid bone
+  names and mitten hands, playing the shared library (mapped as the mannequin's: Jog_Fwd runs, Roll dashes, Spell_Simple_Shoot casts).
+  Her export is imported with the one-to-one bone map `assets/3d/animations/bone_maps/humanoid_names.tres` and silhouette fixing on
+  (her A-pose rest; the shared clips were made on a T-pose), in `assets/vfx/samples/characters/` like the other art characters.
+- **Blend check tool:** `tools/animation/blend_check.tscn -- --look <look> --record <folder>` drives one pawn through scripted
+  scenarios (a speed ramp, starts and stops, turns, a cast while moving, a roll out of a run, a guard while walking) on the game's own
+  graph, with a readout of each layer's weight and clip, and records each for `tools/vfx/make_previews.py`. It takes the body's AI
+  out and moves the pawn by teleport just before the animation pass, so the animator reads only the scripted move. Found on Inez:
+  every layer blends as designed; the graph has no lean into turns yet.
+
+- **Foot IK's knee direction.** The knee still bends toward where the foot points while the foot is near level, but a foot
+  pitched steeply out of level (more than about 37 to 60 degrees, blended) now hands over to the knee's own bend in the clip: the
+  side of the hip-to-ankle line the animated knee is on. A flat, bare foot hanging in a jog's swing has a heel-to-toe direction
+  that says little and can point sideways or back; on Inez's new base body (bare flat feet) it swung the knees across each other
+  in the shared Jog_Fwd and Sprint (knee gap -14 and -6 cm; +16 cm with the fix, as with foot IK off). The courier's clips read as
+  before; Nightshade's shared clips and the courier's Run_Anime sit 1-4 cm closer at the knees, as their clips have them.
+  Following the clip's bend everywhere was tried and dropped: the courier's clips were keyed on a Blender rig whose IK knees aim
+  inward (the open knee-hinge finding), and the foot's direction hides that.
+
+## 2026-12-03
+
+- **Check tools:** `tools/animation/clip_check.gd --record <folder> <fps>` records every clip frame by frame for
+  `tools/vfx/make_previews.py` (MP4, GIF, contact sheet), and `--ik-compare` shows a character twice, foot IK off and on.
+  `tools/animation/measure_ik.gd` times foot IK and head look on 300 characters: 19.4-19.6 µs a character for the foot IK,
+  5.3-5.8 for the head look, about 25 for both. Note for every headless measure: with no window that can draw, Godot's main loop
+  sleeps the low-processor time every frame (6.9 ms) whatever the mode, which hides any cost under it; the measure sets
+  `OS.low_processor_usage_mode_sleep_usec = 0`. Earlier headless numbers taken under that floor read too low.
+
 ## 2026-12-02
 
 - **The head look of a pawn drawn from snapshots** follows the look its server sends when the pawn has `replicate_look` on (`PawnAnimator._look_direction`), and its facing otherwise.

@@ -4,7 +4,7 @@
 ## bolts hit and some miss. Every machine writes what it saw: bolts spawned and despawned, hits, Health, its pawns' positions each tick
 ## and its rollbacks.
 ##
-## Settings (after --): --role=server|client, --port, --name, --out, --seconds=12, --shooters=3, --fire-every=90 (ticks between one
+## Settings (after --): --role=server|client, --port, --name, --out, --seconds=12, --shooters=3, --fire-every=90 (ticks at 60 a second between one
 ## shooter's shots), --fire-until (seconds), --latency, --jitter, --loss (the fake network, each way), --conditions-seed.
 extends Node
 
@@ -22,6 +22,8 @@ var _bolts := {} # entity id -> true while in flight here
 var _command := InputCommand.new()
 var _started_msec := 0
 var _finished := false
+var _waiting_for_server := false # a client before the server is listening (NetRun.server_ready_for)
+var _waiting_since_msec := 0
 var _shooters_spawned := false
 
 
@@ -63,8 +65,21 @@ func _ready() -> void:
 		if error != OK:
 			result["refused"] = "host failed: %d" % error
 			_finish()
+		else:
+			NetRun.say_server_ready(settings) # Claude 2026-12-10: listening now, so clients may join (NetRun)
 	else:
-		_session.join("127.0.0.1", int(settings.get("port", 24500)))
+		# Claude 2026-12-10: a client starts its clock and joins once the server is listening (NetRun.server_ready_for).
+		_waiting_since_msec = _started_msec
+		_waiting_for_server = true
+		_start_when_server_ready()
+
+
+func _start_when_server_ready() -> void:
+	if not NetRun.server_ready_for(settings, _waiting_since_msec):
+		return
+	_waiting_for_server = false
+	_started_msec = Time.get_ticks_msec()
+	_session.join("127.0.0.1", int(settings.get("port", 24500)))
 
 
 func _exit_tree() -> void:
@@ -72,6 +87,9 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	if _waiting_for_server:
+		_start_when_server_ready()
+		return
 	if not _finished and Time.get_ticks_msec() - _started_msec >= int(float(settings.get("seconds", 12)) * 1000.0):
 		_finish()
 
@@ -147,7 +165,7 @@ func _on_before_tick(_dt: float, tick: int) -> void:
 		return
 	if Time.get_ticks_msec() - _started_msec > int(float(settings.get("fire-until", 1000)) * 1000.0):
 		return # the clients are about to leave: no hit they won't see
-	var every := int(settings.get("fire-every", 90))
+	var every := TickDriver.ticks_at_rate(int(settings.get("fire-every", 90))) # at 60 a second, as the abilities' cooldowns are (C6)
 	for i in _shooters.size():
 		var shooter := _shooters[i]
 		if not is_instance_valid(shooter) or (tick + i * every / _shooters.size()) % every != 0:

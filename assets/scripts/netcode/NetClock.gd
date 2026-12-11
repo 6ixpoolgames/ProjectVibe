@@ -2,7 +2,8 @@
 ## A client's estimate of the server's clock (netcode spec section 4).
 ##
 ## The client feeds it pongs ([method add_sample]); it estimates the server's tick from the fastest recent ping and the round trip from
-## the average. Times are microseconds; the tick length is the match's.
+## the average. It also feeds it each new snapshot's tick ([method add_snapshot_tick]), which measures how fast the server's ticks
+## really go ([method get_pace]). Times are microseconds; the tick length is the match's.
 ## Design: netcode spec 4.
 class_name NetClock
 extends RefCounted
@@ -21,13 +22,33 @@ const PACE_SPAN_USEC := 2000000
 ## A pong whose round trip is more than this many times the fastest's (plus 20 ms) isn't used for the pace: a server hitch or a lag
 ## spike delays it, and its tick says little about the server's pace.
 const PACE_RTT_FACTOR := 1.5
+## The span the pace is measured over from snapshots: the newest snapshot's tick against the oldest's within it. Shorter than the
+## pongs', as snapshots come every tick or few.
+const SNAPSHOT_PACE_SPAN_USEC := 1000000
 
 var _samples: Array[Dictionary] = [] # {rtt: usec, server_tick_at_receive: float, received: usec}
+var _snapshot_ticks := PackedInt64Array() # each new snapshot's tick, and when it was read: the newest SNAPSHOT_PACE_SPAN_USEC or so
+var _snapshot_usecs := PackedInt64Array()
 
 
 ## Forgets everything, for a new connection.
 func reset() -> void:
 	_samples.clear()
+	_snapshot_ticks.clear()
+	_snapshot_usecs.clear()
+
+
+## Records a new snapshot's tick (the first part read of a newer tick) and when it was read (microseconds), for [method get_pace].
+func add_snapshot_tick(tick: int, received_usec: int) -> void:
+	_snapshot_ticks.append(tick)
+	_snapshot_usecs.append(received_usec)
+	# Kept a little past the span, so there's always one about the span old to measure from.
+	var keep_from := 0
+	while keep_from < _snapshot_usecs.size() - 2 and received_usec - _snapshot_usecs[keep_from + 1] >= SNAPSHOT_PACE_SPAN_USEC:
+		keep_from += 1
+	if keep_from > 0:
+		_snapshot_ticks = _snapshot_ticks.slice(keep_from)
+		_snapshot_usecs = _snapshot_usecs.slice(keep_from)
 
 
 ## Records a pong: when the ping was sent and the pong received (microseconds), the server tick it carried, and the length of a tick.
@@ -76,9 +97,15 @@ func estimate_server_tick(now_usec: int, tick_usec: float) -> float:
 
 
 ## How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60.
-## Measured between pongs with a quick round trip (within [constant PACE_RTT_FACTOR] of the fastest): from the newest back about
-## [constant PACE_SPAN_USEC] (at least [constant PACE_MIN_SPAN_USEC], else 1), within [constant PACE_SLOWEST] and 1.
+## From the snapshots' ticks over about [constant SNAPSHOT_PACE_SPAN_USEC] once they span half of it, within [constant PACE_SLOWEST]
+## and 1. Before that (joining, or no snapshots coming), between pongs with a quick round trip (within [constant PACE_RTT_FACTOR] of
+## the fastest): from the newest back about [constant PACE_SPAN_USEC] (at least [constant PACE_MIN_SPAN_USEC], else 1).
+## [br]Pongs alone missed an overloaded server: its replies wait for its slow frames, so few round trips count as quick, and a
+## 50-client server running 30 ticks a second read as 0.85-1.0. The client ran ahead and resynced 4-5 times in its first seconds.
 func get_pace(tick_usec: float) -> float:
+	var from_snapshots := _snapshot_pace(tick_usec)
+	if from_snapshots >= 0.0:
+		return 1.0 if from_snapshots >= PACE_ON_TIME else clampf(from_snapshots, PACE_SLOWEST, 1.0)
 	if _samples.size() < 2:
 		return 1.0
 	var quick_rtt := get_lowest_rtt_usec() * PACE_RTT_FACTOR + 20000.0
@@ -101,6 +128,16 @@ func get_pace(tick_usec: float) -> float:
 		return 1.0
 	var pace: float = (last["server_tick_at_receive"] - first["server_tick_at_receive"]) * tick_usec / span
 	return 1.0 if pace >= PACE_ON_TIME else clampf(pace, PACE_SLOWEST, 1.0)
+
+
+# The pace from the snapshots' ticks ([method add_snapshot_tick]), or -1 while they span less than half of SNAPSHOT_PACE_SPAN_USEC.
+func _snapshot_pace(tick_usec: float) -> float:
+	if _snapshot_usecs.size() < 2:
+		return -1.0
+	var span := _snapshot_usecs[_snapshot_usecs.size() - 1] - _snapshot_usecs[0]
+	if span < SNAPSHOT_PACE_SPAN_USEC / 2:
+		return -1.0
+	return (_snapshot_ticks[_snapshot_ticks.size() - 1] - _snapshot_ticks[0]) * tick_usec / span
 
 
 ## The fastest recent round trip in microseconds, which a lag spike doesn't inflate. 0 before any sample.

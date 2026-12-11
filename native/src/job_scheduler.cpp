@@ -131,13 +131,18 @@ int JobScheduler::kind(const char *name, double first_guess_usec) {
 }
 
 int64_t JobScheduler::start(int kind_index, int32_t item_count, BatchFunction function) {
-	if (item_count <= 0 || kind_index < 0 || kind_index >= int(_kinds.size())) {
+	if (item_count <= 0 || kind_index < 0) {
 		return 0;
 	}
 	bool need_threads = false;
 	std::shared_ptr<Run> run = std::make_shared<Run>();
 	{
+		// The kinds are read under the lock: a worker can start a run (the snapshot builder's client pass) while the main thread adds
+		// a kind.
 		std::lock_guard<std::mutex> lock(_mutex);
+		if (kind_index >= int(_kinds.size())) {
+			return 0;
+		}
 		const Kind &k = _kinds[size_t(kind_index)];
 		run->handle = _next_handle++;
 		run->kind = kind_index;

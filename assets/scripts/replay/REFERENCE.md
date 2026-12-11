@@ -185,7 +185,13 @@ Replay channel 2, "input": each pawn's input command (replay spec section 1).
 
 Shows what a player or the AI was pressing when something went wrong, and lets a later replay re-simulate from a keyframe. The viewer only shows it for now. The input is the pawn's ControllerManager's; a pawn without one records nothing pressed.
 
-A record, 20 bytes: move input (3 × half), look yaw (half), look pitch (half), held actions (u64, bits from [`InputActions`](../controllers/REFERENCE.md#inputactions)), view ticks behind (half). Read back as `{move_input: Vector3, look_yaw, look_pitch, held_actions: int, view_ticks_behind}`. Design: replay spec 1.
+A record, 20 bytes: move input (3 × half), look yaw (half), look pitch (half), held actions (u64, bits from [`InputActions`](../controllers/REFERENCE.md#inputactions)), view ticks behind (half). Read back as `{move_input: Vector3, look_yaw, look_pitch, held_actions: int, view_ticks_behind}`.
+
+Twin parity: the whole tick runs in C++ (`ReplayInputPacker`, navcore library: reading each pawn's controller manager, comparing and packing, in one call) with the same bytes as the GDScript here, which is used with `use_cpp_packing` off or no library. The replay selftest records the same pawns both ways and compares the bytes. Design: replay spec 1.
+
+### Settings and properties
+
+- `use_cpp_packing: bool` = `true`: Read and pack in C++ when the library is there. Set it before recording starts: the two keep their own last-written record.
 
 ### Constants
 
@@ -193,6 +199,9 @@ A record, 20 bytes: move input (3 × half), look yaw (half), look pitch (half), 
 
 ### Functions
 
+- `write_tick(tick: int, out: StreamPeerBuffer, keyframe: bool) -> void`
+- `pawn_removed(pawn: Pawn, id: int) -> void`
+- `end() -> void`
 - `same_as_last(pawn: Pawn, last: Variant) -> bool`
 - `remember(pawn: Pawn) -> Variant`
 - `write_record(pawn: Pawn, out: StreamPeerBuffer) -> void`
@@ -208,11 +217,11 @@ Read back as `{position: Vector3, yaw, velocity: Vector3, flags: int, mm: Vector
 
 Version 2's bytes for a tick are laid out field by field, because zstd shrinks a column of similar numbers far better than mixed records: count (u16); ids (u32 each); position x, y, z changes (i32 each, whole millimetres); yaws (half); velocities x, y, z (half); flags (u8, bit 7: the position is whole, not a change). A pawn that didn't change writes nothing; a keyframe or a pawn's first record writes the whole position. Version 1 (21-byte records, positions as f32) is still read.
 
-Twin parity: the comparing and packing runs in C++ (`ReplayMotionPacker`, navcore library) with the same bytes as the GDScript here, which is used with `use_cpp_packing` off or no library. The replay selftest compares them. Design: replay spec 3.
+Twin parity: the whole tick runs in C++ (`ReplayMotionPacker.pack_pawns`, navcore library: reading each pawn's values from its node, comparing and packing, in one call) with the same bytes as the GDScript here, which is used with `use_cpp_packing` off or no library. The replay selftest records the same pawns both ways and compares the bytes. Design: replay spec 3.
 
 ### Settings and properties
 
-- `use_cpp_packing: bool` = `true`: Pack in C++ when the library is there. Set it before recording starts: the two keep their own last-written record.
+- `use_cpp_packing: bool` = `true`: Read and pack in C++ when the library is there. Set it before recording starts: the two keep their own last-written record.
 
 ### Constants
 
@@ -226,7 +235,7 @@ Twin parity: the comparing and packing runs in C++ (`ReplayMotionPacker`, navcor
 
 ### Functions
 
-- `flags_of(pawn: Pawn) -> int` *(static)*: The flags for a pawn now.
+- `flags_of(pawn: Pawn) -> int` *(static)*: The flags for a pawn now. ReplayMotionPacker reads the same members in C++ (its header lists them): a change here goes there too.
 - `write_tick(_tick: int, out: StreamPeerBuffer, keyframe: bool) -> void`
 - `pack_lists(ids: PackedInt64Array, positions: PackedVector3Array, yaws: PackedFloat64Array, velocities: PackedVector3Array, flags: PackedByteArray, keyframe: bool) -> PackedByteArray`: One tick's bytes from the pawns' values, leaving out unchanged pawns (unless keyframe). C++ or GDScript, same bytes.
 - `pawn_removed(pawn: Pawn, id: int) -> void`

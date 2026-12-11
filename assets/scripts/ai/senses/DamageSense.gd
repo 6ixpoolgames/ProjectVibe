@@ -41,6 +41,17 @@ func attached() -> void:
 		abilities.hit_arrived.connect(_on_hit_arrived)
 
 
+## Nothing to do on passes, so the AI batcher's call can take its pawn's ([AISenseBatch]); a subclass that does something there is
+## left out of it.
+func batch_kind() -> AISenseBase.BatchKind:
+	return AISenseBase.BatchKind.NOTHING_ON_PASSES if get_script() == DamageSense else AISenseBase.BatchKind.NONE
+
+
+## It senses hits as they arrive, not on full passes, so it needs no candidates from the job.
+func full_pass_prepared(_job: Object, _tick: int) -> void:
+	pass
+
+
 func _on_hit_arrived(hit: HitInfo) -> void:
 	if pawn == null or pawn.ai == null or pawn.ai.memory == null or not pawn.runs_ai_here():
 		return

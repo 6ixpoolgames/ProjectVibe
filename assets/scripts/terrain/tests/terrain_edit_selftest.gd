@@ -21,6 +21,7 @@ func _ready() -> void:
 	_test_bytes()
 	_test_incoming_edit_during_a_build() # Claude 2026-11-07
 	await _test_from_bytes_rebuilds()
+	await _test_rebuilds_on_ticks() # Claude 2026-12-10
 	_test_generate_clears_it()
 	await _test_with_streaming()
 	await _test_bodies_stay_above()
@@ -443,6 +444,53 @@ func _measure() -> void:
 
 
 # --- Helpers ---
+
+
+# Claude 2026-12-10 (determinism): with the tick driver running, edit-log rebuilds (points, collision, nav) happen only before ticks,
+# max_rebuilds_per_tick at a time, in chunk order, however many frames pass between ticks; without it, one a frame. A stand-in
+# driver sends the ticks, so the test decides exactly when they happen.
+func _test_rebuilds_on_ticks() -> void:
+	var fake_script := GDScript.new()
+	fake_script.source_code = "extends Node\nsignal before_tick(dt: float, tick: int)\nvar active := true\n"
+	fake_script.reload()
+	var fake: Node = fake_script.new()
+	add_child(fake)
+	var terrain := _make_terrain()
+	terrain.build_collision = true
+	var edit_log := _add_log(terrain) # the log drives the rebuilds on ticks
+	edit_log.max_rebuilds_per_tick = 2
+	if edit_log._driver and edit_log._driver.before_tick.is_connected(edit_log._on_before_tick):
+		edit_log._driver.before_tick.disconnect(edit_log._on_before_tick)
+	edit_log._driver = fake
+	fake.before_tick.connect(edit_log._on_before_tick)
+	_check(terrain.rebuilds_wait_for_ticks.is_valid(), "the log makes the terrain's rebuilds wait for ticks")
+	var keys: Array[Vector2i] = [Vector2i(5, 5), KEY_B, Vector2i(-1, 3), KEY_A]
+	for key in keys:
+		terrain.load_chunk(key)
+	var rebuilt: Array[Vector2i] = []
+	terrain.collision_built.connect(func(chunk: Vector2i, _node: CollisionShape3D) -> void: rebuilt.append(chunk))
+
+	terrain.rebuild_chunks_for_log(keys)
+	for i in 5:
+		await get_tree().process_frame
+	_check(rebuilt.is_empty(), "with the tick driver, frames don't rebuild chunks (%d did)" % rebuilt.size())
+	fake.before_tick.emit(1.0 / 60.0, 1)
+	_check(Array(rebuilt) == [Vector2i(-1, 3), KEY_A], "a tick rebuilds max_rebuilds_per_tick, in chunk order (%s)" % [rebuilt])
+	await get_tree().process_frame
+	fake.before_tick.emit(1.0 / 60.0, 2)
+	_check(Array(rebuilt) == [Vector2i(-1, 3), KEY_A, KEY_B, Vector2i(5, 5)], "and the next tick the rest (%s)" % [rebuilt])
+
+	# Without the driver running, one a frame, as before.
+	fake.active = false
+	rebuilt.clear()
+	terrain.rebuild_chunks_for_log(keys)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(rebuilt.size() >= 1 and rebuilt.size() <= 2 and rebuilt[0] == Vector2i(-1, 3), "with the driver stopped, frames rebuild one at a time (%s)" % [rebuilt])
+	terrain.finish_rebuilds()
+	_check(rebuilt.size() == 4, "finish_rebuilds does the rest (%d)" % rebuilt.size())
+	terrain.free()
+	fake.free()
 
 
 func _make_terrain() -> TerrainGenerator:

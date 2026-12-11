@@ -14,6 +14,15 @@ Code that works but doesn't yet fit the project's goals (reusable, extensible, e
 |---|---|---|---|
 | An index of blocks | `ReplayReader.open` | Opening reads the whole file into memory and decompresses every block once just to learn its ticks. At mass-battle sizes (about 160 MB an hour) a long recording is slow to open and heavy to hold; an index (at the end of the file, or a block header outside the compression) would fix both | M |
 
+## 2026-12-08
+
+- **The columns channel remembers which tags are in a recorded category** (simulation round 9): `_in_recorded_category` built two strings per tag per category for every owned tag of every pawn it read, and for every tag change during simulate; now each tag is worked out once a recording. The same bytes (a 2400-tick mass battle recorded before and after compares equal).
+- **What `replay.record` spends, measured** (size 45, load step 4, ~0.62 ms a tick): motion ~0.25 (already C++, `ReplayMotionPacker.pack_pawns`), columns ~0.15, input ~0.08 (C++), diagnostics ~0.06, gameplay, world and spawns ~0.06 together. Reading the state store instead of the nodes in the motion packer was looked at: the store holds four of the ten values it writes (position, velocity, yaw, grounded); position and velocity are already read natively, and the flags (dead, frozen, sleeping, a streaming source, a player) are script members the store doesn't have, so it would save two of eight script reads a pawn, about 0.03 ms. Not done.
+
+## 2026-12-06
+
+- **Motion and input recorded in one C++ call a tick** (simulation round 4). With the library, `ReplayMotionChannel.write_tick` hands the pawns' instance ids and replay ids to `ReplayMotionPacker.pack_pawns`, and `ReplayInputChannel.write_tick` to the new `ReplayInputPacker`, which read the nodes and pack in C++; `use_cpp_packing` off (or no library) keeps the whole GDScript path as the twin. `ReplayEntityChannel` keeps the two id lists beside `_pawns`. The bytes are the same: replay_selftest now records the same pawns both ways over the whole scene (freeing, arriving, leaving and rejoining, flags and input changing, keyframes) and compares them. The GDScript path also stopped erroring on a pawn freed without leaving (it was typed before it was checked). Mass battle size 45, load step 4: replay.record 936 to 683 µs a tick (motion 397 to 284, input 239 to 79).
+
 ## 2026-12-02
 
 - **A restart that fails records nothing** (code review 2026-12-02, docs/reviews/CODE_REVIEW_2026-12-02.md): after a tick jump with no disk, no tick is written to ended channels.

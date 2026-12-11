@@ -4,6 +4,7 @@
 
 Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [README.md](README.md).
 
+- [AIBatchRunner](#aibatchrunner)
 - [AIBehaviourBase](#aibehaviourbase)
 - [AIBehaviourManager](#aibehaviourmanager)
 - [AIBehaviourModifier](#aibehaviourmodifier)
@@ -19,6 +20,7 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [AIQueryFilter](#aiqueryfilter)
 - [AIQueryTerm](#aiqueryterm)
 - [AISenseBase](#aisensebase)
+- [AISenseBatch](#aisensebatch)
 - [AISensingManager](#aisensingmanager)
 - [AIStateBase](#aistatebase)
 - [AIStateManager](#aistatemanager)
@@ -60,6 +62,58 @@ Every class in `assets/scripts/ai/`, from its doc comments. The overview is in [
 - [SightSense](#sightsense)
 - [AIConditionState](#aiconditionstate)
 - [AIIdleState](#aiidlestate)
+
+## AIBatchRunner
+
+`res://assets/scripts/ai/AIBatchRunner.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+Runs the AI step of every pawn that joins it as phases over all of them, with every waiting decision in one C++ call (the AI batcher).
+
+A GameMode module, off unless a game adds it (the mass battle and arena samples do). Its pattern is Unreal Mass's: processors run in a fixed order of phases over every entity that has the data, and changes between entities wait for a boundary (here, requests between pawns wait for the next tick: `AIManager.stepping`). At the start of each tick's input phase, before any pawn's input, it runs for each pawn whose AI runs this tick, in the order the tick driver runs their input:
+
+```gdscript
+inbox     grants and requests (AIManager.think_inbox)
+sense     each pawn's sensing schedule (think_sense), then every due pass, refresh and forgetting in ONE C++ call
+          (AISenseBatch: AIMemoryWriter.sense_batch), each row as the pawn's own calls would do it
+decide    decision ticks and the running behaviour's check (think_prepare_decision), then ONE C++ call (AIDecider.decide_batch)
+          over every pawn with a decision waiting: its target query, state and behaviour, each row as decide_pawn would
+```
+
+Then each pawn's own input runs as before, and its AI step there only finishes the step: the switch to what C++ chose, then the act phase (the running behaviour's tick), then the pawn's controller input (`AIManager.run_ai()`). The switch and the act stay in each pawn's own turn because they start steps that use shared per-tick budgets (a path search now, PathFollower.paths_now_per_tick): in the batch they're spent in the same order as without it. The phase functions are the ones `AIManager.think()` calls in a row, so the per-pawn path stays the reference: the same battle with the runner on and off gives the same results (ai_batch_compare_selftest).
+
+Opting out, from the coarsest: the game (no runner); one pawn (`AIManager.batched` off: its own step from its input); one piece handed back to GDScript, with the rest of its row batched: a target selector with its own target_priority() (its update_target runs before the call), a scripted behaviour or a state that isn't data (asked through the pawn's asker, as today), a pawn that decides in GDScript or in shadow mode (its decision runs on its own), a state change (entering a state is GDScript: that pawn's behaviour is then decided on its own, in its turn), and a pawn with a sense that has no batch form (`AISenseBase.batch_kind()`) or no sensing job result this tick (its passes run on their own, in GDScript). Facts reach C++ written through: each owner marks the pawn's row as it changes a fact (`AIDeciderBridge.mark_dirty()`) and the runner writes the marked rows before its call. Design: docs/pawn/AI_BATCHER_PROPOSAL.md.
+
+### Settings and properties
+
+- `active: AIBatchRunner` = `null`: The runner the game has now, or null. Static: pawns join it as they get ready.
+- `rows_decided: int` = `0`: Rows the runner decided in C++, and rows it handed back to be decided on their own, since the game started (for tests).
+- `rows_handed_back: int` = `0`
+- `batch_sensing: bool` = `true`: On, the sense phase runs every batched pawn's due passes in one C++ call ([`AISenseBatch`](#aisensebatch)); off, each pawn's passes run on their own in the phase, as `AIManager.think()` runs them (for comparing: the mass battle's `--ai-batch-sensing=off`).
+- `decider: Object` = `null`: The C++ AIDecider every batched pawn's row lives in, or null without the navcore library (every pawn then decides on its own).
+- `dirty_rows: AIDeciderBridge[]` = `[]`: Rows whose facts changed since the last call (`AIDeciderBridge.mark_dirty()`): written before the next.
+
+### Constants
+
+- `TICK_ORDER = -10`: Where it runs in each tick's input phase: before the pawns (order 0), so every AI step's phases are done before any pawn's input.
+- `Finish.NONE = 0`: no decision this tick
+- `Finish.CHOSEN = 1`: C++ chose: apply it (the switch)
+- `Finish.STATE_CHANGED = 2`: C++ found its state changed: enter it in GDScript, then decide the behaviour on its own
+- `Finish.STATE_IN_GDSCRIPT = 3`: its state is GDScript's to pick: pick it, then decide the behaviour on its own
+- `Finish.ON_ITS_OWN = 4`: the whole decision on its own (it decides in GDScript, has no C++ row, or something failed)
+- `TARGET_QUERY_HERE = -3`
+- `STATE_IN_GDSCRIPT = -3`
+- `STATE_NO_STATES = -4`
+- `BATCH_DECIDED = 0`
+- `BATCH_STATE_CHANGED = 1`
+- `BATCH_STATE_IN_GDSCRIPT = 2`
+- `BATCH_FAILED = 3`
+
+### Functions
+
+- `join(ai: AIManager) -> void`: Adds a pawn's AI: from the next tick its step runs here, if `AIManager.batched`. AIManager calls it when it's ready.
+- `leave(ai: AIManager) -> void`: Takes a pawn's AI out (it left the tree).
+- `has_joined(ai: AIManager) -> bool`: True if this AI has joined.
+- `_tick_input(_dt: float, tick: int) -> void`: The tick driver's input phase, before the pawns': every batched pawn's inbox, sense and decide phases.
 
 ## AIBehaviourBase
 
@@ -169,7 +223,11 @@ A child of the pawn's [`AIBehaviourManager`](#aibehaviourmanager), which only ju
 
 Picks and runs the pawn's AI behaviour, judging between its behaviours by score.
 
-A component of the pawn's AIManager (added by PawnInitializer, or the game's AI brain) with its [`AIBehaviourBase`](#aibehaviourbase) nodes as children. At each decision it checks whether the running behaviour may be replaced, drops behaviours that fail a hard rule, works out each one's result (its score with behaviour modifiers, plus jitter), and walks them highest first until one is available; between decisions only the running behaviour's tick runs. Behaviours are kept sorted by name (the fixed order), never by the order added. Outside code only talks to the manager:
+A component of the pawn's AIManager (added by PawnInitializer, or the game's AI brain) with its [`AIBehaviourBase`](#aibehaviourbase) nodes as children. At each decision
+it checks whether the running behaviour may be replaced, drops behaviours that fail a hard rule, works out each one's result (its
+score with behaviour modifiers, plus jitter), and walks them highest first until one is available; between decisions only the
+running behaviour's tick runs. Behaviours are kept sorted by name (the fixed order), never by the order added. Outside code only
+talks to the manager:
 
 ```gdscript
 pawn.ai.behaviour_manager.get_running_behaviour()
@@ -177,19 +235,24 @@ pawn.ai.behaviour_manager.add_modifier(charge_shout, self)   # raise melee until
 pawn.ai.behaviour_manager.remove_modifiers(self)
 ```
 
-C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this manager is the backup (`decide()`). A game sets its defaults (jitter, ties) on the AI brain it gives every pawn (PawnDefaultsRes.ai_brain). Design: pawn spec 10.7, 10.8 and 16.5, scaling spec 6.2.
+C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this manager is the backup
+(`decide()`). A game sets its defaults (jitter, ties) on the AI brain it gives every pawn (PawnDefaultsRes.ai_brain).
+Design: pawn spec 10.7, 10.8 and 16.5, scaling spec 6.2.
 
 ### Settings and properties
 
-- `decision_listener: Callable` = `Callable()`: Called after every decision of every pawn: `func(record: AIDecisionRecord, manager: AIBehaviourManager)`. Static, so one listener hears every pawn. For diagnostics and checking another decider (scaling spec 6.2). Empty (default): no record is made.
+- `decision_listener: Callable` = `Callable()`: Called after every decision of every pawn: `func(record: AIDecisionRecord, manager: AIBehaviourManager)`. Static, so one
+  listener hears every pawn. For diagnostics and checking another decider (scaling spec 6.2). Empty (default): no record is made.
 - `order_listener: Callable` = `Callable()`
-- `decides_in: int` = `0`: Where this pawn's decisions are made: C++ (the default) or GDScript. The project setting `AIDeciderBridge.ALL_IN_GDSCRIPT_SETTING` and diagnostics ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)) can move every pawn to GDScript.
+- `decides_in: int` = `0`: Where this pawn's decisions are made: C++ (the default) or GDScript. The project setting
+  `AIDeciderBridge.ALL_IN_GDSCRIPT_SETTING` and diagnostics ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)) can move every pawn to GDScript.
 - `default_score_jitter: float` = `0.0`: The jitter for behaviours whose own score_jitter is -1, in score units. 0: no randomness.
 - `jitter_draw: int` = `0`: When jitter is drawn: at every decision, or once per pawn (a fixed personality). Replayable either way.
 - `randomize_ties: bool` = `false`: On: results that tie are picked between at random (replayably). Off: the fixed order decides.
 - `tie_margin: float` = `0.0001`: Results closer than this count as a tie.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
-- `cpp_decider: AIDeciderBridge` = `null`: Its link to its C++ decider, or null while it decides in GDScript. Made at its first decision, and again when its brain or where it decides changes.
+- `cpp_decider: AIDeciderBridge` = `null`: Its link to its C++ decider, or null while it decides in GDScript. Made at its first decision, and again when its brain or
+  where it decides changes.
 - `modifier_tick: int` = `0`: The tick the behaviour modifiers were last worked out for (`refresh_modifiers()`): what their time curves read.
 - `modifiers_version: int` = `0`: Goes up by one whenever what the behaviour modifiers do to any behaviour changes, so the C++ decider's copy is written again.
 - `enabled_version: int` = `0`: Goes up by one whenever a behaviour is switched on or off (`AIBehaviourBase.enabled`).
@@ -211,28 +274,54 @@ C++ makes the decisions (its own `AIDecider`, through `cpp_decider`) and this ma
 
 ### Functions
 
-- `grant_behaviour(entry: Resource, source: StringName) -> void`: Grants a behaviour from a definition (its kind's script is made and handed it) or a premade scene, by source. In play it waits for the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain. A behaviour already there by its name is replaced (the later grant wins).
+- `grant_behaviour(entry: Resource, source: StringName) -> void`: Grants a behaviour from a definition (its kind's script is made and handed it) or a premade scene, by source. In play it waits for
+  the pawn's next AI step (the AI is server-only and never rolls back), keeps the order by name, and gives the C++ decider the new brain.
+  A behaviour already there by its name is replaced (the later grant wins).
 - `grant_set(behaviours: BehaviourSet, source: StringName) -> void`: Grants every behaviour of a set ([`BehaviourSet`](#behaviourset)) by this source, at the pawn's next AI step.
 - `revoke_set(source: StringName) -> void`: Revokes every behaviour this source granted, at the pawn's next AI step: one running stops first.
-- `apply_pending(tick: int) -> void`: Applies the grants and revokes waiting since the last AI step: the AIManager calls it at the start of each step.
+- `apply_pending(tick: int) -> void`: Applies the grants and revokes waiting since the last AI step that may apply by this tick (one another pawn's AI asked during this
+  tick's AI step waits for the next): the AIManager calls it at the start of each step.
 - `get_running_behaviour() -> AIBehaviourBase`: The behaviour running now, or null.
-- `next_deadline(tick: int) -> int`: The next tick after tick this manager needs to run (for `AIManager.next_deadline()`): the next tick while the running behaviour's steps run or an event woke it; else the soonest of its next tick_interval tick, its wake_at tick and a modifier's deadline. A large number when none is due.
+- `next_deadline(tick: int) -> int`: The next tick after tick this manager needs to run (for `AIManager.next_deadline()`): the next tick while the running
+  behaviour's steps run or an event woke it; else the soonest of its next tick_interval tick, its wake_at tick and a modifier's
+  deadline. A large number when none is due.
 - `get_behaviours() -> AIBehaviourBase[]`: Every behaviour, in the fixed order.
 - `get_behaviour_list() -> AIBehaviourBase[]`: The same list without a copy, for code that reads it often (the C++ decider's bridge). Don't change it.
-- `describe() -> Dictionary`: This brain as plain data: the manager's, the AI context's and each behaviour's settings, in the fixed order. Taken by `AIDecider.add_brain()` and saved by [`AIDecisionRecorder`](https://docs.godotengine.org/en/stable/classes/class_aidecisionrecorder.html). Settings changed during play show in the next call.
-- `decide(tick: int, record: AIDecisionRecord = null) -> void`: Makes the waiting decision (`AIManager.request_decision()`) and starts what it chose. record: filled in while `decision_listener` is set (null: made here). Twin of C++ `AIDecider`: same steps, a change goes in both.
+- `describe() -> Dictionary`: This brain as plain data: the manager's, the AI context's and each behaviour's settings, in the fixed order. Taken by
+  `AIDecider.add_brain()` and saved by [`AIDecisionRecorder`](https://docs.godotengine.org/en/stable/classes/class_aidecisionrecorder.html). Settings changed during play show in the next call.
+- `placed_decider() -> AIDeciderBridge`: The C++ decider's bridge where this pawn decides in C++, else null, settled first: the first time, and again only when something
+  changes where it decides (its brain, its decides_in, a switch). The state update asks it too, before the decision.
+- `place_again() -> void`: Settles where this pawn decides again at its next decision (a pawn joining or leaving the batch runner, or switched batched).
+- `drop_decider() -> void`: Lets go of the C++ decider's row now (the batch runner going); the next decision places the pawn again.
+- `decide(tick: int, record: AIDecisionRecord = null) -> void`: Makes the waiting decision (`AIManager.request_decision()`) and starts what it chose. record: filled in while
+  `decision_listener` is set (null: made here). Twin of C++ `AIDecider`: same steps, a change goes in both.
+- `apply_cpp_choice(slot: int, kept: bool, tick: int, event_priority: int, event_is_normal: bool, record: AIDecisionRecord) -> void`: Starts what C++ chose (its slot, -1 nothing; kept: the interrupt rule kept the running one), as a C++ decision ends: the record
+  filled in (if any) and the switch. C++ has already applied the same switch to its own copy of the state. `decide()` calls it,
+  and the [`AIBatchRunner`](#aibatchrunner) for each pawn its one call decided (the waiting decision cleared first).
 - `tick_running(tick: int) -> void`: `AIManager.think()` calls this every tick the AI runs, after any decision. Ticks the running behaviour.
 - `stop_running(reason: String) -> void`: Stops the running behaviour, if any; its exit() gets this reason. Called with "died" when the pawn dies.
-- `inputs_changed() -> void`: Called when a behaviour's conditions change (`AIBehaviourBase.rebuild_conditions()`), so the inputs worked out at each decision are listed again, and C++ gets the new brain.
-- `settings_changed() -> void`: Called when a behaviour's settings change in play (`AIBehaviourBase.use_definition()`): its inputs, the modifiers that count for it (its tags may have changed), its own always-on modifier and C++'s brain are worked out again.
-- `enabled_changed() -> void`: Called when a behaviour is switched on or off (`AIBehaviourBase.enabled`): C++ is told at the next decision, and a running behaviour switched off is replaced at the next AI step (`check_running()`). The brain stays the same.
-- `add_modifier(modifier: AIBehaviourModifier, source: Variant) -> void`: Adds a behaviour modifier (pawn spec 16.5), kept under this source: anything that names it, usually the node or effect that adds it. A source may add several; `remove_modifiers()` takes all of its own away.
+- `inputs_changed() -> void`: Called when a behaviour's conditions change (`AIBehaviourBase.rebuild_conditions()`), so the inputs worked out at each
+  decision are listed again, and C++ gets the new brain.
+- `settings_changed() -> void`: Called when a behaviour's settings change in play (`AIBehaviourBase.use_definition()`): its inputs, the modifiers that count
+  for it (its tags may have changed), its own always-on modifier and C++'s brain are worked out again.
+- `enabled_changed() -> void`: Called when a behaviour is switched on or off (`AIBehaviourBase.enabled`): C++ is told at the next decision, and a running
+  behaviour switched off is replaced at the next AI step (`check_running()`). The brain stays the same.
+- `add_modifier(modifier: AIBehaviourModifier, source: Variant) -> void`: Adds a behaviour modifier (pawn spec 16.5), kept under this source: anything that names it, usually the node or effect that adds
+  it. A source may add several; `remove_modifiers()` takes all of its own away.
 - `remove_modifiers(source: Variant) -> void`: Takes away every behaviour modifier this source added.
-- `get_modifiers() -> Dictionary[]`: The behaviour modifiers now, in the order added: {modifier, source, ends, only, curved} each (ends is the tick it goes, -1 until removed; only is the behaviour that gave it to itself, or null; curved is its live-curve entry, or null).
-- `refresh_modifiers(tick: int) -> void`: Works out again what the modifiers do to each behaviour's numbers and which they block, if anything they depend on changed: the list, a deadline passing (one ending, a time curve settling), or the pawn's owned tags (their ongoing requirements). Every decision calls it first; cheap when nothing changed. A curve still live is worked out at each read, not here.
-- `check_running(tick: int) -> void`: The AI step calls this every run, before deciding: if the owned tags, the modifiers or the behaviours switched on changed and the running behaviour may no longer run (its tag requirements fail, a modifier blocks it, it was switched off), it asks for a decision that its min_run_ticks don't hold off (its interrupt_threshold still does). A pawn out of shots leaves Keep Distance at once instead of at its next decision tick.
-- `worked_out_inputs() -> PackedInt32Array`: The slots of the worked-out inputs any behaviour's conditions or any modifier's curve reads, listed again after `inputs_changed()` and after the modifiers change.
-- `play_behaviour_started(behaviour_name: StringName, tick: int) -> void`: For playing back an order stream with the AI off: starts this behaviour as an order did, without its own code (no `AIBehaviourBase.enter()`): its steps come from the stream too. Stops the one running first, likewise.
+- `get_modifiers() -> Dictionary[]`: The behaviour modifiers now, in the order added: {modifier, source, ends, only, curved} each (ends is the tick it goes, -1 until
+  removed; only is the behaviour that gave it to itself, or null; curved is its live-curve entry, or null).
+- `refresh_modifiers(tick: int) -> void`: Works out again what the modifiers do to each behaviour's numbers and which they block, if anything they depend on changed: the
+  list, a deadline passing (one ending, a time curve settling), or the pawn's owned tags (their ongoing requirements). Every decision
+  calls it first; cheap when nothing changed. A curve still live is worked out at each read, not here.
+- `check_running(tick: int) -> void`: The AI step calls this every run, before deciding: if the owned tags, the modifiers or the behaviours switched on changed and the
+  running behaviour may no longer run (its tag requirements fail, a modifier blocks it, it was switched off), it asks for a decision
+  that its min_run_ticks don't hold off (its interrupt_threshold still does). A pawn out of shots leaves Keep Distance at once instead
+  of at its next decision tick.
+- `worked_out_inputs() -> PackedInt32Array`: The slots of the worked-out inputs any behaviour's conditions or any modifier's curve reads, listed again after
+  `inputs_changed()` and after the modifiers change.
+- `play_behaviour_started(behaviour_name: StringName, tick: int) -> void`: For playing back an order stream with the AI off: starts this behaviour as an order did, without its own code (no
+  `AIBehaviourBase.enter()`): its steps come from the stream too. Stops the one running first, likewise.
 - `play_behaviour_stopped(_reason: String, tick: int) -> void`: For playing back an order stream: stops the running behaviour's steps without its own code.
 
 ## AIBehaviourModifier
@@ -297,7 +386,7 @@ Only on the server, where the AI runs. Both deciders work it out the same way (t
 
 Links one pawn's [`AIBehaviourManager`](#aibehaviourmanager) to its C++ decider (`AIDecider`, the main path): keeps the decider's row up to date and asks it for each decision.
 
-The manager makes one (`make_for()`) when the pawn decides in C++, and drops it when it moves to GDScript. Before each decision it reads the version counters of the facts the row holds and copies only what changed: the owned tags (the AI's state among them), the behaviour modifiers, which behaviours are switched on, the AI's facts (`AIManager.facts_version`: target, last hit, the swing coming) and a game's inputs (`AIInputs.kept_version`). What only GDScript can answer, C++ asks as it reaches it, through one callback (`answer()`): whether a behaviour's action could start, a scripted behaviour's is_available() and score(), and the inputs GDScript works out (action_ready, a group's nearest point). Brains are compiled once per behaviour set and shared by every decider. Where pawns decide: `AIBehaviourManager.decides_in`, the project setting `ALL_IN_GDSCRIPT_SETTING`, and diagnostics' switches ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)). Timed as `ai.decide.cpp`. Design: pawn spec 16.5, scaling spec 6.2.
+The manager makes one (`make_for()`) when the pawn decides in C++, and drops it when it moves to GDScript. Before each decision it reads the version counters of the facts the row holds and copies only what changed: the owned tags (the AI's state among them), the behaviour modifiers, which behaviours are switched on, the AI's facts (`AIManager.facts_version`: target, last hit, the swing coming), a game's inputs (`AIInputs.kept_version`) and the fact tables its selectors read (memory, blackboard). C++ reads the selectors itself, with the target's memory row given at each call. What only GDScript can answer, C++ asks as it reaches it, through one callback (`answer()`): whether a behaviour's action could start, a scripted behaviour's is_available() and score(), the inputs GDScript works out (action_ready, a group's nearest point, a selector on a shared table) and a state that isn't data. It checks the AI's states too (`pick_state()`, for [`AIStateManager`](#aistatemanager)). Brains and state sets are compiled once and shared by every decider. Where pawns decide: `AIBehaviourManager.decides_in`, the project setting `ALL_IN_GDSCRIPT_SETTING`, and diagnostics' switches ([`AIDecisionChecks`](../diagnostics/REFERENCE.md#aidecisionchecks)). Timed as `ai.decide.cpp`. Design: pawn spec 16.5, scaling spec 6.2.
 
 ### Settings and properties
 
@@ -305,6 +394,8 @@ The manager makes one (`make_for()`) when the pawn decides in C++, and drops it 
 - `gdscript_answers: int` = `0`: The answers GDScript gave so far to C++'s questions about behaviours (could its action start, is it available, its score).
 - `decider: Object` = `null`: The C++ AIDecider, holding this pawn's row. Typed Object so the game runs without the library.
 - `manager: AIBehaviourManager` = `null`: The behaviour manager it decides for.
+- `runner: AIBatchRunner` = `null`: The batch runner whose shared decider holds this pawn's row, or null when the bridge has a decider of its own.
+- `dirty: bool` = `false`: True while it waits on the runner's list of rows to write before the next decide call (`mark_dirty()`).
 
 ### Constants
 
@@ -313,20 +404,32 @@ The manager makes one (`make_for()`) when the pawn decides in C++, and drops it 
 - `Ask.AVAILABLE = 1`: its is_available() (1 or 0)
 - `Ask.SCORE = 2`: its score() (before modifiers)
 - `Ask.INPUT = 3`: an input GDScript works out, by slot
+- `Ask.STATE = 4`: whether a state fits (1 or 0), by its place in the state manager's checking order
+- `Ask.TARGET = 5`: the batch's target query picked another target, at this memory row (-1: none): set it now (the answer is ignored)
 
 ### Functions
 
-- `make_for(for_manager: AIBehaviourManager) -> AIDeciderBridge` *(static)*: A bridge for this manager, or null if it decides in GDScript.
+- `make_for(for_manager: AIBehaviourManager) -> AIDeciderBridge` *(static)*: A bridge for this manager, or null if it decides in GDScript. A batched pawn's row goes in its batch runner's shared decider.
 - `placement_version() -> int` *(static)*: Where pawns decide changes when this does: diagnostics' switches, the tags the brains' masks were made with. A manager places itself again when it differs from what it last saw.
 - `placement_changed() -> void` *(static)*: Every pawn settles where it decides again at its next decision.
-- `brain_key(description: Dictionary) -> String` *(static)*: The brain's key: its description without what's the pawn's own (its name, number, seed, decision rate, which behaviours are switched on), as text. Not the definitions' ids alone: a behaviour's own conditions can come from the pawn's abilities (Attack's reach), so two pawns with the same definitions can need different brains.
+- `brain_key(description: Dictionary) -> String` *(static)*: The brain's key: its description without what's the pawn's own (its name, number, seed, decision rate, which behaviours are switched on), as text. Not the definitions' ids alone: a behaviour's own conditions can come from the pawn's abilities (Attack's reach), so two pawns with the same definitions can need different brains. The text is written once per distinct description and found again by value after that (`text_key()`).
+- `text_key(described: Variant) -> String` *(static)*: A description (a brain's, a state set's) as text, the key C++ keeps brains and state sets under: its JSON, keys sorted. Writing it costs a new pawn's first decision about a third of a millisecond, so each text is kept, found again by the description's value: a Dictionary or Array key compares deeply, in C++. Pawns built alike share one text, and C++ one brain.
+- `release() -> void`: Lets go of the row: in the runner's shared decider it's removed (a decider of its own goes with the bridge). The behaviour manager calls it before placing the pawn again and as it leaves.
+- `row() -> int`: The decider's row for this pawn, or -1 once released.
+- `mark_dirty() -> void`: A fact the row holds changed: a batched row goes on its runner's list, written before the next decide call (`flush()`).
+- `flush() -> void`: Writes the facts that changed into the row (the runner calls it for its dirty rows).
+- `write_readiness() -> void`
+- `write_target_query(selector: AITargetSelector) -> bool`: For the batch: writes the target selector's query into the row, again when its settings change. Returns true if C++ runs it (`AITargetSelector.runs_query_in_cpp()`); false: the runner runs update_target in GDScript first.
 - `decide(tick: int, event_priority: int, event_normal: bool) -> int`: One decision in C++: copies over the facts that changed, asks the decider, and returns the chosen behaviour's slot (-1 nothing). C++ applies the switch to its own copy of the state; the manager starts the behaviour.
+- `has_states() -> bool`: True if C++ checks this pawn's states (`pick_state()`): it has a state manager.
+- `pick_state(tick: int) -> int`: The state update in C++: the place, in [`AIStateManager`](#aistatemanager)'s checking order, of the first state that fits now (-1: none). Copies over the facts that changed first, as a decision does.
 - `answer(what: int, slot: int) -> float`: C++'s questions during a decision, by `Ask` and the behaviour's slot (or, for an input, its slot). Only for behaviours still in the running, so a behaviour's code runs only when GDScript's own decider would run it.
 - `was_kept() -> bool`: Whether the interrupt rule kept the running behaviour at the last decision.
 - `copy_state() -> void`: Copies the decision state from the behaviour nodes (running behaviour, its start, each one's last end) over C++'s: as it starts, and after shadow mode finds a disagreement.
 - `stopped(tick: int) -> void`: The running behaviour stopped without a decision (finished, died, removed): C++'s copy of the state follows.
 - `written_facts() -> Dictionary`: The facts as written into the row (owned, target_id, blocked, disabled), for the checks.
 - `last_inputs() -> PackedFloat64Array`: The inputs the last decision read, as C++ worked them out, with the rest worked out now, for the checks.
+- `send_input_slots(decider_object: Object) -> void` *(static)*: Sends every input slot's kind and selector to the deciders' shared store, if slots were added since: before any decision.
 
 ## AIDecisionRecord
 
@@ -548,7 +651,7 @@ One pawn's AI inputs: the named numbers its behaviours' and states' conditions r
 
 Every name has a slot, the same for every pawn, so a crowd's inputs line up as one table the C++ decider reads. The built-in inputs (the constants below) are worked out the first time a condition reads them in a decision; any other name is a game's own, kept until written again (`set_input()`). Names starting `ticks_` are times in ticks, written for 60 a second.
 
-**Selectors** read the AI's fact tables: `[<source>:]<what>/<column>`. `<what>` is `target` (the current target's row), `max` or `min` (over every row), `count` (rows where the column is above 0, true, or ever written), `nearest` (the row whose last known position is nearest) or `self` (the blackboard, `AIManager.blackboard`). The source is the AI's own memory unless a shared table is named (`squad:target/threat`, `AIFactTables.register_shared()`). `distance` is worked out: flat metres to the row's `last_known`. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a second like every AI timing (`FAR` if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read (no target, no rows, no such column) gives `FAR` for distances and ticks, else 0. `self/action_ready/<action>` is the same as `action_ready/<action>`. Selectors are worked out here, in GDScript; the C++ decider asks for the ones its conditions read, as it does a group's nearest point. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
+**Selectors** read the AI's fact tables: `[<source>:]<what>/<column>`. `<what>` is `target` (the current target's row), `max` or `min` (over every row), `count` (rows where the column is above 0, true, or ever written), `nearest` (the row whose last known position is nearest) or `self` (the blackboard, `AIManager.blackboard`). The source is the AI's own memory unless a shared table is named (`squad:target/threat`, `AIFactTables.register_shared()`). `distance` is worked out: flat metres to the row's `last_known`. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a second like every AI timing (`FAR` if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read (no target, no rows, no such column) gives `FAR` for distances and ticks, else 0. `self/action_ready/<action>` is the same as `action_ready/<action>`. The C++ decider reads selectors itself, from the same C++ fact tables (memory and blackboard), step for step as `_selector_value` here, its twin: a change goes in both (native/src/ai_decider.cpp, selector_value). It asks GDScript only for a selector naming a shared table, or when a table is the GDScript twin. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
 
 ```gdscript
 pawn.ai.inputs.set_input(&"morale", 0.4)
@@ -559,6 +662,7 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 
 - `values: PackedFloat64Array` = `PackedFloat64Array()`: The values by slot; 0 where nothing was written or worked out.
 - `kept_version: int` = `0`: Goes up by one whenever a kept input (a game's own) is written, so the C++ decider copies them again ([`AIDeciderBridge`](#aideciderbridge)).
+- `ready_answers: int` = `0`: Goes up by one each time `action_ready()` asks the AbilityManager again, so the C++ decider's readiness column (`AIDeciderBridge.write_readiness()`) is looked at again only then, or when the readiness_version moves.
 
 ### Constants
 
@@ -613,16 +717,19 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 - `kind_of(slot: int) -> int` *(static)*: A slot's `Kind`.
 - `parameter_of(slot: int) -> StringName` *(static)*: The name after a slot's prefix (the group or action); &"" for others.
 - `kinds() -> PackedInt32Array` *(static)*: Every slot's `Kind`, for the C++ decider.
+- `selector_slots() -> Array` *(static)*: Every slot's selector, for the C++ decider: what it reads (`Selects`, -1 for a slot that isn't a selector), its column's name, and 1 where it names a shared table. `[selects, columns, shared_source]`.
 - `is_ticks(slot: int) -> bool` *(static)*: True if the slot's input is a time in ticks.
 - `half_noticed_conditions() -> AICondition[]` *(static)*: The conditions for "something half-noticed", shared by Look Toward and Investigate: something is in memory and nothing is certain. An unseen attacker counts, as the damage sense makes it an entry the AI is aware of but unsure about.
 - `set_input(input_name: StringName, amount: float) -> void`: Writes a game's own input; it stays until written again.
 - `set_slot(slot: int, amount: float) -> void`: Writes a value by slot. Writing a kept input raises `kept_version`.
 - `value(slot: int) -> float`: The value in a slot, working out a built-in one if it hasn't been yet this decision.
 - `value_of(input_name: StringName) -> float`: The value of an input by name.
-- `begin_decision(tick: int) -> void`: Starts a decision: built-in inputs are worked out again when next read.
+- `begin_decision(tick: int) -> void`: Starts a decision: built-in inputs are worked out again when next read. After `keep_for_decision()` on this tick, with the pawn's owned tags unchanged since, the values already worked out are kept instead.
+- `keep_for_decision(tick: int) -> void`: The state update calls this when it changed nothing: the decision that follows on this tick reads the same memory, target and blackboard, so it keeps the inputs the states worked out (the target's certainty and last sighting, asked by both) rather than working them out twice. A change of the owned tags in between (a modifier's granted tag) still starts afresh, since whether an action is ready reads them.
 - `fill(slots: PackedInt32Array) -> void`: Works out every listed slot now, for something that needs them all (a decision record, shadow mode).
 - `selector_value(selector_name: StringName, tick: int = -1) -> Variant`: A selector's value in its column's own type, for a step's setting (`Step.selected_values`): a position as a Vector3 (`target/last_known`), a number as a float, a ticks column as ticks since at 60 a second, a flag as a bool, an entity column as the entity's node when memory knows it (else its entity number). null when there's nothing to read (no target, no such column). tick: when; -1 for the AI's current tick.
 - `nearest_in_group(group: StringName, tick: int) -> Node3D`: The group's nearest node (null if none), kept for 2 seconds while it exists. Go To Point walks to it.
+- `known_action_ready(action: StringName, abilities: AbilityManager) -> int`: `action_ready()`'s answer if it's known without asking the AbilityManager: 1 or 0 while the one kept is still current (its readiness_version hasn't moved since, and the action's readiness doesn't follow the body); -1 otherwise. For the C++ decider's readiness column: what's known goes in, the rest is asked as the walk reaches it, so nothing is asked that wouldn't be.
 - `action_ready(action: StringName) -> bool`: True if pressing the action could start an ability. Asks the AbilityManager again only after its readiness_version moved on, or every time for an action whose readiness follows the body (Jump).
 
 ## AIManager
@@ -631,13 +738,19 @@ pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
 
 The pawn's AI: holds its AI components as children, what they share, and the step that runs them in order.
 
-A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManager.tscn. Its children are the AI's components: the [`AIController`](../controllers/REFERENCE.md#aicontroller) (the AI's hands), [`AISensingManager`](#aisensingmanager), [`AIMemory`](#aimemory), [`AITargetSelector`](#aitargetselector), [`AIStateManager`](#aistatemanager) and [`AIBehaviourManager`](#aibehaviourmanager). A pawn scene overrides one by putting its own of that name under its AIManager; PawnInitializer fills in the rest. It makes no decisions: it holds what the components share (the pawn, the current target, the pawn's [`AIInputs`](#aiinputs), the last hit and swing coming, the waiting decision, and random numbers that replay the same), and the pawn calls `run_ai()` from its own tick, which runs `think()`. Behaviours and states get it as their "context" (`context.memory`, `context.current_tick`, `context.random_unit(salt)`). Code outside the AI asks through its request inbox (`add_modifier()`, `remove_modifiers()`, `set_input()`): requests wait for the pawn's next AI step and apply in the order asked, so no result depends on which pawn ran first. Design: pawn spec 10, 10.7, 10.9 and 16.5.
+A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManager.tscn. Its children are the AI's components: the [`AIController`](../controllers/REFERENCE.md#aicontroller) (the AI's hands), [`AISensingManager`](#aisensingmanager), [`AIMemory`](#aimemory), [`AITargetSelector`](#aitargetselector), [`AIStateManager`](#aistatemanager) and [`AIBehaviourManager`](#aibehaviourmanager). A pawn scene overrides one by putting its own of that name under its AIManager; PawnInitializer fills in the rest. It makes no decisions: it holds what the components share (the pawn, the current target, the pawn's [`AIInputs`](#aiinputs), the last hit and swing coming, the waiting decision, and random numbers that replay the same), and the pawn calls `run_ai()` from its own tick, which runs `think()`. Behaviours and states get it as their "context" (`context.memory`, `context.current_tick`, `context.random_unit(salt)`). Code outside the AI asks through its request inbox (`add_modifier()`, `remove_modifiers()`, `set_input()`): requests wait for the pawn's next AI step and apply in the order asked; one another pawn's AI makes during its own step waits for the next tick's (`stepping`), so no result depends on which pawn ran first. Design: pawn spec 10, 10.7, 10.9 and 16.5.
 
 ### Settings and properties
 
 - `while_possessed: int` = `1`: What the AI does while a player has the pawn. MEMORY_ONLY suits possessing an NPC and letting go: the AI already knows what's around.
 - `decision_interval_ticks: int` = `15`: How often the AI decides, in ticks at 60 a second (15: four times a second). Each pawn is offset by its own number, so a crowd doesn't all decide on one tick. Some events wake a decision early (pawn spec 10.9).
 - `random_seed: int` = `0`: Part of every random number this AI uses, with the match seed; entity numbers still make two pawns differ.
+- `interval_floor_ticks: int` = `0`: The fewest ticks (at 60 a second) between this AI's sensing passes, refreshes and regular decisions, whatever their own intervals say: each keeps its own interval when that's longer. 0 (the default): none. The SignificanceManager sets it from how much the pawn matters now (far from every viewer, or the game overloaded), so far-off pawns sense and decide less often (scaling spec 7.1).
+- `first_think_tick: int` = `-1`: The AI doesn't think before this tick (-1: no wait), set by `wait_to_think()`. A tick deadline in the pawn's state (pushed, server only), so a save made during the wait keeps it and a load restores it as it was.
+- `batched: bool` = `true`: Whether this pawn's AI runs in the game's [`AIBatchRunner`](#aibatchrunner), when it has one (on by default): its phases run with every other batched pawn's, and its decision in one C++ call with theirs. Off: it runs its own step, from its pawn's input, as with no runner. Switch it any time; it takes effect at the next tick. A pawn that decides in GDScript stays in the batch, but decides on its own there.
+- `batch_ran_tick: int` = `-1`: The tick the [`AIBatchRunner`](#aibatchrunner) last ran this AI's step: `run_ai()` does nothing on it.
+- `batch_reach: int` = `2`: How far this tick's step goes, for the [`AIBatchRunner`](#aibatchrunner)'s phases (`think_inbox()`).
+- `batch_decision_tick: int` = `-1`: The tick of the decision the [`AIBatchRunner`](#aibatchrunner) made (or left) for this pawn to finish in its own turn (`finish_batch_decision()`); -1: none.
 - `order_source: Callable` = `Callable()`: Where every AI pawn's orders come from, if not from its own AI: called instead of `think()` in each pawn's AI step, as `order_source.call(context, tick)`, to start and stop its behaviours and their steps (`AIBehaviourManager.play_behaviour_started()`, `AIBehaviourBase.start_step()`). Empty (the default): the AI thinks. For playing back an order stream (netcode spec 19.3), recorded through `AIBehaviourManager.order_listener`.
 - `pawn: Pawn` = `null`: The pawn this AI belongs to, or null if its parent isn't one.
 - `current_tick: int` = `0`: The tick the AI is running now. Set by `run_ai()` at the start of each AI step.
@@ -645,6 +758,7 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `facts_version: int` = `0`: Goes up by one whenever a fact the C++ decider works inputs out from changes: the target, the last hit, the swing coming at it ([`AIDeciderBridge`](#aideciderbridge) copies them again before the next decision).
 - `inputs: AIInputs` = `null`: The pawn's AI inputs, the numbers its behaviours' conditions read ([`AIInputs`](#aiinputs)). Worked out at each decision; a game writes its own with `inputs.set_input(name, value)`.
 - `blackboard: Object` = `null`: The AI's blackboard: facts about itself, one row (`BLACKBOARD_ROW`), a column per fact, made when first written (`ensure_column`). The `self` source of selectors (step 8e); facts move onto it from `inputs` and the last hit as step 8 goes on.
+- `stepping: AIManager` = `null`: The AI whose step is running now, or null between AI steps. A request one pawn's AI makes of another during its step waits for the next tick's AI step (see `is_from_another_ai_step()`); set by `think()` (and the batch runner) around each pawn's step.
 - `controller: AIController`: The AI's hands, or null if it has no AIController. The pawn's ControllerManager puts it in charge while no player has the pawn.
 - `state_manager: AIStateManager`: The pawn's state manager, or null.
 - `behaviour_manager: AIBehaviourManager`: The pawn's behaviour manager, or null.
@@ -664,6 +778,10 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `WhilePossessed.MEMORY_ONLY = 1`: sensing and memory run; states and behaviours pause. The default
 - `WhilePossessed.FULL = 2`: everything runs. The running behaviour's steps wait, and run once the AI controller is in charge again
 - `BLACKBOARD_ROW = 0`: The blackboard's one row.
+- `GROUP = &"ai_managers"`: The group every AIManager in the tree is in, so a batch runner added later finds them.
+- `Reach.INBOX = 0`: the inbox only (possessed, OFF)
+- `Reach.MEMORY = 1`: the inbox and sensing (possessed, MEMORY_ONLY)
+- `Reach.ALL = 2`: everything
 
 ### Functions
 
@@ -678,21 +796,38 @@ A component on the pawn (`Pawn.ai`), added by PawnInitializer from parts/AIManag
 - `was_hit_within(ticks: int) -> bool`: True if the pawn was hit within this many ticks, counted at 60 a second like every AI setting (converted to the match's rate).
 - `last_attacker_is_known() -> bool`: True if the last attacker is in memory.
 - `point_of_interest() -> Variant`: Something half-noticed to look at or go and see: the most aware memory entry's last known position while it isn't certain yet; null when there's none. An unseen attacker is such an entry (the damage sense). Their conditions check the same facts through `AIInputs.half_noticed_conditions()`.
+- `mark_facts_dirty() -> void`: A fact the C++ decider copies changed: a batched pawn's bridge goes on the runner's list of rows to write before the next decide call (write-through with a dirty list). A pawn deciding on its own reads its version counters before each decision instead.
 - `has_target() -> bool`: True when there's a current target, picked by the target selector.
-- `run_ai(tick: int) -> void`: The AI's step, called by the pawn in its input phase. Runs only where the AI runs (offline or the server), never while a rollback replays ticks. The pawn's orders for the tick come from `order_source` if one is set, else from `think()`.
-- `think(tick: int) -> void`: The AI thinking, in a fixed order (pawn spec 4, 10.9 and 16.5): the request inbox, sensing, a decision when one is due, the running behaviour. While a player has the pawn, only as far as `while_possessed` allows. `run_ai()` calls it; an `order_source` may too.
+- `run_ai(tick: int) -> void`: The AI's step, called by the pawn in its input phase. Runs only where the AI runs (offline or the server), never while a rollback replays ticks. The pawn's orders for the tick come from `order_source` if one is set, else from `think()`. If the [`AIBatchRunner`](#aibatchrunner) ran this tick's inbox, sense and decide phases, it finishes the step instead: the decision, then the act phase.
+- `think(tick: int) -> void`: The AI thinking, in a fixed order (pawn spec 4, 10.9 and 16.5): the request inbox, sensing, a decision when one is due, the running behaviour. While a player has the pawn, only as far as `while_possessed` allows. `run_ai()` calls it; an `order_source` may too. It's made of the phase functions below, which the [`AIBatchRunner`](#aibatchrunner) calls for many pawns at once, phase by phase: `think_inbox()`, `think_sense()`, `think_prepare_decision()`, `think_decide()`, `think_act()`.
+- `think_inbox(tick: int) -> int`: The inbox phase: behaviours granted or revoked since the last step (`AIBehaviourManager.grant_set()`), then requests from outside the AI, in the order asked. Before anything else, and even while possessed. Returns how far this step goes (`Reach`).
+- `think_sense(tick: int, batch: AISenseBatch = null) -> void`: The sense phase: sensing passes and refreshes that are due, written into memory, and forgetting ([`AISensingManager`](#aisensingmanager)). batch: the AI batcher's sense phase ([`AISenseBatch`](#aisensebatch)), which queues what it can for its one call and times the whole phase itself.
+- `think_prepare_decision(tick: int) -> void`: Before deciding: a regular decision when one falls due, and the running behaviour checked (one whose tag requirements stopped passing, out of shots say, is replaced now, not at the next decision tick).
+- `think_decide(tick: int) -> void`: The decide phase, for this pawn alone: if a decision waits, the target, then the state, then the behaviour.
+- `decide_waiting(tick: int) -> void`: The decision waiting, if one is: the target, then the state, then the behaviour, each timed. `think_decide()` calls it, and the [`AIBatchRunner`](#aibatchrunner) for a pawn it can't batch.
+- `hold_batch_decision(tick: int, finish: int, priority: int = 0, normal: bool = true, record: AIDecisionRecord = null) -> void`: The [`AIBatchRunner`](#aibatchrunner): this pawn's decision this tick finishes in its own turn, as `AIBatchRunner.Finish` says; for a row in the C++ call, with the reason taken from the inbox flags and the record begun.
+- `set_batch_answer(finish: int, slot: int, kept: bool, state: int) -> void`: The [`AIBatchRunner`](#aibatchrunner): what its C++ call answered for this pawn's row.
+- `finish_batch_decision(tick: int) -> void`: Finishes the decision the [`AIBatchRunner`](#aibatchrunner) made or left this tick, in the pawn's own turn: C++'s choice applied (the switch), or for a row handed back, the rest of `think_decide()` done here (the state entered or picked, the behaviour decided on its own).
+- `drop_batch_decision() -> void`: The [`AIBatchRunner`](#aibatchrunner) found a decision it made never finished (the pawn left the ticks before its turn): C++'s copy of the state is put right from the behaviour nodes, and the decision waits again.
+- `begin_record() -> AIDecisionRecord`: A record of the decision about to be made, only while something listens (`AIBehaviourManager.decision_listener`), with the target and the state before their updates; null otherwise. The behaviour manager fills in the rest.
+- `finish_record_before_behaviour(record: AIDecisionRecord) -> void`: Notes the target and the state after their updates in a record from `begin_record()` (null: nothing).
+- `think_act(tick: int) -> void`: The act phase: the running behaviour's tick, when it's due.
 - `add_modifier(modifier: AIBehaviourModifier, source: Variant) -> void`: Asks for a behaviour modifier to be added under this source (`AIBehaviourManager.add_modifier()`), at the pawn's next AI step.
 - `remove_modifiers(source: Variant) -> void`: Asks for every behaviour modifier this source added to be taken away, at the pawn's next AI step.
 - `set_input(input_name: StringName, value: float) -> void`: Asks for one of the AI's own inputs (a game's, such as &"morale") to be set, at the pawn's next AI step (`AIInputs.set_input()`).
-- `apply_requests() -> void`: Applies the requests waiting in the inbox, in the order asked. `think()` calls it first; a test can call it directly.
+- `apply_requests(tick: int = -1) -> void`: Applies the requests waiting in the inbox that may apply by this tick (-1: `TickDriver.tick`), in the order asked; one another pawn's AI made during this tick's AI step waits for the next. `think()` calls it first; a test can call it directly.
 - `waiting_requests() -> int`: How many requests are waiting for the pawn's next AI step.
+- `is_from_another_ai_step() -> bool`: True while another pawn's AI step runs (`stepping`): a request made now is that AI's of this one, so it waits for the next tick's AI step (docs/pawn/AI_BATCHER_PROPOSAL.md 2.6). Then no result depends on which pawn's step ran first, in the per-pawn path or the batch.
 - `next_deadline(tick: int) -> int`: True on this pawn's regular decision ticks, every `decision_interval_ticks`, offset by its own number. The next tick the AI needs its pawn to run after tick, so a sleeping pawn wakes for it: the soonest of its next sensing pass, its next decision, and the running behaviour's next tick (its tick_interval, its wake_at tick, a modifier's deadline). The next tick while a decision waits, a request is in, or the running behaviour's steps run or an event woke it (they act every tick). -1: no AI runs here.
-- `is_decision_tick(tick: int) -> bool`
+- `is_decision_tick(tick: int, covered: int = 0) -> bool`: True if a regular decision falls due on this tick, or on one it skipped since its last run (a pawn running every Nth tick, pawn spec 8.21), or on one of the covered ticks before it (its first step after a wait, `wait_to_think()`).
+- `decision_interval_now() -> int`: The ticks between regular decisions now, at the match's tick rate: `decision_interval_ticks`, or `interval_floor_ticks` if that's longer.
 - `request_decision(priority: int = 0, normal: bool = true) -> void`: Asks for a decision this tick. priority is how strong the reason is: 0 for an ordinary decision, a state's priority for a state change. normal is true only for an ordinary decision, the one kind a behaviour's min_run_ticks holds off. Several requests in one tick combine into one decision with the strongest reason.
 - `has_decision_waiting() -> bool`: True when a decision is waiting to happen.
 - `waiting_event_priority() -> int`: The strongest reason for the waiting decision. Only meaningful while one is waiting.
 - `waiting_event_is_normal() -> bool`: True when the waiting decision is only an ordinary one.
 - `clear_decision() -> void`: The behaviour manager calls this once it has made the decision.
+- `wait_to_think(from_tick: int, until_tick: int) -> void`: Holds the AI back until until_tick: it doesn't run before then, and its first step after covers the ticks from from_tick, so a sensing pass or a decision that fell due meanwhile happens then. The [`SpawnManager`](../game_mode/REFERENCE.md#spawnmanager) calls it for a pawn spawned in play (`SpawnManager.setup_window_ticks`), so the setup that can wait is done over those ticks (`prepare_ahead()`). Until then the pawn does what a new pawn does before its first thought: nothing of its own. Requests wait for that first step.
+- `prepare_ahead() -> void`: Does now the setup its first thought would otherwise do: the C++ decider's bridge (the brain's description, its key, the decider's row). The [`SpawnSetupQueue`](../spawning/REFERENCE.md#spawnsetupqueue) calls it between a pawn's spawn and its `first_think_tick`. It can't change what the AI decides: the bridge is the same one the first decision would build (it copies the behaviour manager's state as it is then, and is told of every change after), and a change to where the pawn decides before then makes the next decision build it again, as always.
 - `random_unit(salt: int) -> float`: A number from 0 up to (not including) 1 for this tick. salt says what it's for (a behaviour uses its name's hash). The same seed, pawn, tick and salt give the same number on every machine and run.
 - `random_unit_at(tick: int, salt: int) -> float`: random_unit() for a given tick.
 - `random_signed(salt: int) -> float`: A number from -1 to 1. See random_unit().
@@ -755,6 +890,8 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 ### Functions
 
 - `writes_natively() -> bool`: True if memory's C++ half writes what senses notice (the table is C++ and `use_native_writer` is on).
+- `native_writer() -> Object`: Memory's C++ half (an AIMemoryWriter), or null: the AI batcher's call writes through it ([`AISenseBatch`](#aisensebatch)).
+- `follow_tick_rate() -> void`: Tells the table the match's tick rate if it changed, as every write does first; the AI batcher calls it before its call writes.
 - `entry_count() -> int`: How many entries there are.
 - `find(entity: Object) -> int`: The entry for this entity, or -1.
 - `entity_at(index: int) -> Node3D`: The entity of an entry, or null if it's been freed.
@@ -769,7 +906,9 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 - `ticks_since_checked(entity: Object, tick: int, fallback: int) -> int`: Ticks since a sense last checked this entity, or fallback if it isn't remembered.
 - `apply(batch: AIStimulusBatch, tick: int) -> void`: Applies what senses noticed: each stimulus in entity-number order, then each miss. A sensed entity gains awareness and certainty (an entry already certain refills its awareness) and its last known position; seen (sight), it also moves the ticks it was last seen and checked and holds in view for `continuous_sighting_ticks`, while heard or felt it does neither, and its position only replaces one from a sighting once that's out of view. A stimulus's label (`attacked_me`) marks the tick in the column `<label>_at`. A missed entity is checked and no longer in view. Wakes a decision for a new entry or one that became certain, and sends `entity_became_certain`.
 - `apply_sight(job: Object, sight_settings: PackedFloat64Array, notices: int, tick: int) -> bool`: Sight's full pass from the sensing job's result, all in C++ (`AIMemoryWriter.apply_sight`): what SightSense's GDScript pass and `apply()` do together. False if memory's C++ half isn't there or the job had no result, so the pass runs in GDScript.
+- `refresh_sight(target: Pawn, eye_yaw: float, sight_settings: PackedFloat64Array, notices: int, detectability: float, tick: int) -> bool`: Sight's refresh of one target in C++ (`AIMemoryWriter.refresh_sight`): what `SightSense.refresh()`'s GDScript check and `apply()` do together, without a stimulus batch. False if memory's C++ half isn't there, so the refresh runs in GDScript.
 - `apply_hearing(candidates: Array, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: Hearing's full pass in C++ (`AIMemoryWriter.apply_hearing`): footsteps of the candidates, then the noises (sources already checked: foes that can be heard; their entity numbers and, for pawns, teams given with them, since a source may be any node). False if memory's C++ half isn't there, so the pass runs in GDScript.
+- `apply_hearing_from_job(job: Object, noise_ids: PackedInt64Array, noise_positions: PackedVector3Array, noise_loudness: PackedFloat64Array, noise_numbers: PackedInt64Array, noise_teams: PackedInt64Array, noise_team_known: PackedByteArray, hearing: PackedFloat64Array, notices: int, from_tick: int, tick: int, salt: int) -> bool`: The same pass with the candidates straight from the sensing job's result (`AIMemoryWriter.apply_hearing_from_job`): no candidate list from GDScript, and each one's entity number from the job. False if memory's C++ half isn't there or the job has no result for this pawn and tick, so the pass runs as `apply_hearing()` or in GDScript.
 - `record_sighting(entity: Node3D, gain: float, tick: int, position: Vector3) -> void`: One sense saw this entity at this tick: gain to its awareness and its certainty. For tests and scripts; senses use `apply()`.
 - `record_check(entity: Node, tick: int) -> void`: A sense checked this entity at this tick and didn't see it. For tests and scripts; senses use `apply()`.
 - `add_threat(entity: Object, amount: float) -> void`: Adds threat to an entity's entry, if it's remembered; threat never goes below 0. Game mechanics call this, such as damage dealt.
@@ -783,11 +922,10 @@ The table is C++ when the library is loaded ([`AIFactTables`](#aifacttables)). D
 
 Picks the best row of a fact table by a weighted score: the AI's target, a cover point, a flank (an AI query, as Unreal's EQS).
 
-A designer resource. Each row of `source` that passes every one of its `filters` (and whose entity is still there) scores the sum of its `terms`. The best wins; ties go to the nearer, then the lower entity number. The row chosen last time (passed to `run()`) keeps winning unless a challenger beats it by `switch_margin`, so the AI doesn't flick between two near-equal rows. `run()` returns the row; `write_result()` puts its entity number in the blackboard's `writes` column. The target selector runs the target query (`make_target_query()`); other queries run from a step (step 8i). On a C++ table the loop runs in C++ (`AIFactTable.run_query`, the same rules), unless a score Callable is given. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+A designer resource. Each row of `source` that passes every one of its `filters` (and whose entity is still there) scores the sum of its `terms`. The best wins; ties go to the nearer, then the lower entity number. The row chosen last time (passed to `run()`) keeps winning unless a challenger beats it by `switch_margin`, so the AI doesn't flick between two near-equal rows. `run()` returns the row; `write_result()` puts its entity number in the blackboard's `writes` column; `run_and_write()` does both. The target selector runs the target query (`make_target_query()`); other queries run from a step (step 8i). On a C++ table the loop runs in C++ (`AIFactTable.run_query`, the same rules), unless a score Callable is given; `run_and_write()` on a C++ table and blackboard is one C++ call, columns looked up and the result written there (`AIFactTable.run_query_and_write`). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ```gdscript
-var row := query.run(pawn.ai, tick, current_entity_number)
-query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's entity number, -1 for none
+var row := query.run_and_write(pawn.ai, tick, current_entity_number)   # self/<writes> is the winner's entity number, -1 for none
 ```
 
 ### Settings and properties
@@ -798,13 +936,17 @@ query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's 
 - `switch_margin: float` = `0.3`: The row chosen last time stays chosen unless another scores more than this above it.
 - `writes: StringName` = `&"target"`: The blackboard column `write_result()` writes the winner's entity number to.
 - `use_native: bool` = `true`: On, a query on a C++ table runs its loop in C++. Off, always here: for comparison tests.
+- `settings_version: int` = `0`: Goes up by one each time the settings C++ runs the query with are made again (`native_settings()`).
 
 ### Functions
 
 - `make_target_query() -> AIQuery` *(static)*: The target query with the base's numbers: rows at awareness 0.3 or more and, at 0.3 or more, hostility or disposition (suspicious at least, by what it did or by its faction), scored by awareness × 1, nearness × 0.5 over 25 m and threat × 1, with a switch margin of 0.3; writes `self/target`.
 - `table_for(context: AIManager) -> Object`: The table this query reads for this AI, or null.
 - `run(context: AIManager, tick: int, current: int, score: Callable = Callable()) -> int`: The winning row, or -1. current: the entity number chosen last time (-1 for none), which keeps winning unless beaten by the switch margin. score: optional, a game's own score for a row, `func(row: int) -> float`, used instead of the terms.
+- `run_and_write(context: AIManager, tick: int, current: int, score: Callable = Callable()) -> int`: `run()`, then `write_result()`: the winning row, or -1, with the winner written to the blackboard. On a C++ table and blackboard with no score Callable, one C++ call (`AIFactTable.run_query_and_write`); otherwise the two GDScript functions, its twin (ai_query_selftest compares them).
 - `write_result(context: AIManager, row: int, _tick: int) -> void`: Writes the winner's entity number (-1 for none) to the blackboard's `writes` column, and its last known position to `<writes>_position` (for a step's goal: `self/cover_position`); the position stays as it was with no winner.
+- `native_settings() -> Dictionary`: The settings `run_and_write()` gives C++, made again first if the filters, terms or writes changed: the shape `AIDecider.add_target_query` takes, for the [`AIBatchRunner`](#aibatchrunner)'s one call. Read `settings_version` after it.
+- `refresh_native_settings() -> int`: Makes the settings for C++ again if anything they come from changed (run_and_write's check); returns `settings_version`.
 
 ## AIQueryFilter
 
@@ -812,7 +954,7 @@ query.write_result(pawn.ai, row, tick)          # self/<writes> is the winner's 
 
 One filter of an [`AIQuery`](#aiquery): a row is considered only if this column is at least a value.
 
-A designer resource. The column is read the way selectors read it (faded numbers, ticks since at 60 a second, flags as 1 or 0, worked-out columns such as hostility). A filter on a column the table hasn't got never passes. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+A designer resource. The column is read the way selectors read it (faded numbers, ticks since at 60 a second, flags as 1 or 0, worked-out columns such as hostility). A filter on a column the table hasn't got never passes. Each setting sends `Resource.changed` when set, so a query using it reads it again. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ### Settings and properties
 
@@ -830,7 +972,7 @@ A designer resource. The column is read the way selectors read it (faded numbers
 
 One weighted term of an [`AIQuery`](#aiquery)'s score: a column's value, or how near the row's entity is, times a weight.
 
-A designer resource. The term reads `column` of each row the way selectors do (faded numbers, ticks since at 60 a second, flags as 1 or 0); two names are worked out instead: `distance` (flat metres to the row's last known position) and `nearness` (1 at the pawn, falling to 0 at `nearness_range` metres). Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
+A designer resource. The term reads `column` of each row the way selectors do (faded numbers, ticks since at 60 a second, flags as 1 or 0); two names are worked out instead: `distance` (flat metres to the row's last known position) and `nearness` (1 at the pawn, falling to 0 at `nearness_range` metres). Each setting sends `Resource.changed` when set, so a query using it reads it again. Design: docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Queries".
 
 ```gdscript
 AIQueryTerm.make(&"awareness", 1.0)
@@ -872,15 +1014,51 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). A sense never dec
 
 - `Notices.HOSTILE = 0`: only those its team is hostile to from the start (another team, by default)
 - `Notices.NOT_FRIENDLY = 1`: any it isn't friendly with: neutrals too (the damage sense: an act brings them in)
+- `BatchKind.NONE = 0`: no batch form: its pawn's passes run on their own, in GDScript, as without the batcher
+- `BatchKind.SIGHT = 1`: SightSense's passes, done in the batch's C++ call
+- `BatchKind.HEARING = 2`: HearingSense's full pass, done in the batch's C++ call
+- `BatchKind.NOTHING_ON_PASSES = 3`: does nothing on passes and refreshes (it senses events, as DamageSense does)
 
 ### Functions
 
 - `get_range() -> float`: How far this sense reaches, in metres.
 - `full_pass(_candidates: Pawn[], _tick: int) -> void`: On each full pass. candidates are other-team pawns within the manager's query range.
+- `full_pass_prepared(_job: Object, tick: int) -> void`: A full pass whose candidates the sensing job found (`AISensingJob`, a tick ago, on worker threads). By default the same as `full_pass()` with the job's candidates (`AISensingManager.job_candidates()`); a sense whose memory half can read the job itself overrides it, so no candidate list is built in GDScript ([`SightSense`](#sightsense), [`HearingSense`](#hearingsense)).
 - `refresh(_tick: int) -> void`: Between full passes, for the current target.
+- `batch_kind() -> int`: Its form in the AI batcher's sense phase ([`AISenseBatch`](#aisensebatch)). `BatchKind.NONE` here: a game's own sense keeps its pawn's passes on their own, in GDScript, so its overrides run as written. The base's senses return theirs only when they are exactly that class, so a subclass that changes a pass isn't batched past its override.
 - `attached() -> void`: The sensing manager has set `manager` and `pawn`. Connect to what the sense listens to here.
 - `is_foe(entity: Node) -> bool`: True if the entity is one this sense notices: a pawn its team is hostile to, or (with `Notices.NOT_FRIENDLY`) any pawn it isn't friendly with. Only pawns are noticed in tier 0.
 - `blurred(position: Vector3, precision: float, distance: float, tick: int, salt: int) -> Vector3`: Where an entity seems to be when sensed this roughly: position itself at precision 1, else up to half its distance times (1 - precision) away, flat, in a direction from the AI's deterministic random numbers, so every machine and replay agrees.
+
+## AISenseBatch
+
+`res://assets/scripts/ai/AISenseBatch.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+The AI batcher's sense phase: every batched pawn's sensing passes due this tick, run in one C++ call.
+
+The [`AIBatchRunner`](#aibatchrunner) makes one and hands it to each pawn's `AISensingManager.tick_sensing()` in its sense phase. A pawn whose pass can run in C++ (`AISensingManager.can_batch()`) is queued here as a row, with its senses as operations; the rest pass on their own, as before. Then `run()` makes one call, `AIMemoryWriter.sense_batch`, which does each row as the pawn's own calls would (sight's and hearing's full passes from the sensing job's results, or sight's refresh of the current target, then forgetting), and applies what came back: a decision woken, `AIMemory.entity_became_certain`, and the passes C++ handed back (a pawn with no job result this tick runs its pass in GDScript then). Noises ([`AINoise`](#ainoise)) are gathered once a tick, not once a listener. The batch adds loops, not rules: the GDScript twins are the senses' own passes. Design: docs/pawn/AI_BATCHER_PROPOSAL.md, round 2.
+
+### Settings and properties
+
+- `rows_sensed: int` = `0`: Rows run in C++ and rows handed back since the game started (for tests).
+- `rows_handed_back: int` = `0`
+
+### Constants
+
+- `SIGHT_FULL = 0`
+- `HEARING_FULL = 1`
+- `SIGHT_REFRESH = 2`
+- `ROW_WAKE = 1`
+- `ROW_HANDED_BACK = 2`
+
+### Functions
+
+- `available() -> bool` *(static)*: True when the C++ library is there to run a batch.
+- `clear() -> void`: Empties the batch for a new tick.
+- `is_empty() -> bool`: True if nothing is queued.
+- `add_full(manager: AISensingManager, tick: int) -> void`: Queues a pawn's full pass: each sense's, in tree order (`AISensingManager.full_pass()`), then forgetting.
+- `add_refresh(manager: AISensingManager, _tick: int) -> void`: Queues a pawn's refresh: sight's check of the current target (`SightSense.refresh()`). Nothing is queued without a target.
+- `run(tick: int) -> void`: Runs every queued row in one C++ call, then applies the answers row by row, in the order queued. tick: this tick.
 
 ## AISensingManager
 
@@ -897,15 +1075,33 @@ A component of the pawn's AIManager with its [`AISenseBase`](#aisensebase) nodes
 - `candidate_mask: int` = `2`: Physics layers the shared query looks on. Pawns are on layer 2.
 - `max_candidates: int` = `32`: The most pawns one query returns.
 - `use_native: bool` = `true`: Off, every sensing manager made from now on finds candidates with a physics query and checks sight on the main thread in GDScript, without the C++ pawn grid and sensing job. For tests comparing the two. Read once, when each manager is ready.
+- `skip_idle_ticks: bool` = `true`: Off, `sensing_due()` is always true: every run checks the schedule, as before the deadline. For tests comparing the two.
 - `pawn: Pawn` = `null`: The pawn this is a part of, or null.
+- `next_sensing_tick: int` = `0`: A tick deadline: the first tick after `scheduled_tick` on which `tick_sensing()` has anything to do (a full pass or a refresh due, or the sensing job to ask for the next run's pass). `AIManager.think_sense()` skips the ticks before it, which do nothing, so a pawn with nothing due costs one check. 0: worked out again at the next call.
+- `scheduled_tick: int` = `-1`: The tick `next_sensing_tick` was worked out on, and the tick rate it was worked out at: a tick at or before it (the tick went back) or another rate counts as due.
+- `scheduled_rate: int` = `-1`
+- `batch_senses: AISenseBase[]` = `[]`: For the AI batcher ([`AISenseBatch`](#aisensebatch)): the senses that do something on passes, in tree order, and each one's `AISenseBase.BatchKind`. Filled when ready.
+- `batch_kinds: int[]` = `[]`
+
+### Constants
+
+- `FALLBACK_MAX_RESULTS = 64`: The physics fallback (no C++ grid) asks for at least this many hits before keeping the nearest `max_candidates`.
 
 ### Functions
 
+- `can_batch() -> bool`: True if this pawn's passes can run in the AI batcher's one C++ call ([`AISenseBatch`](#aisensebatch)): every sense has a batch form, the sensing job serves it, and memory's C++ half writes. Else they run here, on their own.
+- `batch_pass_done(tick: int) -> void`: For the AI batcher: a full pass on tick was done in its call (the hearing senses hear from there next time).
 - `get_senses() -> AISenseBase[]`: Every sense, in tree order.
+- `full_interval_now() -> int`: The ticks between full passes now, at the match's tick rate: `sense_interval_ticks`, or the AI's `AIManager.interval_floor_ticks` if that's longer (a far-off pawn senses less often; SignificanceManager sets it).
+- `refresh_interval_now() -> int`: The ticks between refreshes now, at the match's tick rate: `refresh_interval_ticks`, or the AI's interval floor if longer.
+- `intervals_changed() -> void`: The AI's interval floor changed (`AIManager.interval_floor_ticks`): the schedule is worked out again at the next tick, and sight hands the new interval to memory's store.
 - `next_pass_after(tick: int) -> int`: `AIManager.think()` calls this each tick the pawn's AI runs. The first tick after tick with a full pass or a refresh due, on this pawn's schedule (staggered by its entity number). A sleeping pawn wakes for it.
-- `tick_sensing(tick: int) -> void`
+- `tick_sensing(tick: int, covered: int = 0, batch: AISenseBatch = null) -> void`: The AI step's sensing: a full pass or a refresh when one falls due on this tick or one since the pawn's last run. covered: more ticks before this one to count as covered (the first step after the AI waited, `AIManager.wait_to_think()`). batch: the AI batcher's sense phase, which queues the pass or refresh instead when it can (`can_batch()`); null: done here, now.
+- `sensing_due(tick: int, covered: int = 0) -> bool`: Whether `tick_sensing()` may have something to do on tick: false only between `scheduled_tick` and `next_sensing_tick` at the same tick rate, with no ticks covered past a wait.
 - `full_pass(tick: int) -> void`: One full pass now. `tick_sensing()` calls it on schedule; tests may call it directly.
+- `job_candidates(tick: int) -> Pawn[]`: The candidates the sensing job found for this pawn's full pass on this tick, as pawns, nearest first: what a sense's `AISenseBase.full_pass_prepared()` hands its `AISenseBase.full_pass()` when it doesn't read the job itself. Listed once a pass, on the first ask. Empty without a job result for this tick.
 - `get_range() -> float`: The longest range among the senses, in metres.
+- `shared_job() -> Object` *(static)*: The sensing job every pawn shares, or null without the C++ library or with TickJobs.enabled off. Made on first use.
 
 ## AIStateBase
 
@@ -926,6 +1122,7 @@ A child of the pawn's [`AIStateManager`](#aistatemanager). A state doesn't act: 
 
 - `get_tag() -> StringName`: The tag the pawn owns while in this state: `tag`, or ai.state.<its node name in snake case>.
 - `prerequisites_met(_context: AIManager) -> bool`: Whether this state fits right now. The base never fits, so a state that forgets to override this is never picked by mistake.
+- `describe() -> Dictionary`: The state as plain data for the C++ decider (`AIDecider.add_state_set`): "given" here, so C++ asks this node's `prerequisites_met()`. AIIdleState and AIConditionState describe themselves as data.
 - `enter(_context: AIManager) -> void`: Once, when the pawn enters this state.
 - `exit(_context: AIManager) -> void`: Once, when the pawn leaves this state.
 
@@ -936,6 +1133,8 @@ A child of the pawn's [`AIStateManager`](#aistatemanager). A state doesn't act: 
 Picks the pawn's current AI state: the highest-priority state whose prerequisites hold.
 
 A component of the pawn's AIManager with its [`AIStateBase`](#aistatebase) nodes as children. At each decision it moves the pawn to the first state, checked from the highest priority down, whose prerequisites hold, and a change asks for a decision with the new state's priority as the reason. States are sorted by priority, then name, once, when the manager is ready. Server and offline only. The pawn owns the current state's tag (`AIStateBase.get_tag()`, such as ai.state.combat) in its [`OwnedTags`](../tags/REFERENCE.md#ownedtags), so behaviours gate on it. There's no forcing: a scripted state is a state whose prerequisites read a tag the script grants (pawn spec 16.5).
+
+Where the pawn decides in C++ (`AIBehaviourManager.cpp_decider`), the check runs there too, from the states as data (`describe()`): one call, reading the inputs from the fact tables in C++, asking GDScript only for a state that isn't data. In shadow mode (`AIDecisionChecks.check_against_gdscript`) both check and GDScript's pick is applied.
 
 ```gdscript
 pawn.ai.state_manager.get_current_state()   # an AIStateBase, or null before the first pick
@@ -956,6 +1155,10 @@ Design: pawn spec 10.6, 16.5.
 - `get_current_state() -> AIStateBase`: The current state, or null before the first pick.
 - `get_states() -> AIStateBase[]`: Every state, in the order they're checked.
 - `update_state(tick: int) -> void`: `AIManager.think()` calls this at each decision. Checks the states in order and moves to the first that fits.
+- `current_index() -> int`: The place of the current state in the checking order, or -1 before the first pick: what the [`AIBatchRunner`](#aibatchrunner) gives C++, so a row whose state doesn't change is decided in the same call.
+- `apply_pick(picked: int, tick: int) -> void`: The second half of `update_state()`: moves to the state in this place of the checking order (-1: none fits, which warns once and stays). The [`AIBatchRunner`](#aibatchrunner) calls it for a pawn whose state C++ found changed.
+- `describe() -> Array`: The states as plain data, in the order they're checked (`AIStateBase.describe()`), for the C++ decider.
+- `state_fits(index: int, context: AIManager) -> bool`: Whether the state in this place of the checking order fits now: the C++ decider asks it for a state that isn't data.
 
 ## AITargetSelector
 
@@ -984,6 +1187,8 @@ A game with its own rules overrides `target_priority()`, which then scores each 
 
 - `get_current_target() -> Node3D`: The current target, or null.
 - `update_target(tick: int) -> void`: `AIManager.think()` calls this at each decision, before the state is checked.
+- `runs_query_in_cpp() -> bool`: True when the [`AIBatchRunner`](#aibatchrunner)'s C++ call can run this selector's query itself: the base's scoring (no `target_priority()` of its own), on the AI's own memory, where the query would run in C++ anyway (`AIQuery.run_and_write()`). Otherwise the runner hands the target back: `update_target()` runs here, before the call.
+- `apply_query_row(row: int) -> void`: Sets the target to the entity in this row of the query's table (-1: none), as `update_target()` does with its query's winner. The C++ decider asks it when the batch's query picked another target.
 - `target_priority(memory: AIMemory, index: int, tick: int) -> float`: This entry's target priority, for a game's own rules: override it. The base's is the default query's terms; the query's filter and switch margin apply either way.
 
 ## BehaviourSet
@@ -1585,6 +1790,7 @@ AINoise.report(gun_owner, muzzle.global_position, 3.0)   # heard three times as 
 
 - `report(source: Node, position: Vector3, loudness: float = 1.0) -> void` *(static)*: Notes a noise source made at position this tick, loudness times its stimulus source's (1: heard within a listener's range).
 - `between(from_tick: int, to_tick: int) -> Array` *(static)*: The noises after from_tick up to to_tick, as [tick, source, position, loudness], oldest first. Sources may have been freed since.
+- `batch_columns(to_tick: int) -> Array` *(static)*: Every kept noise up to to_tick that a pawn could hear, as the AI batcher's call takes them ([`AISenseBatch`](#aisensebatch)), oldest first: [ticks, source instance ids, positions, loudness, the sources' entity numbers, their teams]. Only sources that are live pawns and can be heard (`AIStimulusSource.can_be_heard()`): [`HearingSense`](#hearingsense) hears nothing else. Each listener's own checks (its window, not itself, a foe) are made in C++.
 - `clear() -> void` *(static)*: Forgets every noise. For tests, and when the tick goes back.
 
 ## AIStimulusBatch
@@ -1685,6 +1891,8 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager), listening to the 
 ### Functions
 
 - `attached() -> void`
+- `batch_kind() -> int`: Nothing to do on passes, so the AI batcher's call can take its pawn's ([`AISenseBatch`](#aisensebatch)); a subclass that does something there is left out of it.
+- `full_pass_prepared(_job: Object, _tick: int) -> void`: It senses hits as they arrive, not on full passes, so it needs no candidates from the job.
 
 ## HearingSense
 
@@ -1705,7 +1913,13 @@ A child of the pawn's [`AISensingManager`](#aisensingmanager). On each full pass
 
 - `attached() -> void`
 - `get_range() -> float`: The range of the loudest common sound, a sprinting footstep, so the manager's one search finds every candidate it could hear.
+- `batch_kind() -> int`: `AISenseBase.BatchKind.HEARING` for a HearingSense itself; `AISenseBase.BatchKind.NONE` for a subclass.
+- `window_start(tick: int) -> int`: For the AI batcher's call ([`AISenseBatch`](#aisensebatch)): the tick a full pass on tick hears from (sounds after it), as the pass works it out.
+- `heard_through(tick: int) -> void`: For the AI batcher: a full pass on tick was done in its call, so the next one hears from there.
+- `batch_settings() -> PackedFloat64Array`: Its settings in memory's order (range, awareness gain, certainty gain, precision), for the AI batcher's call.
+- `salt() -> int`: The salt its blurred positions use (from its name).
 - `full_pass(candidates: Pawn[], tick: int) -> void`
+- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's candidates: memory's C++ half reads them from the job itself (`AIMemory.apply_hearing_from_job()`), so no candidate list is built here and no entity number asked of each; the GDScript twin (and memory without its C++ half) hears the same pawns from `AISensingManager.job_candidates()`.
 
 ## SightGeometryFeeder
 
@@ -1753,8 +1967,11 @@ Ticks since the last check (capped at `max_gain_ticks`) make the checking rate n
 ### Functions
 
 - `get_range() -> float`: Its `sight_range`.
+- `batch_kind() -> int`: `AISenseBase.BatchKind.SIGHT` for a SightSense itself; `AISenseBase.BatchKind.NONE` for a subclass.
+- `batch_settings() -> PackedFloat64Array`: Its settings in the sensing job's order, for the AI batcher's call ([`AISenseBatch`](#aisensebatch)), as a pass reads them.
+- `eye_yaw() -> float`: Which way the eyes face now, as a yaw (a refresh's, for the AI batcher's call): the player's look, else where the AI was told to look, else the body's.
 - `full_pass(candidates: Pawn[], tick: int) -> void`: Checks every candidate here, with this sense's rule, and hands memory what it saw.
-- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would. AISensingManager calls it.
+- `full_pass_prepared(job: Object, tick: int) -> void`: The full pass with the sensing job's result: the job found the candidates, how visible each is and (against SightGeometry) the line of sight, on a worker thread; this casts any rays it couldn't and hands memory what it saw, the same as full_pass would. AISensingManager calls it. Memory's C++ half does the whole pass (`AIMemory.apply_sight()`); this is its GDScript twin.
 - `ask_job(job: Object, reach: float, max_candidates: int) -> void`: Asks the sensing job for next tick's full pass, with where the eyes face now and this sense's settings.
 - `refresh(tick: int) -> void`: Only the current target, one ray. Refreshing every remembered entity costs more than the full passes in a crowd (measured with ai_stress), and keeping a tracked target fresh is what the refresh is for.
 - `visibility_of(target: Pawn) -> float`: How strongly this pawn would see the target now, before line of sight and the time factor: distance × angle × detectability. 0 when it's out of range or outside the periphery. Public so tests and debug readouts can show it.
@@ -1782,6 +1999,7 @@ Design: pawn spec 10.6 and 16.5; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "State
 
 ### Functions
 
+- `describe() -> Dictionary`: Its conditions as data (AICondition.describe(), with its salt for chance rolls), so C++ checks them; "never" with none or an empty entry, as `prerequisites_met()` never holds then. Asked instead for a script extending this one, or a condition C++ doesn't read.
 - `prerequisites_met(context: AIManager) -> bool`
 
 ## AIIdleState
@@ -1795,3 +2013,4 @@ It has the lowest priority and catches every case the other states don't. Every 
 ### Functions
 
 - `prerequisites_met(_context: AIManager) -> bool`
+- `describe() -> Dictionary`: Always fits, as data; a script extending this one is asked instead, as it may check more.

@@ -13,8 +13,10 @@
 ## row's [code]last_known[/code]. A number column reads faded; a ticks column reads as ticks since it was written, counted at 60 a
 ## second like every AI timing ([constant FAR] if never); a flag as 1 or 0; an entity column as its entity number. Nothing to read
 ## (no target, no rows, no such column) gives [constant FAR] for distances and ticks, else 0. [code]self/action_ready/<action>[/code]
-## is the same as [code]action_ready/<action>[/code]. Selectors are worked out here, in GDScript; the C++ decider asks for the ones its
-## conditions read, as it does a group's nearest point. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
+## is the same as [code]action_ready/<action>[/code]. The C++ decider reads selectors itself, from the same C++ fact tables
+## (memory and blackboard), step for step as [code]_selector_value[/code] here, its twin: a change goes in both
+## (native/src/ai_decider.cpp, selector_value). It asks GDScript only for a selector naming a shared table, or when a table is the
+## GDScript twin. Design: scaling spec 6.2; docs/pawn/MEMORY_AND_SENSES_PROPOSAL.md, "Selectors".
 ## [codeblock]
 ## pawn.ai.inputs.set_input(&"morale", 0.4)
 ## pawn.ai.inputs.value_of(AIInputs.TARGET_DISTANCE)
@@ -99,14 +101,22 @@ const GROUP_LOOK_AGAIN_TICKS := 120
 var values := PackedFloat64Array()
 ## Goes up by one whenever a kept input (a game's own) is written, so the C++ decider copies them again ([AIDeciderBridge]).
 var kept_version := 0
+## Goes up by one each time [method action_ready] asks the AbilityManager again, so the C++ decider's readiness column
+## ([method AIDeciderBridge.write_readiness]) is looked at again only then, or when the readiness_version moves.
+var ready_answers := 0
 
 var _context: AIManager = null
 var _decision := 0 # counts decisions; a worked-out value is fresh while its stamp matches
 var _tick := 0 # the tick of the decision under way
 var _stamps := PackedInt32Array() # per slot, the decision it was last worked out for
+var _kept_for_tick := -1 # keep_for_decision's tick: the next begin_decision on it keeps the values; -1: none
+var _kept_tags_version := -1 # the owned tags' version then
 var _group_point := {} # group -> the nearest node found
 var _group_looked_tick := {} # group -> the tick it was last looked for
 var _ready_version := {} # action -> the AbilityManager's readiness_version when last asked
+var _slot_table := PackedInt64Array() # per selector slot, the table (instance id) its column was found in; 0: not yet
+var _slot_column := PackedInt32Array() # per selector slot, its column in that table
+var _slot_nothing := PackedFloat64Array() # per selector slot, the value when there's nothing to read (FAR or 0)
 
 
 func _init(context: AIManager = null) -> void:
@@ -193,6 +203,15 @@ static func kinds() -> PackedInt32Array:
 	return _kinds.duplicate()
 
 
+## Every slot's selector, for the C++ decider: what it reads ([enum Selects], -1 for a slot that isn't a selector), its column's
+## name, and 1 where it names a shared table. [code][selects, columns, shared_source][/code].
+static func selector_slots() -> Array:
+	var shared_source := PackedByteArray()
+	for source in _sources:
+		shared_source.append(1 if source != &"" else 0)
+	return [_selects.duplicate(), _columns.duplicate(), shared_source]
+
+
 ## True if the slot's input is a time in ticks.
 static func is_ticks(slot: int) -> bool:
 	return slot >= 0 and slot < _in_ticks.size() and _in_ticks[slot] == 1
@@ -225,6 +244,8 @@ func set_slot(slot: int, amount: float) -> void:
 	values[slot] = amount
 	if _kinds[slot] == Kind.KEPT:
 		kept_version += 1
+		if _context:
+			_context.mark_facts_dirty()
 
 
 ## The value in a slot, working out a built-in one if it hasn't been yet this decision.
@@ -245,10 +266,29 @@ func value_of(input_name: StringName) -> float:
 	return value(slot_of(input_name))
 
 
-## Starts a decision: built-in inputs are worked out again when next read.
+## Starts a decision: built-in inputs are worked out again when next read. After [method keep_for_decision] on this tick, with the
+## pawn's owned tags unchanged since, the values already worked out are kept instead.
 func begin_decision(tick: int) -> void:
+	var keep := _kept_for_tick == tick and _owned_tags_version() == _kept_tags_version
+	_kept_for_tick = -1
+	if keep:
+		return
 	_decision += 1
 	_tick = tick
+
+
+## The state update calls this when it changed nothing: the decision that follows on this tick reads the same memory, target and
+## blackboard, so it keeps the inputs the states worked out (the target's certainty and last sighting, asked by both) rather than
+## working them out twice. A change of the owned tags in between (a modifier's granted tag) still starts afresh, since whether an
+## action is ready reads them.
+func keep_for_decision(tick: int) -> void:
+	_kept_for_tick = tick
+	_kept_tags_version = _owned_tags_version()
+
+
+func _owned_tags_version() -> int:
+	var pawn := _context.pawn if _context else null
+	return pawn.owned_tags.version if pawn and pawn.owned_tags else 0
 
 
 ## Works out every listed slot now, for something that needs them all (a decision record, shadow mode).
@@ -319,16 +359,35 @@ static func _parse_selector(text: String) -> Array:
 
 func _selector_value(slot: int, tick: int) -> float:
 	var selects := _selects[slot]
-	var column_name := _columns[slot]
-	var table := _table_for(selects, _sources[slot])
-	var distance := column_name == DISTANCE
-	var column: int = table.column_index(AIMemory.LAST_KNOWN if distance else column_name) if table else -1
-	if column < 0:
+	var source := _sources[slot]
+	var table := _table_for(selects, source)
+	var distance := _columns[slot] == DISTANCE
+	if table == null:
 		return FAR if distance else 0.0
-	var nothing := FAR if distance or table.get_column(column).type == AIFactColumn.Type.TICKS else 0.0
+	# The column and the "nothing to read" value, found once per table: a table's columns are only ever added, so an index found stays
+	# right. One not there yet isn't kept, as a later write can add it. These were most of a selector's cost (two calls into the C++
+	# table, one of them making a column resource to read its type), asked tens of times a tick.
+	var table_id := table.get_instance_id()
+	var column: int
+	var nothing: float
+	if _slot_table[slot] == table_id:
+		column = _slot_column[slot]
+		nothing = _slot_nothing[slot]
+	else:
+		column = table.column_index(AIMemory.LAST_KNOWN if distance else _columns[slot])
+		if column < 0:
+			return FAR if distance else 0.0
+		nothing = FAR if distance or table.get_column(column).type == AIFactColumn.Type.TICKS else 0.0
+		_slot_table[slot] = table_id
+		_slot_column[slot] = column
+		_slot_nothing[slot] = nothing
 	if selects == Selects.COUNT:
 		return float(_count_rows(table, column, distance, tick))
-	var row := _pick_row(selects, table, column, distance, tick)
+	var row: int
+	if selects == Selects.TARGET and source == &"":
+		row = _context.current_target_index() # the target's row in the AI's own memory, found once a tick and shared by every input
+	else:
+		row = _pick_row(selects, table, column, distance, tick)
 	return _read(table, row, column, distance, tick) if row >= 0 else nothing
 
 
@@ -433,6 +492,9 @@ func _grow(count: int) -> void:
 	if values.size() < count:
 		values.resize(count)
 		_stamps.resize(count)
+		_slot_table.resize(count)
+		_slot_column.resize(count)
+		_slot_nothing.resize(count)
 
 
 ## The group's nearest node (null if none), kept for 2 seconds while it exists. Go To Point walks to it.
@@ -447,6 +509,17 @@ func nearest_in_group(group: StringName, tick: int) -> Node3D:
 		_group_point[group] = point
 		_group_looked_tick[group] = tick
 	return point
+
+
+## [method action_ready]'s answer if it's known without asking the AbilityManager: 1 or 0 while the one kept is still current (its
+## readiness_version hasn't moved since, and the action's readiness doesn't follow the body); -1 otherwise. For the C++ decider's
+## readiness column: what's known goes in, the rest is asked as the walk reaches it, so nothing is asked that wouldn't be.
+func known_action_ready(action: StringName, abilities: AbilityManager) -> int:
+	var version: Variant = _ready_version.get(action)
+	if version == null or version != abilities.readiness_version or abilities.ready_follows_body(action):
+		return -1
+	var known: Variant = _ready_slot_of.get(action)
+	return 1 if known != null and values[known] > 0.5 else 0
 
 
 ## True if pressing the action could start an ability. Asks the AbilityManager again only after its readiness_version moved on, or
@@ -467,6 +540,7 @@ func action_ready(action: StringName) -> bool:
 	if version != abilities.readiness_version or abilities.ready_follows_body(action):
 		values[slot] = 1.0 if abilities.can_start(action) else 0.0
 		_ready_version[action] = abilities.readiness_version
+		ready_answers += 1
 	return values[slot] > 0.5
 
 

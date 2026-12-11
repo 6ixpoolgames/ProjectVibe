@@ -614,10 +614,76 @@ int64_t AIFactTable::run_query(const PackedInt32Array &filter_columns, const Pac
 		const PackedInt32Array &filter_or_columns, const PackedInt32Array &term_columns, const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights,
 		const PackedFloat64Array &term_ranges, int64_t position_column, const Vector3 &from, int64_t current, double switch_margin,
 		int64_t tick) const {
+	QuerySettings settings;
+	settings.filters = int(std::min(filter_columns.size(), filter_at_least.size()));
+	settings.filter_columns = filter_columns.ptr();
+	settings.filter_at_least = filter_at_least.ptr();
+	settings.filter_or_columns = filter_or_columns.ptr();
+	settings.filter_or_count = int(filter_or_columns.size());
+	settings.terms = int(std::min({ term_columns.size(), term_kinds.size(), term_weights.size(), term_ranges.size() }));
+	settings.term_columns = term_columns.ptr();
+	settings.term_kinds = term_kinds.ptr();
+	settings.term_weights = term_weights.ptr();
+	settings.term_ranges = term_ranges.ptr();
+	settings.position_column = position_column;
+	return best_row(settings, from, current, switch_margin, tick);
+}
+
+int64_t AIFactTable::run_query_and_write(const Array &filter_names, const PackedFloat64Array &filter_at_least, const Array &filter_or_names,
+		const Array &term_names, const PackedInt32Array &term_kinds, const PackedFloat64Array &term_weights, const PackedFloat64Array &term_ranges,
+		const StringName &position_name, const Vector3 &from, int64_t current, double switch_margin, int64_t tick, Object *blackboard,
+		int64_t blackboard_row, const StringName &writes, const StringName &writes_position) {
+	// A query has a handful of filters and terms: their column numbers on the stack, looked up by name here (a hash lookup each)
+	// rather than by GDScript calling column_index once per name, which was a third of the target selector's time.
+	constexpr int MOST = 16;
+	const int filters = int(std::min({ filter_names.size(), filter_at_least.size(), filter_or_names.size() }));
+	const int terms = int(std::min({ term_names.size(), term_kinds.size(), term_weights.size(), term_ranges.size() }));
+	ERR_FAIL_COND_V_MSG(filters > MOST || terms > MOST, -1, "AIFactTable.run_query_and_write: more than 16 filters or terms; use run_query.");
+	const int64_t where = column_index(position_name);
+	int32_t filter_columns[MOST];
+	int32_t or_columns[MOST];
+	int32_t term_columns[MOST];
+	for (int i = 0; i < filters; ++i) {
+		filter_columns[i] = int32_t(column_index(filter_names[i]));
+		const StringName or_name = filter_or_names[i];
+		or_columns[i] = or_name == StringName() ? -1 : int32_t(column_index(or_name));
+	}
+	for (int i = 0; i < terms; ++i) {
+		// A distance or nearness term reads the position column (AIQuery.run does the same).
+		term_columns[i] = term_kinds[i] == TERM_COLUMN ? int32_t(column_index(term_names[i])) : int32_t(where);
+	}
+	QuerySettings settings;
+	settings.filters = filters;
+	settings.filter_columns = filter_columns;
+	settings.filter_at_least = filter_at_least.ptr();
+	settings.filter_or_columns = or_columns;
+	settings.filter_or_count = filters;
+	settings.terms = terms;
+	settings.term_columns = term_columns;
+	settings.term_kinds = term_kinds.ptr();
+	settings.term_weights = term_weights.ptr();
+	settings.term_ranges = term_ranges.ptr();
+	settings.position_column = where;
+	const int64_t row = best_row(settings, from, current, switch_margin, tick);
+	// AIQuery.write_result's writes, in its order (the columns are made in the same order on both twins).
+	if (blackboard == nullptr || writes == StringName()) {
+		return row;
+	}
+	AIFactTable *board = Object::cast_to<AIFactTable>(blackboard);
+	ERR_FAIL_NULL_V_MSG(board, row, "AIFactTable.run_query_and_write: the blackboard isn't an AIFactTable; nothing written.");
+	board->write_entity(blackboard_row, board->ensure_column(writes, ENTITY), row >= 0 ? _entities[size_t(row)] : -1);
+	if (row >= 0 && where >= 0) {
+		board->write_position(blackboard_row, board->ensure_column(writes_position, POSITION), position_at(row, where));
+	}
+	return row;
+}
+
+int64_t AIFactTable::best_row(const QuerySettings &settings, const Vector3 &from, int64_t current, double switch_margin, int64_t tick) const {
 	constexpr double EPSILON = 0.000001;
+	const int64_t position_column = settings.position_column;
 	const bool has_position = position_column >= 0 && position_column < int64_t(_columns.size()) && _columns[size_t(position_column)].type == POSITION;
-	const int64_t filters = std::min(filter_columns.size(), filter_at_least.size());
-	const int64_t terms = std::min({ term_columns.size(), term_kinds.size(), term_weights.size(), term_ranges.size() });
+	const int filters = settings.filters;
+	const int terms = settings.terms;
 	int64_t best = -1;
 	double best_score = -INFINITY;
 	double best_distance = INFINITY;
@@ -629,15 +695,15 @@ int64_t AIFactTable::run_query(const PackedInt32Array &filter_columns, const Pac
 			continue; // its entity is gone
 		}
 		bool passes = true;
-		for (int64_t i = 0; i < filters && passes; ++i) {
-			const int32_t column = filter_columns[i];
+		for (int i = 0; i < filters && passes; ++i) {
+			const int32_t column = settings.filter_columns[i];
 			if (column == -2) {
 				continue; // an empty filter
 			}
-			passes = column >= 0 && column < int32_t(_columns.size()) && read_as_number(row, column, tick) >= filter_at_least[i];
-			const int32_t or_column = i < filter_or_columns.size() ? filter_or_columns[i] : -1;
+			passes = column >= 0 && column < int32_t(_columns.size()) && read_as_number(row, column, tick) >= settings.filter_at_least[i];
+			const int32_t or_column = i < settings.filter_or_count ? settings.filter_or_columns[i] : -1;
 			if (!passes && or_column >= 0 && or_column < int32_t(_columns.size())) {
-				passes = read_as_number(row, or_column, tick) >= filter_at_least[i];
+				passes = read_as_number(row, or_column, tick) >= settings.filter_at_least[i];
 			}
 		}
 		if (!passes) {
@@ -650,24 +716,25 @@ int64_t AIFactTable::run_query(const PackedInt32Array &filter_columns, const Pac
 			distance = double(Vector2(real_t(double(at.x) - double(from.x)), real_t(double(at.z) - double(from.z))).length());
 		}
 		double score = 0.0;
-		for (int64_t i = 0; i < terms; ++i) {
-			const int32_t column = term_columns[i];
+		for (int i = 0; i < terms; ++i) {
+			const int32_t column = settings.term_columns[i];
 			if (column < 0 || column >= int32_t(_columns.size())) {
 				continue;
 			}
 			double value = 0.0;
-			switch (term_kinds[i]) {
+			const double range = settings.term_ranges[i];
+			switch (settings.term_kinds[i]) {
 				case TERM_DISTANCE:
 					value = distance;
 					break;
 				case TERM_NEARNESS:
-					value = term_ranges[i] > 0.0 ? 1.0 - clamp_like_godot(distance / term_ranges[i], 0.0, 1.0) : (distance <= 0.0 ? 1.0 : 0.0);
+					value = range > 0.0 ? 1.0 - clamp_like_godot(distance / range, 0.0, 1.0) : (distance <= 0.0 ? 1.0 : 0.0);
 					break;
 				default:
 					value = read_as_number(row, column, tick);
 					break;
 			}
-			score += term_weights[i] * value;
+			score += settings.term_weights[i] * value;
 		}
 		const int64_t entity = _entities[size_t(row)];
 		if (entity == current) {
@@ -786,4 +853,7 @@ void AIFactTable::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("value_at", "row", "column", "tick"), &AIFactTable::value_at);
 	ClassDB::bind_method(D_METHOD("run_query", "filter_columns", "filter_at_least", "filter_or_columns", "term_columns", "term_kinds", "term_weights", "term_ranges",
 			"position_column", "from", "current", "switch_margin", "tick"), &AIFactTable::run_query);
+	ClassDB::bind_method(D_METHOD("run_query_and_write", "filter_names", "filter_at_least", "filter_or_names", "term_names", "term_kinds", "term_weights",
+			"term_ranges", "position_name", "from", "current", "switch_margin", "tick", "blackboard", "blackboard_row", "writes", "writes_position"),
+			&AIFactTable::run_query_and_write);
 }

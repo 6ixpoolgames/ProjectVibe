@@ -24,6 +24,24 @@ func _ready() -> void:
 	_salt = hash(String(name))
 
 
+## Its conditions as data (AICondition.describe(), with its salt for chance rolls), so C++ checks them; "never" with none or an empty
+## entry, as [method prerequisites_met] never holds then. Asked instead for a script extending this one, or a condition C++ doesn't read.
+func describe() -> Dictionary:
+	if get_script() != AIConditionState:
+		return super()
+	var described: Array = []
+	for condition in conditions:
+		if condition == null:
+			return {"kind": "never"}
+		var entry := condition.describe()
+		if not AICondition.cpp_reads(entry):
+			return super()
+		described.append(entry)
+	if described.is_empty():
+		return {"kind": "never"}
+	return {"kind": "conditions", "conditions": described, "salt": _salt}
+
+
 func prerequisites_met(context: AIManager) -> bool:
 	if conditions.is_empty() or context == null:
 		return false

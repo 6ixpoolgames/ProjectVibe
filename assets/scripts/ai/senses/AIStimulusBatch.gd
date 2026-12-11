@@ -79,16 +79,20 @@ func is_empty() -> bool:
 
 ## Empties it for the next pass.
 func clear() -> void:
-	entities.clear()
-	instance_ids.clear()
-	awareness_gains.clear()
-	certainty_gains.clear()
-	positions.clear()
-	precisions.clear()
-	seen.clear()
-	labels.clear()
-	hostility_gains.clear()
-	teams.clear()
-	team_known.clear()
-	missed.clear()
-	missed_instance_ids.clear()
+	# Only the half in use: add() fills every stimulus array together and add_miss() both miss arrays, so each half's first array says
+	# whether it holds anything. A sight refresh fills one half, and this runs for every sense pass.
+	if not entities.is_empty():
+		entities.clear()
+		instance_ids.clear()
+		awareness_gains.clear()
+		certainty_gains.clear()
+		positions.clear()
+		precisions.clear()
+		seen.clear()
+		labels.clear()
+		hostility_gains.clear()
+		teams.clear()
+		team_known.clear()
+	if not missed.is_empty():
+		missed.clear()
+		missed_instance_ids.clear()

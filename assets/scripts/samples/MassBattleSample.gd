@@ -131,6 +131,12 @@ func _ready() -> void:
 			TickDriver.load_step_override = 1
 		elif argument.begins_with("--ranged-share="): # Claude 2026-11-23
 			ranged_share = float(argument.trim_prefix("--ranged-share="))
+		# Claude 2026-12-08 (spawn spikes): the spawn manager's dials, for comparing (setup_window_ticks 0 and max_spawns_per_tick 4 play
+		# as before the setup queue, so a replay recorded that way matches an older one).
+		elif argument.begins_with("--spawn-setup-window=") and GameMode.spawn_manager:
+			GameMode.spawn_manager.setup_window_ticks = int(argument.trim_prefix("--spawn-setup-window="))
+		elif argument.begins_with("--max-spawns-per-tick=") and GameMode.spawn_manager:
+			GameMode.spawn_manager.max_spawns_per_tick = int(argument.trim_prefix("--max-spawns-per-tick="))
 	starts_with_loading = true # Claude 2026-12-03: offline, behind a loading screen (ArenaSample._start_match_loading)
 	guards_overload = true # Claude 2026-12-03: online, holds for a moment when the server can't keep up (ArenaSample._start_overload_guard)
 	if quit_after_ticks > 0:

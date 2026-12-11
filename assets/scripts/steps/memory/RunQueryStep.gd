@@ -30,8 +30,7 @@ func enter() -> void:
 		var column: int = context.blackboard.column_index(query.writes)
 		if column >= 0:
 			current = context.blackboard.entity_value_at(AIManager.BLACKBOARD_ROW, column)
-	result_row = query.run(context, context.current_tick, current)
-	query.write_result(context, result_row, context.current_tick)
+	result_row = query.run_and_write(context, context.current_tick, current)
 
 
 func tick(_dt: float) -> Status:

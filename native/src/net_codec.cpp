@@ -2,6 +2,7 @@
 // NetCodec: snapshot encoding in C++. Described in net_codec.h. Every rule here copies assets/scripts/netcode/NetPackets.gd,
 // and tests/net_codec_selftest fails if the two ever give different bytes or values. Change them together.
 #include "net_codec.h"
+#include "net_pack.h"
 #include "state_store.h"
 
 #include <godot_cpp/core/class_db.hpp>
@@ -10,6 +11,7 @@
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -48,6 +50,9 @@ enum Tag : uint8_t {
 	TAG_INT_ARRAY_PATCH,
 	// An int array whole, each number a zigzagged variable-length int.
 	TAG_INT_ARRAY,
+	// A millimetre vector's change in centimetre steps (ENC_DRAWN_CM), read back as millimetre steps (ten times).
+	TAG_VECTOR3I_CM_8,
+	TAG_VECTOR3I_CM_16,
 };
 
 bool fits_section(const Array &value);
@@ -61,7 +66,7 @@ bool is_int_patch(const Variant &value);
 // shared with StateStore.
 using namespace state_encoding;
 
-const int64_t PROTOCOL_VERSION = 11; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
+const int64_t PROTOCOL_VERSION = 14; // the same as NetPackets.PROTOCOL_VERSION: bump both when the format changes
 const int64_t WORLD_ENTRY_SIZE = 8; // the same as NetPackets.WORLD_ENTRY_SIZE
 const int64_t MAX_LIST_SIZE = 255;
 const int64_t INT24_LIMIT = 8388607;
@@ -73,6 +78,7 @@ const int64_t VARINT_MAX_BYTES = 9; // NetPackets.VARINT_MAX_BYTES
 const int64_t DELTA_ID_BIT = int64_t(1) << 31;
 const int64_t MAX_DELTA_MASKS = 9;
 const int64_t FROM_OTHER = 128; // in a delta's mask-count byte: its baseline is another entity's (NetPackets._FROM_OTHER)
+const int64_t OWN_BACK = 64; // in a delta's mask-count byte: its own ticks back follows, not the part's common one (NetPackets._OWN_BACK)
 const int64_t DELTA_MASK_BITS = 30;
 const uint64_t HAS_DELTA = 1;
 const uint64_t HAS_SYNC = 2;
@@ -381,6 +387,38 @@ void NetCodec::write_value(const Variant &value, int encoding) {
 				return;
 			}
 			break;
+		case ENC_DRAWN_CM:
+			if (type == Variant::VECTOR3) {
+				const Vector3 v = value;
+				if (in_step_range(v, CM)) {
+					// Rounded as its changes are (steps_of: halves up), not as vector3_cm's own (halves away from zero): a millimetre
+					// value is often an exact half centimetre, and the two would leave the client a centimetre off.
+					put_u8(TAG_VECTOR3_CM);
+					put_int24(steps_of(v.x, CM));
+					put_int24(steps_of(v.y, CM));
+					put_int24(steps_of(v.z, CM));
+				} else {
+					put_vector3(TAG_VECTOR3_CM, v, CM);
+				}
+				return;
+			}
+			if (type == Variant::VECTOR3I) { // a change in centimetre steps (delta_state keeps it within 16 bits an axis)
+				const Vector3i v = value;
+				const int64_t biggest = std::max(std::max(std::llabs(int64_t(v.x)), std::llabs(int64_t(v.y))), std::llabs(int64_t(v.z)));
+				if (biggest <= 127) {
+					put_u8(TAG_VECTOR3I_CM_8);
+					put_u8((uint8_t)(int8_t)v.x);
+					put_u8((uint8_t)(int8_t)v.y);
+					put_u8((uint8_t)(int8_t)v.z);
+				} else {
+					put_u8(TAG_VECTOR3I_CM_16);
+					put_u16((uint16_t)(int16_t)v.x);
+					put_u16((uint16_t)(int16_t)v.y);
+					put_u16((uint16_t)(int16_t)v.z);
+				}
+				return;
+			}
+			break;
 		case ENC_VECTOR2_MM:
 			if (type == Variant::VECTOR2) {
 				const Vector2 v = value;
@@ -602,6 +640,8 @@ bool NetCodec::read_int_patch(Variant &out) {
 
 void NetCodec::begin_write() {
 	m_written.clear(); // keeps its memory, so later packets don't allocate
+	m_previous_id = 0;
+	m_common_back = 0;
 }
 
 void NetCodec::write_u32(int64_t value) {
@@ -616,8 +656,17 @@ void NetCodec::write_list(const Array &values, const Array &encodings) {
 	}
 }
 
-PackedByteArray NetCodec::write_world(const Array &entries) {
+PackedByteArray NetCodec::write_world(const Array &entries, int64_t common_back) {
 	begin_write();
+	int64_t previous = 0;
+	for (int64_t at = 0; at + WORLD_ENTRY_SIZE <= entries.size(); at += WORLD_ENTRY_SIZE) {
+		const int64_t raw = int64_t(entries[at]) & 0x7FFFFFFF;
+		if (raw < previous) {
+			return PackedByteArray(); // ids as gaps need them ascending
+		}
+		previous = raw;
+	}
+	m_common_back = common_back;
 	for (int64_t at = 0; at + WORLD_ENTRY_SIZE <= entries.size(); at += WORLD_ENTRY_SIZE) {
 		write_entity(entries[at], entries[at + 1], entries[at + 2], entries[at + 3], entries[at + 4], entries[at + 5], entries[at + 6],
 				entries[at + 7]);
@@ -630,7 +679,9 @@ void NetCodec::write_entity(int64_t id, const Array &state, const Array &state_e
 	const bool delta = (id & DELTA_ID_BIT) != 0;
 	const uint64_t flags = (delta ? HAS_DELTA : 0) | (sync.is_empty() ? 0 : HAS_SYNC) | (input.is_empty() ? 0 : HAS_INPUT) |
 			(custom.is_empty() ? 0 : HAS_CUSTOM);
-	put_varint((uint64_t(id & 0x7FFFFFFF) << 4) | flags);
+	const int64_t raw = id & 0x7FFFFFFF;
+	put_varint((uint64_t(raw - m_previous_id) << 4) | flags);
+	m_previous_id = raw;
 	if (delta) {
 		write_delta_state(state, state_encodings);
 	} else {
@@ -651,7 +702,8 @@ void NetCodec::write_entity(int64_t id, const Array &state, const Array &state_e
 void NetCodec::write_delta_state(const Array &values, const Array &encodings) {
 	const int64_t masks = delta_mask_count(values);
 	const bool from_other = masks > 0 && values[0].get_type() == Variant::VECTOR2I;
-	put_u8((uint8_t)(masks | (from_other ? FROM_OTHER : 0)));
+	const bool own_back = masks > 0 && !from_other && (m_common_back <= 0 || int64_t(values[0]) != m_common_back); // 0: no common one
+	put_u8((uint8_t)(masks | (from_other ? FROM_OTHER : 0) | (own_back ? OWN_BACK : 0)));
 	if (masks == 0) {
 		write_list(values, encodings);
 		return;
@@ -660,7 +712,7 @@ void NetCodec::write_delta_state(const Array &values, const Array &encodings) {
 		const Vector2i pair = values[0];
 		put_varint(uint64_t(pair.x));
 		put_varint(uint64_t(pair.y));
-	} else {
+	} else if (own_back) {
 		put_varint(uint64_t(int64_t(values[0])));
 	}
 	for (int64_t m = 0; m < masks; ++m) {
@@ -832,6 +884,24 @@ bool NetCodec::read_value(Variant &out) {
 			std::memcpy(axes, m_read + m_read_at, 6);
 			m_read_at += 6;
 			out = Vector3i(axes[0], axes[1], axes[2]);
+			return true;
+		}
+		case TAG_VECTOR3I_CM_8: { // centimetre steps, read as millimetre steps
+			if (get_available_bytes() < 3) {
+				return false;
+			}
+			out = Vector3i((int8_t)m_read[m_read_at], (int8_t)m_read[m_read_at + 1], (int8_t)m_read[m_read_at + 2]) * 10;
+			m_read_at += 3;
+			return true;
+		}
+		case TAG_VECTOR3I_CM_16: {
+			if (get_available_bytes() < 6) {
+				return false;
+			}
+			int16_t axes[3];
+			std::memcpy(axes, m_read + m_read_at, 6);
+			m_read_at += 6;
+			out = Vector3i(axes[0], axes[1], axes[2]) * 10;
 			return true;
 		}
 		case TAG_INT_ARRAY_PATCH:
@@ -1024,7 +1094,7 @@ bool NetCodec::get_varint(uint64_t &out) {
 	return false;
 }
 
-bool NetCodec::read_delta_state(Array &out) {
+bool NetCodec::read_delta_state(Array &out, int64_t common_back) {
 	if (get_available_bytes() < 1) {
 		return false;
 	}
@@ -1033,12 +1103,19 @@ bool NetCodec::read_delta_state(Array &out) {
 	if (count_byte == 0) {
 		return read_list_into(out);
 	}
-	const int64_t masks = count_byte & ~FROM_OTHER;
-	if (masks == 0 || masks > MAX_DELTA_MASKS) {
+	const int64_t masks = count_byte & ~(FROM_OTHER | OWN_BACK);
+	if (masks == 0 || masks > MAX_DELTA_MASKS || ((count_byte & FROM_OTHER) && (count_byte & OWN_BACK))) {
 		return false;
 	}
-	uint64_t ticks_back = 0;
-	if (!get_varint(ticks_back) || ticks_back > 0x7FFFFFFF) {
+	uint64_t ticks_back = uint64_t(common_back < 0 ? 0 : common_back);
+	if (count_byte & (FROM_OTHER | OWN_BACK)) {
+		if (!get_varint(ticks_back)) {
+			return false;
+		}
+	} else if (common_back < 1) {
+		return false; // no common ticks back in this part: a delta carries its own
+	}
+	if (ticks_back > 0x7FFFFFFF) {
 		return false;
 	}
 	out.clear();
@@ -1073,7 +1150,7 @@ bool NetCodec::read_delta_state(Array &out) {
 	return true;
 }
 
-Variant NetCodec::read_world(const PackedByteArray &bytes, int64_t start, int64_t count) {
+Variant NetCodec::read_world(const PackedByteArray &bytes, int64_t start, int64_t count, int64_t common_back) {
 	begin_read(bytes);
 	// An entity takes at least 2 bytes, so a forged count can't ask for a huge list here.
 	if (start < 0 || start > m_read_size || count < 0 || count > (m_read_size - start) / 2) {
@@ -1082,17 +1159,19 @@ Variant NetCodec::read_world(const PackedByteArray &bytes, int64_t start, int64_
 	m_read_at = start;
 	Array out;
 	out.resize(count);
+	int64_t previous = 0;
 	for (int64_t i = 0; i < count; i++) {
 		uint64_t head = 0;
-		if (!get_varint(head) || (head >> 4) > 0x7FFFFFFF) {
+		if (!get_varint(head) || (head >> 4) > 0x7FFFFFFF || previous + int64_t(head >> 4) > 0x7FFFFFFF) {
 			return Variant();
 		}
-		int64_t id = int64_t(head >> 4);
+		int64_t id = previous + int64_t(head >> 4);
+		previous = id;
 		Array state, sync, input, custom;
 		bool read = true;
 		if (head & HAS_DELTA) {
 			id |= DELTA_ID_BIT;
-			read = read_delta_state(state);
+			read = read_delta_state(state, common_back);
 		} else {
 			read = read_list_into(state);
 		}
@@ -1368,6 +1447,25 @@ Array record_patch(const Array &now, const Array &then) {
 
 // See the header. The same as NetworkSession.delta_state_lists in GDScript, which costs the host about 0.4 ms a tick more at
 // 154 pawns.
+// True if a and b go over the wire as the same value: centimetre vectors with the same steps, byte angles with the same step. Such a
+// change isn't sent; the server works out every change from its own values in those steps, so nothing builds up. Twin of
+// NetDeltas.same_on_the_wire.
+static bool same_on_the_wire(const Variant &a, const Variant &b, int encoding) {
+	if ((encoding == ENC_VECTOR3_CM || encoding == ENC_DRAWN_CM) && a.get_type() == Variant::VECTOR3 && b.get_type() == Variant::VECTOR3) {
+		const Vector3 u = a;
+		const Vector3 v = b;
+		return in_step_range(u, CM) && in_step_range(v, CM) && steps_of(u.x, CM) == steps_of(v.x, CM) && steps_of(u.y, CM) == steps_of(v.y, CM) &&
+				steps_of(u.z, CM) == steps_of(v.z, CM);
+	}
+	if (encoding == ENC_ANGLE_BYTE && a.get_type() == Variant::FLOAT && b.get_type() == Variant::FLOAT) {
+		const auto byte_steps = [](double angle) {
+			return wrap_steps(engine_roundi(engine_wrapf(angle, -PI_VALUE, PI_VALUE) / BYTE_STEP), 128);
+		};
+		return byte_steps(double(a)) == byte_steps(double(b));
+	}
+	return false;
+}
+
 Array NetCodec::delta_state(const Array &now, const Array &then, const Array &encodings, int64_t ticks_back, int64_t mask_bits,
 		const PackedInt32Array &hidden) const {
 	Array result;
@@ -1394,6 +1492,9 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 		const Variant &b = then[i];
 		if (skip[size_t(i)] || (a.get_type() == b.get_type() && a == b)) {
 			continue;
+		}
+		if (same_on_the_wire(a, b, i < encodings.size() ? encoding_id(encodings[i]) : ENC_RAW)) {
+			continue; // a change finer than its encoding carries: the client holds the same value either way
 		}
 		masks[size_t(i / mask_bits)] |= int64_t(1) << (i % mask_bits);
 		changed.push_back(i);
@@ -1431,7 +1532,7 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 		// A vector kept in steps (millimetres or centimetres): its change from the baseline in steps, 1 or 2 bytes an axis instead of 3.
 		if (value.get_type() == Variant::VECTOR3 && before.get_type() == Variant::VECTOR3) {
 			const int encoding = i < encodings.size() ? encoding_id(encodings[i]) : ENC_RAW;
-			const double step = (encoding == ENC_VECTOR3_MM || encoding == ENC_AUTO) ? MM : (encoding == ENC_VECTOR3_CM ? CM : 0.0);
+			const double step = (encoding == ENC_VECTOR3_MM || encoding == ENC_AUTO) ? MM : ((encoding == ENC_VECTOR3_CM || encoding == ENC_DRAWN_CM) ? CM : 0.0);
 			const Vector3 a = value;
 			const Vector3 b = before;
 			if (step > 0.0 && in_step_range(a, step) && in_step_range(b, step)) {
@@ -1440,7 +1541,8 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 				const int64_t dz = steps_of(a.z, step) - steps_of(b.z, step);
 				if (std::abs(dx) <= 32767 && std::abs(dy) <= 32767 && std::abs(dz) <= 32767) {
 					values[at] = Vector3i(int32_t(dx), int32_t(dy), int32_t(dz));
-					codes[at++] = raw;
+					// Centimetre steps of a millimetre entry get their own tags, which read back as millimetre steps.
+					codes[at++] = encoding == ENC_DRAWN_CM ? encodings[i] : Variant(raw);
 					continue;
 				}
 			}
@@ -1456,28 +1558,47 @@ Array NetCodec::delta_state(const Array &now, const Array &then, const Array &en
 Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
 		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras, int64_t baseline_entity_id,
 		int64_t baseline_handle) {
-	const bool from_other = baseline_handle >= 0;
 	Array result;
-	StateStore *states = Object::cast_to<StateStore>(store);
-	if (states == nullptr || extras.size() < 5) {
+	std::vector<uint8_t> bytes;
+	bool unchanged = false;
+	if (!encode_entity_into(store, handle, tick, baseline, entity_id, delta_id_bit, mask_bits, hidden, state_encodings, extras,
+				baseline_entity_id, baseline_handle, bytes, unchanged)) {
 		return result; // the GDScript store (--gdscript-store): GDScript encodes
 	}
-	// Plain Arrays over the held rows: each Variant is shared, not copied (a held value is never changed in place), so this costs a
-	// pointer per entry, where get_row deep-copied every container.
+	PackedByteArray packed;
+	packed.resize(int64_t(bytes.size()));
+	if (!bytes.empty()) {
+		std::memcpy(packed.ptrw(), bytes.data(), bytes.size());
+	}
+	result.push_back(packed);
+	result.push_back(unchanged);
+	return result;
+}
+
+bool NetCodec::encode_entity_into(Object *store, int64_t handle, int64_t tick, int64_t baseline, int64_t entity_id, int64_t delta_id_bit,
+		int64_t mask_bits, const PackedInt32Array &hidden, const Array &state_encodings, const Array &extras, int64_t baseline_entity_id,
+		int64_t baseline_handle, std::vector<uint8_t> &out, bool &unchanged) {
+	const bool from_other = baseline_handle >= 0;
+	out.clear();
+	unchanged = false;
+	StateStore *states = Object::cast_to<StateStore>(store);
+	if (states == nullptr || extras.size() < 5) {
+		return false;
+	}
+	// The rows as plain Arrays over the held cells: each Variant is shared, not copied (a held value is never changed in place), so this
+	// costs a pointer per entry. The Arrays are this codec's own, kept between calls, so resizing them doesn't allocate.
 	int64_t width = 0;
 	const Variant *now_cells = states->peek_row(handle, tick, width);
-	Array now;
-	if (now_cells != nullptr) {
-		now.resize(width);
-		for (int64_t c = 0; c < width; c++) {
-			now[c] = now_cells[c];
-		}
+	Array &now = m_scratch_now;
+	now.resize(now_cells != nullptr ? width : 0);
+	for (int64_t c = 0; c < now.size(); c++) {
+		now[c] = now_cells[c];
 	}
 	if (baseline >= 0 && !now.is_empty()) {
 		int64_t then_width = 0;
 		const Variant *then_cells = states->peek_row(from_other ? baseline_handle : handle, baseline, then_width);
 		if (then_cells != nullptr && then_width == width) {
-			Array then;
+			Array &then = m_scratch_then;
 			then.resize(width);
 			for (int64_t c = 0; c < width; c++) {
 				then[c] = then_cells[c];
@@ -1490,40 +1611,207 @@ Array NetCodec::encode_entity(Object *store, int64_t handle, int64_t tick, int64
 				}
 				begin_write();
 				write_entity(entity_id | delta_id_bit, values, lists[1], extras[0], extras[1], extras[2], extras[3], extras[4]);
-				result.push_back(get_written());
-				result.push_back(!from_other && values.size() == 1 + (width + mask_bits - 1) / mask_bits);
-				return result;
+				out = m_written;
+				unchanged = !from_other && values.size() == 1 + (width + mask_bits - 1) / mask_bits;
+				return true;
 			}
 		}
 	}
 	// In full: the entries this client isn't sent go as missing (null), as NetDeltas.without_hidden does.
 	if (!hidden.is_empty() && !now.is_empty()) {
-		now = now.duplicate(); // a shallow copy: only the hidden places change
+		Array shown = now.duplicate(); // a shallow copy: only the hidden places change
 		for (int64_t k = 0; k < hidden.size(); ++k) {
-			if (hidden[k] >= 0 && hidden[k] < now.size()) {
-				now[hidden[k]] = Variant();
+			if (hidden[k] >= 0 && hidden[k] < shown.size()) {
+				shown[hidden[k]] = Variant();
 			}
 		}
+		begin_write();
+		write_entity(entity_id, shown, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
+	} else {
+		begin_write();
+		write_entity(entity_id, now, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
 	}
-	begin_write();
-	write_entity(entity_id, now, state_encodings, extras[0], extras[1], extras[2], extras[3], extras[4]);
-	result.push_back(get_written());
-	result.push_back(false);
+	out = m_written;
+	return true;
+}
+
+PackedByteArray NetCodec::pack_part(const PackedByteArray &raw) {
+	std::vector<uint8_t> packed;
+	PackedByteArray out;
+	if (netpack::pack(raw.ptr(), size_t(raw.size()), packed)) {
+		out.resize(int64_t(packed.size()));
+		std::copy(packed.begin(), packed.end(), out.ptrw());
+	}
+	return out;
+}
+
+PackedByteArray NetCodec::unpack_part(const PackedByteArray &packed) {
+	std::vector<uint8_t> raw;
+	PackedByteArray out;
+	if (netpack::unpack(packed.ptr(), size_t(packed.size()), raw)) {
+		out.resize(int64_t(raw.size()));
+		std::copy(raw.begin(), raw.end(), out.ptrw());
+	}
+	return out;
+}
+
+// --- A snapshot part's framing (NetPackets.frame_part) ----------------------------------------------------------------------------
+
+namespace {
+
+// A varint at data[at], moving at past it; false past the end.
+bool chunk_varint(const uint8_t *data, size_t size, size_t &at, uint64_t &out) {
+	out = 0;
+	for (int64_t b = 0; b < VARINT_MAX_BYTES; ++b) {
+		if (at >= size) {
+			return false;
+		}
+		const uint8_t byte = data[at++];
+		out |= uint64_t(byte & 127) << (7 * b);
+		if (byte < 128) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void push_varint(std::vector<uint8_t> &out, uint64_t value) {
+	while (value >= 128) {
+		out.push_back(uint8_t((value & 127) | 128));
+		value >>= 7;
+	}
+	out.push_back(uint8_t(value));
+}
+
+// An entity written alone: its own ticks back if it's a delta from its own baseline, else 0 (NetPackets._chunk_ticks_back).
+int64_t chunk_ticks_back(const uint8_t *data, size_t size) {
+	size_t at = 0;
+	uint64_t head = 0;
+	if (!chunk_varint(data, size, at, head) || !(head & HAS_DELTA) || at >= size) {
+		return 0;
+	}
+	if (!(data[at++] & OWN_BACK)) {
+		return 0;
+	}
+	uint64_t back = 0;
+	return chunk_varint(data, size, at, back) ? int64_t(back) : 0;
+}
+
+} // namespace
+
+int64_t NetCodec::common_ticks_back_of(const std::vector<const std::vector<uint8_t> *> &chunks) {
+	std::vector<std::pair<int64_t, int64_t>> counts; // ticks back -> how many; a handful at most
+	for (const std::vector<uint8_t> *chunk : chunks) {
+		const int64_t back = chunk_ticks_back(chunk->data(), chunk->size());
+		if (back <= 0) {
+			continue;
+		}
+		bool found = false;
+		for (std::pair<int64_t, int64_t> &entry : counts) {
+			if (entry.first == back) {
+				entry.second++;
+				found = true;
+				break;
+			}
+		}
+		if (!found) {
+			counts.emplace_back(back, 1);
+		}
+	}
+	int64_t best = 0;
+	int64_t best_count = 0;
+	for (const std::pair<int64_t, int64_t> &entry : counts) {
+		if (entry.second > best_count || (entry.second == best_count && entry.first < best)) {
+			best = entry.first;
+			best_count = entry.second;
+		}
+	}
+	return best;
+}
+
+int64_t NetCodec::chunk_id(const uint8_t *data, size_t size) {
+	size_t at = 0;
+	uint64_t head = 0;
+	return chunk_varint(data, size, at, head) ? int64_t(head >> 4) : -1;
+}
+
+void NetCodec::frame_chunk(const uint8_t *data, size_t size, int64_t previous_id, int64_t common_back, std::vector<uint8_t> &out) {
+	size_t at = 0;
+	uint64_t head = 0;
+	if (!chunk_varint(data, size, at, head)) {
+		return; // never: the codec wrote it
+	}
+	push_varint(out, (uint64_t(int64_t(head >> 4) - previous_id) << 4) | (head & 15));
+	if ((head & HAS_DELTA) && at < size) {
+		const uint8_t count_byte = data[at++];
+		uint64_t back = 0;
+		if ((count_byte & OWN_BACK) && chunk_varint(data, size, at, back)) {
+			if (common_back > 0 && int64_t(back) == common_back) {
+				out.push_back(uint8_t(count_byte & ~OWN_BACK));
+			} else {
+				out.push_back(count_byte);
+				push_varint(out, back);
+			}
+		} else {
+			out.push_back(count_byte);
+		}
+	}
+	out.insert(out.end(), data + at, data + size);
+}
+
+int64_t NetCodec::common_ticks_back(const Array &chunks) const {
+	std::vector<std::vector<uint8_t>> copies(size_t(chunks.size()));
+	std::vector<const std::vector<uint8_t> *> pointers;
+	for (int64_t i = 0; i < chunks.size(); ++i) {
+		const PackedByteArray bytes = chunks[i];
+		copies[size_t(i)].assign(bytes.ptr(), bytes.ptr() + bytes.size());
+		pointers.push_back(&copies[size_t(i)]);
+	}
+	return common_ticks_back_of(pointers);
+}
+
+Array NetCodec::frame_part(const Array &chunks, const PackedInt32Array &ids, int64_t common_back) const {
+	std::vector<int64_t> order(size_t(chunks.size()));
+	for (size_t i = 0; i < order.size(); ++i) {
+		order[i] = int64_t(i);
+	}
+	std::sort(order.begin(), order.end(), [&](int64_t a, int64_t b) { return ids[a] < ids[b]; });
+	std::vector<uint8_t> out;
+	PackedInt32Array sorted;
+	int64_t previous = 0;
+	for (const int64_t i : order) {
+		const PackedByteArray bytes = chunks[i];
+		frame_chunk(bytes.ptr(), size_t(bytes.size()), previous, common_back, out);
+		previous = chunk_id(bytes.ptr(), size_t(bytes.size()));
+		sorted.push_back(ids[i]);
+	}
+	PackedByteArray framed;
+	framed.resize(int64_t(out.size()));
+	if (!out.empty()) {
+		std::memcpy(framed.ptrw(), out.data(), out.size());
+	}
+	Array result;
+	result.push_back(framed);
+	result.push_back(sorted);
 	return result;
 }
 
 void NetCodec::_bind_methods() {
+	ClassDB::bind_static_method("NetCodec", D_METHOD("pack_part", "raw"), &NetCodec::pack_part);
+	ClassDB::bind_static_method("NetCodec", D_METHOD("unpack_part", "packed"), &NetCodec::unpack_part);
 	ClassDB::bind_method(D_METHOD("get_protocol_version"), &NetCodec::get_protocol_version);
 	ClassDB::bind_method(D_METHOD("begin_write"), &NetCodec::begin_write);
 	ClassDB::bind_method(D_METHOD("write_u32", "value"), &NetCodec::write_u32);
 	ClassDB::bind_method(D_METHOD("write_list", "values", "encodings"), &NetCodec::write_list);
-	ClassDB::bind_method(D_METHOD("write_world", "entries"), &NetCodec::write_world);
+	ClassDB::bind_method(D_METHOD("write_world", "entries", "common_back"), &NetCodec::write_world, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("common_ticks_back", "chunks"), &NetCodec::common_ticks_back);
+	ClassDB::bind_method(D_METHOD("frame_part", "chunks", "ids", "common_back"), &NetCodec::frame_part);
 	ClassDB::bind_method(D_METHOD("get_written"), &NetCodec::get_written);
 	ClassDB::bind_method(D_METHOD("begin_read", "bytes"), &NetCodec::begin_read);
 	ClassDB::bind_method(D_METHOD("get_available_bytes"), &NetCodec::get_available_bytes);
 	ClassDB::bind_method(D_METHOD("read_u32"), &NetCodec::read_u32);
 	ClassDB::bind_method(D_METHOD("read_list"), &NetCodec::read_list);
-	ClassDB::bind_method(D_METHOD("read_world", "bytes", "start", "count"), &NetCodec::read_world);
+	ClassDB::bind_method(D_METHOD("read_world", "bytes", "start", "count", "common_back"), &NetCodec::read_world, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("encode_entity", "store", "handle", "tick", "baseline", "entity_id", "delta_id_bit", "mask_bits", "hidden",
 			"state_encodings", "extras", "baseline_entity_id", "baseline_handle"), &NetCodec::encode_entity, DEFVAL(-1), DEFVAL(-1));
 	ClassDB::bind_method(D_METHOD("delta_state", "now", "then", "encodings", "ticks_back", "mask_bits", "hidden"), &NetCodec::delta_state,

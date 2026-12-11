@@ -3,7 +3,7 @@
 # Checks visual effect files against the addon's format and the framework's house rules (docs/vfx/VFX_STANDARDS.md).
 # Headless and quick, under the run lock (shared). Exits 1 if any file has an error.
 #   bash tools/vfx/validate.sh assets/vfx/courier/*.vfx.json
-#   bash tools/vfx/validate.sh ../art/wip/vfx/ember_burst/ember_burst.vfx.json
+#   bash tools/vfx/validate.sh ../art/vfx/ember_burst/ember_burst.vfx.json
 here="$(pwd)"
 cd "$(dirname "$0")/../.." || exit 2
 [ $# -gt 0 ] || { sed -n '3,7p' "$0"; exit 2; }

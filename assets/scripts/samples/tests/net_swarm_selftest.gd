@@ -36,6 +36,12 @@ func _ready() -> void:
 	var infos := _welcomed(session)
 	_check(_welcomed_peers(session).all(func(peer: int) -> bool: return session._peers[peer].acknowledged_snapshot >= 0 and not _baselines(session, peer).is_empty()),
 		"the server took their acknowledgements: each has baselines")
+	# Claude 2026-12-04 (N1): the kept builder hands snapshot parts to ENet itself (send_kept_builds), framed as send_bytes frames them,
+	# and the clients read them as before.
+	if session.snapshot_sender.get_kept_builder() != null:
+		_check(int(session.stats.get("snapshot_parts_direct", 0)) > 0 and fakes.all(func(f: Node) -> bool: return f._parts > 0),
+			"snapshot parts went to ENet straight from the kept builder (%d) and the clients read them (%s)" % [int(session.stats.get("snapshot_parts_direct", 0)),
+			str(fakes.map(func(f: Node) -> int: return f._parts))])
 	_check(infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return info.newest_input > 0), "the server took their inputs")
 	_check(infos.all(func(info: NetworkSessionSingleton.PeerRecord) -> bool: return info.has_view), "the server took their views")
 	_check_equal(int(session.stats["rejected_inputs"]), 0, "no input refused")

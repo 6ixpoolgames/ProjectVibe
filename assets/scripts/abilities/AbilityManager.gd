@@ -26,6 +26,9 @@ signal hit_blocked(hit: HitInfo, reason: StringName)
 
 ## An ability started.
 signal ability_started(ability: AbilityBase)
+## An ability started on a pawn this machine only draws, seen as a loaded cue (or record) moving its started_at on: for sounds and
+## other cosmetic things, since nothing simulates it here. Not a gameplay event: [signal ability_started] is.
+signal ability_started_drawn(ability: AbilityBase)
 ## An ability stopped, finished or cancelled.
 signal ability_finished(ability: AbilityBase)
 ## An ability was cancelled by another starting, sent after [signal ability_finished] for it.
@@ -64,6 +67,13 @@ var _next_deadline := -1 # the soonest cooldown, buffer or charge still ahead, w
 var _by_action := {} # trigger action -> Array[AbilityBase] answering to it, in run order, so can_start() looks only at those
 var _by_event := {} # trigger event -> Array[AbilityBase] it starts, in run order
 const _NONE: Array[AbilityBase] = [] # what _by_action gives for an action nothing answers to
+# The active list: each tick _run_actions visits only the actions with work (running, a press waiting in a buffer, or pressed now),
+# by their index in _actions, so the order is the full list's.
+var _actions_by_bit := {} # an input bit -> PackedInt32Array, the indices in _actions whose trigger_bit has it
+var _running_actions := PackedInt32Array() # the actions running a timed run, as indices in _actions, sorted
+var _work := PackedInt32Array() # this tick's actions with work, as indices in _actions, sorted
+var _work_at := -1 # the index in _actions _run_actions is looking at; -1 outside its pass
+var _no_indices := PackedInt32Array() # what _actions_by_bit gives for a bit no action answers to
 
 # Where the ability section is pushed: the pawn's TickStateComponent and its entry there, set by _register_rollback_state.
 var _tick_state: TickStateComponent = null
@@ -79,15 +89,39 @@ var ability_records: Array:
 		return _records
 	set(value):
 		_load_records(value)
+## The cue section (bandwidth R2): a cue record per granted ability, in the ability section's order ([method AbilityBase.make_cue_record]).
+## With [member NetworkSessionSingleton.ability_cues_for_followers] on, a client that only draws the pawn gets this instead of
+## [member ability_records] (owner_only, for its owner and clients that predict it): what animation, effects and death read. Loading it
+## on a pawn this machine only draws makes the abilities match, as [member ability_records] does, with the cue fields set; on one it
+## simulates it does nothing, the ability section being the source there.
+var ability_cues: Array:
+	get:
+		_flush_records()
+		# Kept up to date only on a server (_flush_records); elsewhere made now from the section, which only tests, diagnostics and
+		# the store's first read of the entry ask for.
+		var following := _tick_state != null and _tick_state.rollback_mode == TickStateComponent.RollbackMode.FOLLOW_SERVER
+		return _cues if following or (NetworkSession.is_server() and not _cues_stale) else _cues_of_section() # a follower's: as loaded
+	set(value):
+		_load_cues(value)
 ## Ticks a revoked ability's node is kept, switched off, before it's freed: the rollback history's depth, so a rollback can bring it back.
 const REVOKED_KEPT_TICKS := 64
 const RECORDS_KEY := "ability_records"
+const CUES_KEY := "ability_cues"
 var _records: Array = []
+var _cues: Array = [] # the cue section, made from _records at each flush that changes it (only with the cue entry registered)
+var _cue_of := {} # ability name -> its last cue record, made only when its record changes
+const INDEXED_CUE_MAX := 30 # the highest index an indexed cue record's name (one control character, 1 to 31) carries
+const INDEXED_CUE_CHECK := 0x7FFF # its origin field: the low 15 bits of its real name's hash (two bytes on the wire)
+var _starting: Array = [] # [name, origin uid, source] of each ability it started with, by name
+var _starting_index := {} # name -> its index in _starting
+var _refused_warned := false
+var _cues_stale := false # a loaded section (a rollback) left _cue_of behind: the next flush that changes anything makes every cue again
 var _dirty := {} # ability -> true: its record is built again at the next flush
 var _record_of := {} # ability name -> its last record
 var _records_pushed := false # the store has the section (the pawn's tick state took the entry)
 static var _waiting_managers: Array[AbilityManager] = [] # managers with a change since the last flush, flushed after simulate
 var _waiting_for_flush := false # in _waiting_managers
+var _flush_hooked := false # while waiting, the after_simulate flush was checked to be connected
 var _granted_changed := true # an ability was granted, revoked or freed since the last flush: the section's names are worked out again
 var _sorted_names: Array = [] # the section's ability names, sorted, as of the last time they were worked out
 ## Goes up by one whenever what [method can_start] answers may change (a run or step starting or ending, a deadline passing, effects
@@ -104,6 +138,7 @@ var _every_tick_abilities: Array[AbilityBase] = [] # abilities whose script over
 var _action_bits := 0 # the input bits of every action's trigger_action: the presses anything here answers to
 var _follows_body := {} # trigger action -> true when an ability on it has its own can_start(), such as Jump needing the ground
 var _charged: Array[AbilityBase] = [] # abilities with limited uses
+var _record_readers: Array[AbilityBase] = [] # abilities with AbilityBase.record_reads_nodes, read again each tick they run
 var _next_charge_tick := -1 # the soonest charge deadline (a restore, a change ending) among them; -1: none
 var _has_start_requirements := false # some ability here has start_requirements, so owned-tag changes move readiness_version
 var _tags_version_seen := -1
@@ -126,6 +161,8 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	var driver: Node = get_node_or_null("/root/TickDriver")
 	_driver = driver
+	# Timed in detail as pawn.setup.abilities.* (PerfScopes): a new pawn's abilities are most of what spawning it costs.
+	var started := PerfScopes.begin_detailed()
 	# The unit's own ability sets (its PawnDefinition), as children before the first gathering, as if the scene had them.
 	if pawn and pawn.definition:
 		for abilities in pawn.definition.ability_sets:
@@ -141,8 +178,14 @@ func _ready() -> void:
 					existing.free()
 				ability.grant_source = pawn.definition.source()
 				add_child(ability)
+	PerfScopes.end(&"pawn.setup.abilities.grant", started)
+	started = PerfScopes.begin_detailed()
 	_collect_abilities()
+	PerfScopes.end(&"pawn.setup.abilities.collect", started)
+	started = PerfScopes.begin_detailed()
+	_note_starting_abilities()
 	_register_rollback_state()
+	PerfScopes.end(&"pawn.setup.abilities.rollback", started)
 	if pawn:
 		pawn.gameplay_event_received.connect(_on_gameplay_event)
 
@@ -162,6 +205,9 @@ func next_deadline() -> int:
 func tick_abilities(dt: float) -> void:
 	if pawn == null:
 		return
+	# Timed for diagnostics (PerfScopes), checked here since this runs for every pawn every tick.
+	var timed := PerfScopes.detailed
+	var part_started := PerfScopes.begin_detailed() if timed else 0
 	# Each step only touches what has a reason to run (pawn spec 15.2).
 	if _locks_dirty:
 		_recompute_locks()
@@ -174,25 +220,33 @@ func tick_abilities(dt: float) -> void:
 			ability.apply_charge_deadlines(now)
 		_timers_dirty = true
 		_rebuild_timed()
+	if part_started != 0:
+		PerfScopes.end(&"pawn.abilities.timers", part_started)
+	part_started = PerfScopes.begin_detailed() if timed else 0
 	for ability in _every_tick_abilities:
 		ability.every_tick(dt)
-	# Timed for diagnostics (PerfScopes), checked here since this runs for every pawn every tick.
-	var timed := PerfScopes.detailed
-	var part_started := PerfScopes.begin_detailed() if timed else 0
+	if part_started != 0:
+		PerfScopes.end(&"pawn.abilities.every_tick", part_started)
+	part_started = PerfScopes.begin_detailed() if timed else 0
 	_run_locomotion(dt)
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.locomotion", part_started)
 	part_started = PerfScopes.begin_detailed() if timed else 0
-	if _actions_have_work():
-		_run_actions(dt)
+	var pressed_bits: int = _held() & ~_previous_held() # this tick's presses as bits, worked out once (pawn spec 15.2)
+	if _gather_action_work(pressed_bits):
+		_run_actions(dt, pressed_bits)
 	if part_started != 0:
 		PerfScopes.end(&"pawn.abilities.actions", part_started)
-	# Running abilities' steps may change state that isn't pushed (a sweep's anchor), so they're in the section each tick they run.
-	for ability in _abilities:
+	part_started = PerfScopes.begin_detailed() if timed else 0
+	# A running ability whose record reads a node (a sweep's world anchor, which has no setter) is read again each tick it runs. Every
+	# other field is pushed by its setter, which marks the ability dirty itself, so the rest aren't looked at.
+	for ability in _record_readers:
 		if ability.is_running_timed():
 			_dirty[ability] = true
 	if not _dirty.is_empty():
 		_flush_records() # before the commit, in a rollback's replay too (which has no after_simulate)
+	if part_started != 0:
+		PerfScopes.end(&"pawn.abilities.records", part_started)
 
 
 ## The abilities' timers call this when one is set (pawn spec 15.2).
@@ -447,9 +501,9 @@ func _run_locomotion(dt: float) -> void:
 			_finish(chosen) # its time is up, or its last step ended: stopped, with its cooldown
 
 
-func _run_actions(dt: float) -> void:
-	# This tick's presses as bits, worked out once (pawn spec 15.2).
-	var pressed_bits: int = _held() & ~_previous_held()
+# Visits this tick's actions with work (_gather_action_work), in run order. An action with none would do nothing here: not running, not
+# pressed, nothing waiting in its buffer.
+func _run_actions(dt: float, pressed_bits: int) -> void:
 	var used_bits := 0 # actions that started something this tick, so one press starts one ability
 	# Actions with a press waiting in a buffer: every ready ability on one competes when the wait ends, not only the one holding it.
 	var waiting_bits := 0
@@ -457,7 +511,11 @@ func _run_actions(dt: float) -> void:
 		if ability.is_buffered():
 			waiting_bits |= ability.trigger_bit
 	_started_later.clear()
-	for ability in _actions:
+	var k := 0
+	while k < _work.size():
+		var ability: AbilityBase = _actions[_work[k]]
+		_work_at = _work[k]
+		k += 1
 		if ability.is_running_timed():
 			# Started in this pass by an earlier ability's press (_best_ready picked it); its first tick is the next one.
 			if not _started_later.is_empty() and _started_later.has(ability):
@@ -483,11 +541,76 @@ func _run_actions(dt: float) -> void:
 			used_bits |= ability.trigger_bit
 		elif pressed and ability.settings.buffer_window_ticks > 0:
 			ability.buffer_until = TickDriver.tick + TickDriver.ticks_at_rate(ability.settings.buffer_window_ticks)
-	# A press that started something doesn't also wait in another ability on the same action.
+	_work_at = -1
+	# A press that started something doesn't also wait in another ability on the same action: only those on a used action are looked
+	# at, in run order.
 	if used_bits != 0: # skipped when nothing started
-		for ability in _actions:
-			if used_bits & ability.trigger_bit != 0 and not ability.is_running_timed():
+		_work.clear()
+		_add_work_on_bits(used_bits)
+		for i in _work:
+			var ability := _actions[i]
+			if not ability.is_running_timed():
 				ability.buffer_until = 0
+
+
+# Whether _run_actions has work this tick (a new press of an action answered here, an action running, or a buffered press) and, if so,
+# which actions: _work, sorted, from the running actions (_running_actions, kept by the ends_at setter), those with a press waiting in
+# a buffer (in _timed) and those on an action pressed now. An action started later in the same pass is added by
+# action_running_changed.
+func _gather_action_work(pressed_bits: int) -> bool:
+	# Asked of _timed as it stands, which every_tick and locomotion may have left out of date (they can only stop actions, through
+	# _clear_way): the same yes or no as the full scan this replaced, so a tick runs its actions exactly when it did.
+	var has_work := pressed_bits & _action_bits != 0
+	if not has_work:
+		for ability in _timed:
+			if ability.action_order >= 0 and (ability.ends_at >= 0 or ability.is_buffered()):
+				has_work = true
+				break
+	if not has_work:
+		return false
+	_work.clear()
+	if pressed_bits & _action_bits != 0:
+		_add_work_on_bits(pressed_bits & _action_bits)
+	for i in _running_actions:
+		_add_work(i)
+	for ability in _timed:
+		if ability.action_order >= 0 and ability.is_buffered():
+			_add_work(ability.action_order)
+	return true
+
+
+## An action's run started or ended (its [member AbilityBase.ends_at] setter calls it, a rollback's loads too): the running list the
+## tick visits follows. One started during this tick's pass, after the action being looked at, is visited in the same pass, as a full
+## scan of the actions would.
+func action_running_changed(ability: AbilityBase, running: bool) -> void:
+	var i := ability.action_order
+	if i < 0 or i >= _actions.size() or _actions[i] != ability:
+		return
+	var at := _running_actions.bsearch(i)
+	var listed := at < _running_actions.size() and _running_actions[at] == i
+	if running and not listed:
+		_running_actions.insert(at, i)
+	elif not running and listed:
+		_running_actions.remove_at(at)
+	if running and _work_at >= 0 and i > _work_at:
+		_add_work(i)
+
+
+# Adds every action whose trigger_bit has one of these bits.
+func _add_work_on_bits(bits: int) -> void:
+	while bits != 0:
+		var bit := bits & -bits # the lowest set bit
+		bits &= ~bit
+		for i in _actions_by_bit.get(bit, _no_indices):
+			_add_work(i)
+
+
+# Adds an index to _work, keeping it sorted and without repeats.
+func _add_work(i: int) -> void:
+	var at := _work.bsearch(i)
+	if at < _work.size() and _work[at] == i:
+		return
+	_work.insert(at, i)
 
 
 # Of the ready abilities on first's action that are pressed or waiting, the highest priority plus jitter and boosts (pawn spec 8.11);
@@ -675,16 +798,6 @@ func _rebuild_timed() -> void:
 		_next_deadline = _next_charge_tick # readiness moves on when charges come back
 
 
-# Whether _run_actions has work this tick: a new press of an action answered here, an action running, or a buffered press.
-func _actions_have_work() -> bool:
-	if _held() & ~_previous_held() & _action_bits != 0:
-		return true
-	for ability in _timed:
-		if ability.kind == AbilityBase.Kind.ACTION and (ability.ends_at >= 0 or ability.is_buffered()):
-			return true
-	return false
-
-
 func _start(ability: AbilityBase) -> void:
 	if _moves_readiness(ability):
 		readiness_version += 1
@@ -813,12 +926,9 @@ func _collect_abilities() -> void:
 		if child is AbilityBase and child.granted: # a revoked one, switched off, is left out of everything
 			child.manager = self
 			child.pawn = pawn
-			child.prepare_settings() # its definition worked out, or its kind's defaults
-			child.category_mask = TagRegistry.mask_of(child.settings.category) if child.settings.category != &"" else 0
-			child.category_mask |= TagRegistry.full_mask_of_list(child.settings.extra_categories)
-			child.locks_out_mask = TagRegistry.mask_of_list(child.settings.locks_out)
-			child.cancelled_by_mask = TagRegistry.mask_of_list(child.settings.cancelled_by)
-			child.collect_steps()
+			child.ensure_settings() # its definition worked out, or its kind's defaults (once: granting worked them out already)
+			child.collect_steps() # finds its kind's layout too (AbilityBase.KindLayout): what every node of its kind shares
+			_set_masks(child)
 			child.prepare_record() # its fields in the ability section, once its steps are known
 			_collect_effects(child) # after its steps, which can carry running effects too
 			_abilities.append(child)
@@ -854,13 +964,33 @@ func _collect_abilities() -> void:
 		else:
 			_actions.append(ability)
 			_action_bits |= ability.trigger_bit # the input channel
+	# The active list's indices: each action's place in _actions, the actions on each input bit, and those running now.
+	_actions_by_bit.clear()
+	_running_actions.clear()
+	for ability in _locomotions:
+		ability.action_order = -1
+	for i in _actions.size():
+		var ability := _actions[i]
+		ability.action_order = i
+		var bits := ability.trigger_bit
+		while bits != 0:
+			var bit := bits & -bits
+			bits &= ~bit
+			var on_bit: PackedInt32Array = _actions_by_bit.get(bit, PackedInt32Array())
+			on_bit.append(i)
+			_actions_by_bit[bit] = on_bit
+		if ability.is_running_timed():
+			_running_actions.append(i)
 		if ScriptOverrides.overrides(ability.get_script(), &"every_tick"):
 			_every_tick_abilities.append(ability)
 	_note_start_requirements()
 	_charged.clear()
+	_record_readers.clear()
 	for ability in _abilities:
 		if ability.uses_charges():
 			_charged.append(ability)
+		if ability.record_reads_nodes:
+			_record_readers.append(ability)
 		ability.update_charges_tag()
 	_timers_dirty = true
 	_by_action.clear()
@@ -925,9 +1055,35 @@ func _note_start_requirements() -> void:
 				break
 
 
+# Its tag masks from its settings, worked out once per kind (its kind's layout) when it has one.
+func _set_masks(ability: AbilityBase) -> void:
+	var layout := ability.kind_layout()
+	if layout and layout.has_masks:
+		ability.category_mask = layout.category_mask
+		ability.locks_out_mask = layout.locks_out_mask
+		ability.cancelled_by_mask = layout.cancelled_by_mask
+		return
+	var settings := ability.settings
+	ability.category_mask = TagRegistry.mask_of(settings.category) if settings.category != &"" else 0
+	ability.category_mask |= TagRegistry.full_mask_of_list(settings.extra_categories)
+	ability.locks_out_mask = TagRegistry.mask_of_list(settings.locks_out)
+	ability.cancelled_by_mask = TagRegistry.mask_of_list(settings.cancelled_by)
+	if layout:
+		layout.category_mask = ability.category_mask
+		layout.locks_out_mask = ability.locks_out_mask
+		layout.cancelled_by_mask = ability.cancelled_by_mask
+		layout.has_masks = true
+
+
 # Registers the effects its definition can apply (its start and running effects, a parry's reply, its hit's), so an over-time one in
 # the active list is recognised by id on every machine (Effect.register). Effects live in definitions (pawn spec 16.7).
 func _collect_effects(ability: AbilityBase) -> void:
+	# Once per kind: the registry is this machine's, and a kind's effects are its settings' and its default steps'.
+	var layout := ability.kind_layout() if not ability.hit_swapped() else null
+	if layout and layout.effects_registered:
+		return
+	if layout:
+		layout.effects_registered = true
 	var hit := ability.hit_definition()
 	for effect in ability.settings.start_effects + hit.target_effects + hit.attacker_effects:
 		if effect:
@@ -1010,11 +1166,14 @@ func revoke_set(source: StringName) -> void:
 ## An ability's rolled-back state changed ([method AbilityBase.push_state]): its record is built again before the commit.
 func ability_state_changed(ability: AbilityBase) -> void:
 	_dirty[ability] = true
+	if _waiting_for_flush and _flush_hooked:
+		return # already waiting, and the signal was checked then: this runs for every timeline write, so it stays this cheap
 	if not _waiting_for_flush:
 		_waiting_for_flush = true
 		_waiting_managers.append(self)
 	if _driver and not _driver.after_simulate.is_connected(AbilityManager._flush_waiting):
 		_driver.after_simulate.connect(AbilityManager._flush_waiting)
+	_flush_hooked = _driver != null
 
 
 # After simulate, every manager with a change pushes its section: hits delivered after simulate change abilities too. Each manager also
@@ -1029,45 +1188,218 @@ static func _flush_waiting(_dt: float, _tick: int) -> void:
 
 # Builds the changed abilities' records again and, if the section changed, pushes it.
 func _flush_records() -> void:
-	if _dirty.is_empty() and _records_pushed:
+	if _dirty.is_empty() and _records_pushed and not (_cues_stale and NetworkSession.is_server() and _pushed_keys.has(StringName(CUES_KEY))):
 		return
 	var changed := false
 	var names_changed := _granted_changed
+	# Cue records only for the abilities whose cue fields changed, kept per ability: making the whole cue section again at every flush
+	# doubled the section's cost (pawn.abilities.records 6 -> 12 us a pawn run at size 45), and a cue record for every changed record
+	# still cost 2.6 us.
+	# Only a server sends them: offline, and on a client (its own pawn), the entry stays as it is, and becoming a server makes them all
+	# once (_cues_stale). Building and pushing them cost ~2.8 us a pawn run at size 45, about 1.6 of it the store's push.
+	var cues_on := _pushed_keys.has(StringName(CUES_KEY)) and NetworkSession.is_server()
+	if not cues_on:
+		_cues_stale = true
+	var cues_changed := false
 	for ability: Variant in _dirty.keys():
 		if is_instance_valid(ability) and ability.granted:
 			var record_name := String(ability.name)
-			names_changed = names_changed or not _record_of.has(record_name)
-			_record_of[record_name] = ability.make_record()
+			var record: Array = ability.make_record()
+			var last: Variant = _record_of.get(record_name)
+			if last == null:
+				names_changed = true
+			elif last == record:
+				continue # the same values (a setter that set them back, a node read that found no change): nothing to push
+			_record_of[record_name] = record
 			changed = true
+			# A cooldown or a charge changes the record, not the cue: compared in place before a cue record is made.
+			if cues_on and not _cues_stale and ability.cue_differs(record, last):
+				var cue: Array = _make_cue(ability, record)
+				if cue != _cue_of.get(record_name): # a timeline change that leaves its running entries as they were changes no cue
+					_cue_of[record_name] = cue
+					cues_changed = true
 	_dirty.clear()
 	if names_changed:
 		# Records of abilities no longer granted (revoked, or freed) leave the section. Only after a grant or revoke: a flush that only
 		# built records again (every tick an ability runs) keeps the names it had.
 		_granted_changed = false
+		cues_changed = true
 		for record_name: String in _record_of.keys():
 			var ability := get_node_or_null(NodePath(record_name)) as AbilityBase
 			if ability == null or not ability.granted:
 				_record_of.erase(record_name)
+				_cue_of.erase(record_name)
 				changed = true
 		_sorted_names = _record_of.keys()
 		_sorted_names.sort()
-	if not changed and _records_pushed:
-		return
-	var records: Array = []
-	records.resize(_sorted_names.size())
-	for i in _sorted_names.size():
-		records[i] = _record_of[_sorted_names[i]]
-	_records = records
-	if _tick_state:
-		var key: Variant = _pushed_keys.get(StringName(RECORDS_KEY))
-		if key != null:
-			_tick_state.push_value(key, _records)
-			_records_pushed = true
+	if changed or not _records_pushed:
+		var records: Array = []
+		records.resize(_sorted_names.size())
+		for i in _sorted_names.size():
+			records[i] = _record_of[_sorted_names[i]]
+		_records = records
+		if _tick_state:
+			var key: Variant = _pushed_keys.get(StringName(RECORDS_KEY))
+			if key != null:
+				_tick_state.push_value(key, _records)
+				_records_pushed = true
+	# The cue section, on a server: when a cue changed, or every cue once after a load or on becoming a server.
+	if _tick_state and cues_on and (cues_changed or _cues_stale):
+		var cues_key: Variant = _pushed_keys.get(StringName(CUES_KEY))
+		if _cues_stale: # every cue once
+			_cues_stale = false
+			_cue_of.clear()
+			for record: Array in _records:
+				var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
+				_cue_of[String(record[0])] = _make_cue(ability, record) if ability else [record[0], record[1], record[2], -1, -1, PackedInt32Array()]
+		var cues: Array = []
+		cues.resize(_sorted_names.size())
+		for i in _sorted_names.size():
+			cues[i] = _cue_of.get(_sorted_names[i], [])
+		_cues = _sorted_as_sent(cues)
+		_tick_state.push_value(cues_key, _cues)
+
+
+# The cue section made whole from the ability section now.
+func _cues_of_section() -> Array:
+	var cues: Array = []
+	for record: Array in _records:
+		var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
+		cues.append(_make_cue(ability, record) if ability else [record[0], record[1], record[2], -1, -1, PackedInt32Array()])
+	return _sorted_as_sent(cues)
+
+
+# A cue section sorted by its records' names as sent (an indexed record's control character first), as a client rebuilding it from a
+# patch sorts it (NetDeltas.apply_record_patch, Godot's own sort): a patch names records by their index in the baseline, so both
+# sides must hold the same order.
+static func _sorted_as_sent(cues: Array) -> Array:
+	var by_name := {}
+	for cue: Array in cues:
+		if not cue.is_empty():
+			by_name[cue[0]] = cue
+	var names: Array = by_name.keys()
+	names.sort()
+	return names.map(func(cue_name: Variant) -> Array: return by_name[cue_name])
+
+
+# An ability's cue record as sent. One the pawn started with (its body scene's and its definition's, [member _starting]), under the
+# same origin and source, goes by its index in that list instead: its name is the one character [code]char(1 + index)[/code] (a
+# control character, which no ability's name starts with; one name each, as section patches match records by name), its origin the
+# low 15 bits of its real name's hash as a check, its source empty: about 6 bytes before its fields, against ~20 (bandwidth C11).
+# Both machines build a pawn from the same type and definition, so they start with the same list. Any other keeps its name, origin
+# and source.
+func _make_cue(ability: AbilityBase, record: Array) -> Array:
+	var cue := ability.make_cue_record(record)
+	var start: Variant = _starting_index.get(String(cue[0]))
+	if start == null or int(_starting[start][1]) != int(cue[1]) or StringName(_starting[start][2]) != StringName(cue[2]):
+		return cue
+	cue[1] = String(cue[0]).hash() & INDEXED_CUE_CHECK
+	cue[0] = String.chr(1 + int(start))
+	cue[2] = &""
+	return cue
+
+
+# A received cue section with its indexed records ([method _make_cue]) written out again: name, origin and source as the pawn started
+# with them. A record whose index or name check doesn't fit this machine's list is left out and counted
+# (NetworkSession.stats.cue_records_refused): never read as another ability.
+func _written_out(section: Array) -> Array:
+	var out: Array = []
+	for cue: Variant in section:
+		var index := indexed_cue_index(cue)
+		if index < 0:
+			out.append(cue)
+			continue
+		if index >= _starting.size() or (String(_starting[index][0]).hash() & INDEXED_CUE_CHECK) != int(cue[1]):
+			NetworkSession.stats["cue_records_refused"] = int(NetworkSession.stats.get("cue_records_refused", 0)) + 1
+			if not _refused_warned:
+				_refused_warned = true
+				push_warning("AbilityManager: a cue record names an ability this pawn didn't start with at that index; left out.")
+			continue
+		var whole: Array = (cue as Array).duplicate()
+		whole[0] = String(_starting[index][0])
+		whole[1] = int(_starting[index][1])
+		whole[2] = StringName(_starting[index][2])
+		out.append(whole)
+	return out
+
+
+## A cue record's index in the abilities its pawn started with, if it goes by one ([method _make_cue]: a name of one control
+## character), or -1.
+static func indexed_cue_index(cue: Variant) -> int:
+	if not (cue is Array and (cue as Array).size() >= 3 and typeof(cue[0]) == TYPE_STRING and (cue[0] as String).length() == 1):
+		return -1
+	var code := (cue[0] as String).unicode_at(0)
+	return code - 1 if code >= 1 and code <= INDEXED_CUE_MAX + 1 else -1
+
+
+# The abilities it starts with, by name: [name, origin uid, source] each, and their index by name ([method _make_cue]).
+func _note_starting_abilities() -> void:
+	_starting.clear()
+	_starting_index.clear()
+	var names: Array[String] = []
+	var of := {}
+	for child in get_children():
+		var ability := child as AbilityBase
+		if ability and ability.granted:
+			names.append(String(ability.name))
+			of[String(ability.name)] = [String(ability.name), ability.origin_uid, ability.grant_source]
+	names.sort()
+	for ability_name in names.slice(0, INDEXED_CUE_MAX + 1):
+		_starting_index[ability_name] = _starting.size()
+		_starting.append(of[ability_name])
 
 
 # A loaded section (a rollback, a snapshot, a replay seek): the abilities are made to match it. A granted ability not here yet is built
 # from its origin; one not in it is switched off; each listed one takes its record's values.
 func _load_records(section: Array) -> void:
+	_match_section(section)
+	var drawn := _tick_state != null and _tick_state.rollback_mode == TickStateComponent.RollbackMode.FOLLOW_SERVER
+	for record: Variant in section:
+		if record is Array and (record as Array).size() >= 3:
+			var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
+			if ability and ability.granted:
+				var started_before := ability.started_at
+				ability.apply_record(record)
+				_record_of[String(record[0])] = StateEncoding.copy_value(record)
+				if drawn: # a pawn it only draws, given the full section (ability cues for followers off)
+					_note_drawn_start(ability, started_before)
+	_records = StateEncoding.copy_value(section)
+	_cues_stale = true # the kept cue records may be from another tick now	_dirty.clear()
+	_granted_changed = true # the loaded names may differ from those the last flush sorted
+
+
+# A loaded cue section (ability_cues): on a pawn this machine only draws, the abilities are made to match it as for the ability section,
+# then each listed one takes its cue fields. Elsewhere (the server, a predicted or owned pawn, a rollback there) the ability section
+# is loaded too and is the source, so this does nothing: the cues are only made from it.
+func _load_cues(section: Array) -> void:
+	if _tick_state == null or _tick_state.rollback_mode != TickStateComponent.RollbackMode.FOLLOW_SERVER:
+		return
+	# An empty section is a pawn with no abilities (a server revoked them all): they go off here too. A server never sends one it hasn't
+	# made: the entry's first value is made whole from the section (the getter), and becoming a server makes every cue again.
+	var whole := _written_out(section)
+	_match_section(whole)
+	for cue: Variant in whole:
+		if cue is Array and (cue as Array).size() >= 6:
+			var ability := get_node_or_null(NodePath(String(cue[0]))) as AbilityBase
+			if ability and ability.granted:
+				var started_before := ability.started_at
+				ability.apply_cue_record(cue)
+				_note_drawn_start(ability, started_before)
+	_cues = StateEncoding.copy_value(section)
+	_dirty.clear()
+	_granted_changed = true
+
+
+# On a pawn this machine only draws: an ability whose started_at moved on started (ability_started_drawn), for its sound. Nothing
+# simulates it here, so nothing else sent ability_started; one already running when the pawn was first drawn counts too, as it's seen.
+func _note_drawn_start(ability: AbilityBase, started_before: int) -> void:
+	if ability.started_at >= 0 and ability.started_at > started_before:
+		ability_started_drawn.emit(ability)
+
+
+# Makes the granted abilities match a loaded section's names (the ability section's or the cue section's: both start with name, origin
+# uid and source): one not here yet is built from its origin, one not in it is switched off.
+func _match_section(section: Array) -> void:
 	var listed := {}
 	var gathered := false
 	for record: Variant in section:
@@ -1095,15 +1427,6 @@ func _load_records(section: Array) -> void:
 			gathered = true
 	if gathered:
 		_collect_abilities()
-	for record: Variant in section:
-		if record is Array and (record as Array).size() >= 3:
-			var ability := get_node_or_null(NodePath(String(record[0]))) as AbilityBase
-			if ability and ability.granted:
-				ability.apply_record(record)
-				_record_of[String(record[0])] = StateEncoding.copy_value(record)
-	_records = StateEncoding.copy_value(section)
-	_dirty.clear()
-	_granted_changed = true # the loaded names may differ from those the last flush sorted
 
 
 # An ability from a definition or a premade scene, not yet in the tree: named, with its origin noted.
@@ -1175,7 +1498,14 @@ func _register_rollback_state() -> void:
 	var manager_path := String(pawn.get_path_to(self))
 	# Every ability's state in one pushed entry, the ability section, so abilities can be granted and revoked in play.
 	_pushed_keys[StringName(RECORDS_KEY)] = "%s:%s" % [manager_path, RECORDS_KEY]
-	entries.append("%s:%s pushed" % [manager_path, RECORDS_KEY])
+	# Bandwidth R2: with ability cues for followers, the section goes to clients that simulate the pawn, and a cue section (unsaved:
+	# it's made from the section) to those that only draw it. Every machine must agree (the handshake compares the entries).
+	if NetworkSession.ability_cues_for_followers:
+		entries.append("%s:%s pushed owner_only" % [manager_path, RECORDS_KEY])
+		_pushed_keys[StringName(CUES_KEY)] = "%s:%s" % [manager_path, CUES_KEY]
+		entries.append("%s:%s pushed unsaved followers_only" % [manager_path, CUES_KEY])
+	else:
+		entries.append("%s:%s pushed" % [manager_path, RECORDS_KEY])
 	_tick_state = tick_state
 	for ability in _abilities:
 		_dirty[ability] = true

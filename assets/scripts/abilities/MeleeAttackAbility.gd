@@ -12,6 +12,10 @@ extends AbilityBase
 
 # Its settings with their own type: the same object as settings.
 var _melee: MeleeAttackDefinition = null
+var _warn_query: PhysicsShapeQueryParameters3D = null # the target warning's query and sphere, made once and reused
+var _warn_excluded := RID() # the body the query leaves out (its pawn's)
+## The most pawns one swing's warning reaches: more than a crowd puts in reach, so none is cut by Jolt's run-dependent order.
+const WARN_MAX_RESULTS := 64
 
 # Its settings, read from its definition (ability spec 3). Writing one is for a script's _init(); see AbilityBase._set.
 
@@ -137,19 +141,30 @@ func swing_phase() -> Dictionary:
 # sweep's width (plus 30 degrees) of where the pawn will face when the hit starts, turned as far as its TurnToFace speed allows.
 func _warn_targets() -> void:
 	var reach := _melee.attack_range + _melee.hit_radius
-	var sphere := SphereShape3D.new()
-	sphere.radius = reach
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
+	# The shape and query are kept and reused: making a shape creates one in the physics server, and freeing it afterwards, on every
+	# swing, cost more than the query itself.
+	if _warn_query == null:
+		_warn_query = PhysicsShapeQueryParameters3D.new()
+		_warn_query.shape = SphereShape3D.new()
+	var query := _warn_query
+	var sphere := query.shape as SphereShape3D
+	if sphere.radius != reach:
+		sphere.radius = reach
 	query.transform = Transform3D(Basis.IDENTITY, pawn.global_position + Vector3(0.0, 0.9, 0.0))
 	query.collision_mask = pawn.collision_layer
-	query.exclude = [pawn.get_rid()]
-	var turn := deg_to_rad(_turn_speed()) * float(windup_length()) / TickDriver.get_tick_rate()
+	var own_body := pawn.get_rid()
+	if _warn_excluded != own_body:
+		_warn_excluded = own_body
+		query.exclude = [own_body]
+	var windup := windup_length() # asked once: it walks the steps
+	var turn := deg_to_rad(_turn_speed()) * float(windup) / TickDriver.get_tick_rate()
 	var hit_yaw := rotate_toward(pawn.yaw, look_yaw(), turn)
 	var facing := Vector3(-sin(hit_yaw), 0.0, -cos(hit_yaw))
 	var widest := deg_to_rad(_melee.sweep_degrees * 0.5 + 30.0)
 	var now: int = TickDriver.tick
-	for found in pawn.get_world_3d().direct_space_state.intersect_shape(query, 16):
+	# Each pawn found is warned on its own, so their order doesn't matter; but past the cap, which are kept depends on Jolt's
+	# run-dependent order, so the cap is above what a crowd puts in reach.
+	for found in pawn.get_world_3d().direct_space_state.intersect_shape(query, WARN_MAX_RESULTS):
 		var other := found.collider as Pawn
 		if other == null or TeamRegistry.is_friendly(pawn.team, other.team) or other.is_dead():
 			continue
@@ -159,7 +174,7 @@ func _warn_targets() -> void:
 			continue
 		# Straight to the target's AI, on the server.
 		if other.ai and other.is_authority():
-			other.ai.note_incoming_attack(pawn, now, now + windup_length())
+			other.ai.note_incoming_attack(pawn, now, now + windup)
 
 
 

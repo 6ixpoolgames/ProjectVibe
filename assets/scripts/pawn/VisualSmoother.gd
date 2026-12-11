@@ -56,6 +56,11 @@ func note_moved() -> void:
 		_placer.placement.note_moved(slot, _pawn.global_position, _pawn.yaw)
 
 
+## The placement its slot is in, or null while it's out of the tree.
+func get_placement() -> Object:
+	return _placer.placement if _placer and slot >= 0 else null
+
+
 ## On a client: a correction moved the body by this much. The Visual keeps where it was and catches up over about 100 ms.
 func add_correction(jump: Vector3) -> void:
 	if slot >= 0:

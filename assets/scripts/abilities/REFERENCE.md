@@ -76,6 +76,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `locks_out_mask: int` = `0`: locks_out as bits. Worked out once by the manager.
 - `cancelled_by_mask: int` = `0`: cancelled_by as bits. Worked out once by the manager, so the check while playing is one bit test.
 - `trigger_bit: int` = `0`: trigger_action's input bit ([`InputActions`](../controllers/REFERENCE.md#inputactions)), or 0 with none. Worked out once by the manager (pawn spec 15.2).
+- `action_order: int` = `-1`: Its place in the manager's run order of actions, or -1 for a locomotion ability. Set by the manager, which visits only the actions with work each tick, in this order.
 - `trigger_data: GameplayEventData` = `null`: The event starting it, while it starts from its trigger event (`AbilityDefinition.trigger_event`): read it in `start()` (the hit, a push). Null otherwise.
 - `charges_version: int` = `0`: Goes up by one whenever its charges change (spent, back, refilled, its most changed), so a readout or the AI can tell without asking every tick.
 - `steps: AbilityStep[]` = `[]`: Its [`AbilityStep`](#abilitystep) children in tree order, found by `collect_steps()`. Empty: no steps.
@@ -89,6 +90,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `grant_source: StringName` = `&""`: Who granted it (`AbilityManager.grant_ability()`), for revoking by source; empty for one built into the pawn.
 - `granted: bool` = `true`: False once revoked: switched off and left out of everything, kept until the rollback history has moved past it (a rollback can bring it back), then freed.
 - `revoked_at: int` = `-1`: The tick it was last revoked on, so the drop booked then is for that revoke only; -1 if never.
+- `record_reads_nodes: bool` = `false`: True if some field of its record is read from its node rather than pushed by a setter (`get_rollback_properties()`, its own or a step's, such as a sweep's world anchor): only such an ability is read again each tick it runs. Set by `prepare_record()`.
 
 ### Signals
 
@@ -108,6 +110,8 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 
 - `make_default_definition() -> AbilityDefinition`: The definition a new node of this kind runs with: a new definition of the kind's class, with its defaults. Each kind overrides it.
 - `prepare_settings() -> AbilityDefinition`: Works out `settings` from `definition`: its kind's defaults with none, or with one of another kind (warning). Settings written on the node (a script's _init(), old scene values, `make_definition_unique()`) go into a variant of its own on top. The manager calls it as it collects its abilities; reading a setting before then calls it too. Returns the settings.
+- `ensure_settings() -> AbilityDefinition`: Its settings, worked out only if they aren't yet, or its definition changed since (`prepare_settings()`). Every other change (its own settings written, `use_definition()`) works them out at once. The manager calls it as it gathers its abilities.
+- `kind_layout() -> AbilityBase.KindLayout`: Its kind's layout ([`KindLayout`](https://docs.godotengine.org/en/stable/classes/class_kindlayout.html)), found by `collect_steps()`; null when it has settings or steps of its own.
 - `use_definition(new_definition: AbilityDefinition) -> void`: Gives it another definition while playing (a weapon swap), and has the manager work out its masks and lists again. What rolls back was decided when the pawn started, so a definition that turns on a timer this ability didn't have won't roll it back.
 - `make_definition_unique() -> AbilityDefinition`: Gives it settings of its own, on top of its definition, which this node alone uses: Godot's "Make Unique", while playing. Its settings can be written after that. For prototyping and tests; a shipped game uses another definition.
 - `has_own_settings() -> bool`: True if it has settings of its own on top of its definition (`make_definition_unique()`, its script's _init(), or values a scene sets on the node), not only the shared ones.
@@ -130,6 +134,11 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `push_state(_property: StringName, _value: Variant) -> void`: Records a pushed property's new value in the state store, from the next commit on (state store spec 6.3). Each property in `get_pushed_properties()` calls it from its setter, after setting the value. Nothing until the manager has registered them.
 - `prepare_record() -> void`: Works out the fields of its record: `get_pushed_properties()`, `get_rollback_properties()` and its steps' rolled-back properties, each with the encoding written after it ("dash_direction @vec3_mm"). The manager calls it as it gathers the abilities.
 - `make_record() -> Array`: Its record in the ability section: its name, where it came from, who granted it, then each field's value now, rounded as its encoding says (and the rounded value written back, so what runs is what rolls back).
+- `make_cue_record(record: Array) -> Array`: Its cue record, from its record (a `make_record()`): `[name, origin uid, source, started_at, ends_at, running]`, with -1 and an empty running list where it has no such field. What a client that only draws the pawn is sent instead of the record (bandwidth R2): all its animation, effects and death read (when it started and ends, which step runs since when), and no cooldowns, charges, buffers or hit lists. running is its timeline's running entries only, as `[entry, origin]` pairs (`cue_timeline()`): that's all a drawn pawn reads of its timeline (which step runs, and since when).
+- `cue_timeline(state: PackedInt32Array) -> PackedInt32Array` *(static)*: A timeline's state (`StepTimeline.state`: four numbers an entry) as its running entries only, `[entry, origin]` pairs (bandwidth, C9): a melee swing's 12-16 numbers become 2 while one step runs. `full_timeline()` makes it whole again.
+- `full_timeline(running: PackedInt32Array, entry_count: int) -> PackedInt32Array` *(static)*: A timeline's state whole again from its running entries (`cue_timeline()`), for `entry_count` entries: those running started at their origin (which is all a drawn pawn reads of them), the rest never started.
+- `cue_differs(record: Array, last: Variant) -> bool`: True if `record`'s cue fields (started_at, ends_at, timeline_state) differ from `last`'s, another of its records (null: none yet). Compared in place, so a record whose cue is the same (a cooldown or a charge changed) costs no new cue record.
+- `apply_cue_record(cue: Array) -> void`: Puts a loaded cue record's values back (`make_cue_record()`), through the same setters as `apply_record()`.
 - `apply_record(record: Array) -> void`: Puts a loaded record's values back (a rollback, a snapshot). Its setters run, so timers and tags follow, without marking it changed.
 - `run_length_ticks() -> int`: How many ticks a timed run lasts at the match's rate: duration_ticks, or max_steps_ticks when stepped. Dash and Knockback override it.
 - `is_timed() -> bool`: True if it runs for a while once started (a duration, steps, or a length of its own: Dash, Death, Knockback), so it keeps `started_at` and `ends_at`. False for one that happens at once, such as Jump.
@@ -159,6 +168,7 @@ It can be built from [`AbilityStep`](#abilitystep) children (a windup, a turn, a
 - `has_hit(target: Pawn) -> bool`: True if this run of the ability has already hit this pawn.
 - `note_hit_key(key: int) -> bool`: Notes that this run hit the pawn with this key (`Pawn.entity_number()`). False, with a warning once, if the run has hit `MAX_HITS_PER_RUN` already: then the pawn isn't hit.
 - `hit_definition() -> HitDefinition`: Who its hits may hit and what they do now: one swapped in while playing, else its definition's, else a hit on enemies.
+- `hit_swapped() -> bool`: True while a hit definition swapped in (`use_hit_definition()`) stands in for its definition's.
 - `use_hit_definition(hit: HitDefinition) -> void`: Swaps who its hits may hit and what they do, while playing (an empowered state); null goes back to its definition's.
 - `land_hit(target: Pawn, direction: Vector3, at_tick: int, _at: Vector3, with: HitDefinition = null) -> HitInfo`: The one place a hit is applied (ability spec 13.1): a [`HitInfo`](#hitinfo) with the effects of `with` (null: `hit_definition()`), delivered to the target, whose hit ability decides what it does; then `hit_landed`. Override it for an ability's own rules (damage falling off with distance), calling `super()`.
 - `get_hit_run() -> HitRun`: Its swing's record of this run: whom it hit and what it met. Made the first time it's asked for; cleared as the ability starts.
@@ -212,12 +222,14 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 
 - `pawn: Pawn` = `null`
 - `ability_records: Array`: The ability section (pawn spec 16.3; docs/pawn/UNITS_PROPOSAL.md): a record per granted ability, sorted by name, each `[name, origin uid, source, its fields...]` (`AbilityBase.make_record()`). One pushed state entry, so the abilities a pawn has can change in play: snapshots, rollback and replays carry it, and loading it makes the abilities match (missing ones are built from their origin, ones not in it are switched off). Read it; `grant_ability()` and `revoke()` change it.
+- `ability_cues: Array`: The cue section (bandwidth R2): a cue record per granted ability, in the ability section's order (`AbilityBase.make_cue_record()`). With `NetworkSessionSingleton.ability_cues_for_followers` on, a client that only draws the pawn gets this instead of `ability_records` (owner_only, for its owner and clients that predict it): what animation, effects and death read. Loading it on a pawn this machine only draws makes the abilities match, as `ability_records` does, with the cue fields set; on one it simulates it does nothing, the ability section being the source there.
 - `readiness_version: int` = `0`: Goes up by one whenever what `can_start()` answers may change (a run or step starting or ending, a deadline passing, effects changing, the owned tags changing while an ability has start requirements); the AI keeps its last answer until it moves (scaling spec 6.2). A passed deadline or a tag change moves it when next read, so the AI sees a cooldown end on its tick.
 
 ### Signals
 
 - `hit_blocked(hit: HitInfo, reason: StringName)`: A hit arrived but was blocked, on the server: reason is dead, invulnerable or parried ([`ReceiveHitAbility`](#receivehitability); a parry's reply has been booked). Sent after `hit_arrived`; none of its effects land.
 - `ability_started(ability: AbilityBase)`: An ability started.
+- `ability_started_drawn(ability: AbilityBase)`: An ability started on a pawn this machine only draws, seen as a loaded cue (or record) moving its started_at on: for sounds and other cosmetic things, since nothing simulates it here. Not a gameplay event: `ability_started` is.
 - `ability_finished(ability: AbilityBase)`: An ability stopped, finished or cancelled.
 - `ability_cancelled(ability: AbilityBase, by: AbilityBase)`: An ability was cancelled by another starting, sent after `ability_finished` for it.
 - `step_started(ability: AbilityBase, step: AbilityStep)`: A step of a stepped ability started (pawn spec 8.20). Sent by `AbilityBase.start_step()`.
@@ -230,6 +242,9 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 
 - `REVOKED_KEPT_TICKS = 64`: Ticks a revoked ability's node is kept, switched off, before it's freed: the rollback history's depth, so a rollback can bring it back.
 - `RECORDS_KEY = "ability_records"`
+- `CUES_KEY = "ability_cues"`
+- `INDEXED_CUE_MAX = 30`
+- `INDEXED_CUE_CHECK = 32767`
 
 ### Functions
 
@@ -254,6 +269,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `get_abilities() -> AbilityBase[]`: Every ability, in run order.
 - `get_knockback() -> AbilityBase`: This pawn's knockback: the first ability whose category answers to `ability.combat.knockback` (a [`KnockbackAbility`](#knockbackability) by default), or null. Death is found the same way, by `ability.death`.
 - `is_action_running(action: StringName) -> bool`: True while any ability on this action runs. Cheap, for asking every tick: looks only at abilities with a timer going.
+- `action_running_changed(ability: AbilityBase, running: bool) -> void`: An action's run started or ended (its `AbilityBase.ends_at` setter calls it, a rollback's loads too): the running list the tick visits follows. One started during this tick's pass, after the action being looked at, is visited in the same pass, as a full scan of the actions would.
 - `press_priority_now(ability: AbilityBase) -> int`: An ability's priority now: its own plus what effects add (AbilityModifier, pawn spec 8.11), without the jitter offset.
 - `interrupt_priority_now(ability: AbilityBase) -> int`: Its interrupt_priority right now, with what effects add.
 - `event_interrupt_priority(event_tag: StringName) -> int`: The interrupt priority of the first ability this event starts (the Knockback ability's, for a push); 0 with none. The hit ability reads a push's strength with it when the push doesn't say its own.
@@ -274,6 +290,7 @@ Design: pawn spec 8, 8.6, 8.11, 8.16, 8.20, 15.2, 16.7.
 - `revoke(source: StringName) -> void`: Revokes every ability this source granted: each is switched off (a running one stops) and left out of the section; its node is freed once the rollback history has moved past it.
 - `revoke_set(source: StringName) -> void`: The same as `revoke()`: the abilities a set granted go with its source.
 - `ability_state_changed(ability: AbilityBase) -> void`: An ability's rolled-back state changed (`AbilityBase.push_state()`): its record is built again before the commit.
+- `indexed_cue_index(cue: Variant) -> int` *(static)*: A cue record's index in the abilities its pawn started with, if it goes by one (`_make_cue()`: a name of one control character), or -1.
 
 ## AbilitySet
 
@@ -370,6 +387,10 @@ Plain data, made on the server only, where hits are decided. A hit carries effec
 Which pawns a hit volume touches this tick: one question for a swing's sweep and a projectile's flight (ability spec 13.1).
 
 Spheres of one radius along a path (no more than half a radius apart, so nothing is skipped) against the pawns' capsules, nearest the path's start first. Inside: the C++ pawn grid, physics without it, and lag compensation when the attacker saw other pawns in the past. The history query and one batched call a tick for every volume come in here later, so melee and projectiles get them at once.
+
+### Constants
+
+- `MAX_RESULTS = 64`: The most hits one sphere of the physics fallback takes: more than a crowd puts in one, so none is cut by Jolt's order.
 
 ### Functions
 
@@ -484,6 +505,10 @@ A [`KnockbackEffector`](../effects/REFERENCE.md#knockbackeffector) sends it to t
 A melee swing: an action bound to &"primary", built from steps.
 
 A swing is a [`WindupStep`](#windupstep) with a [`TurnToFaceStep`](#turntofacestep) beside it, a [`MeleeSweepStep`](#meleesweepstep) (the hit window), then an [`ApplyEffectStep`](#applyeffectstep) (its combo window) and a [`WaitStep`](#waitstep) for recovery. With no [`AbilityStep`](#abilitystep) children of its own it makes those from the settings below, about 0.4 s with the defaults; place steps of your own for another pattern (these settings then only matter for `attack_range`, the AI's reach, and `warns_targets`). It locks out movement and other combat; Dash cancels it, Sprint and Jump don't. Hits happen on the server only, during the sweep, and a replay never hits again. What a hit does is its hit definition's effects (`AbilityDefinition.hit`), not the swing itself. Design: pawn spec 8.6, 8.9, 8.20.
+
+### Constants
+
+- `WARN_MAX_RESULTS = 64`: The most pawns one swing's warning reaches: more than a crowd puts in reach, so none is cut by Jolt's run-dependent order.
 
 ### Functions
 

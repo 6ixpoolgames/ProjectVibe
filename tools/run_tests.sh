@@ -20,6 +20,8 @@
 # which also checks real frame pacing (dropped ticks, worker threads finishing between frames); worth doing now and then.
 # Godot is looked for beside the project folder. To use another one:  GODOT="/path/to/godot" bash tools/run_tests.sh full
 # Extra arguments for every Godot it starts: TEST_GODOT_ARGS="...".
+# Claude 2026-12-05 (C6): another tick rate for every suite: TEST_TICK_RATE=80 bash tools/run_tests.sh net_pawn (passed after the scene
+# as "-- --tick-rate=80", which TickDriver reads; a client takes its server's rate).
 # Legacy tests (assets/legacy/) are never run.
 # Claude 2026-11-30: every run takes the run lock first (tools/test_lock.py; see tools/README.md), so two people or Claude instances
 # in one checkout never clash. Only what measures (measure, profile, stress) runs alone, and an import; every other run, network and
@@ -46,7 +48,7 @@ SLOW='net_selftest|net_streaming_selftest|net_pawn_selftest|net_projectile_selft
 # twin comparisons that are cheap. Everything else runs with "full".
 COMMIT_SUITES='tick_driver_selftest foundations_selftest state_store_selftest tick_state_selftest net_session_selftest save_load_selftest animation_selftest
   pawn_selftest tick_step_selftest rollback_coverage_selftest ability_selftest ability_steps_selftest combat_selftest
-  hit_system_selftest effect_selftest status_selftest ai_behaviour_manager_selftest ai_perception_selftest ai_decider_selftest
+  hit_system_selftest effect_selftest status_selftest ai_behaviour_manager_selftest ai_perception_selftest ai_decider_selftest ai_batch_compare_selftest
   controller_manager_selftest path_follower_selftest chunk_streaming_selftest world_coordinator_selftest
   game_mode_selftest spawn_manager_selftest replay_selftest owned_tags_selftest arena_sample_selftest mass_battle_sample_selftest'
 # Suites that count real seconds, so they always run in real time.
@@ -85,8 +87,20 @@ lock_result="stopped before the end"
 if [ "$TEST_LOCK_HELD" != "1" ]; then
   lock_pid=$runner_pid # so the lock can tell when this run ends
   python -I tools/test_lock.py acquire --mode "$lock_mode" --what "run_tests $*" --suites "$*" --pid "$lock_pid" || exit 3
-  trap 'python -I tools/test_lock.py release --pid "$lock_pid" --result "$lock_result"' EXIT
+  trap 'ram_release; python -I tools/test_lock.py release --pid "$lock_pid" --result "$lock_result"' EXIT
   export TEST_LOCK_HELD=1
+fi
+# The RAM the run needs, booked with the shared gate (tools/ram_booking.sh) once the lock is held. Suites run one at a time, but a
+# network suite starts a server and clients, measured at about 1.1 GB together: 1.5 GB when the run may have one, else 1.
+source tools/ram_booking.sh
+[ -n "$lock_pid" ] || trap 'ram_release' EXIT
+ram_gb=1
+for wanted in "$@"; do
+  if echo "$wanted" | grep -qE "net|full"; then ram_gb=1.5; fi
+done
+if ! ram_book "$ram_gb" "run_tests $*" "$runner_pid"; then
+  lock_result="no room in RAM"
+  exit 4
 fi
 
 # The class cache out of date: import, then check again.
@@ -119,7 +133,9 @@ run_suite() {
   fi
   local started=$(date +%s) out code pace="--fixed-fps 60"
   if [ "$REAL_TIME_ALL" = "1" ] || echo "$name" | grep -qE "^($REAL_TIME)$"; then pace=""; fi
-  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --starter "$starter_pid" --stop-file "$stop_file" --stop-key "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" 2>&1)
+  local rate_args=()
+  if [ -n "$TEST_TICK_RATE" ]; then rate_args=(-- "--tick-rate=$TEST_TICK_RATE"); fi
+  out=$(python -I tools/godot_watch.py --limit "$limit" --idle "${TEST_IDLE_SECONDS:-180}" --starter "$runner_pid" --starter "$starter_pid" --stop-file "$stop_file" --stop-key "$runner_pid" --     "$GODOT" --headless $pace $TEST_GODOT_ARGS --path . "$@" "${rate_args[@]}" 2>&1)
   code=$?
   local passed=$(echo "$out" | grep -cE "^ *(ok|PASS) ")
   local failed=$(echo "$out" | grep -cE "^ *FAIL")

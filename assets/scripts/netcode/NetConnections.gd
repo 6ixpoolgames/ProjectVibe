@@ -44,7 +44,15 @@ func within_limits(peer: int, bytes: PackedByteArray) -> bool:
 		return false
 	if not info.welcomed and int(bytes[0]) != NetPackets.Type.HELLO:
 		return false
-	var oversized := session.max_packet_bytes > 0 and bytes.size() > session.max_packet_bytes
+	# A packed packet counts as what it unpacks to, and may unpack only to what a client sends (an input), and to at most
+	# MAX_PACK_RATIO times its own size: a short packet can't make the server decode a long one.
+	var size := bytes.size()
+	var bad_packed := false # over those: refused as an oversized packet is, so it counts towards a disconnect
+	if int(bytes[0]) == NetPackets.Type.PACKED:
+		var unpacked := bytes.decode_u16(1) if bytes.size() >= 3 else 0
+		bad_packed = unpacked > NetworkSessionSingleton.MAX_UNPACKED_FROM_CLIENT or unpacked > bytes.size() * NetworkSessionSingleton.MAX_PACK_RATIO
+		size = maxi(size, unpacked)
+	var oversized := bad_packed or (session.max_packet_bytes > 0 and size > session.max_packet_bytes)
 	@warning_ignore("integer_division") # whole numbers on purpose
 	var second := Time.get_ticks_msec() / 1000
 	if int(info.limit_second) != second:
@@ -56,7 +64,7 @@ func within_limits(peer: int, bytes: PackedByteArray) -> bool:
 		info.limit_packets = 0
 		info.limit_bytes = 0
 	info.limit_packets += 1
-	info.limit_bytes += bytes.size()
+	info.limit_bytes += size
 	var within := not oversized and (session.max_packets_per_second <= 0 or int(info.limit_packets) <= session.max_packets_per_second) \
 		and (session.max_bytes_per_second <= 0 or int(info.limit_bytes) <= session.max_bytes_per_second)
 	if not within:
@@ -71,6 +79,7 @@ func within_limits(peer: int, bytes: PackedByteArray) -> bool:
 func _disconnect_flooding(peer: int) -> void:
 	session.stats["flood_disconnects"] = int(session.stats.get("flood_disconnects", 0)) + 1
 	(session._peers[peer] as NetworkSessionSingleton.PeerRecord).dropping = true
+	session.snapshot_sender.unlink_peer(peer)
 	if links.has(peer):
 		links[peer].reason = "dropped: over the packet limits for %d s" % session.flood_disconnect_seconds
 	if session.multiplayer.multiplayer_peer is ENetMultiplayerPeer:

@@ -68,6 +68,19 @@ var _has_rules := false # some entry starts by a rule, not only from code; with 
 var _entry_scope_names: Array[StringName] = [] # each entry's step's timing scope, "step.<its class>" (PerfScopes, detailed)
 
 
+## A built timeline without its steps ([method make_plan]): its steps by their place in the step list, so timelines of one kind share it.
+class Plan:
+	var entries: Array[TimelineEntry] = []
+	var entry_steps := PackedInt32Array() # each entry's step, by its place in the steps
+	var entry_after := PackedInt32Array()
+	var entry_at := PackedInt32Array()
+	var entry_delay := PackedInt32Array()
+	var entries_of_step: Array = [] # per step: its entries
+	var value_keys: Array = [] # per step: the properties any entry changes on it, or null
+	var scope_names: Array[StringName] = []
+	var has_rules := false
+
+
 func _init(owner_host: Object = null, name_for_warnings := "") -> void:
 	host = owner_host
 	owner_name = name_for_warnings
@@ -87,8 +100,9 @@ func build(new_steps: Array[Step], source: Array[TimelineEntry]) -> void:
 	var by_name := {}
 	for step in steps:
 		by_name[step.name] = step
-	entries.clear()
-	_entry_steps.clear()
+	# New lists, not cleared ones: a timeline built from a plan (build_from_plan) shares the plan's, which other owners use too.
+	entries = []
+	_entry_steps = []
 	for entry in source:
 		if entry == null:
 			continue
@@ -113,14 +127,14 @@ func build(new_steps: Array[Step], source: Array[TimelineEntry]) -> void:
 		else:
 			by_label[label] = e
 	var count := entries.size()
-	_entry_scope_names.clear()
+	_entry_scope_names = []
 	for step in _entry_steps:
 		_entry_scope_names.append(_scope_name_of(step))
 	_entry_after.resize(count)
 	_entry_at.resize(count)
 	_entry_delay.resize(count)
-	_entries_of_step.clear()
-	_value_keys.clear()
+	_entries_of_step = {}
+	_value_keys = {}
 	for e in count:
 		var entry := entries[e]
 		_entry_after[e] = -1
@@ -147,6 +161,59 @@ func build(new_steps: Array[Step], source: Array[TimelineEntry]) -> void:
 		if _follows_round(e):
 			push_warning("%s: timeline entry '%s' follows entries that lead back to it, so it doesn't start by its \"after\" rule." % [owner_name, entries[e].get_label()])
 			_entry_after[e] = -1 # the round is broken here, or asking whether one is due would go round it for ever
+	state = _cleared()
+	_running.clear()
+	for step in steps:
+		step.setup()
+
+
+## What [method build] worked out from the entries and the steps' names, without the steps themselves: for every timeline of one kind
+## (the same entries, and steps of the same names and classes), so the next is built from it with [method build_from_plan], skipping the
+## checks and lookups. Shares its lists with the timeline, which only reads them. Valid at the tick rate it was made at.
+func make_plan() -> Plan:
+	var plan := Plan.new()
+	plan.entries = entries
+	plan.entry_after = _entry_after
+	plan.entry_at = _entry_at
+	plan.entry_delay = _entry_delay
+	plan.scope_names = _entry_scope_names
+	plan.has_rules = _has_rules
+	var index_of := {}
+	for i in steps.size():
+		index_of[steps[i]] = i
+	plan.entry_steps.resize(_entry_steps.size())
+	for e in _entry_steps.size():
+		plan.entry_steps[e] = index_of[_entry_steps[e]]
+	plan.entries_of_step.resize(steps.size())
+	plan.value_keys.resize(steps.size())
+	for i in steps.size():
+		plan.entries_of_step[i] = _entries_of_step.get(steps[i], [])
+		plan.value_keys[i] = _value_keys.get(steps[i])
+	return plan
+
+
+## Builds it as [method build] would for these steps, from a plan another timeline of the same kind made ([method make_plan]): the
+## steps must have the names and classes, in order, of that timeline's. Then each step's [method Step.setup].
+func build_from_plan(new_steps: Array[Step], plan: Plan) -> void:
+	steps = new_steps
+	for step in steps:
+		step.timeline = self
+	entries = plan.entries
+	_entry_after = plan.entry_after # packed arrays: copied on the first write, so the plan's stay as they are
+	_entry_at = plan.entry_at
+	_entry_delay = plan.entry_delay
+	_entry_scope_names = plan.scope_names
+	_has_rules = plan.has_rules
+	_entry_steps = []
+	_entry_steps.resize(plan.entry_steps.size())
+	for e in plan.entry_steps.size():
+		_entry_steps[e] = steps[plan.entry_steps[e]]
+	_entries_of_step = {}
+	_value_keys = {}
+	for i in steps.size():
+		_entries_of_step[steps[i]] = plan.entries_of_step[i]
+		if plan.value_keys[i] != null:
+			_value_keys[steps[i]] = plan.value_keys[i]
 	state = _cleared()
 	_running.clear()
 	for step in steps:
@@ -295,11 +362,14 @@ func running_entry_of(step: Step) -> int:
 
 
 ## Ticks a running step has counted: since it started, less the ticks that didn't count ([method Step.counts_this_tick]). Inside its
-## own [method Step.tick], the ticks before this one. 0 when not running.
+## own [method Step.tick], the ticks before this one. 0 when not running. On a pawn this machine only draws (whose steps don't run
+## here), since it started as drawn now ([method Pawn.drawn_tick]).
 func step_ticks_of(step: Step) -> int:
 	var e := running_entry_of(step)
 	if e < 0:
 		return 0
+	if step.pawn and step.pawn.is_drawn_only():
+		return maxi(floori(step.pawn.drawn_tick()) - state[e * _SLOTS + _ORIGIN], 0)
 	var counted: int = TickDriver.tick - state[e * _SLOTS + _ORIGIN]
 	if step == _step_before_count:
 		counted -= _elapsed # this tick isn't counted yet

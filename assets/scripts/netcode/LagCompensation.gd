@@ -11,6 +11,9 @@
 class_name LagCompensation
 extends RefCounted
 
+## The most hits one sphere of [method melee_spheres] takes: more than a crowd and the level put in one, so none is cut by Jolt's order.
+const MAX_RESULTS := 128
+
 
 ## A ray from origin along direction. Returns {} for no hit, else {"position", "collider", "entity": NetworkEntity or null}.
 ## [br]A wall in the way blocks it, because the world doesn't rewind.
@@ -36,7 +39,7 @@ static func melee(shooter: NetworkEntity, centre: Vector3, radius: float, view_t
 	return melee_spheres(shooter, one, radius, view_ticks_behind)
 
 
-## Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once.
+## Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once, in entity id order.
 static func melee_spheres(shooter: NetworkEntity, centres: Array[Vector3], radius: float, view_ticks_behind: float) -> Array[NetworkEntity]:
 	var found: Array[NetworkEntity] = []
 	var body := shooter.get_parent() as Node3D
@@ -52,11 +55,16 @@ static func melee_spheres(shooter: NetworkEntity, centres: Array[Vector3], radiu
 	var space := body.get_world_3d().direct_space_state
 	for centre in centres:
 		query.transform = Transform3D(Basis.IDENTITY, centre)
-		for hit: Dictionary in space.intersect_shape(query):
+		# Room for everything a sphere can touch (the level's bodies too): past the cap, which hits are kept depends on Jolt's order.
+		for hit: Dictionary in space.intersect_shape(query, MAX_RESULTS):
 			var entity := _entity_of(hit["collider"])
 			if entity and not found.has(entity):
 				found.append(entity)
 	_restore(rewound)
+	# Jolt gives a query's hits in an order that changes from run to run, so they're put in entity id order: the same on every
+	# machine (never RIDs or instance ids, which follow creation history). Ids are unique, so no tie-break is needed.
+	if found.size() > 1:
+		found.sort_custom(func(a: NetworkEntity, b: NetworkEntity) -> bool: return a.entity_id < b.entity_id)
 	return found
 
 

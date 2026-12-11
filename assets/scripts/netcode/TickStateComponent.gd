@@ -13,13 +13,14 @@
 ## "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
 ## "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 ## "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
+## "ability_cues followers_only"      # sent only to clients that only draw it (a cosmetic summary of an owner_only entry)
 ## "_debug_counter server_only"       # rolled back and recorded, never sent
 ## "_path_cache unsaved"              # rolled back, but not written to save files (derived; a load works it out again)
 ## [/codeblock]
 ## Every state entry is saved by default ([method save_values], [SaveGame]); [code]unsaved[/code] leaves one out.
-## Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an
-## entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it
-## isn't sent is worked out from the positions it draws between.
+## Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly, COND_SimulatedOnly): by default everyone. A client that
+## only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets nothing for a
+## followers_only one. A velocity it isn't sent is worked out from the positions it draws between.
 ## Design: state store spec 6, netcode spec 5, 6.
 extends Node
 class_name TickStateComponent
@@ -29,6 +30,8 @@ signal recorded_value_pushed
 ## What a snapshot needs of the state list changed: its store handle (joining or leaving the store), its encodings (an auto one
 ## settled) or its hidden entries. NetworkEntity passes it on to the server's snapshot builder, which registers the entity again.
 signal layout_changed
+## The C++ RemoteFollower stopped placing this entity (end_native_follow), with the number it had there.
+signal native_follow_ended(id: int)
 # REFACTOR: two jobs in one class: recording and replaying this machine's own state, and placing an entity it follows from server
 # data (follow_server_at, the follow cache, extrapolation, about 300 lines). A separate follower part would make each easier to read
 # and extend (reusable, extensible). See CHANGELOG.md.
@@ -43,8 +46,16 @@ signal layout_changed
 @export var custom_state_nodes: Array[NodePath] = []
 ## Round values to their encodings every tick. Turn off only to compare behaviour; online it must stay on.
 @export var quantize_each_tick: bool = true
-## Ticks of history kept, at most the tick driver's [member TickDriverSingleton.history_depth].
-@export var history_size: int = 64
+## Sends a client that only draws this entity (doesn't simulate it) its millimetre vectors in centimetres and its angle_u16 angles as
+## angle_byte, which is about a third fewer of its bytes (bandwidth R4). Its owner, and clients that predict it, still get full
+## precision. Off by default; pawns turn it on. Set it before the entity spawns.
+@export var coarser_for_followers := false:
+	set(value):
+		coarser_for_followers = value
+		_encodings_cache.clear()
+## Ticks of history kept, at most the tick driver's [method TickDriverSingleton.get_history_depth]. 0 (the default): the tick driver's
+## history window at the match's rate ([method TickDriverSingleton.get_history_ticks]: 64 at 60 a second, 128 at 80), taken when it's ready.
+@export var history_size: int = 0
 
 ## What a rollback does with this entity: RESIMULATE puts it back and runs its [code]_tick_simulate[/code] again (what this machine predicts);
 ## FOLLOW_SERVER draws it from server data (what it doesn't; netcode spec 6.5).
@@ -68,9 +79,18 @@ enum RollbackMode { RESIMULATE, FOLLOW_SERVER }
 ## With [member follows_during_rollback] on, it only joins a rollback within this distance of something being resimulated; 0 is no limit. A guess to tune.
 @export var follow_server_radius: float = 10.0
 ## Keep input history in FOLLOW_SERVER mode too, for your own pawn with prediction off. NetworkEntity sets it for entities this machine controls.
-var keep_input_history: bool = false
+var keep_input_history: bool = false:
+	set(value):
+		keep_input_history = value
+		_refresh_tick_phases()
 ## Server: don't record each tick's input (it never replays), unless clients predicting this entity need it. Client inputs still queue. NetworkEntity sets it.
-var skip_input_capture: bool = false
+var skip_input_capture: bool = false:
+	set(value):
+		skip_input_capture = value
+		_refresh_tick_phases()
+## The tick phases it leaves out while it has nothing to do in them ([method TickDriverSingleton.phases_changed]): capture while it
+## saves no input, record while it has no custom state to save. Worked out as its settings change; read it, don't set it.
+var tick_phases_off := 0
 ## On: the store copies this entity's last row forward on ticks nothing marked it changed ([method mark_changed]), reading none of its
 ## nodes. For an entity that only changes when it runs: a pawn marks itself on its runs and is marked by what reaches it between them.
 var record_only_when_changed := false:
@@ -84,8 +104,9 @@ var record_only_when_changed := false:
 const MISSING := &"__tick_state_missing__"
 
 ## Which clients a state entry goes to in snapshots: everyone; only those that simulate the entity (its owner and any predicting it,
-## the entry word [code]owner_only[/code]); or none ([code]server_only[/code]). The server and the history keep it either way.
-enum SendTo { EVERYONE, OWNER_ONLY, SERVER_ONLY }
+## the entry word [code]owner_only[/code]); only those that just draw it ([code]followers_only[/code]: a cosmetic summary, as the
+## ability cues are of the ability section); or none ([code]server_only[/code]). The server and the history keep it either way.
+enum SendTo { EVERYONE, OWNER_ONLY, SERVER_ONLY, FOLLOWERS_ONLY }
 ## In the follow cache, a value this component hasn't written, or can't be sure of any more.
 const UNWRITTEN := &"__tick_state_unwritten__"
 
@@ -153,6 +174,7 @@ var _newest_authoritative_tick := -1
 # correction, extrapolating) clears it with _forget_follow(), so the next placement writes everything.
 var _follow_before := -1
 var _follow_after := -1
+var _follow_silent := false # the pair is the newest it has, and newer snapshots came without it (left out as unchanged)
 var _follow_moving := PackedInt32Array()
 var _follow_written: Array = []
 var _follow_refreshed := -1 # the tick of the last write of everything (follow_refresh_seconds); -1 before the first
@@ -164,8 +186,12 @@ var _replay_base_tick := -1      # following: the server tick the replay is curr
 var _position_index := -1        # following: where "position" and "velocity" are in the state list; -1 is not listed
 var _velocity_index := -1
 var _hidden_from_followers := PackedInt32Array() # state entries not sent to a client that only draws it (owner_only and server_only)
-var _hidden_from_all := PackedInt32Array()       # state entries sent to no client (server_only)
+var _hidden_from_simulators := PackedInt32Array() # not sent to one that simulates it (server_only and followers_only)
 var _derived_velocity: Variant = null            # following without a sent velocity: from the last pair of positions
+# The C++ RemoteFollower placing this entity instead of follow_server_at, and its number there; null and -1 when it isn't. Its ring
+# mirrors _authoritative_ticks and _authoritative_values (the same lists), and it keeps its own write cache.
+var _native_follower: Object = null
+var _native_follow_id := -1
 
 # The state store this entity is recorded in, and its handle there (-1: not in it). The store reads the nodes itself once every entry
 # is bound (_bind_in_store); until then, and whenever a node goes away, _store_gather writes the row from GDScript.
@@ -189,6 +215,7 @@ func _enter_tree() -> void:
 
 
 func _exit_tree() -> void:
+	end_native_follow()
 	if _driver:
 		_driver.unregister(self)
 	_refresh_store_active()
@@ -201,6 +228,8 @@ func _notification(what: int) -> void:
 
 func _ready() -> void:
 	_root = get_parent()
+	if history_size <= 0: # the history window at the match's rate (a client's is the server's, set before its entities arrive)
+		history_size = _driver.get_history_ticks() if _driver and _driver.has_method(&"get_history_ticks") else 64
 	history_size = maxi(1, history_size)
 	_custom_paths.clear()
 	if _root.has_method(&"save_state") and _root.has_method(&"load_state"):
@@ -209,6 +238,7 @@ func _ready() -> void:
 		_custom_paths.append(path)
 	_custom_nodes.resize(_custom_paths.size())
 	_inputs = _parse_list(input_properties)
+	_refresh_tick_phases() # now that its inputs and custom state are known
 	_syncs = _parse_list(sync_properties)
 	_encodings_cache.clear()
 	_custom_ticks.resize(history_size)
@@ -263,6 +293,7 @@ func _settle() -> void:
 
 # Builds _states from state_properties, and finds position and velocity among them.
 func _build_state_list() -> void:
+	end_native_follow() # the list it was given is about to change
 	# FOLLOW_SERVER with nothing listed would silently do nothing, so a door can just set the mode. This is
 	# kept out of state_properties, which get_schema() reads, because the handshake compares it across machines and
 	# rollback_mode can differ between them.
@@ -279,12 +310,12 @@ func _build_state_list() -> void:
 		_any_recorded_gathered = _any_recorded_gathered or (p.recorded and not p.pushed)
 	_encodings_cache.clear()
 	_hidden_from_followers = PackedInt32Array()
-	_hidden_from_all = PackedInt32Array()
+	_hidden_from_simulators = PackedInt32Array()
 	for i in _states.size():
-		if _states[i].send_to != SendTo.EVERYONE:
+		if _states[i].send_to == SendTo.OWNER_ONLY or _states[i].send_to == SendTo.SERVER_ONLY:
 			_hidden_from_followers.append(i)
-		if _states[i].send_to == SendTo.SERVER_ONLY:
-			_hidden_from_all.append(i)
+		if _states[i].send_to == SendTo.SERVER_ONLY or _states[i].send_to == SendTo.FOLLOWERS_ONLY:
+			_hidden_from_simulators.append(i)
 	_position_index = -1
 	_velocity_index = -1
 	_state_index.clear()
@@ -307,6 +338,18 @@ func round_position(value: Vector3) -> Vector3:
 	if not quantize_each_tick or _position_index < 0:
 		return value
 	var encoding := _states[_position_index].encoding
+	if encoding == StateEncoding.AUTO:
+		return value
+	return StateEncoding.quantize(value, encoding)
+
+
+## A velocity rounded the way the recording rounds the entity's own "velocity" entry, for code that sets velocity itself mid-tick
+## (Pawn's move by physics) so others reading it before the commit see what's recorded.
+## [br]Returned as is with no such entry (or one on a part), an unsettled encoding, or rounding off.
+func round_velocity(value: Vector3) -> Vector3:
+	if not quantize_each_tick or _velocity_index < 0 or _states[_velocity_index].node_path != "":
+		return value
+	var encoding := _states[_velocity_index].encoding
 	if encoding == StateEncoding.AUTO:
 		return value
 	return StateEncoding.quantize(value, encoding)
@@ -528,18 +571,26 @@ func receive_authoritative_values(tick: int, values: Array) -> void:
 	_authoritative_ticks[slot] = tick
 	_authoritative_values[slot] = values
 	_newest_authoritative_tick = maxi(_newest_authoritative_tick, tick)
+	if _native_follow_id >= 0:
+		_native_follower.push(_native_follow_id, tick, values)
 
 
 ## Forgets all server data, so nothing is estimated from before a teleport or respawn.
 func clear_authoritative_state() -> void:
 	_authoritative_ticks.fill(-1)
 	_newest_authoritative_tick = -1
+	if _native_follow_id >= 0:
+		_native_follower.clear(_native_follow_id)
 	_forget_follow() # a teleport or respawn: the next placement writes everything again
 
 
 ## Places the entity for drawing, part way between the two snapshots around this tick.
 ## [br]With nothing newer it moves on its velocity up to [member extrapolation_cap_seconds], then holds; with no data it stays put.
-func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> void:
+## newest_snapshot_tick is the newest snapshot this client has (-1: unknown): when newer ones came without this entity, the server left
+## it out as unchanged, so it hasn't moved, and it holds instead of moving on.
+## [br]On a client the C++ RemoteFollower does the same for the entities it places ([method begin_native_follow]); this is its
+## backup and the reference its test compares with.
+func follow_server_at(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void:
 	if _authoritative_ticks.is_empty() or _newest_authoritative_tick < 0:
 		return
 	var whole := floori(render_tick)
@@ -560,8 +611,9 @@ func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> v
 		return
 	var older: Array = _authoritative_values[before % history_size]
 	if after < 0:
-		_place_between(before, before, older, older, 0.0)
-		if allow_extrapolation:
+		var silent := newest_snapshot_tick > before
+		_place_between(before, before, older, older, 0.0, silent)
+		if allow_extrapolation and not silent:
 			_replay_base_tick = before
 			_extrapolate(render_tick - before)
 		return
@@ -571,18 +623,19 @@ func follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> v
 
 
 ## Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing [method StateEncoding.blend] of every value.
-func _place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void:
+func _place_between(before: int, after: int, older: Array, newer: Array, weight: float, silent := false) -> void:
 	if _follow_written.size() != _states.size():
 		_follow_written.resize(_states.size())
 		_follow_written.fill(UNWRITTEN)
 		_follow_before = -1
-	if before != _follow_before or after != _follow_after:
+	if before != _follow_before or after != _follow_after or silent != _follow_silent:
 		_refresh_follow_if_due(before)
 		# A new pair: write what differs from what was last written, and note what moves.
 		_follow_before = before
 		_follow_after = after
+		_follow_silent = silent
 		_follow_moving.clear()
-		_derive_velocity(before, after, older, newer)
+		_derive_velocity(before, after, older, newer, silent)
 		for i in _states.size():
 			var value: Variant = older[i]
 			if is_same(value, MISSING):
@@ -606,10 +659,17 @@ func _place_between(before: int, after: int, older: Array, newer: Array, weight:
 
 
 ## A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it
-## (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
-func _derive_velocity(before: int, after: int, older: Array, newer: Array) -> void:
+## (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and
+## the snapshot received before it, so it keeps moving at its last velocity; zero with none before it, or when it's silent (newer
+## snapshots came without it, so it's still).
+func _derive_velocity(before: int, after: int, older: Array, newer: Array, silent := false) -> void:
 	if _velocity_index < 0 or _position_index < 0 or not is_same(older[_velocity_index], MISSING):
 		return
+	if before == after and not silent:
+		var previous := _find_authoritative(before - 1, -1)
+		if previous >= 0:
+			before = previous
+			older = _authoritative_values[previous % history_size]
 	var from: Variant = older[_position_index]
 	var to: Variant = newer[_position_index]
 	if typeof(from) != typeof(to) or not (from is Vector3 or from is Vector2) or _driver == null:
@@ -647,6 +707,80 @@ func _forget_follow() -> void:
 	_follow_before = -1
 	_follow_after = -1
 	_follow_written.fill(UNWRITTEN)
+	if _native_follow_id >= 0:
+		_native_follower.forget(_native_follow_id)
+
+
+## Hands placing this entity to the C++ [code]RemoteFollower[/code] (NetSnapshotReceiver does, for entities drawn from snapshots).
+## hook says how the parent hears it moved (RemoteFollower.Hook), with placement, slot and yaw_property for a VisualPlacement slot.
+## [member extrapolation_cap_seconds] and [member extrapolate_vertical] are read now. False if it can't yet: an entry has no node,
+## or the list isn't built.
+func begin_native_follow(follower: Object, hook: int, placement: Object, slot: int, yaw_property: StringName) -> bool:
+	if follower == null or _native_follow_id >= 0 or _settle_waiting or _driver == null or _authoritative_ticks.is_empty():
+		return false
+	var nodes: Array = []
+	var properties: Array = []
+	var flags := PackedInt32Array()
+	for p in _states:
+		if not _bind(p):
+			return false
+		nodes.append(p.node)
+		properties.append(p.property)
+		var entry_flags := 0
+		if p.encoding == StateEncoding.ANGLE_U16 or p.encoding == StateEncoding.ANGLE_BYTE:
+			entry_flags |= 1 # ENTRY_ANGLE
+		if p.node_path == "" and String(p.property) == "position":
+			entry_flags |= 2 # ENTRY_ROOT_POSITION
+		flags.append(entry_flags)
+	var interval := 0
+	var phase := 0
+	if follow_refresh_seconds > 0.0:
+		interval = _driver.seconds_to_ticks(follow_refresh_seconds)
+		if interval > 0:
+			phase = posmod(EntityNumber.of(get_parent()), interval)
+	var id: int = follower.add(_root, nodes, properties, flags, _position_index, _velocity_index, _authoritative_ticks,
+			_authoritative_values, _newest_authoritative_tick, interval, phase, _driver.seconds_to_ticks(extrapolation_cap_seconds),
+			extrapolate_vertical, hook, placement, slot, yaw_property)
+	if id < 0:
+		return false
+	if _derived_velocity != null:
+		follower.set_derived_velocity(id, _derived_velocity) # carries on from what was worked out here
+	_native_follower = follower
+	_native_follow_id = id
+	return true
+
+
+## Takes placing this entity back from the C++ follower, if it has it. The next follow_server_at writes everything.
+func end_native_follow() -> void:
+	if _native_follow_id < 0:
+		return
+	var follower := _native_follower
+	var id := _native_follow_id
+	_native_follower = null
+	_native_follow_id = -1
+	if follower.has(id):
+		_take_derived_velocity(follower, id)
+		follower.remove(id)
+	_forget_follow()
+	native_follow_ended.emit(id)
+
+
+## The C++ follower dropped this entity (a node it writes was freed): follow_server_at places it from now on.
+func note_native_dropped() -> void:
+	_native_follower = null
+	_native_follow_id = -1
+	_forget_follow()
+
+
+## Whether the C++ RemoteFollower places this entity now.
+func is_native_following() -> bool:
+	return _native_follow_id >= 0
+
+
+func _take_derived_velocity(follower: Object, id: int) -> void:
+	var derived: Variant = follower.get_derived_velocity(id)
+	if derived != null:
+		_derived_velocity = derived
 
 
 ## The nearest tick with server data, starting at from_tick and looking one way (step is 1 or -1). -1 if there's none near.
@@ -674,7 +808,7 @@ func has_side_values() -> bool:
 ## The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the
 ## server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
 func get_hidden_entries(simulates: bool) -> PackedInt32Array:
-	return _hidden_from_all if simulates else _hidden_from_followers
+	return _hidden_from_simulators if simulates else _hidden_from_followers
 
 
 ## The saved state for a tick as a plain list (a copy), or empty if it's gone.
@@ -736,8 +870,21 @@ func get_sync_values() -> Array:
 
 
 ## The state list's encodings, in declared order. The same list each time until it changes, so don't change what you're given.
-func get_state_encodings() -> Array:
-	return _cached_encodings(&"state", _states)
+## [param for_followers]: for a client that only draws it, coarser when [member coarser_for_followers] is on: a millimetre vector
+## (vector3_mm, or auto holding a Vector3) as [constant StateEncoding.DRAWN_CM], angle_u16 as angle_byte.
+func get_state_encodings(for_followers := false) -> Array:
+	if not (for_followers and coarser_for_followers):
+		return _cached_encodings(&"state", _states)
+	if not _encodings_cache.has(&"state_followers"):
+		var coarser: Array = _cached_encodings(&"state", _states).duplicate()
+		for i in coarser.size():
+			var p := _states[i]
+			if coarser[i] == StateEncoding.ANGLE_U16:
+				coarser[i] = StateEncoding.ANGLE_BYTE
+			elif coarser[i] == StateEncoding.VECTOR3_MM or (coarser[i] == StateEncoding.AUTO and _bind(p) and p.read() is Vector3):
+				coarser[i] = StateEncoding.DRAWN_CM
+		_encodings_cache[&"state_followers"] = coarser
+	return _encodings_cache[&"state_followers"]
 
 
 ## The input list's encodings, kept like the state list's.
@@ -1125,6 +1272,41 @@ func _bind_in_store() -> void:
 func _refresh_store_active() -> void:
 	if _handle >= 0 and _store:
 		_store.set_active(_handle, is_inside_tree() and _recording and rollback_mode == RollbackMode.RESIMULATE)
+	_refresh_tick_phases() # what changes whether it's recorded (mode, recording, the tree) changes its phases too
+
+
+# Which tick phases it can leave out now (tick_phases_off): the same tests _tick_capture_input and _tick_record make before doing
+# anything, so leaving them out changes nothing but the calls. A pawn on a server or offline needs neither most of the time.
+func _refresh_tick_phases() -> void:
+	var following := rollback_mode == RollbackMode.FOLLOW_SERVER
+	var needs_capture := not (skip_input_capture or _inputs.is_empty() or (following and not keep_input_history))
+	var needs_record := not (_custom_paths.is_empty() or following or not _recording)
+	var off := (0 if needs_capture else TickDriverSingleton.PHASE_CAPTURE) | (0 if needs_record else TickDriverSingleton.PHASE_RECORD)
+	if off != tick_phases_off:
+		tick_phases_off = off
+		if _driver:
+			_driver.phases_changed(self)
+
+
+## True if the store keeps this entity's positions for at least [param ticks] ticks back: it has a position entry, it's recorded, and
+## its history is that deep. Lag compensation then reads them from here ([method get_position_at]).
+func has_position_history(ticks: int) -> bool:
+	return _handle >= 0 and _store != null and _position_index >= 0 and rollback_mode == RollbackMode.RESIMULATE 			and mini(history_size, int(_store.get_depth())) >= ticks
+
+
+## Where the entity was at the end of a tick, in world space, from the store; null if the store has no row for then. The recorded
+## position is the root's own (rounded as recorded), turned into world space through its parent as it is now: a parent that moved
+## since would put it in the wrong place, which doesn't happen to the pawns and projectiles lag compensation rewinds.
+func get_position_at(tick: int) -> Variant:
+	if _handle < 0 or _store == null or _position_index < 0:
+		return null
+	var value: Variant = _store.get_value(_handle, _position_index, tick)
+	if not (value is Vector3):
+		return null
+	if String(_states[_position_index].property) == "global_position":
+		return value
+	var parent := _root.get_parent() as Node3D if _root else null
+	return parent.global_transform * (value as Vector3) if parent else value
 
 
 func _newest_tick() -> int:
@@ -1193,7 +1375,7 @@ func _parse_entry(entry: String) -> Prop:
 
 func _parse_entry_text(entry: String) -> Prop:
 	var text := entry.strip_edges()
-	# Trailing words, in any order: "pushed", "recorded", "unsaved", and who it's sent to ("owner_only", "server_only").
+	# Trailing words, in any order: "pushed", "recorded", "unsaved", and who it's sent to ("owner_only", "server_only", "followers_only").
 	var pushed := false
 	var recorded := false
 	var saved := true
@@ -1214,6 +1396,9 @@ func _parse_entry_text(entry: String) -> Prop:
 		elif text.ends_with(" server_only"):
 			send_to = SendTo.SERVER_ONLY
 			text = text.trim_suffix(" server_only").strip_edges()
+		elif text.ends_with(" followers_only"):
+			send_to = SendTo.FOLLOWERS_ONLY
+			text = text.trim_suffix(" followers_only").strip_edges()
 		else:
 			break
 	var parts := text.split("@", false, 1)

@@ -9,8 +9,9 @@
 ## (half); flags (u8, bit 7: the position is whole, not a change). A pawn that didn't change writes nothing; a keyframe or a pawn's
 ## first record writes the whole position. Version 1 (21-byte records, positions as f32) is still read.
 ## [br]
-## Twin parity: the comparing and packing runs in C++ ([code]ReplayMotionPacker[/code], navcore library) with the same bytes as
-## the GDScript here, which is used with [member use_cpp_packing] off or no library. The replay selftest compares them.
+## Twin parity: the whole tick runs in C++ ([code]ReplayMotionPacker.pack_pawns[/code], navcore library: reading each pawn's values
+## from its node, comparing and packing, in one call) with the same bytes as the GDScript here, which is used with
+## [member use_cpp_packing] off or no library. The replay selftest records the same pawns both ways and compares the bytes.
 ## Design: replay spec 3.
 class_name ReplayMotionChannel
 extends ReplayEntityChannel
@@ -33,7 +34,7 @@ const FLAG_HAS_PLAYER := 32
 # In the file only (version 2): this record's position is whole, not a change. Never in a record read back.
 const _WHOLE_POSITION := 128
 
-## Pack in C++ when the library is there. Set it before recording starts: the two keep their own last-written record.
+## Read and pack in C++ when the library is there. Set it before recording starts: the two keep their own last-written record.
 var use_cpp_packing := true
 var _packer: Object = null # the C++ packer, made on first use
 
@@ -44,7 +45,7 @@ func _init() -> void:
 	version = 2 # see the top of the file
 
 
-## The flags for a pawn now.
+## The flags for a pawn now. ReplayMotionPacker reads the same members in C++ (its header lists them): a change here goes there too.
 static func flags_of(pawn: Pawn) -> int:
 	var flags := 0
 	if pawn.grounded:
@@ -62,17 +63,22 @@ static func flags_of(pawn: Pawn) -> int:
 	return flags
 
 
-# Version 2's writing: gathers each pawn's values, then packs them with pack_lists.
+# Version 2's writing: in C++, one call for the whole tick; else gathers each pawn's values here and packs them in GDScript.
 func write_tick(_tick: int, out: StreamPeerBuffer, keyframe: bool) -> void:
+	if use_cpp_packing and ClassDB.class_exists(&"ReplayMotionPacker"):
+		if _packer == null:
+			_packer = ClassDB.instantiate(&"ReplayMotionPacker")
+		out.put_data(_packer.pack_pawns(_instance_ids, _replay_ids, keyframe))
+		return
 	var ids := PackedInt64Array()
 	var positions := PackedVector3Array()
 	var yaws := PackedFloat64Array()
 	var velocities := PackedVector3Array()
 	var flags := PackedByteArray()
 	for entry: Array in _pawns:
-		var pawn: Pawn = entry[0]
-		if not is_instance_valid(pawn):
+		if not is_instance_valid(entry[0]): # checked before it's typed: a freed pawn can't go in a typed variable
 			continue
+		var pawn: Pawn = entry[0]
 		ids.append(entry[1])
 		positions.append(pawn.global_position)
 		yaws.append(pawn.yaw)

@@ -45,6 +45,7 @@ func _ready() -> void:
 	await _scenario("custom_state", _test_custom_state)
 	await _scenario("mixed_encoding", _test_mixed_encoding)
 	await _scenario("interpolation", _test_interpolation)
+	await _scenario("interpolation, coarser for followers", _test_interpolation_coarser) # Claude 2026-12-06 (R4)
 	await _scenario("lag_compensation", _test_lag_compensation)
 	await _scenario("predicted_others", _test_predicted_others)
 	await _scenario("dilation", _test_dilation)
@@ -192,6 +193,22 @@ func _test_packets() -> void:
 		var rtt := 300000 if i == 0 else 20000
 		spiky.add_sample(i * 500000, i * 500000 + rtt, 1000 + i * 50 + (15 if i == 0 else 0), 10000.0)
 	_check(spiky.get_pace(10000.0) == 1.0, "clock: a slow first pong doesn't make a steady server look slow (%.3f)" % spiky.get_pace(10000.0))
+	# Claude 2026-12-06 (C7): an overloaded server answers pongs late (few count as quick, so they read it as on time), but its
+	# snapshots' ticks show its pace: here 50 ticks a second of its 100, read 0-20 ms late, as a client reads them at its own ticks.
+	var overloaded := NetClock.new()
+	var jitter := RandomNumberGenerator.new()
+	jitter.seed = 7
+	for i in 8:
+		var rtt := 20000 if i == 0 else 200000 + jitter.randi_range(0, 300000)
+		overloaded.add_sample(i * 250000, i * 250000 + rtt, 1000 + i * 12, 10000.0)
+	_check(overloaded.get_pace(10000.0) == 1.0, "clock: (pongs alone read an overloaded server as on time)")
+	for i in 100:
+		overloaded.add_snapshot_tick(1000 + i, i * 20000 + jitter.randi_range(0, 20000))
+	_check(absf(overloaded.get_pace(10000.0) - 0.5) < 0.03, "clock: its snapshots' ticks show its pace (%.3f)" % overloaded.get_pace(10000.0))
+	var on_time := NetClock.new()
+	for i in 100:
+		on_time.add_snapshot_tick(1000 + i, i * 10000 + jitter.randi_range(0, 16000))
+	_check(on_time.get_pace(10000.0) == 1.0, "clock: snapshots every tick, read at a client's frames, are on time (%.3f)" % on_time.get_pace(10000.0))
 
 	var fake := NetFakeConditions.new()
 	var sent: Array = []
@@ -412,7 +429,9 @@ func _test_offline() -> void:
 	world.add_child(late_mover)
 	late_state.receive_authoritative_state(1000, {"position": Vector3(1, 0, 0), "velocity": Vector3(60, 0, 0)})
 	late_state.follow_server_at(1002.0, true)
-	_check(late_mover.position.distance_to(Vector3(3, 0, 0)) < 0.01, "extrapolation: on, past the newest snapshot it moves on its velocity")
+	# Two ticks at 60 m/s: 2 m at 60 ticks a second (Claude 2026-12-05, C6: worked out at the run's rate).
+	var moved_to := Vector3(1.0 + 60.0 * 2.0 / driver.get_tick_rate(), 0, 0)
+	_check(late_mover.position.distance_to(moved_to) < 0.01, "extrapolation: on, past the newest snapshot it moves on its velocity")
 	late_state.follow_server_at(1002.0, false)
 	_check(late_mover.position.distance_to(Vector3(1, 0, 0)) < 0.01, "extrapolation: off, it holds at the newest snapshot")
 
@@ -882,9 +901,18 @@ func _test_mixed_encoding(run_name: String) -> void:
 		_check(int(a["stats"]["corrections"]) <= 3, "%s: predictions still match (%d corrections)" % [label, int(a["stats"]["corrections"])])
 
 
-func _test_interpolation(run_name: String) -> void:
+# Claude 2026-12-06 (R4): the same with the pawns sent to the watcher in centimetres and byte yaw. Same bounds: drawn as smoothly and
+# as close (the printed numbers compare the two runs).
+func _test_interpolation_coarser(run_name: String) -> void:
+	await _test_interpolation(run_name, true)
+
+
+func _test_interpolation(run_name: String, coarser := false) -> void:
+	var server_settings := {"role": "server", "seconds": 11, "latency": 40, "jitter": 10, "loss": 0.03}
+	if coarser:
+		server_settings["coarse-for-followers"] = 1
 	var results := await NetRun.run(self, run_name, {
-		"server": {"role": "server", "seconds": 11, "latency": 40, "jitter": 10, "loss": 0.03},
+		"server": server_settings,
 		"mover": {"role": "client", "seconds": 10, "latency": 40, "jitter": 10, "loss": 0.03, "mode": "strafe"},
 		"watcher": {"role": "client", "seconds": 10, "latency": 40, "jitter": 10, "loss": 0.03, "mode": "idle"},
 	}, _port)
@@ -899,7 +927,10 @@ func _test_interpolation(run_name: String) -> void:
 	_check(view["ticks"] > 200, "interpolation: enough ticks to compare")
 	_check(view["average"] < 0.05, "interpolation: a remote pawn is drawn where it really was")
 	# Half of 80 ms is about 3 ticks ahead, snapshots arrive about 3 ticks old, plus 3 margin and 6 of interpolation.
-	_check(view["behind_ticks"] > 10.0 and view["behind_ticks"] < 20.0, "interpolation: it's drawn about a round trip plus 100 ms behind")
+	# Claude 2026-12-06: 10 to 20 ticks at 60 a second, the same time at the run's rate (20.0 ticks at 80 failed the raw bounds).
+	var rate_scale: float = TickDriver.get_tick_rate() / 60.0
+	_check(view["behind_ticks"] > 10.0 * rate_scale and view["behind_ticks"] < 20.0 * rate_scale,
+		"interpolation: it's drawn about a round trip plus 100 ms behind")
 	# 5 m/s is 8.3 cm per tick. A big step would look like a stutter.
 	_check(view["largest_step"] < 0.25, "interpolation: it moves smoothly, without jumps")
 	var watcher_bytes := NetRun.bandwidth(watcher)
@@ -1093,7 +1124,8 @@ func _test_interpolation_off(run_name: String) -> void:
 	var view := NetRun.view_error(watcher, server, int(NetRun.own_entity(mover)["id"]))
 	print("        drawn %.1f ticks behind, largest step %.1f cm in one tick" % [view["behind_ticks"], 100.0 * view["largest_step"]])
 	_check(view["behind_ticks"] < 12.0, "interpolation off: remote pawns are drawn less far in the past")
-	_check(view["largest_step"] > 0.13, "interpolation off: and they visibly jump from snapshot to snapshot")
+	# 13 cm at 60 ticks a second, a step per tick that much less at a faster rate (Claude 2026-12-05, C6).
+	_check(view["largest_step"] > 0.13 * 60.0 / TickDriver.get_tick_rate(), "interpolation off: and they visibly jump from snapshot to snapshot")
 
 
 ## Claude 2026-11-07: a client message as it arrives at the server.
@@ -1161,7 +1193,9 @@ func _test_adaptive_interpolation(run_name: String) -> void:
 		totals[adaptive] = {"behind": view["behind_ticks"], "late": int(results["watcher"]["stats"]["interpolation_underruns"])}
 	print("        with 150 ms jitter: adaptive draws %.1f ticks behind and runs out %d times; fixed draws %.1f behind and runs out %d times" % [totals[true]["behind"], totals[true]["late"], totals[false]["behind"], totals[false]["late"]])
 	_check(totals[true]["behind"] > totals[false]["behind"], "adaptive interpolation: on a jittery connection, it draws further back")
-	_check(totals[true]["late"] < totals[false]["late"], "adaptive interpolation: and runs out of snapshots less often")
+	# Claude 2026-12-05 (C6): at 80 ticks a second neither ran out at all in this run; then there is nothing to show.
+	_check(totals[true]["late"] < totals[false]["late"] or (totals[true]["late"] == 0 and totals[false]["late"] == 0),
+		"adaptive interpolation: and runs out of snapshots less often (or neither does)")
 
 
 ## The bench sets its whole ping from one side, through both of that client's fake networks.

@@ -9,6 +9,7 @@ extends RefCounted
 
 ## The session it works for.
 var session: NetworkSessionSingleton = null
+var _last_introduced_peer := -1 # the last client told of something: the next introduce starts with the one after it (turns by peer id)
 
 
 func _init(owner: NetworkSessionSingleton) -> void:
@@ -20,29 +21,67 @@ func _init(owner: NetworkSessionSingleton) -> void:
 # every client told of that entity this tick.
 func introduce() -> void:
 	var packets: Dictionary = {} # entity id -> its spawn packet, made once
-	for peer: int in session._peers:
+	# The clients take turns by peer id (_last_introduced_peer), each up to max_introductions_per_tick, until this tick's total
+	# (max_introductions_total_per_tick) is used: a hundred clients joining a crowded game share it, so no tick spends long on joins.
+	var budget := session.max_introductions_total_per_tick
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder:
+		session.snapshot_sender.register_dirty() # new entities ranked with their positions (introduction_order reads the registry)
+	var peers: Array = session._peers.keys()
+	peers.sort() # turns by peer id, so a client leaving doesn't move anyone else's turn
+	var count := peers.size()
+	var first := 0
+	while first < count and peers[first] <= _last_introduced_peer:
+		first += 1
+	var sent_any := false
+	var introduced := 0
+	for step in count:
+		if budget > 0 and introduced >= budget:
+			break
+		var peer: int = peers[(first + step) % count]
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed or info.dropping or info.waiting.is_empty():
 			continue
-		for entity_id: int in _introduction_order(peer, info):
+		var limit := session.max_introductions_per_tick
+		if budget > 0:
+			limit = mini(limit, budget - introduced) if limit > 0 else budget - introduced
+		var order: Array = _introduction_order_fast(builder, peer, info, limit) if builder else _introduction_order(peer, info, limit)
+		_last_introduced_peer = peer
+		for entity_id: int in order:
 			var entity: NetworkEntity = session._entities.get(entity_id)
 			info.waiting.erase(entity_id)
 			if entity == null or not entity.is_replicated:
 				continue
 			if not packets.has(entity_id):
 				packets[entity_id] = session._spawn_packet(entity)
-			session._send(peer, packets[entity_id], true)
+			sent_any = session.send_reliable_queued(peer, packets[entity_id]) or sent_any
 			info.known[entity_id] = true
 			session.snapshot_sender.peer_knows(peer, entity_id)
+			introduced += 1
 			session.stats["introductions"] = int(session.stats.get("introductions", 0)) + 1
+	if sent_any:
+		session.flush_sends()
+
+
+# The C++ ranking (NetSnapshotBuilder.introduction_order), the twin of _introduction_order: both rank from the registered entities
+# (registered just before, so owners and new entities are current) and their positions now. Positions are read once per key: the tick,
+# or while the server is held (no ticks), the frame, so both read where entities are.
+func _introduction_order_fast(builder: Object, peer: int, info: NetworkSessionSingleton.PeerRecord, limit: int) -> Array:
+	var key := -1
+	if session._driver:
+		key = session._driver.tick if not (session._driver.waiting_to_begin_play or session._driver.is_held()) else (1 << 40) + Engine.get_process_frames()
+	return Array(builder.introduction_order(peer, PackedInt64Array(info.waiting.keys()), _viewer_of(peer, info), info.has_view,
+		info.view_yaw, limit, key))
 
 
 # The entities this client is told of this tick, in order: all it waits for when they fit the limit (in id order); else its own, then
 # the nearest to its own entities, up to the limit.
-func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord) -> Array:
+func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord, limit: int = -1) -> Array:
+	if limit < 0:
+		limit = session.max_introductions_per_tick
 	var ids: Array = info.waiting.keys()
 	ids.sort()
-	if session.max_introductions_per_tick <= 0 or ids.size() <= session.max_introductions_per_tick:
+	if limit <= 0 or ids.size() <= limit:
 		return ids
 	var focus: Variant = _viewer_of(peer, info)
 	var facing := Vector2(-sin(info.view_yaw), -cos(info.view_yaw)) # the camera looks along its -z
@@ -67,7 +106,7 @@ func _introduction_order(peer: int, info: NetworkSessionSingleton.PeerRecord) ->
 	# Only the first few are wanted: picked one at a time (k passes over n), rather than sorting all n every tick of a join.
 	var order: Array = []
 	var taken := {}
-	for pick in session.max_introductions_per_tick:
+	for pick in limit:
 		var best := -1
 		for i in ranked.size():
 			if taken.has(i):
@@ -137,13 +176,28 @@ func _waits_for_view(info: NetworkSessionSingleton.PeerRecord) -> bool:
 ## one interval, as it did.
 func update_due(tick: int) -> void:
 	var distance := -1.0
+	var due: Array = [] # [peer, its PeerRecord]
 	for peer: int in session._peers:
 		var info: NetworkSessionSingleton.PeerRecord = session._peers[peer]
 		if not info.welcomed or info.dropping or not is_due(info, tick):
 			continue
 		if distance < 0.0:
 			distance = get_distance()
-		update_peer(peer, info, distance)
+		due.append([peer, info])
+	var builder: Object = session.snapshot_sender.get_kept_builder()
+	if builder == null or due.size() < 2:
+		for entry: Array in due:
+			update_peer(entry[0], entry[1], distance)
+		return
+	# Several passes: decided together on the job workers (NetSnapshotBuilder.relevancy_changes_batch), then applied here in order.
+	session.snapshot_sender.register_dirty()
+	var requests: Array = []
+	for entry: Array in due:
+		var info: NetworkSessionSingleton.PeerRecord = entry[1]
+		requests.append([entry[0], info.known, info.waiting, _viewer_of(entry[0], info), distance, session.relevancy_leave_margin, _waits_for_view(info)])
+	var results: Array = builder.relevancy_changes_batch(requests, session._driver.tick if session._driver else -1)
+	for i in due.size():
+		_apply_changes(due[i][0], due[i][1], results[i])
 
 
 ## True if this tick is the client's turn for its relevancy pass: once in every relevancy_interval_ticks, on the tick its
@@ -176,6 +230,11 @@ func update_peer(peer: int, info: NetworkSessionSingleton.PeerRecord, distance: 
 	session.snapshot_sender.register_dirty() # this tick's new entities too
 	var changes: Array = builder.relevancy_changes(peer, info.known, info.waiting, _viewer_of(peer, info), distance, session.relevancy_leave_margin,
 		_waits_for_view(info), session._driver.tick if session._driver else -1) # positions read once a tick for every client's pass
+	_apply_changes(peer, info, changes)
+
+
+# A pass's decisions applied: [newly relevant (to wait), no longer relevant but waiting, no longer relevant and known (to cull)].
+func _apply_changes(peer: int, info: NetworkSessionSingleton.PeerRecord, changes: Array) -> void:
 	for entity_id: int in changes[0]:
 		info.waiting[entity_id] = true
 	for entity_id: int in changes[1]:

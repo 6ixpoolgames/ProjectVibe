@@ -15,7 +15,7 @@ How an outfit is built in code on the shared base body, how a character's propor
 
 - **Never save over the shared base scene** (`props_scene.blend` in the art hub). Every build opens it, works in memory and saves a NEW file. The same goes for any `.blend` another artist or agent owns.
 - **Blender runs in the background:** `blender -b <file> --python <script> -- <arguments>` (Blender 5.3).
-- **Your own files** go in the asset's folder in the art hub (`wip/characters/<name>/source`, `renders`, `textures`), renders named `<who>_<what>.png`. Log what changed in the asset's `BC_STATUS.md` (one line, kept under 15 lines) and the matching topic note.
+- **Your own files** go in the asset's folder in the art hub (`characters/<name>/source`, `renders`, `textures`), renders named `<who>_<what>.png`. Log what changed in the asset's `BC_STATUS.md` (one line, kept under 15 lines) and the matching topic note.
 - **Nothing is published by a build.** Exports go into the game only when the owner or the department taking them says so.
 - **Patches:** long shell heredocs break on quotes. Write a patch as a small Python file doing asserted string replacement, run it, delete it. The system Python has no numpy: do array and image work inside Blender.
 - A full rebuild takes about a minute. Give the command a generous timeout anyway.
@@ -34,7 +34,7 @@ One base body and skeleton for every character (VRoid humanoid, `J_Bip_*` bones)
 | Proportions for any character | `proportions/proportions.py`, `proportions/assemble.py` |
 | A character's proportion profile and sheet marks | `proportions/profiles/<name>.json`, `<name>.concept.json` |
 | Checks | `proportions/body_compare.py`, `body_fit.py`, `landmark_fit.py`, `concept_grid.py`; `nightshade/render_sheet.py`, `head_views.py`, `face_compare.py` |
-| The output: her model file | the art hub's `wip/characters/<name>/source/<name>.blend` |
+| The output: her model file | the art hub's `characters/<name>/source/<name>.blend` |
 | Notes | the asset's `BC_STATUS.md` (live state) and topic notes; script index in `nightshade/README.md`; tools in `proportions/README.md` |
 
 The chain, in order: head, hair, outfit and hat, then `assemble.py` (her parts only, her profile applied), then the check renders. Temporary files are removed at the end.

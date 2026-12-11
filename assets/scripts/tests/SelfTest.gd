@@ -25,8 +25,9 @@ extends Node
 static func ability_rolls_back(pawn: Pawn, ability_name: String, field: String) -> bool:
 	var tick_state := pawn.get_node_or_null("TickState") as TickStateComponent
 	var ability := pawn.ability_manager.get_node_or_null(ability_name) as AbilityBase if pawn.ability_manager else null
-	return tick_state != null and ability != null and tick_state.state_properties.has("AbilityManager:ability_records pushed") \
-		and ability._record_fields.has(field)
+	# Claude 2026-12-06 (R2): the entry may carry a send condition after "pushed" (owner_only, with ability cues for followers).
+	var listed := tick_state != null and tick_state.state_properties.any(func(entry: String) -> bool: return entry.begins_with("AbilityManager:ability_records pushed"))
+	return listed and ability != null and ability._record_fields.has(field)
 
 ## How many checks have failed so far.
 var _failures := 0

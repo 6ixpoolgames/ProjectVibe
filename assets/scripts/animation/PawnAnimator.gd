@@ -214,10 +214,7 @@ const TOY_SOCKETS := {
 ## The tick the pawn is drawn at now, between ticks: where this client draws others for a pawn that follows snapshots, else the
 ## driver's own tick. Clip times count from it.
 func drawn_tick() -> float:
-	var entity := pawn.get_network_entity() if pawn else null
-	if entity and entity.follows_snapshots() and NetworkSession.render_tick >= 0.0:
-		return NetworkSession.render_tick + TickDriver.get_interpolation_fraction()
-	return float(TickDriver.tick) + TickDriver.get_interpolation_fraction()
+	return pawn.drawn_tick() if pawn else float(TickDriver.tick) + TickDriver.get_interpolation_fraction()
 
 
 # --- Building ---
@@ -289,7 +286,7 @@ func _build_character() -> void:
 	if current_look.head_look:
 		head_look = HeadLook.add_to(skeleton, character)
 	if current_look.spring_bones and not CharacterSpringBones.chains_of(skeleton).is_empty():
-		springs = CharacterSpringBones.add_to(skeleton)
+		springs = CharacterSpringBones.add_to(skeleton, current_look.spring_kinds)
 	if hides_toys:
 		_hide_toys()
 
@@ -404,8 +401,8 @@ func _clip_of(ability: AbilityBase, now: float, rate: float) -> Dictionary:
 			if clip.fit == ActionClip.Fit.STRETCH and step.length() > 0:
 				time = step.progress() * length
 			else:
-				time = _fit_time((float(step.step_ticks) + TickDriver.get_interpolation_fraction()) / rate, clip, length)
-			var step_played := (float(step.step_ticks) + TickDriver.get_interpolation_fraction()) / rate * clip.speed
+				time = _fit_time(step.drawn_ticks() / rate, clip, length)
+			var step_played := step.drawn_ticks() / rate * clip.speed
 			return {"clip": clip, "time": time, "played": step_played if clip.fit == ActionClip.Fit.LOOP else time,
 				"key": [ability.started_at, step.get_index()]}
 	var whole: ActionClip = ability.settings.animation

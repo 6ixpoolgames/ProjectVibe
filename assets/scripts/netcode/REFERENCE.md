@@ -32,13 +32,17 @@ var hit := LagCompensation.hitscan(shooter_entity, origin, direction, 50.0, view
 
 Design: netcode spec 9.
 
+### Constants
+
+- `MAX_RESULTS = 128`: The most hits one sphere of `melee_spheres()` takes: more than a crowd and the level put in one, so none is cut by Jolt's order.
+
 ### Functions
 
 - `hitscan(shooter: NetworkEntity, origin: Vector3, direction: Vector3, length: float, view_ticks_behind: float) -> Dictionary` *(static)*: A ray from origin along direction. Returns {} for no hit, else {"position", "collider", "entity": NetworkEntity or null}.
   
   A wall in the way blocks it, because the world doesn't rewind.
 - `melee(shooter: NetworkEntity, centre: Vector3, radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: A sphere around centre, such as a melee swing. Returns every entity it touched, as an Array of NetworkEntity.
-- `melee_spheres(shooter: NetworkEntity, centres: Vector3[], radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once.
+- `melee_spheres(shooter: NetworkEntity, centres: Vector3[], radius: float, view_ticks_behind: float) -> NetworkEntity[]` *(static)*: Several spheres of one radius (such as a sweeping swing's spots in one tick), checked in one rewind. Returns each entity touched once, in entity id order.
 - `would_rewind(shooter: NetworkEntity, view_ticks_behind: float) -> bool` *(static)*: True if a check for this shooter would move other entities back first; if not, it can use where pawns are now (as MeleeSweepStep does).
 
 ## NetChannels
@@ -71,7 +75,7 @@ Named message channels besides entity state: world messages (the server to every
 
 A client's estimate of the server's clock (netcode spec section 4).
 
-The client feeds it pongs (`add_sample()`); it estimates the server's tick from the fastest recent ping and the round trip from the average. Times are microseconds; the tick length is the match's. Design: netcode spec 4.
+The client feeds it pongs (`add_sample()`); it estimates the server's tick from the fastest recent ping and the round trip from the average. It also feeds it each new snapshot's tick (`add_snapshot_tick()`), which measures how fast the server's ticks really go (`get_pace()`). Times are microseconds; the tick length is the match's. Design: netcode spec 4.
 
 ### Constants
 
@@ -81,15 +85,19 @@ The client feeds it pongs (`add_sample()`); it estimates the server's tick from 
 - `PACE_ON_TIME = 0.97`: Paces this close to 1 count as 1, so ping noise doesn't nudge a server keeping real time.
 - `PACE_SPAN_USEC = 2000000`: The span the pace is measured over when the pongs reach back that far: the newest this long, so one server hitch stops counting once it's this old, rather than for every remembered pong (about 4 s).
 - `PACE_RTT_FACTOR = 1.5`: A pong whose round trip is more than this many times the fastest's (plus 20 ms) isn't used for the pace: a server hitch or a lag spike delays it, and its tick says little about the server's pace.
+- `SNAPSHOT_PACE_SPAN_USEC = 1000000`: The span the pace is measured over from snapshots: the newest snapshot's tick against the oldest's within it. Shorter than the pongs', as snapshots come every tick or few.
 
 ### Functions
 
 - `reset() -> void`: Forgets everything, for a new connection.
+- `add_snapshot_tick(tick: int, received_usec: int) -> void`: Records a new snapshot's tick (the first part read of a newer tick) and when it was read (microseconds), for `get_pace()`.
 - `add_sample(sent_usec: int, received_usec: int, server_tick: int, tick_usec: float) -> void`: Records a pong: when the ping was sent and the pong received (microseconds), the server tick it carried, and the length of a tick.
 - `get_sample_count() -> int`: How many pongs are being remembered, up to `MAX_SAMPLES`.
 - `get_rtt_usec() -> float`: The average round trip in microseconds. 0 before any sample.
 - `estimate_server_tick(now_usec: int, tick_usec: float) -> float`: Which tick the server is on right now, from the fastest recent ping, moving on at the server's measured pace (`get_pace()`). 0 before any sample.
-- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. Measured between pongs with a quick round trip (within `PACE_RTT_FACTOR` of the fastest): from the newest back about `PACE_SPAN_USEC` (at least `PACE_MIN_SPAN_USEC`, else 1), within `PACE_SLOWEST` and 1.
+- `get_pace(tick_usec: float) -> float`: How fast the server's ticks really go, against its tick rate: 1 keeping real time, 0.3 for an overloaded host managing 18 of 60. From the snapshots' ticks over about `SNAPSHOT_PACE_SPAN_USEC` once they span half of it, within `PACE_SLOWEST` and 1. Before that (joining, or no snapshots coming), between pongs with a quick round trip (within `PACE_RTT_FACTOR` of the fastest): from the newest back about `PACE_SPAN_USEC` (at least `PACE_MIN_SPAN_USEC`, else 1).
+  
+  Pongs alone missed an overloaded server: its replies wait for its slow frames, so few round trips count as quick, and a 50-client server running 30 ticks a second read as 0.85-1.0. The client ran ahead and resynced 4-5 times in its first seconds.
 - `get_lowest_rtt_usec() -> float`: The fastest recent round trip in microseconds, which a lag spike doesn't inflate. 0 before any sample.
 - `get_lead_ticks(tick_usec: float, margin_ticks: int, from_lowest: bool = false) -> int`: How many ticks ahead of the server a client should run: half the round trip plus `margin_ticks`.
   
@@ -131,6 +139,7 @@ Delta encoding for snapshots and inputs, as pure functions: what changed between
 - `without_hidden(values: Array, hidden: PackedInt32Array) -> Array` *(static)*
 - `delta_state_lists(now: Array, then: Array, encodings: Array, ticks_back: int, hidden: PackedInt32Array = PackedInt32Array()) -> Array` *(static)*: The change check for a delta: returns the values and encodings to send, laid out as ticks_back, masks, then each changed value. Empty if the lists differ in length or the result is too long. A value is unchanged if type and value match. Twin of NetCodec.delta_state (C++). Static, so it can be called without a session.
 - `_vector_step(encoding: Variant) -> float` *(static)*: The step a vector with this encoding is kept in (millimetres for mm and auto, centimetres for cm), or 0 for one that isn't.
+- `same_on_the_wire(a: Variant, b: Variant, encoding: Variant) -> bool` *(static)*: True if a and b go over the wire as the same value: centimetre vectors with the same steps, byte angles with the same step. Such a change isn't sent (the client holds the value at that precision already), and as the server works out every change from its own values in those steps, nothing builds up. Twin of NetCodec's same_on_the_wire.
 - `_in_step_range(v: Vector3, step: float) -> bool` *(static)*: Finite, and no axis past what 24 bits of steps hold: only such vectors go as a change in steps (else whole steps overflow, and the twins would differ). Twin of NetCodec's in_step_range.
 - `_steps_of(value: float, step: float) -> int` *(static)*: A rounded value's whole steps, as StateEncoding rounds: floor(v / step + 0.5). Twin of NetCodec's steps_of.
 - `int_array_patch(now: Variant, then: Variant) -> Variant` *(static)*: An int array's change from its baseline, slot by slot: `["~i", kind, size, changes]`, kind 0 for a PackedInt32Array and 1 for a PackedInt64Array, size the new array's, changes a PackedInt64Array of slot and change pairs. The baseline is cut or grown to the new size first, a new slot starting at 0, so an effect added at the end sends only its own slots and one dropped from the end sends nothing but the size. A timeline's state or a status manager's effects change a slot or two at a time, and whole they cost 4 or 8 bytes a slot plus Godot's header. Null when the two aren't int arrays of one kind with 1 to 255 slots (the baseline 0 to 255), nothing changed, a change is too big, or the array whole would be as small. Twin of NetCodec's int_array_patch.
@@ -153,7 +162,7 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 
 ### Constants
 
-- `PROTOCOL_VERSION = 11`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
+- `PROTOCOL_VERSION = 14`: Bump when the wire format changes; part of the handshake's content hash. Twin: net_codec.cpp has its own copy, so bump both.
 - `Type.HELLO = 1`
 - `Type.WELCOME = 2`
 - `Type.REFUSED = 3`
@@ -170,12 +179,13 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Type.VIEW = 14`
 - `Type.MATCH_STATE = 15`
 - `Type.LOADED = 16`
+- `Type.PACKED = 17`
 - `MatchStatus.BEGUN = 0`
 - `MatchStatus.LOADING = 1`
 - `MatchStatus.COUNTDOWN = 2`
 - `MatchStatus.BUSY = 3`
 - `MatchStatus.WAITING_FOR_PLAYERS = 4`
-- `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably.
+- `UNRELIABLE_TYPES = Array[int]([8, 9, 4, 5, 13, 14, 17])`: The types sent unreliably (NetDebugModule reads it too); everything else goes reliably. PACKED is: only snapshot parts and inputs are packed.
 - `BAD = &"__net_bad_packet__"`: What `read_value()` returns for a broken packet. Stop reading when you see it.
 - `MAX_LIST_SIZE = 255`: The most values one list can hold: its count is one byte.
 - `INT24_LIMIT = 8388607`: The largest number 3 bytes hold, signed: about 8.3 km at 1 mm.
@@ -202,22 +212,31 @@ Twin: NetCodec in C++ (`native/src/net_codec.cpp`) writes and reads inputs and s
 - `Tag.VECTOR3I_16 = 17`
 - `Tag.INT_ARRAY_PATCH = 18`
 - `Tag.INT_ARRAY = 19`
+- `Tag.VECTOR3I_CM_8 = 20`
+- `Tag.VECTOR3I_CM_16 = 21`
+- `PACK_MAX_RAW = 8192`: The longest packet packed or unpacked: a server unpacks what clients send, so a short packet can't make it build a large one.
 - `VARINT_MAX_BYTES = 9`: The most bytes a change takes: it's under 2^62 in size (NetDeltas.INT_PATCH_LIMIT), so its zigzag form fits 63 bits, 9 bytes of 7.
 
 ### Functions
 
 - `is_unreliable(type: int) -> bool` *(static)*: True if packets of this type go unreliably (`UNRELIABLE_TYPES`).
 - `new_buffer() -> StreamPeerBuffer` *(static)*: An empty buffer to write a packet into.
+- `pack_part(raw: PackedByteArray) -> PackedByteArray` *(static)*: A snapshot part packed: the packed packet, or an empty array when packing wouldn't make it smaller (send it raw). The C++ library's NetCodec.pack_part when it's there, else the GDScript twin (slow: a backup).
+- `unpack_part(packed: PackedByteArray) -> PackedByteArray` *(static)*: A packed part unpacked back to the raw part; an empty array for a packet that isn't a well-formed packed part.
+- `pack_part_gd(raw: PackedByteArray) -> PackedByteArray` *(static)*: `pack_part()` in GDScript: the twin of net_pack.cpp's pack.
+- `unpack_part_gd(packed: PackedByteArray) -> PackedByteArray` *(static)*: `unpack_part()` in GDScript: the twin of net_pack.cpp's unpack.
 - `reader(bytes: PackedByteArray) -> StreamPeerBuffer` *(static)*: A buffer that reads these bytes from the start.
 - `has_bytes(buffer: StreamPeerBuffer, count: int) -> bool` *(static)*: True if at least this many bytes are left to read.
 - `write_value(buffer: StreamPeerBuffer, value: Variant, encoding: StringName) -> void` *(static)*: Writes a value using its encoding. TickStateComponent.MISSING becomes a one-byte "nothing here".
 - `read_value(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads one value, or returns BAD. Vectors and angles come back exactly as StateEncoding.quantize would round them.
 - `write_list(buffer: StreamPeerBuffer, values: Array, encodings: Array) -> void` *(static)*: Writes a count, then each value with its encoding. values and encodings must be the same size.
 - `read_list(buffer: StreamPeerBuffer) -> Variant` *(static)*: Reads a list. Returns null if the packet is broken.
-- `write_world(entries: Array) -> PackedByteArray` *(static)*: A snapshot's entities as bytes, from a flat list of `WORLD_ENTRY_SIZE` items per entity. Twin: NetCodec does the same in C++, same bytes.
+- `write_world(entries: Array, common_back: int = 0) -> PackedByteArray` *(static)*: A snapshot's entities as bytes, from a flat list of `WORLD_ENTRY_SIZE` items per entity, in ascending id order (empty if not). Twin: NetCodec does the same in C++, same bytes.
   
-  Each entity: a varint of its id shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state (a delta's in `_write_delta_state()`'s layout, a full one as a list), then each side list that isn't empty. Most entities change a value or two and have no side lists, so this framing is 5 or 6 bytes where a 4-byte id, four list counts and a tagged tick and mask were 12.
-- `read_world(buffer: StreamPeerBuffer, count: int) -> Variant` *(static)*: Reads count entities written by `write_world()`: [id, state, sync, input, custom] each. Null if the packet is broken.
+  Each entity: a varint of its id's gap from the entity before it (from 0 for the first) shifted left 4 with its flags (a delta; a sync, input or custom list follows), then its state (a delta's in `_write_delta_state()`'s layout, a full one as a list), then each side list that isn't empty. A delta whose ticks back is `common_back` leaves it out: the part's header says it once (Quake 3's and Tribes' snapshot headers). Most entities change a value or two and have no side lists, so this framing is 3 or 4 bytes where a 4-byte id, four list counts and a tagged tick and mask were 12.
+- `read_world(buffer: StreamPeerBuffer, count: int, common_back: int = 0, previous_id: int = 0) -> Variant` *(static)*: Reads count entities written by `write_world()` with `common_back`: [id, state, sync, input, custom] each. Null if the packet is broken. `previous_id`: the id before the first, for reading a part one entity at a time.
+- `common_ticks_back(chunks: PackedByteArray[]) -> int` *(static)*: The ticks back most of a snapshot's deltas share, for its parts' headers (`frame_part()`): chunks are its entities, each written alone by `write_world()`; deltas from a like entity don't count. The smaller on a tie; 0 with no delta. Twin of NetCodec.common_ticks_back.
+- `frame_part(chunks: PackedByteArray[], ids: PackedInt32Array, common_back: int) -> Array` *(static)*: A snapshot part's entities from chunks (each written alone by `write_world()`) with their ids: sorted by id, each id as its gap from the one before, and a delta's ticks back left out when it's `common_back`. Returns [bytes, ids in their order]. Twin of NetCodec.frame_part (the snapshot builder frames its parts with it).
 - `zigzag(value: int) -> int` *(static)*: A change as a positive number for `put_varint()`: 0, -1, 1, -2, 2... as 0, 1, 2, 3, 4. Its size must be under 2^62.
 - `unzigzag(value: int) -> int` *(static)*
 - `varint_size(value: int) -> int` *(static)*: How many bytes `put_varint()` takes for a number 0 or more.
@@ -268,7 +287,7 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `parts_got: Dictionary` = `{}`: Which parts of the newest snapshot have come (part -> true), so a duplicate is read once.
 - `acks_to_send: Dictionary` = `{}`: The parts read since the last ACK went, tick -> PartsRead, sent at the end of the tick. Parts are acknowledged one by one because a large snapshot almost never arrives whole (netcode spec 11.4.1).
 - `newest_read_tick: int` = `-1`: The newest tick with any part read, which input packets carry for lag compensation.
-- `baselines: Dictionary` = `{}`: Entity id -> BaselineRing (BASELINE_RING slots of ticks and state lists): what the server sent for it, to decode deltas against. Separate from the TickStateComponent's history, which a respawn clears.
+- `baselines: Dictionary` = `{}`: Entity id -> BaselineRing (a slot a tick of the history window, `NetworkSessionSingleton.get_baseline_ring_size()`): what the server sent for it, to decode deltas against. Separate from the TickStateComponent's history, which a respawn clears. Kept here only when the C++ decoder isn't used (`NetworkSessionSingleton.use_native_encoding`); else the decoder keeps them.
 - `kinds: Dictionary` = `{}`: Entity id -> its kind (`NetworkEntity.kind`), from its spawn: known before it's built.
 - `layouts: Dictionary` = `{}`: Kind -> the state encodings of an entity of that kind built here: the layout to rebuild a delta for one not built yet.
 - `reconcile_values: Dictionary` = `{}`: Entity id -> {"state", "input", "custom"} from the newest snapshot, for the entities this client predicts (`reconcile()`).
@@ -276,16 +295,28 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `last_snapshot_usec: int` = `0`: When and for which tick the last snapshot arrived, and how unevenly they arrive (a slow average, microseconds).
 - `last_snapshot_tick: int` = `-1`
 - `snapshot_jitter_usec: float` = `0.0`
+- `delta_failures: Dictionary` = `{}`: Why deltas couldn't be rebuilt (stats.deltas_without_baseline), reason -> count, for diagnostics: their baseline's snapshot never came ("tick_unseen"), came without the part that held it ("part_missed": a full lost on the way, or late), the baseline is older than the ring ("too_old"), was forgotten since that tick ("forgotten", or "like_forgotten" for the like entity it was from), is another size ("size"), or none of these ("other", "like_other").
+- `late_parts: int` = `0`: Snapshot parts that came after a newer snapshot's first part, and were dropped unread.
+- `snapshot_pace: float` = `1.0`: How far the newest snapshot tick moves on per tick here, averaged over about half a second: 1 while the server keeps this machine's pace, less while it runs slower (an overloaded server). The drawing clock moves on by it (`move_remote_entities()`).
+
+### Constants
+
+- `PACE_SLOWEST = 0.1`: The slowest and fastest `snapshot_pace` believed: below, the server is all but stopped (the drawing clock waits at the newest snapshot); above, snapshots are catching up after a stall, which the drawing clock's own catch-up handles.
+- `PACE_FASTEST = 2.0`
 
 ### Functions
 
+- `refresh_history_window() -> void`: Sizes the baseline rings for the tick rate (the history window, `NetworkSessionSingleton.get_baseline_ring_size()`). The session calls it when a client takes the server's rate; a new size forgets the baselines (none are kept before a match starts).
 - `on_snapshot(peer: int, bytes: PackedByteArray) -> void`: Client: remote entities store what the snapshot says. Predicted ones keep it aside for _reconcile, newest only.
-- `read_header(buffer: StreamPeerBuffer) -> Dictionary` *(static)*: A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin, margin_long, missed, features, load_percent, load_step, part, part_count, count}. Empty if it's too short to hold one.
+- `read_header(buffer: StreamPeerBuffer) -> Dictionary` *(static)*: A snapshot part's header, read from buffer at its start (the type byte included), leaving it at the first entity: {tick, margin, margin_long, missed, features, load_percent, load_step, part, part_count, count, common_back}. Empty if it's too short to hold one.
 - `apply_kept_entry(entity: NetworkEntity, tick: int, item: Array) -> void`: Client: what a snapshot said of an entity before it was built (`NetSpawnQueue.keep_entry()`), applied once it is: its sync values and its state on that tick, so it starts where the server has it even if nothing about it changes again.
 - `rebuild_from_delta(entity: NetworkEntity, tick: int, delta: Array) -> Variant`: Client: the full state list from a delta ([ticks back, masks..., changed values]) and what this client kept for that entity at the baseline tick. Null if the baseline isn't here or the delta doesn't fit.
 - `rebuild_with_layout(entity_id: int, size: int, encodings: Array, tick: int, delta: Array) -> Variant`: `rebuild_from_delta()` for an entity by its id, its state list's size and its encodings, so one not built yet can be rebuilt.
 - `keep_baseline(entity_id: int, tick: int, values: Array) -> void`: Client: keeps what the server sent for an entity on a tick, to decode later deltas against.
-- `baseline_at(entity_id: int, tick: int) -> Variant`
+- `baseline_at(entity_id: int, tick: int) -> Variant`: What was kept for an entity on a tick (`keep_baseline()`), or null.
+- `forget_baselines(entity_id: int) -> void`: Forgets an entity's baselines and kind: it's gone (despawned, or culled for this client). Not at once: a snapshot the server built just before it went can come after the despawn (that goes reliably, on another channel) with another entity's changes from this one's baseline (NetworkSession.deltas_from_like_entities), so they're kept for the history window (Claude 2026-12-06, C7: those were the 1-2 deltas a client couldn't rebuild in the 50-client runs). An entity back by then (a cull, then relevant again) keeps them. Its slots hold their ticks, so a stale one is never read as a newer tick.
+- `forget_due_baselines(tick: int) -> void`: Forgets the baselines and kinds of entities gone a history window ago (`forget_baselines()`), at a new snapshot tick, unless they're back.
+- `clear_baselines() -> void`: Forgets every baseline: the session ended.
 - `lists_fit(entity: NetworkEntity, item: Array) -> bool`
 - `reconcile() -> void`: Client: compares predictions with the newest snapshot, and if any are wrong, corrects them and resimulates from there.
 - `send_acks() -> void`: Client: says which snapshot parts it has read since the last time, one ACK packet a tick at most: type, count u8 (up to 8, newest first), then per tick its tick u32, part count u8 and a bit per part (1: read, every entity in it). Unreliable: a lost ACK only keeps older baselines in use.
@@ -293,7 +324,11 @@ A client's side of snapshots: each part read (deltas rebuilt from kept baselines
 - `note_part_read(tick: int, part: int, part_count: int) -> void`: Client: notes that it read a part of a snapshot, every entity in it, for the next ACK.
 - `mark_part_read(reads: Dictionary, tick: int, part: int, part_count: int) -> void` *(static)*: Notes in reads (tick -> [NetworkSessionSingleton.PartsRead]) that this part of that tick's snapshot was read, for `ack_packet()`.
 - `apply_server_features(mask: int) -> void`: Client: the features the server decides are whatever it says. default_predicted changes roles, so this matters in a real game too.
-- `move_remote_entities() -> void`: Client: moves the drawing clock on one tick, keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
+- `move_remote_entities() -> void`: Client: moves the drawing clock on by the snapshots' pace (`snapshot_pace`), keeping it a fixed distance behind the newest snapshot, then places every remote entity. It runs slightly fast or slow to catch up rather than jumping, so motion stays smooth.
+- `note_follow_role(entity: NetworkEntity) -> void`: An entity's role or owner changed (or it was made): it's placed from snapshots, or not, from now on. Possessing a pawn, a reset of its role or its owner taking it back all come here, and the C++ follower lets go of it at once. It's handed to the C++ follower again only once it's REMOTE_FOLLOWING and ready (_hand_waiting_to_native).
+- `note_native_follow_ended(entity: NetworkEntity, id: int) -> void`: The C++ follower let go of this entity (its role changed, its list was rebuilt, it left the tree): placed here until it takes it again.
+- `forget_follower(entity: NetworkEntity) -> void`: The entity is gone (despawned or freed): no longer placed.
+- `get_native_follower_count() -> int`: Remote entities placed by the C++ follower, for tests and readouts.
 - `interpolation_ticks() -> float`: How far behind the newest snapshot to draw. With jitter, snapshots arrive unevenly, so it draws further back to keep having two to blend between.
 - `note_timing(tick: int) -> void`: How unevenly snapshots are arriving, as a slow average of how far each is from when it was expected.
 
@@ -315,7 +350,8 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 - `mark_all_dirty() -> void`: Every entity needs registering again (a server feature changed, such as default_predicted).
 - `forget(entity_id: int) -> void`: An entity is gone: forgotten here and by the kept builder.
 - `clear() -> void`: Forgets every entity and the kept builder (the session ended).
-- `collect_overlapped() -> void`: Server, WORKERS_OVERLAPPED: the last snapshot, built on workers while this tick ran, sent now (NetworkSession calls it at the start of a tick's sending, before relevancy and this tick's own snapshot). A client gone meanwhile gets nothing. Nothing when none is pending.
+- `link_peer(peer: int) -> void`: Server: a welcomed client's ENet connection, so the kept builder can hand its snapshots to ENet itself (NetworkSession calls it at the welcome). Nothing without the kept builder or ENet.
+- `unlink_peer(peer: int) -> void`: Server: nothing more goes to this client from the kept builder (it's being dropped).
 - `get_kept_builder() -> Object`: The kept builder, or null: one is kept once a snapshot could use it (the library and the C++ state store are there).
 - `peer_knows(peer: int, entity_id: int) -> void`: A client was told of an entity (NetRelevancy.introduce): its snapshot records in the kept builder hear of it.
 - `peer_culled(peer: int, entity_id: int, tick: int) -> void`: An entity was removed from a client's machine (NetRelevancy._cull_for): its snapshot records in the kept builder forget it.
@@ -324,11 +360,11 @@ The server's side of snapshots: each client's snapshot built from its baselines 
 - `send(tick: int) -> void`: Server: sends the world to every client, with a note for each on how its input is arriving, for time dilation.
 - `_build_for_peer_gd(peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: NetworkEntity[], lists_of: Dictionary, encoded: Dictionary, budget: int, header_bytes: PackedByteArray, viewer: Variant = null, full_sent: Variant = null) -> Dictionary`: One client's snapshot, in GDScript: the twin of NetSnapshotBuilder.build_for_peer (C++), which gives the same result. Picks each entity's baseline for this client, encodes it (sharing encoded between clients), leaves out the unchanged, puts the client's own first, then those the last snapshot had no room for, cuts into parts within budget and makes the packets after header. An entity far from viewer (the client's, or null) that went recently is left until it's due (`send_interval()`). An entity with no acknowledged baseline that went in full lately goes as its changes since that full (`NetworkSessionSingleton.unacked_full_baseline_ticks`). Updates info.simulates, info.view_since, info.last_sent and full_sent (info.full_sent when null). Returns {packets, part_ids, left_out, skipped_unchanged, not_due, entity_bytes}.
 - `like_entity_baseline(entity: NetworkEntity, peer: int, info: NetworkSessionSingleton.PeerRecord, tick: int, in_snapshot: NetworkEntity[], simulates: bool) -> Array`: For an entity this client has no baseline of: another in this snapshot of the same kind (`NetworkEntity.kind`) whose state the client has acknowledged, as [entity, tick], or empty. That one must be known to the client, simulated by it or not as this one is (so the same entries are hidden from it), and its baseline valid (recent, from after the client's view of it began); the newest baseline wins, the first in the snapshot on a tie. Twin of NetSnapshotBuilder's like_entity_baseline.
-- `send_interval(position: Variant, viewer: Variant, has_view: bool, view_yaw: float) -> int`: How many snapshots apart an entity at position goes to a client seeing from viewer (null: every snapshot): every one within `NetworkSessionSingleton.send_rate_near_distance`, growing to `NetworkSessionSingleton.slowest_send_interval` at `NetworkSessionSingleton.send_rate_far_distance`, the distance weighted by facing when the client has sent its view (in front as it is, to the side twice, behind three times). Worked out in doubles from the vectors' parts, the same as NetSnapshotBuilder's send_interval, so the twins agree to the bit. Twin of that.
+- `send_interval(position: Variant, viewer: Variant, has_view: bool, view_yaw: float) -> int`: How many snapshots apart an entity at position goes to a client seeing from viewer (null: every snapshot): every one within `NetworkSessionSingleton.send_rate_near_distance`, growing to `NetworkSessionSingleton.get_slowest_send_interval()` at `NetworkSessionSingleton.send_rate_far_distance`, the distance weighted by facing when the client has sent its view (in front as it is, to the side twice, behind three times). Worked out in doubles from the vectors' parts, the same as NetSnapshotBuilder's send_interval, so the twins agree to the bit. Twin of that.
 - `_side_lists(entity: NetworkEntity, tick: int, sync: Variant = null, custom: Variant = null) -> Array`: An entity's lists beside its state, as write_world takes them: [sync values, sync encodings, input values, input encodings, custom values]. sync and custom: already read this tick, or null to read them.
 - `_snapshot_entry(id: int, state_values: Array, state_encodings: Array, side: Array) -> Array`: One entity's lists for the codec, as write_world takes them, with the given id and state list.
-- `entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array = [], from_entity: NetworkEntity = null) -> Array`: An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is true for a delta with no changed state entry. side: its lists beside the state (`_side_lists()`), read here if not given. With from_entity, the baseline is that entity's state at baseline (one of the same kind: `like_entity_baseline()`), its ticks back sent as a Vector2i with that entity's id; never unchanged. In C++ when the library and the C++ state store are there (`NetCodec.encode_entity()`, reading the rows in place); else `_entity_bytes_gd()`, its twin, which gives the same bytes.
-- `_entity_bytes_gd(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array, from_entity: NetworkEntity = null) -> Array`: The GDScript twin of `NetCodec.encode_entity()`: the same bytes, from the rows copied out of the store.
+- `entity_bytes(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array = [], from_entity: NetworkEntity = null, for_follower: bool = false) -> Array`: An entity encoded for a client: as its changes since baseline, or in full (no baseline, nothing saved for that tick, or a list too long). The entries at hidden are left out (sent as missing in full, never as a change). Returns [bytes, unchanged]: unchanged is true for a delta with no changed state entry. side: its lists beside the state (`_side_lists()`), read here if not given. With from_entity, the baseline is that entity's state at baseline (one of the same kind: `like_entity_baseline()`), its ticks back sent as a Vector2i with that entity's id; never unchanged. In C++ when the library and the C++ state store are there (`NetCodec.encode_entity()`, reading the rows in place); else `_entity_bytes_gd()`, its twin, which gives the same bytes. for_follower: for a client that only draws it (coarser, `TickStateComponent.coarser_for_followers`).
+- `_entity_bytes_gd(entity: NetworkEntity, tick: int, baseline: int, hidden: PackedInt32Array, side: Array, from_entity: NetworkEntity = null, for_follower: bool = false) -> Array`: The GDScript twin of `NetCodec.encode_entity()`: the same bytes, from the rows copied out of the store.
 - `cut_into_parts(chunks: PackedByteArray[], ids: PackedInt32Array, left_out: Dictionary = {}, max_bytes: int = 0) -> NetworkSessionSingleton.SnapshotPart[]`: Groups encoded entities into parts of at most SNAPSHOT_PART_BYTES (a bigger one goes alone), with each chunk's entity id in ids. Always at least one part, so an empty snapshot still arrives; at most `NetworkSessionSingleton.MAX_SNAPSHOT_PARTS`, and at most max_bytes of entities in all (0: no limit; the first always goes). Entities that don't fit are left out, and their ids put in left_out: the next snapshot sends them first.
 - `on_ack(peer: int, bytes: PackedByteArray) -> void`: Server: a client says which parts of which snapshots it read. Each entity in a read part gets that tick as its baseline for this client if newer. Unknown parts and future ticks are ignored. It also counts for lag compensation (only moves forward).
 - `apply_ack(info: NetworkSessionSingleton.PeerRecord, tick: int, part_count: int, mask: PackedByteArray) -> void`: One entry of a client's ACK, for its PeerRecord (the GDScript path; the kept builder's peer_ack is its twin): each entity in a part it read, still known to it, takes that tick as its baseline if newer. A tick it wasn't sent, or a part count that doesn't match, does nothing.
@@ -392,6 +428,7 @@ Design: netcode spec 7, 10, 13.
 - `state: TickStateComponent` = `null`: Its TickStateComponent, a sibling found at configure or ready.
 - `last_input_tick: int` = `-1`
 - `missed_inputs: int` = `0`
+- `tick_phases_off: int` = `0`: The tick phases this entity leaves out while it has nothing to do in them (`TickDriverSingleton.phases_changed()`): input unless it hands over a client's input (or runs its own unpredicted pawn's), record unless it keeps its own record of positions. Worked out when its role changes; read it, don't set it.
 
 ### Signals
 
@@ -405,7 +442,7 @@ Design: netcode spec 7, 10, 13.
 - `Role.REMOTE_FOLLOWING = 2`
 - `Role.REMOTE_PREDICTED = 3`
 - `Role.LOCAL_UNPREDICTED = 4`
-- `HIT_HISTORY_MIN = 16`: The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap (`NetworkSessionSingleton.rewind_cap_seconds`) at the tick rate when the entity is ready, and never smaller than this.
+- `HIT_HISTORY_MIN = 16`: The fewest ticks of positions kept for lag compensation. The record is sized from the rewind cap (`NetworkSessionSingleton.rewind_cap_seconds`) at the tick rate when the entity is ready, and never smaller than this. An entity whose position is in the state store reads its past positions from there and keeps no record of its own.
 
 ### Functions
 
@@ -421,8 +458,8 @@ Design: netcode spec 7, 10, 13.
   While paused it records nothing, so snapshots leave it out. Only for the machine that decides, such as a far-off server AI pawn.
 - `is_paused() -> bool`: True while `set_paused()` has stopped it.
 - `_tick_input(dt: float, tick: int) -> void`: Server: hands the entity the input its owner sent for this tick. Runs after the parent's own _tick_input.
-- `_tick_record(tick: int) -> void`: Server: remembers where this entity was, so lag compensation can look back.
-- `follow_server(render_tick: float, allow_extrapolation: bool = true) -> void`: Client: places a snapshot-driven entity between snapshots for this render tick.
+- `_tick_record(tick: int) -> void`: Server: remembers where this entity was, so lag compensation can look back. Only for an entity whose position isn't in the state store: the store's history is the record otherwise, and the driver leaves this phase out (tick_phases_off).
+- `follow_server(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void`: Client: places a snapshot-driven entity between snapshots for this render tick. newest_snapshot_tick: the newest snapshot this client has (see `TickStateComponent.follow_server_at()`).
 - `clean_input(values: Dictionary) -> Dictionary`: The server's cleaned-up version of a client's input.
 - `tell_corrected(jump: Variant) -> void`: Client: tells the parent a correction moved it by this much, so it can hide the jump on its visible model.
 - `get_position_or_null() -> Variant`: The parent's global position, or null if it has none.
@@ -449,6 +486,7 @@ Twin: the C++ state store (`StateStore::quantize_by_id`, state_store.cpp) and co
 - `ANGLE_U16 = &"angle_u16"`: An angle in radians, 65536 steps per turn (about 0.005 degrees).
 - `ANGLE_BYTE = &"angle_byte"`: An angle in radians, 256 steps per turn. Only for values that don't build up tick by tick.
 - `FLOAT = &"float"`: A 32-bit float.
+- `DRAWN_CM = &"drawn_cm"`: Not for state_properties: how a millimetre vector goes to a client that only draws its entity (`TickStateComponent.coarser_for_followers`): in centimetres, and its changes as centimetre steps, which a reader turns back into millimetre steps (so the client rebuilds it with the entry's own encoding, not knowing it was sent coarser).
 - `RAW = &"raw"`: Left alone: ints, bools, bitmasks, StringNames.
 - `MM = 0.001`: One millimetre, the step of the mm encodings.
 - `CM = 0.01`: One centimetre, the step of vector3_cm.
@@ -481,11 +519,12 @@ Add it as a child of the entity and list property names in the inspector: `input
 "team pushed"              # read once, then recorded from push_value() when it changes (its setter calls it)
 "Health:current pushed recorded"   # also written to replays (ReplayColumnChannel), on disk only
 "_last_run_tick owner_only"        # sent only to clients that simulate it (its owner, and any predicting it)
+"ability_cues followers_only"      # sent only to clients that only draw it (a cosmetic summary of an owner_only entry)
 "_debug_counter server_only"       # rolled back and recorded, never sent
 "_path_cache unsaved"              # rolled back, but not written to save files (derived; a load works it out again)
 ```
 
-Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_load/REFERENCE.md#savegame)); `unsaved` leaves one out. Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets everything. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
+Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_load/REFERENCE.md#savegame)); `unsaved` leaves one out. Who an entry is sent to is a replication condition (Unreal's COND_OwnerOnly, COND_SimulatedOnly): by default everyone. A client that only draws an entity gets nothing for an owner_only entry (its value stays MISSING there); one that simulates it gets nothing for a followers_only one. A velocity it isn't sent is worked out from the positions it draws between. Design: state store spec 6, netcode spec 5, 6.
 
 ### Settings and properties
 
@@ -494,7 +533,8 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `sync_properties: String[]` = `[]`: Server-only values (health, team). Not rolled back; sent in every snapshot, and clients show the latest.
 - `custom_state_nodes: NodePath[]` = `[]`: Extra nodes with save_state() / load_state(). The parent is included automatically if it has them.
 - `quantize_each_tick: bool` = `true`: Round values to their encodings every tick. Turn off only to compare behaviour; online it must stay on.
-- `history_size: int` = `64`: Ticks of history kept, at most the tick driver's `TickDriverSingleton.history_depth`.
+- `coarser_for_followers: bool` = `false`: Sends a client that only draws this entity (doesn't simulate it) its millimetre vectors in centimetres and its angle_u16 angles as angle_byte, which is about a third fewer of its bytes (bandwidth R4). Its owner, and clients that predict it, still get full precision. Off by default; pawns turn it on. Set it before the entity spawns.
+- `history_size: int` = `0`: Ticks of history kept, at most the tick driver's `TickDriverSingleton.get_history_depth()`. 0 (the default): the tick driver's history window at the match's rate (`TickDriverSingleton.get_history_ticks()`: 64 at 60 a second, 128 at 80), taken when it's ready.
 - `rollback_mode: int` = `0`: RESIMULATE for what this machine predicts, FOLLOW_SERVER for what it draws from snapshots (not recorded: the server's data is its record). NetworkEntity sets it from its role.
 - `extrapolation_cap_seconds: float` = `0.2`: How far past the newest server state a FOLLOW_SERVER entity keeps moving on its velocity, before it holds. 0 = just hold. 0.2 measured best of those tried: longer gets worse on long replays, shorter worse on short ones (netcode spec section 6.5).
 - `extrapolate_vertical: bool` = `false`: Also move it up and down on its velocity. Off by default: with no gravity in the estimate, a falling pawn would sink.
@@ -503,12 +543,14 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `follow_server_radius: float` = `10.0`: With `follows_during_rollback` on, it only joins a rollback within this distance of something being resimulated; 0 is no limit. A guess to tune.
 - `keep_input_history: bool` = `false`: Keep input history in FOLLOW_SERVER mode too, for your own pawn with prediction off. NetworkEntity sets it for entities this machine controls.
 - `skip_input_capture: bool` = `false`: Server: don't record each tick's input (it never replays), unless clients predicting this entity need it. Client inputs still queue. NetworkEntity sets it.
+- `tick_phases_off: int` = `0`: The tick phases it leaves out while it has nothing to do in them (`TickDriverSingleton.phases_changed()`): capture while it saves no input, record while it has no custom state to save. Worked out as its settings change; read it, don't set it.
 - `record_only_when_changed: bool` = `false`: On: the store copies this entity's last row forward on ticks nothing marked it changed (`mark_changed()`), reading none of its nodes. For an entity that only changes when it runs: a pawn marks itself on its runs and is marked by what reaches it between them.
 
 ### Signals
 
 - `recorded_value_pushed()`: A pushed entry marked `recorded` was pushed, so a replay channel reads it again.
 - `layout_changed()`: What a snapshot needs of the state list changed: its store handle (joining or leaving the store), its encodings (an auto one settled) or its hidden entries. NetworkEntity passes it on to the server's snapshot builder, which registers the entity again.
+- `native_follow_ended(id: int)`: The C++ RemoteFollower stopped placing this entity (end_native_follow), with the number it had there.
 
 ### Constants
 
@@ -518,6 +560,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `SendTo.EVERYONE = 0`
 - `SendTo.OWNER_ONLY = 1`
 - `SendTo.SERVER_ONLY = 2`
+- `SendTo.FOLLOWERS_ONLY = 3`
 - `UNWRITTEN = &"__tick_state_unwritten__"`: In the follow cache, a value this component hasn't written, or can't be sure of any more.
 
 ### Functions
@@ -528,6 +571,9 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `round_position(value: Vector3) -> Vector3`: A position rounded the way the recording rounds the "position" entry, for code that sets position itself (CrowdMover, pawn spec 8.22) so a still pawn stays still.
   
   Returned as is with no position entry, an unsettled encoding, or rounding off.
+- `round_velocity(value: Vector3) -> Vector3`: A velocity rounded the way the recording rounds the entity's own "velocity" entry, for code that sets velocity itself mid-tick (Pawn's move by physics) so others reading it before the commit see what's recorded.
+  
+  Returned as is with no such entry (or one on a part), an unsettled encoding, or rounding off.
 - `_tick_capture_input(tick: int) -> void`: After every entity's input phase, before anything simulates.
 - `_tick_record(tick: int) -> void`: After simulating: saves custom state (save_state). Everything else is recorded by the store's commit, which runs next.
 - `_store_gather(handle: int, tick: int) -> void`: Called by the tick driver for a tick the store couldn't read by itself (an entry not matched yet, or a node gone): gathers the row in GDScript, with MISSING for what isn't there, then tries to hand the reading back to the store.
@@ -557,14 +603,20 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
   
   Kept without copying (the caller hands over its own, already rounded list); a list of the wrong size is ignored.
 - `clear_authoritative_state() -> void`: Forgets all server data, so nothing is estimated from before a teleport or respawn.
-- `follow_server_at(render_tick: float, allow_extrapolation: bool = true) -> void`: Places the entity for drawing, part way between the two snapshots around this tick.
+- `follow_server_at(render_tick: float, allow_extrapolation: bool = true, newest_snapshot_tick: int = -1) -> void`: Places the entity for drawing, part way between the two snapshots around this tick.
   
-  With nothing newer it moves on its velocity up to `extrapolation_cap_seconds`, then holds; with no data it stays put.
-- `_place_between(before: int, after: int, older: Array, newer: Array, weight: float) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
-- `_derive_velocity(before: int, after: int, older: Array, newer: Array) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. Zero for a pair of one tick.
+  With nothing newer it moves on its velocity up to `extrapolation_cap_seconds`, then holds; with no data it stays put. newest_snapshot_tick is the newest snapshot this client has (-1: unknown): when newer ones came without this entity, the server left it out as unchanged, so it hasn't moved, and it holds instead of moving on.
+  
+  On a client the C++ RemoteFollower does the same for the entities it places (`begin_native_follow()`); this is its backup and the reference its test compares with.
+- `_place_between(before: int, after: int, older: Array, newer: Array, weight: float, silent: bool = false) -> void`: Places a following entity weight of the way from older to newer, writing as little as it can; same result as writing `StateEncoding.blend()` of every value.
+- `_derive_velocity(before: int, after: int, older: Array, newer: Array, silent: bool = false) -> void`: A velocity the server didn't send this client (owner_only): worked out from the pair's positions and written, so what reads it (animation, extrapolating) still sees the pawn moving. A pair that is one snapshot (the newest, extrapolating from it) uses it and the snapshot received before it, so it keeps moving at its last velocity; zero with none before it, or when it's silent (newer snapshots came without it, so it's still).
 - `_refresh_follow_if_due(tick: int) -> void`: On a new pair of snapshots, forgets what was last written once `follow_refresh_seconds` has passed. Entity numbers spread entities' turns, so they don't all refresh on one tick.
 - `_blends(a: Variant, b: Variant) -> bool` *(static)*: True if a value differs between the two snapshots in a way blend() moves smoothly (same-type vectors and floats).
 - `_forget_follow() -> void`: Something else wrote the properties, so the next placement writes everything.
+- `begin_native_follow(follower: Object, hook: int, placement: Object, slot: int, yaw_property: StringName) -> bool`: Hands placing this entity to the C++ `RemoteFollower` (NetSnapshotReceiver does, for entities drawn from snapshots). hook says how the parent hears it moved (RemoteFollower.Hook), with placement, slot and yaw_property for a VisualPlacement slot. `extrapolation_cap_seconds` and `extrapolate_vertical` are read now. False if it can't yet: an entry has no node, or the list isn't built.
+- `end_native_follow() -> void`: Takes placing this entity back from the C++ follower, if it has it. The next follow_server_at writes everything.
+- `note_native_dropped() -> void`: The C++ follower dropped this entity (a node it writes was freed): follow_server_at places it from now on.
+- `is_native_following() -> bool`: Whether the C++ RemoteFollower places this entity now.
 - `_find_authoritative(from_tick: int, step: int) -> int`: The nearest tick with server data, starting at from_tick and looking one way (step is 1 or -1). -1 if there's none near.
 - `has_side_values() -> bool`: True if it has values read beside the state every snapshot: sync properties or custom state (save_state).
 - `get_hidden_entries(simulates: bool) -> PackedInt32Array`: The state entries a client isn't sent, by place in the state list: for a client that simulates this entity (simulates true), the server_only ones; for one that only draws it, the owner_only ones too. Don't change it.
@@ -573,7 +625,7 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `save_values(tick: int) -> Dictionary`: What a save keeps of this entity ([`SaveGame`](../save_load/REFERENCE.md#savegame)), by entry name: each state entry not marked `unsaved` as recorded at `tick` (rounded), and each sync entry as it is now, named `"sync:<entry>"`. Values not there that tick are left out.
 - `load_saved_values(values: Dictionary, tick: int) -> void`: Puts a save's values back on the entity's nodes by entry name, as a rollback load does (`save_values()` made them). An entry the save hasn't got keeps its value (one added since the save); a saved name this entity doesn't list is skipped (one removed since). Then it's marked changed, so the next commit reads it, and told it was loaded at `tick`.
 - `get_sync_values() -> Array`: The current server-only values, as a plain list.
-- `get_state_encodings() -> Array`: The state list's encodings, in declared order. The same list each time until it changes, so don't change what you're given.
+- `get_state_encodings(for_followers: bool = false) -> Array`: The state list's encodings, in declared order. The same list each time until it changes, so don't change what you're given. `for_followers`: for a client that only draws it, coarser when `coarser_for_followers` is on: a millimetre vector (vector3_mm, or auto holding a Vector3) as `StateEncoding.DRAWN_CM`, angle_u16 as angle_byte.
 - `get_input_encodings() -> Array`: The input list's encodings, kept like the state list's.
 - `get_sync_encodings() -> Array`: The sync list's encodings, kept like the state list's.
 - `get_list_sizes() -> PackedInt32Array`: How many entries each list has: [state, sync, input, custom]. NetworkSession checks a snapshot's lists against these and refuses a mismatch.
@@ -606,6 +658,8 @@ Every state entry is saved by default (`save_values()`, [`SaveGame`](../save_loa
 - `_join_store() -> void`: Joins the tick driver's store (again, if the list changed): one layout per state list, so entities with the same list share a table. An entity with nothing to record stays out. Entries keep their declared encodings in the layout ("auto" included); each entity's binding gives the settled ones.
 - `_bind_in_store() -> void`: Hands the reading to the store once every entry has a live node and a settled encoding. Quietly does nothing until then.
 - `_refresh_store_active() -> void`: Recorded only in the tree, while recording, and when this machine simulates the entity (not FOLLOW_SERVER).
+- `has_position_history(ticks: int) -> bool`: True if the store keeps this entity's positions for at least `ticks` ticks back: it has a position entry, it's recorded, and its history is that deep. Lag compensation then reads them from here (`get_position_at()`).
+- `get_position_at(tick: int) -> Variant`: Where the entity was at the end of a tick, in world space, from the store; null if the store has no row for then. The recorded position is the root's own (rounded as recorded), turned into world space through its parent as it is now: a parent that moved since would put it in the wrong place, which doesn't happen to the pawns and projectiles lag compensation rewinds.
 - `_bind_custom(i: int) -> Variant`: The custom state node at this index, or null. Looked for again each time, like list entries.
 - `_parse_entry(entry: String) -> TickStateComponent.Prop`: Reads one entry's text. Doesn't look at nodes yet; _bind does that once ticks are running.
 - `_bind(p: TickStateComponent.Prop) -> bool`: Makes sure the entry points at a live node with that property. False if it can't right now.
