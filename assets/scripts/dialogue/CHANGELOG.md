@@ -11,6 +11,7 @@ None.
 ## 2026-12-05
 
 - **Fixed: a line shown from `line_finished` was dropped.** The box sent `line_finished`, then moved its old queue on, so a listener that showed the next line from that signal (as any branching conversation does) had its line cut off mid-reveal and the box went idle. The box now leaves a queue started from inside the signal alone. Found by the Dialogue Manager trial; test in dialogue_box_selftest.
+- **Trial: Dialogue Manager** (the owner: try an open dialogue-tree tool against bespoke). The MIT addon v4.2.0 in `addons/dialogue_manager`, its `DialogueLine` renamed `DMDialogueLine` (it clashed with ours); its runtime made in the scene (no autoload, no plugin on), scripts compiled at run time. `samples/dialogue_tree_trial.tscn` runs `assets/dialogue/trial/meeting.dialogue` through our box and voice: choices, variables, conditions, random variants and `{{...}}` text from it; our `[face]`, `[mood]` and `[pause]` tags pass through its lines; its `#mood=x` tag sets our line mood. `-- --auto --picks=1,0` plays a branch by itself. Not adopted yet: the owner decides.
 
 ## 2026-12-04
 

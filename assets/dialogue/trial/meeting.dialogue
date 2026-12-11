@@ -1,0 +1,18 @@
+~ start
+Inez: [face=surprise,0.8]Oh! You made it. I was starting to think the road had eaten you.
+Inez: Did you at least bring the map?
+- Yes, here it is.
+	set has_map = true
+	Inez: [face=smile]Perfect. Then we leave at dawn.
+- I lost it...
+	set trust -= 1
+	Inez: [mood=angry]You LOST it?[/mood] [pause=0.4]Wonderful.
+- What map? [#joke]
+	Inez: [face=smirk]Funny. Very funny.
+	=> start
+if has_map
+	Inez: [#mood=happy]With the map, we take the river path. [face=laugh]Quiet and quick!
+else
+	Inez: Without it, we scout the hills ourselves. Trust is at {{trust}}, by the way.
+Courier: [[Understood.|Fine by me.|Lead the way.]]
+=> END
