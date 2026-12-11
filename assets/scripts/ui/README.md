@@ -19,6 +19,8 @@ Open `assets/scenes/samples/ui_sample.tscn` (F6). The **Skin editor** window has
 
 **Making UI art** (frames, buttons, icons, by hand or with an image generator): follow [docs/ui/UI_ART_STANDARDS.md](../../../docs/ui/UI_ART_STANDARDS.md). It covers sizes, where ornaments may go so frames stretch cleanly, states on one canvas, cutting sheets, measuring margins and handing over. Agents have the workspace skill `ui-art-authoring`.
 
+**Designing a screen** (what players can read and reach): follow [docs/ui/UI_DESIGN_GUIDELINES.md](../../../docs/ui/UI_DESIGN_GUIDELINES.md). `UIGuidelineCheck` tests the measurable rules on a skin or an open screen; `tools/ui_guideline_report.tscn` reports on every skin.
+
 A setting added to `UISkin` appears in the editor by itself.
 
 ## The pieces

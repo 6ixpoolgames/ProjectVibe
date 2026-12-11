@@ -24,7 +24,7 @@
 script = ExtResource("14_elwe8")
 body_font = ExtResource("1_niscg")
 heading_font = ExtResource("10_ffw5r")
-body_size = 17
+body_size = 18
 heading_size = 24
 text_color = Color(0.95, 0.88, 0.74, 1)
 muted_text_color = Color(0.72, 0.62, 0.48, 1)

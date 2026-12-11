@@ -13,6 +13,7 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 - [UIButton](#uibutton)
 - [UIFonts](#uifonts)
 - [UIGlow](#uiglow)
+- [UIGuidelineCheck](#uiguidelinecheck)
 - [UILayers](#uilayers)
 - [UIManagerSingleton](#uimanagersingleton)
 - [UIPlayerSettings](#uiplayersettings)
@@ -46,10 +47,13 @@ Every class in `assets/scripts/ui/`, from its doc comments. The overview is in [
 - [ObjectivePanel](#objectivepanel)
 - [ObjectiveViewModel](#objectiveviewmodel)
 - [InterfaceOptionsPage](#interfaceoptionspage)
+- [LivePortrait](#liveportrait)
 - [ConfirmDialog](#confirmdialog)
 - [OptionsMenu](#optionsmenu)
 - [PauseMenu](#pausemenu)
 - [SkinEditor](#skineditor)
+- [focus_preview.gd](#focus_previewgd)
+- [ui_guideline_report.gd](#ui_guideline_reportgd)
 
 ## DebugKeys
 
@@ -215,8 +219,7 @@ A game adds its own fonts by setting them on its skin directly (`UISkin.body_fon
 
 `res://assets/scripts/ui/UIGlow.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
 
-Bakes a soft glow (bloom) around a piece of UI art: its bright parts light the space around them in their own colours, the way a
-neon tube or a lit edge would. [`UISkin`](#uiskin) uses it for its glow dials; the result is a bigger image with the art in the middle.
+Bakes a soft glow (bloom) around a piece of UI art: its bright parts light the space around them in their own colours, the way a neon tube or a lit edge would. [`UISkin`](#uiskin) uses it for its glow dials; the result is a bigger image with the art in the middle.
 
 ```gdscript
 var lit := UIGlow.bake(frame, 8.0, 1.2, 0.35, Color(1, 1, 1, 0))
@@ -231,8 +234,32 @@ box.texture = lit.texture  # lit.pad pixels bigger on every side
 ### Functions
 
 - `reach(size: float) -> int` *(static)*: How far past a piece its glow of `size` pixels reaches: a scroll area holding glowing pieces leaves this much room.
-- `bake(art: Texture2D, size: float, strength: float, threshold: float, tint: Color) -> UIGlow` *(static)*: `art` with a glow of `size` pixels (as drawn) at `strength` (1: about as bright as the art), from the parts
-  brighter than `threshold` (0 to 1). `tint`'s alpha says how far its colour replaces the art's own.
+- `bake(art: Texture2D, size: float, strength: float, threshold: float, tint: Color, from_outline: bool = false) -> UIGlow` *(static)*: `art` with a glow of `size` pixels (as drawn) at `strength` (1: about as bright as the art), from the parts brighter than `threshold` (0 to 1). `tint`'s alpha says how far its colour replaces the art's own. `from_outline`: the glow comes evenly from the art's outer edge, in the edge's own hue at full brightness, instead of from its bright parts (art whose bright spots are only its corners would otherwise glow only there); the threshold is unused.
+
+## UIGuidelineCheck
+
+`res://assets/scripts/ui/UIGuidelineCheck.gd`, extends [`RefCounted`](https://docs.godotengine.org/en/stable/classes/class_refcounted.html)
+
+Checks a skin and a laid-out screen against the UI design guidelines (docs/ui/UI_DESIGN_GUIDELINES.md).
+
+Each guideline has an ID: core ones (F1 and so on) most often decide whether a screen can be read and used; defaults (R1 and so on) are house habits. They're guidelines, so these are notes to look at, not failures. Each check returns the notes, as dictionaries with the keys `rule`, `tier` ("core" or "default"), `what` (the thing, in plain words), `value`, `limit` and `message`. Sizes are in pixels at 1280x720.
+
+### Constants
+
+- `MIN_TEXT_CONTRAST = 4.5`: Text against the background it sits on (panels, buttons): the least WCAG 2 contrast ratio. Rule F1.
+- `MIN_FOCUS_CONTRAST = 1.5`: The focused button's highlight against the button at rest: the least contrast ratio. Rule F2. The house line, softer than WCAG's 3:1, so a skin's focus can be a soft glow in its own colours and still be plainly seen.
+- `MIN_FONT_SIZE = 12`: The smallest font size any text may have, in pixels. Rule F3.
+- `MIN_MUTED_CONTRAST_CORE = 3.0`: Muted (secondary) text against the panel: the least contrast ratio. Rule F9.
+- `MIN_BODY_SIZE = 18`: The smallest body text size the house default accepts, in pixels. Rule R1.
+- `MIN_MUTED_CONTRAST = 4.5`: Muted text against the panel: the contrast ratio the house default asks for. Rule R2.
+- `MIN_BUTTON_HEIGHT = 32.0`: The least height of a focusable button, in pixels. Rule R3.
+- `MAX_PRIMARY_BUTTONS = 1`: The most primary buttons visible on one screen. Rule R4.
+
+### Functions
+
+- `check_skin(skin: UISkin) -> Dictionary[]` *(static)*: Checks a skin's fonts and colours (rules F1, F2, F3, F9, R1, R2). The backgrounds are the ones its built theme really uses: the PanelContainer panel and the Button normal and focus styles, so a painted frame or a theme override counts.
+- `check_screen(root: Control) -> Dictionary[]` *(static)*: Checks a screen's controls (rules F4, F5, R3, R4). `root` must be in the tree and laid out. F5 only means something once the screen has opened and given its first control focus, so check after that, not while building it.
+- `report(findings: Array) -> String` *(static)*: One line per finding: rule, tier, what, the value against its limit, then the message. Empty when there are none.
 
 ## UILayers
 
@@ -428,14 +455,10 @@ A screen's script reads its `view_model` (the data it shows and the actions it c
 
 `res://assets/scripts/ui/UISkin.gd`, extends [`Resource`](https://docs.godotengine.org/en/stable/classes/class_resource.html)
 
-The UI's look: fonts, sizes, colours and panel styles, as dials, turned into the [`Theme`](https://docs.godotengine.org/en/stable/classes/class_theme.html) every screen is drawn with. Swapping the
-skin restyles every screen; no screen sets its own colours or fonts.
+The UI's look: fonts, sizes, colours and panel styles, as dials, turned into the [`Theme`](https://docs.godotengine.org/en/stable/classes/class_theme.html) every screen is drawn with. Swapping the skin restyles every screen; no screen sets its own colours or fonts.
 
-A game's skin is a copy of the base skin with the dials it wants changed, or it sets `theme_overrides`: a hand-made theme
-(painted nine-slice frames, its own button styles) laid over the theme built from the dials, so it only needs what it changes.
-
-Font roles are theme type variations: a label picks one with `theme_type_variation = &"Small"` (or
-`HEADING`, `MONO`); a plain label is `Body`, the default.
+A game's skin is a copy of the base skin with the dials it wants changed, or it sets `theme_overrides`: a hand-made theme (painted nine-slice frames, its own button styles) laid over the theme built from the dials, so it only needs what it changes.
+Font roles are theme type variations: a label picks one with `theme_type_variation = &"Small"` (or `HEADING`, `MONO`); a plain label is `Body`, the default.
 
 ### Settings and properties
 
@@ -450,6 +473,7 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `menu_item_size: int` = `30`: Menu entries (`MENU_ITEM`).
 - `text_color: Color` = `Color(0.92, 0.93, 0.95, 1)`: Text.
 - `muted_text_color: Color` = `Color(0.62, 0.65, 0.7, 1)`: Text that matters less: hints, disabled items.
+- `button_text_color: Color` = `Color(0, 0, 0, 0)`: Text on buttons, for skins whose buttons are much darker or lighter than their panels. Transparent: `text_color`.
 - `panel_color: Color` = `Color(0.09, 0.1, 0.12, 0.94)`: Panels and windows.
 - `dim_color: Color` = `Color(0, 0, 0, 0.5)`: The backdrop that darkens the game behind a menu.
 - `button_color: Color` = `Color(0.18, 0.2, 0.24, 1)`: Buttons at rest.
@@ -470,40 +494,31 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `critical_color: Color` = `Color(1, 0.55, 0.15, 1)`: Critical (or heavy) hits' colour; they're bigger too.
 - `heal_color: Color` = `Color(0.45, 1, 0.45, 1)`: Heals' colour.
 - `combat_text_size: int` = `24`: Damage numbers' size, in pixels; criticals are a third bigger, words smaller.
-- `meter_track: Texture2D`: A meter's track (health, mana, progress): drawn the bar's height, stretched along its length with `meter_cap` kept at
-  each end. Empty: flat bars in the skin's colours.
-- `meter_fill: Texture2D`: The fill drawn inside the track, the same height, cut to the value. A bar can have its own (`StatBar.fill_texture`: mana
-  blue, say). Empty: flat fills in each bar's colour.
+- `meter_track: Texture2D`: A meter's track (health, mana, progress): drawn the bar's height, stretched along its length with `meter_cap` kept at each end. Empty: flat bars in the skin's colours.
+- `meter_fill: Texture2D`: The fill drawn inside the track, the same height, cut to the value. A bar can have its own (`StatBar.fill_texture`: mana blue, say). Empty: flat fills in each bar's colour.
 - `meter_cap: int` = `32`: How far in the track's and fill's end caps reach, in pixels of the image: kept unstretched.
 - `meter_fill_left: int` = `14`: Where the fill starts and ends inside the track, from its left and right edges, in pixels of the image.
 - `meter_fill_right: int` = `32`
 - `meter_tick: Texture2D`: A tick marking a threshold on a meter (`StatBar.thresholds`), drawn the bar's height. Empty: a thin line.
-- `panel_frame: Texture2D`: A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the
-  flat panels above.
+- `panel_frame: Texture2D`: A painted frame for panels and windows, stretched as a nine-slice (its corners kept, its edges and middle stretched). Empty: the flat panels above.
 - `button_text_alignment: int` = `1`: Where button text sits, dropdowns' included: left, centre or right.
-- `button_text_min_share: float` = `0.7`: How small button text may get to fit its button, as a share of its size; the buttons beside it get the same size
-  ([`UITextFit`](#uitextfit)). Below that it's cut short, and a warning says to reword it.
+- `button_text_min_share: float` = `0.7`: How small button text may get to fit its button, as a share of its size; the buttons beside it get the same size ([`UITextFit`](#uitextfit)). Below that it's cut short, and a warning says to reword it.
 - `button_text_min_size: int` = `12`: The smallest button text may get to fit, in pixels, whatever the share: text stays readable.
-- `fixed_size_buttons: bool` = `false`: Buttons have one fixed width (dropdowns, tabs and buttons with a role of their own excepted): their text fits inside, never
-  widening them ([`UITextFit`](#uitextfit)). Off: buttons grow with their text.
+- `fixed_size_buttons: bool` = `false`: Buttons have one fixed width (dropdowns, tabs and buttons with a role of their own excepted): their text fits inside, never widening them ([`UITextFit`](#uitextfit)). Off: buttons grow with their text.
 - `fixed_button_width: int` = `160`: The width of fixed-size buttons, in pixels.
-- `button_text_nudge: float` = `0.0`: Moves button and tab text down (or up, below 0) by this many pixels, after centring its capitals: for art whose plate
-  isn't centred in its image.
-- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed) unless the states
-  below have their own.
+- `button_text_nudge: float` = `0.0`: Moves button and tab text down (or up, below 0) by this many pixels, after centring its capitals: for art whose plate isn't centred in its image.
+- `button_frame: Texture2D`: A painted frame for buttons, the same way; tinted per state (the accent under the pointer and when pressed) unless the states below have their own.
 - `button_hover_frame: Texture2D`: The button frame under the pointer. Empty: the button frame tinted.
 - `button_pressed_frame: Texture2D`: The button frame while pressed. Empty: the button frame tinted in the accent.
 - `button_disabled_frame: Texture2D`: The button frame while disabled. Empty: the button frame faded.
 - `button_frame_margin_x: int` = `-1`: How far in the button frame's ends reach, in pixels of the image. -1: `frame_margin`.
 - `button_frame_margin_y: int` = `-1`: How far in its top and bottom edges reach. -1: `frame_margin`.
 - `button_frame_scale: float` = `-1.0`: Draws the button frames at this share of their image's size. -1: `frame_scale`.
-- `button_content_left: int` = `-1`: The button frame's content margins: how far in from each edge a button's text and icon start, in pixels of the image (scaled
-  with it), so they stay clear of its end caps and trim. -1: the button frame's margins.
+- `button_content_left: int` = `-1`: The button frame's content margins: how far in from each edge a button's text and icon start, in pixels of the image (scaled with it), so they stay clear of its end caps and trim. -1: the button frame's margins.
 - `button_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
 - `button_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: the frame's end margin.
 - `button_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: three quarters of the frame's top and bottom margin.
-- `primary_button_frame: Texture2D`: A painted frame for primary buttons (`PRIMARY_BUTTON`), a screen's main action. Empty: they're plain buttons. Uses the
-  button frame's margins, scale and content margins unless the settings below are set.
+- `primary_button_frame: Texture2D`: A painted frame for primary buttons (`PRIMARY_BUTTON`), a screen's main action. Empty: they're plain buttons. Uses the button frame's margins, scale and content margins unless the settings below are set.
 - `primary_button_hover_frame: Texture2D`: The primary button under the pointer. Empty: its frame tinted.
 - `primary_button_pressed_frame: Texture2D`: The primary button while pressed. Empty: its frame tinted in the accent.
 - `primary_button_disabled_frame: Texture2D`: The primary button while disabled. Empty: its frame faded.
@@ -512,35 +527,28 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `primary_button_content_left: int` = `-1`: Where a primary button's text starts from the left, in pixels of the image. -1: the button's.
 - `primary_button_content_right: int` = `-1`: Where a primary button's text ends from the right, in pixels of the image. -1: the button's.
 - `frame_margin: int` = `12`: How far in from each edge a frame's corners reach, in pixels of the image: what a nine-slice keeps unstretched.
-- `frame_scale: float` = `1.0`: Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim
-  to the rest of the UI, or to use high-resolution art small.
-- `frame_content_left: int` = `-1`: The panel frame's content margins: how far in from each edge content starts, in pixels of the image (scaled with it), so the
-  frame's drawn features (corner ornaments, a header band, runes along the bottom) stay clear of what's inside. -1: the frame
-  margin, which clears the corners. Content also keeps at least `panel_margin` from the edge.
+- `frame_scale: float` = `1.0`: Draws painted frames at this share of their image's size (0.5 is half), their margins scaled with them: to match a frame's trim to the rest of the UI, or to use high-resolution art small.
+- `frame_content_left: int` = `-1`: The panel frame's content margins: how far in from each edge content starts, in pixels of the image (scaled with it), so the frame's drawn features (corner ornaments, a header band, runes along the bottom) stay clear of what's inside. -1: the frame margin, which clears the corners. Content also keeps at least `panel_margin` from the edge.
 - `frame_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: the frame margin.
 - `frame_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: the frame margin.
 - `frame_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: the frame margin.
-- `tab_frame: Texture2D`: A painted frame for tabs (tab bars, tab containers, `TAB` buttons): the unchosen ones, lighter under the pointer.
-  Empty: flat tabs.
+- `tab_frame: Texture2D`: A painted frame for tabs (tab bars, tab containers, `TAB` buttons): the unchosen ones, lighter under the pointer. Empty: flat tabs.
 - `tab_selected_frame: Texture2D`: The chosen tab's frame. Empty: `tab_frame` tinted in the accent.
 - `tab_hover_frame: Texture2D`: A tab's frame under the pointer. Empty: `tab_frame` lightened.
 - `tab_frame_margin_x: int` = `12`: How far in a tab frame's end caps reach, in pixels of the image: what its nine-slice keeps at each end.
 - `tab_frame_margin_y: int` = `12`: How far in a tab frame's top and bottom edges reach, in pixels of the image.
-- `tab_content_left: int` = `-1`: The tab frame's content margins: where a tab's text starts from each edge, in pixels of the image (scaled with it), so it sits
-  in the plate's body (art often keeps room under a tab for its selected marker). -1: worked out from the frame's margins.
+- `tab_content_left: int` = `-1`: The tab frame's content margins: where a tab's text starts from each edge, in pixels of the image (scaled with it), so it sits in the plate's body (art often keeps room under a tab for its selected marker). -1: worked out from the frame's margins.
 - `tab_content_top: int` = `-1`: The top content margin, in pixels of the image. -1: worked out from the frame's margins.
 - `tab_content_right: int` = `-1`: The right content margin, in pixels of the image. -1: worked out from the frame's margins.
 - `tab_content_bottom: int` = `-1`: The bottom content margin, in pixels of the image. -1: worked out from the frame's margins.
 - `tab_frame_scale: float` = `-1.0`: Draws tab frames at this share of their image's size. -1: `frame_scale`. Tabs are often drawn larger than panel trim.
 - `close_button_frame: Texture2D`: A window's close button, drawn whole (not sliced) in place of its "x". Empty: a small plain button.
-- `close_button_scale: float` = `-1.0`: Draws the close button at this share of its image's size, so its detail matches the frames' (-1: `frame_scale`), as
-  long as that's within `close_button_tolerance` of the window title's height.
+- `close_button_scale: float` = `-1.0`: Draws the close button at this share of its image's size, so its detail matches the frames' (-1: `frame_scale`), as long as that's within `close_button_tolerance` of the window title's height.
 - `close_button_tolerance: float` = `0.25`: How far the close button's size may stray from the window title's height, as a share of it.
 - `close_button_hover_frame: Texture2D`: The close button under the pointer. Empty: the close button tinted lighter.
 - `slider_handle: Texture2D`: A slider's handle, drawn at the slider handle size. Empty: a round knob in the skin's colours.
 - `slider_handle_size: int` = `18`: How big a slider's handle is, in pixels on screen.
-- `scroll_track_frame: Texture2D`: A scroll bar's track, upright, as a nine-slice stretched along its length; drawn `scroll_bar_width` wide. Empty: a
-  flat track in the skin's colours. Sideways scroll bars always use the flat one.
+- `scroll_track_frame: Texture2D`: A scroll bar's track, upright, as a nine-slice stretched along its length; drawn `scroll_bar_width` wide. Empty: a flat track in the skin's colours. Sideways scroll bars always use the flat one.
 - `scroll_grip_frame: Texture2D`: A scroll bar's grip (the part dragged), upright, the same way. Empty: a flat grip in the skin's colours.
 - `scroll_frame_margin: int` = `24`: How far in the scroll art's ends reach, in pixels of the image: what its nine-slice keeps unstretched.
 - `scroll_bar_width: int` = `10`: How wide scroll bars are, in pixels on screen.
@@ -549,20 +557,18 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `slot_selected_frame: Texture2D`: The chosen item slot. Empty: the slot frame tinted in the accent.
 - `portrait_frame: Texture2D`: A portrait's frame ([`PortraitFrame`](#portraitframe)), drawn over the portrait. Empty: none.
 - `portrait_mask: Texture2D`: Where a portrait shows inside its frame (its alpha). Empty: the whole square.
-- `menu_item_frame: Texture2D`: The plate behind a menu's chosen entry (`MENU_ITEM_SELECTED`), sliced as the button frame is. Empty: the button hover
-  frame, else a box in the accent.
-- `divider: Texture2D`: A rule ([`Divider`](#divider): between menu entries, under titles), drawn its control's height and stretched along its length with
-  `divider_cap` kept at each end. Empty: a line in the accent fading out at both ends.
+- `menu_item_frame: Texture2D`: The plate behind a menu's chosen entry (`MENU_ITEM_SELECTED`), sliced as the button frame is. Empty: the button hover frame, else a box in the accent.
+- `divider: Texture2D`: A rule ([`Divider`](#divider): between menu entries, under titles), drawn its control's height and stretched along its length with `divider_cap` kept at each end. Empty: a line in the accent fading out at both ends.
 - `divider_cap: int` = `32`: How far in the divider's end caps reach, in pixels of the image.
 - `divider_emblem: Texture2D`: Drawn at a divider's middle. Empty: a small diamond in the accent.
 - `title_ornament: Texture2D`: Drawn over screens' big titles (a crest, a sunburst). Empty: none.
 - `window_overlay: PackedScene`: A scene drawn over every window: corner ornaments, a banner, wear. Full size, taking no input. Empty: none.
-- `glow_size: float` = `0.0`: How far painted frames glow around them, in pixels on screen at 1280 x 720 (a soft bloom from their bright parts, in their own
-  colours: lit trim, a neon edge). 0: no glow.
+- `glow_size: float` = `0.0`: How far painted frames glow around them, in pixels on screen at 1280 x 720 (a soft bloom from their bright parts, in their own colours: lit trim, a neon edge). 0: no glow.
 - `glow_rest: float` = `0.4`: How bright the glow is on pieces at rest: panels, buttons, tabs, slots. 1 is about as bright as the art.
 - `glow_lit: float` = `1.2`: How bright it is on pieces that are lit up: under the pointer, pressed, the chosen tab or slot, the chosen menu entry.
 - `glow_threshold: float` = `0.35`: Only parts of the art brighter than this glow (0 to 1): higher keeps dark plates from glowing, so only trim and lights do.
 - `glow_tint: Color` = `Color(1, 1, 1, 0)`: The glow's colour, as far as its alpha says: at 0 the art's own colours, at 1 this colour throughout.
+- `glow_from_outline: bool` = `false`: On: the glow comes evenly from the art's outline, in its own colours, instead of from its bright parts. For frames whose only bright spots are their corners, which would otherwise glow only there. `glow_threshold` is then unused.
 - `hover_sound: AudioStream`: Played when the pointer moves onto a button.
 - `click_sound: AudioStream`: Played when a button is pressed.
 - `open_sound: AudioStream`: Played when a menu, window or dialog opens.
@@ -572,24 +578,24 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `open_transition: int` = `1`: How menus, windows and dialogs appear as they open.
 - `transition_seconds: float` = `0.12`: How long it takes.
 - `transition_strength: float` = `0.5`: How strong it is, 0 to 1: how faint a screen starts, how far it slides and how small it starts. 0: it just appears.
-- `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything
-  the dials don't cover.
+- `theme_overrides: Theme`: A hand-made theme laid over the one built from these dials: whatever it defines wins. For art (nine-slice frames) and anything the dials don't cover.
 
 ### Constants
 
+- `RING_WIDTH = 0.5`: How much of a painted button frame's margin its focus ring keeps, from the outside in (0 to 1).
+- `FOCUS_GLOW_SIZE = 8.0`: The glow round a focused painted button (unless the skin's glow follows the outline): its reach in pixels and its strength. The focus has to stand out from the panel round the button too, not just from the button at rest (guideline F2).
+- `FOCUS_GLOW_STRENGTH = 1.0`
 - `SMALL = &"Small"`: The type variations, by role.
 - `HEADING = &"Heading"`
 - `MONO = &"Mono"`
-- `HUD_TEXT = &"HudText"`: Text drawn straight over the game (a HUD's labels): outlined so it reads over a bright sky or dark ground. Small text over the
-  game is `HUD_SMALL`.
+- `HUD_TEXT = &"HudText"`: Text drawn straight over the game (a HUD's labels): outlined so it reads over a bright sky or dark ground. Small text over the game is `HUD_SMALL`.
 - `HUD_SMALL = &"HudSmall"`
 - `COMBAT_DAMAGE = &"CombatDamage"`: Floating combat text by kind ([`FloatingCombatText`](#floatingcombattext)): damage, a critical (or heavy) hit, a heal, and words ("Blocked").
 - `COMBAT_CRITICAL = &"CombatCritical"`
 - `COMBAT_HEAL = &"CombatHeal"`
 - `COMBAT_INFO = &"CombatInfo"`
 - `DIM = &"Dim"`: The backdrop behind a menu: a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html) with this variation darkens the game under it.
-- `WINDOW_FRAME = &"WindowFrame"`: A window's parts ([`UIWindow`](#uiwindow)): its frame (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)), title (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), close button (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and resize grip (a
-  [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
+- `WINDOW_FRAME = &"WindowFrame"`: A window's parts ([`UIWindow`](#uiwindow)): its frame (a [`PanelContainer`](https://docs.godotengine.org/en/stable/classes/class_panelcontainer.html)), title (a [`Label`](https://docs.godotengine.org/en/stable/classes/class_label.html)), close button (a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html)) and resize grip (a [`Panel`](https://docs.godotengine.org/en/stable/classes/class_panel.html)). Kept here, not in UIWindow, so a skin is plain data that loads without the UI running (in tools, say).
 - `WINDOW_TITLE = &"WindowTitle"`
 - `WINDOW_CLOSE_BUTTON = &"WindowCloseButton"`
 - `WINDOW_GRIP = &"WindowGrip"`
@@ -599,16 +605,13 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 - `GRAPH_NODE_LOCKED = &"GraphNodeLocked"`: A graph's nodes by state ([`NodeGraphView`](#nodegraphview), buttons): not yet, can be taken, taken.
 - `GRAPH_NODE_AVAILABLE = &"GraphNodeAvailable"`
 - `GRAPH_NODE_TAKEN = &"GraphNodeTaken"`
-- `TITLE = &"Title"`: Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [`TabBar`](https://docs.godotengine.org/en/stable/classes/class_tabbar.html)): the other pages, and the chosen one. They
-  look like tab bars' tabs, painted frames included.
-  A screen's big title ("Paused"): the heading font at `title_size`.
+- `TITLE = &"Title"`: Buttons drawn as tabs (a menu's page tabs made of buttons rather than a [`TabBar`](https://docs.godotengine.org/en/stable/classes/class_tabbar.html)): the other pages, and the chosen one. They look like tab bars' tabs, painted frames included. A screen's big title ("Paused"): the heading font at `title_size`.
 - `MENU_ITEM = &"MenuItem"`: A menu's entry ([`MenuList`](#menulist)): large text, bare; `MENU_ITEM_SELECTED` for the chosen one, on the selection plate.
 - `MENU_ITEM_SELECTED = &"MenuItemSelected"`
 - `KEY_CAP = &"KeyCap"`: A key in a key prompt ([`KeyPromptBar`](#keypromptbar), the HUD's ability keys): small text in a box edged in the accent.
 - `TAB = &"Tab"`
 - `TAB_SELECTED = &"TabSelected"`
-- `PRIMARY_BUTTON = &"PrimaryButton"`: A screen's main action (Resume, Equip, Confirm): a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html) with this variation draws the skin's primary button frames, or is a
-  plain button when the skin has none.
+- `PRIMARY_BUTTON = &"PrimaryButton"`: A screen's main action (Resume, Equip, Confirm): a [`Button`](https://docs.godotengine.org/en/stable/classes/class_button.html) with this variation draws the skin's primary button frames, or is a plain button when the skin has none.
 - `READABLE_FONT_PATH = "res://assets/fonts/atkinson_hyperlegible/AtkinsonHyperlegible-Regular.ttf"`: The readable font players may choose instead of the skin's (`UIPlayerSettings.font`).
 - `DEFAULT_PATH = "res://assets/ui/skins/default_skin.tres"`: The skin every game without its own starts from, once one is saved there (the skin editor's "Use as game default").
 - `MONO_FONT_PATH = "res://assets/fonts/jetbrains_mono/JetBrainsMono-Regular.ttf"`: The monospaced font the base skin uses for numbers and tables.
@@ -621,15 +624,11 @@ Font roles are theme type variations: a label picks one with `theme_type_variati
 
 ### Functions
 
-- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0, backdrop_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity`
-  scales how solid panels, windows and tooltips are, and `backdrop_opacity` how dark the backdrop behind menus is (all player
-  settings). Text and buttons stay solid.
-- `optical_shift(font: Font, size: int) -> float` *(static)*: How far (pixels, down positive) `font`'s text sits from the middle of its line box at `size`: what centring it
-  needs. Text is centred midway between its capitals and its x-height (the typographer's compromise): labels are mostly
-  lowercase, whose weight sits lower than the capitals', and centring on the capitals alone left them looking low. From the
-  heights of the font's capital H and lowercase x.
-- `scaled_art(texture: Texture2D, scale_by: float) -> Texture2D`: `texture` resized (smoothly) to `scale_by` of its size, kept for the next time: the art itself at 1. Meters and other
-  art drawn at a size of their own use it, so art is resized once, not every frame.
+- `build_theme(use_readable_font: bool = false, panel_opacity: float = 1.0, backdrop_opacity: float = 1.0) -> Theme`: The theme for this skin. `use_readable_font` swaps the text font for Atkinson Hyperlegible, and `panel_opacity` scales how solid panels, windows and tooltips are, and `backdrop_opacity` how dark the backdrop behind menus is (all player settings). Text and buttons stay solid.
+- `optical_shift(font: Font, size: int) -> float` *(static)*: How far (pixels, down positive) `font`'s text sits from the middle of its line box at `size`: what centring it needs. Text is centred midway between its capitals and its x-height (the typographer's compromise): labels are mostly lowercase, whose weight sits lower than the capitals', and centring on the capitals alone left them looking low. From the heights of the font's capital H and lowercase x.
+- `contrast_ratio(a: Color, b: Color) -> float` *(static)*: The WCAG 2 contrast ratio between two opaque colours, 1 to 21.
+- `text_on_buttons() -> Color`: The colour of text on buttons: `button_text_color`, or `text_color` when that's transparent.
+- `scaled_art(texture: Texture2D, scale_by: float) -> Texture2D`: `texture` resized (smoothly) to `scale_by` of its size, kept for the next time: the art itself at 1. Meters and other art drawn at a size of their own use it, so art is resized once, not every frame.
 - `rarity_color(rarity: int) -> Color`: The edge colour for an item of rarity `rarity`: the last one for any rarity past the list.
 
 ## UITextFit
@@ -1353,12 +1352,41 @@ The options menu's Interface page: the UI's and HUD's size and font ([`UIPlayerS
 
 - `save() -> void`
 
+## LivePortrait
+
+`res://assets/scripts/ui/portrait/LivePortrait.gd`, extends [`SubViewport`](https://docs.godotengine.org/en/stable/classes/class_subviewport.html)
+
+A live portrait: a small camera of its own that films a character's head in the game world, for a [`PortraitFrame`](#portraitframe) (or a dialogue box) to show. It looks at the real head, so the portrait shows exactly what the face is doing (its expression, its mouth), with no second copy to keep in step.
+It's a [`SubViewport`](https://docs.godotengine.org/en/stable/classes/class_subviewport.html) that shares the game's world. Point `target` at the head (a node at the face, such as a head bone's attachment) and it frames it from in front, a little to one side, every frame it's shown. `capture()` saves the current picture, so the same setup can make still portraits for a game that would rather not render live.
+
+```gdscript
+var live := LivePortrait.new()
+live.target = $Courier/HeadAttachment
+add_child(live)
+$PortraitFrame.portrait = live.get_texture()
+```
+
+### Settings and properties
+
+- `target: Node3D`: The node it frames: the middle of the face. Its forward (`face_axis`) is the way the face looks.
+- `distance: float` = `0.6`: How far in front of the face the camera stands, in metres.
+- `yaw_degrees: float` = `20.0`: How far it turns round the head from straight in front, in degrees (a three-quarter view is about 25); positive is the character's left.
+- `height: float` = `0.02`: How far above the target the camera sits, and where it aims, in metres: a little above shows the brows better.
+- `fov_degrees: float` = `28.0`: The camera's field of view: narrow keeps the face flat, like a portrait lens.
+- `face_axis: Vector3` = `Vector3(0, 0, -1)`: Which of the target's axes the face looks along. Godot's characters face -Z; a head bone may face another way.
+- `only_when_shown: bool` = `true`: Renders only while something shows it (its texture is drawn this frame). Off: every frame, for capturing.
+- `camera: Camera3D`: The camera filming the head.
+
+### Functions
+
+- `frame_head(cam: Camera3D, head: Node3D, metres: float, yaw: float, rise: float, axis: Vector3 = Vector3(0, 0, -1)) -> void` *(static)*: Points `camera` at `head` the way a portrait does: in front of its face at `metres`, turned `yaw` degrees round it, `rise` above it. For close-up cameras as well as portraits.
+- `capture() -> Image`: The current picture, as an image: a still portrait to save. Renders a frame first if it isn't rendering already.
+
 ## ConfirmDialog
 
 `res://assets/scripts/ui/screens/ConfirmDialog.gd`, extends [`UIScreen`](#uiscreen)
 
-A question on the Modal layer that must be answered before anything below takes input: a title, a text and a row of choices.
-Made by `UIManagerSingleton.confirm()`; Back (Escape) picks its cancel choice. It closes itself once answered.
+A question on the Modal layer that must be answered before anything below takes input: a title, a text and a row of choices. Made by `UIManagerSingleton.confirm()`; Back (Escape) picks its cancel choice. It closes itself once answered.
 
 ### Signals
 
@@ -1391,13 +1419,8 @@ The base options menu: one tab per [`OptionsPage`](#optionspage) in the preset (
 
 `res://assets/scripts/ui/screens/PauseMenu.gd`, extends [`UIScreen`](#uiscreen)
 
-The base pause menu: a column down the left over a shade, the title over a rule, the preset's entries ([member
-UIPreset.pause_entries]: Resume, Settings and Quit unless the game lists its own), the keys at the bottom left ([`KeyPromptBar`](#keypromptbar)) and
-the player's objectives at the bottom right ([`ObjectivePanel`](#objectivepanel)). The game shows through on the right. Escape opens it when nothing
-else is open (`UIPreset.pause_screen`).
-
-A game changes its entries in its preset, not here: an Equipment entry opening its own screen, a Quit to Title the game handles
-(`UIManagerSingleton.menu_action`). A game wanting another layout gives its own scene the same name in its preset.
+The base pause menu: a column down the left over a shade, the title over a rule, the preset's entries (`UIPreset.pause_entries`: Resume, Settings and Quit unless the game lists its own), the keys at the bottom left ([`KeyPromptBar`](#keypromptbar)) and the player's objectives at the bottom right ([`ObjectivePanel`](#objectivepanel)). The game shows through on the right. Escape opens it when nothing else is open (`UIPreset.pause_screen`).
+A game changes its entries in its preset, not here: an Equipment entry opening its own screen, a Quit to Title the game handles (`UIManagerSingleton.menu_action`). A game wanting another layout gives its own scene the same name in its preset.
 
 ### Settings and properties
 
@@ -1450,3 +1473,32 @@ UIManager.open_screen(SkinEditor.new(my_skin), null, &"skin_editor")
 - `saved_skins() -> PackedStringArray`: The skins saved so far, by path: the project's and the user folder's.
 - `load_skin(path: String) -> int`: Loads the skin saved at `path` to edit. OK or the error.
 - `rebuild_rows() -> void`: Builds the rows again from the skin's exported settings.
+
+## focus_preview.gd
+
+`res://assets/scripts/ui/tools/focus_preview.gd`, extends [`SceneTree`](https://docs.godotengine.org/en/stable/classes/class_scenetree.html)
+
+Pictures of every skin's pause menu with its second button focused, as a controller player sees it: for checking that focus stands out and labels stay readable (guidelines F1, F2) after a skin or the focus look changes. One PNG per skin.
+
+`godot --path . -s res://assets/scripts/ui/tools/focus_preview.gd -- --out=<folder>`
+
+### Constants
+
+- `SKINS = "res://assets/ui/skins/"`
+- `CELL = Vector2i(420, 330)`
+
+## ui_guideline_report.gd
+
+`res://assets/scripts/ui/tools/ui_guideline_report.gd`, extends [`Node`](https://docs.godotengine.org/en/stable/classes/class_node.html)
+
+Prints the UI guideline findings for every skin in the project, then quits.
+
+Checks the default skin and every skin resource in res://assets/ui/skins/ with [`UIGuidelineCheck`](#uiguidelinecheck). Run headless:
+
+```gdscript
+godot --headless --path . res://assets/scripts/ui/tools/ui_guideline_report.tscn --quit-after 2000
+```
+
+### Constants
+
+- `SKIN_FOLDER = "res://assets/ui/skins/"`: Where the project's skins live.

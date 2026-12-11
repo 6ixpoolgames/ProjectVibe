@@ -96,6 +96,8 @@ func _parchment() -> UISkin:
 	skin.frame_scale = 0.8
 	skin.text_color = Color(0.23, 0.16, 0.1)
 	skin.muted_text_color = Color(0.42, 0.33, 0.24)
+	# The buttons are dark gilt art on light paper: their text goes light.
+	skin.button_text_color = Color(0.96, 0.92, 0.82)
 	skin.panel_color = Color(0.86, 0.78, 0.6)
 	skin.button_color = Color(0.75, 0.62, 0.38)
 	skin.accent_color = Color(0.55, 0.1, 0.09)
@@ -262,9 +264,11 @@ func _meridian() -> UISkin:
 	skin.divider_emblem = load(meridian + "emblem_divider.png")
 	# A soft bloom off the trim and lights (the owner: a bit of glow to spice it up); dark plates stay dark.
 	skin.glow_size = 10.0
-	skin.glow_rest = 0.6
-	skin.glow_lit = 1.8
+	skin.glow_rest = 0.25
+	skin.glow_lit = 1.1
 	skin.glow_threshold = 0.3
+	# The frames' only bright spots are their corners: the glow follows the whole outline instead.
+	skin.glow_from_outline = true
 	return skin
 
 
@@ -273,7 +277,7 @@ func _base() -> UISkin:
 	var skin := UISkin.new()
 	skin.body_font = UIFonts.font(&"literata")
 	skin.heading_font = UIFonts.font(&"cinzel")
-	skin.body_size = 17
+	skin.body_size = 18
 	skin.small_size = 14
 	skin.heading_size = 24
 	skin.corner_radius = 2

@@ -21,7 +21,9 @@ static func reach(size: float) -> int:
 
 ## [param art] with a glow of [param size] pixels (as drawn) at [param strength] (1: about as bright as the art), from the parts
 ## brighter than [param threshold] (0 to 1). [param tint]'s alpha says how far its colour replaces the art's own.
-static func bake(art: Texture2D, size: float, strength: float, threshold: float, tint: Color) -> UIGlow:
+## [param from_outline]: the glow comes evenly from the art's outer edge, in the edge's own hue at full brightness, instead of
+## from its bright parts (art whose bright spots are only its corners would otherwise glow only there); the threshold is unused.
+static func bake(art: Texture2D, size: float, strength: float, threshold: float, tint: Color, from_outline := false) -> UIGlow:
 	var result := UIGlow.new()
 	var source := art.get_image().duplicate() as Image
 	if source.is_compressed():
@@ -50,7 +52,18 @@ static func bake(art: Texture2D, size: float, strength: float, threshold: float,
 		var g := data[i * 4 + 1] / 255.0
 		var b := data[i * 4 + 2] / 255.0
 		var a := data[i * 4 + 3] / 255.0
-		var lit := a * clampf((maxf(r, maxf(g, b)) - threshold) / maxf(1.0 - threshold, 0.001), 0.0, 1.0)
+		var lit := 0.0
+		if from_outline:
+			# The rim: how much more opaque this pixel is than its emptiest neighbour. Lifted to full brightness in its own hue, so a
+			# dim edge glows as strongly as a bright corner.
+			lit = clampf(a - _least_alpha(data, i % sw, i / sw, sw, sh), 0.0, 1.0)
+			var top := maxf(r, maxf(g, b))
+			if top > 0.001:
+				r /= top
+				g /= top
+				b /= top
+		else:
+			lit = a * clampf((maxf(r, maxf(g, b)) - threshold) / maxf(1.0 - threshold, 0.001), 0.0, 1.0)
 		glow[i * 4] = r * lit
 		glow[i * 4 + 1] = g * lit
 		glow[i * 4 + 2] = b * lit
@@ -86,6 +99,19 @@ static func bake(art: Texture2D, size: float, strength: float, threshold: float,
 	halo.blend_rect(canvas, Rect2i(0, 0, w, h), Vector2i.ZERO)
 	result.texture = ImageTexture.create_from_image(halo)
 	return result
+
+
+# The lowest alpha among a pixel's neighbours (3 by 3) in RGBA8 data; outside the image counts as empty.
+static func _least_alpha(data: PackedByteArray, x: int, y: int, w: int, h: int) -> float:
+	var least := 1.0
+	for dy in range(-1, 2):
+		for dx in range(-1, 2):
+			var nx := x + dx
+			var ny := y + dy
+			if nx < 0 or ny < 0 or nx >= w or ny >= h:
+				return 0.0
+			least = minf(least, data[(ny * w + nx) * 4 + 3] / 255.0)
+	return least
 
 
 # Each pixel takes its brightest neighbour (3 by 3), premultiplied RGBA floats.

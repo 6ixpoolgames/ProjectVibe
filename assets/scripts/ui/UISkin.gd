@@ -10,6 +10,12 @@
 class_name UISkin
 extends Resource
 
+## How much of a painted button frame's margin its focus ring keeps, from the outside in (0 to 1).
+const RING_WIDTH := 0.5
+## The glow round a focused painted button (unless the skin's glow follows the outline): its reach in pixels and its strength. The focus has
+## to stand out from the panel round the button too, not just from the button at rest (guideline F2).
+const FOCUS_GLOW_SIZE := 8.0
+const FOCUS_GLOW_STRENGTH := 1.0
 ## The type variations, by role.
 const SMALL := &"Small"
 const HEADING := &"Heading"
@@ -93,6 +99,8 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export var text_color := Color(0.92, 0.93, 0.95)
 ## Text that matters less: hints, disabled items.
 @export var muted_text_color := Color(0.62, 0.65, 0.7)
+## Text on buttons, for skins whose buttons are much darker or lighter than their panels. Transparent: [member text_color].
+@export var button_text_color := Color(0, 0, 0, 0)
 ## Panels and windows.
 @export var panel_color := Color(0.09, 0.1, 0.12, 0.94)
 ## The backdrop that darkens the game behind a menu.
@@ -312,6 +320,9 @@ enum CornerStyle { ROUNDED, BEVELLED }
 @export_range(0.0, 1.0, 0.01) var glow_threshold := 0.35
 ## The glow's colour, as far as its alpha says: at 0 the art's own colours, at 1 this colour throughout.
 @export var glow_tint := Color(1, 1, 1, 0)
+## On: the glow comes evenly from the art's outline, in its own colours, instead of from its bright parts. For frames whose only
+## bright spots are their corners, which would otherwise glow only there. [member glow_threshold] is then unused.
+@export var glow_from_outline := false
 
 @export_group("Sounds")
 ## Played when the pointer moves onto a button.
@@ -347,6 +358,8 @@ var _opacity := 1.0
 var _scaled_frames := {}
 # Glowing frames, by texture, scale and glow settings, kept the same way.
 var _glow_frames := {}
+# Focus rings (a lit frame with its middle cleared), by texture and margins, kept the same way.
+var _ring_frames := {}
 
 
 ## The theme for this skin. [param use_readable_font] swaps the text font for Atkinson Hyperlegible, and [param panel_opacity]
@@ -365,9 +378,12 @@ func build_theme(use_readable_font := false, panel_opacity := 1.0, backdrop_opac
 			&"TabBar", &"ItemList", &"Tree", &"RichTextLabel"]:
 		theme.set_color(&"font_color", type, text_color)
 	for type in [&"Button", &"OptionButton", &"MenuButton", &"CheckBox", &"CheckButton"]:
-		theme.set_color(&"font_hover_color", type, text_color)
-		theme.set_color(&"font_pressed_color", type, text_color)
-		theme.set_color(&"font_focus_color", type, text_color)
+		# Check boxes draw no button behind their text, so their text stays the panel's.
+		var on_button := text_on_buttons() if type in [&"Button", &"OptionButton", &"MenuButton"] else text_color
+		theme.set_color(&"font_color", type, on_button)
+		theme.set_color(&"font_hover_color", type, on_button)
+		theme.set_color(&"font_pressed_color", type, on_button)
+		theme.set_color(&"font_focus_color", type, on_button)
 		theme.set_color(&"font_disabled_color", type, muted_text_color)
 	theme.set_color(&"default_color", &"RichTextLabel", text_color)
 
@@ -833,10 +849,10 @@ func _add_button_frames(theme: Theme, types: Array, frames: Array, margin_x: int
 			box.content_margin_right = sides[2]
 			box.content_margin_bottom = sides[3]
 			theme.set_stylebox(state, type, box)
-		# Focus (keyboard, and gamepad later): the frame again, in the accent, faintly over the button, instead of a flat
-		# rectangle across the art.
-		var focus := _sliced(normal, scale_by, margins, Vector2.ZERO, Color(accent_color, 0.4))
-		theme.set_stylebox(&"focus", type, focus)
+		# Focus (keyboard and controller): the lit frame a pointer shows, as a ring. Godot draws focus over the button's text, so the
+		# ring's middle is cleared; a whole frame, or even a tint, over the label hides or greys it.
+		var lit := _sliced(looks[&"hover"][0], scale_by, margins, Vector2.ZERO, looks[&"hover"][1], glow_lit)
+		theme.set_stylebox(&"focus", type, _focus_ring(lit))
 
 
 # One side of a painted button's content margin, on screen: its own (in pixels of the image), or the default, never under least.
@@ -933,14 +949,81 @@ func _sliced(texture: Texture2D, scale_by: float, margins: Vector2, padding: Vec
 func _glow(box: StyleBoxTexture, strength: float) -> void:
 	if glow_size <= 0.0 or strength <= 0.0 or box.texture == null:
 		return
-	var key := [box.texture.get_instance_id(), snappedf(glow_size, 0.5), snappedf(strength, 0.05), snappedf(glow_threshold, 0.01), glow_tint]
+	var key := [box.texture.get_instance_id(), snappedf(glow_size, 0.5), snappedf(strength, 0.05), snappedf(glow_threshold, 0.01), glow_tint,
+		glow_from_outline]
 	if not _glow_frames.has(key):
-		_glow_frames[key] = UIGlow.bake(box.texture, glow_size, strength, glow_threshold, glow_tint)
+		_glow_frames[key] = UIGlow.bake(box.texture, glow_size, strength, glow_threshold, glow_tint, glow_from_outline)
 	var lit: UIGlow = _glow_frames[key]
 	box.texture = lit.texture
 	for side in 4:
 		box.set_texture_margin(side, box.get_texture_margin(side) + lit.pad)
 		box.set_expand_margin(side, box.get_expand_margin(side) + lit.pad)
+
+
+# A lit button frame as a focus ring: its edges and glow kept, everything inside its nine-slice margins cleared. Without a glow the
+# lit frame barely differs from the frame at rest, so the ring is lit in the accent instead.
+func _focus_ring(lit: StyleBoxTexture) -> StyleBoxTexture:
+	var halo := _focus_glow_colour()
+	if glow_size <= 0.0 or not glow_from_outline:
+		# Unless the skin's own glow already follows the whole outline, one is baked round it for the focus, in a colour that stands
+		# out from the panel: a glow from the art's bright parts can be missing along an edge, or too pale for a light panel.
+		var glow_key := [lit.texture.get_instance_id(), FOCUS_GLOW_SIZE, FOCUS_GLOW_STRENGTH, halo]
+		if not _glow_frames.has(glow_key):
+			_glow_frames[glow_key] = UIGlow.bake(lit.texture, FOCUS_GLOW_SIZE, FOCUS_GLOW_STRENGTH, 0.0, Color(halo, 1.0), true)
+		var glowing: UIGlow = _glow_frames[glow_key]
+		lit = lit.duplicate() as StyleBoxTexture
+		lit.texture = glowing.texture
+		for side in 4:
+			lit.set_texture_margin(side, lit.get_texture_margin(side) + glowing.pad)
+			lit.set_expand_margin(side, lit.get_expand_margin(side) + glowing.pad)
+	var key := [lit.texture.get_instance_id(), lit.texture_margin_left, lit.texture_margin_top, lit.texture_margin_right,
+		lit.texture_margin_bottom]
+	if not _ring_frames.has(key):
+		var image := lit.texture.get_image().duplicate() as Image
+		if image.is_compressed():
+			image.decompress()
+		image.convert(Image.FORMAT_RGBA8)
+		# Cleared from partway into the frame's own margin (past any glow padding): the margins hold the frame's border and some
+		# of its fill, and fill drawn twice (a see-through fill most of all) shows as a dark band inside the ring.
+		var keep := func(side: int) -> int:
+			return ceili(lit.get_expand_margin(side) + (lit.get_texture_margin(side) - lit.get_expand_margin(side)) * RING_WIDTH)
+		var inner := Rect2i(keep.call(SIDE_LEFT), keep.call(SIDE_TOP),
+			image.get_width() - keep.call(SIDE_LEFT) - keep.call(SIDE_RIGHT),
+			image.get_height() - keep.call(SIDE_TOP) - keep.call(SIDE_BOTTOM))
+		if inner.size.x > 0 and inner.size.y > 0:
+			image.fill_rect(inner, Color(0, 0, 0, 0))
+		_ring_frames[key] = ImageTexture.create_from_image(image)
+	var ring := lit.duplicate() as StyleBoxTexture
+	ring.texture = _ring_frames[key]
+	ring.draw_center = false
+	# The frame's edge lit in the accent too, unless the glow had to turn dark to show on a light panel.
+	if glow_size <= 0.0 and halo == accent_color:
+		var lift := Color.WHITE.lerp(accent_color, 0.6) * 1.2
+		lift.a = 1.0
+		ring.modulate_color = lift
+	return ring
+
+
+# The focus glow's colour: the accent where it stands out from the panel (3:1), else the text colour, which always does.
+func _focus_glow_colour() -> Color:
+	return accent_color if contrast_ratio(accent_color, Color(panel_color, 1.0)) >= 3.0 else text_color
+
+
+## The WCAG 2 contrast ratio between two opaque colours, 1 to 21.
+static func contrast_ratio(a: Color, b: Color) -> float:
+	var la := _luminance(a)
+	var lb := _luminance(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+
+static func _luminance(c: Color) -> float:
+	var channel := func(v: float) -> float: return v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4)
+	return 0.2126 * channel.call(c.r) + 0.7152 * channel.call(c.g) + 0.0722 * channel.call(c.b)
+
+
+## The colour of text on buttons: [member button_text_color], or [member text_color] when that's transparent.
+func text_on_buttons() -> Color:
+	return button_text_color if button_text_color.a > 0.0 else text_color
 
 
 # A nine-slice of a painted frame, tinted, at frame_scale.
