@@ -44,6 +44,11 @@ func _test_windows() -> void:
 	var unparryable := _push_hit(attacker, defender, 20, 30)
 	unparryable.ability = _unparryable_swing(attacker)
 	_check(unparryable.is_unparryable() and not _blocked(defender, unparryable), "but not an attack tagged ability.unparryable")
+	# Claude 2026-12-11: every pawn of a kind shares its tag masks (AbilityBase.KindLayout); a tag on one pawn's own settings stays its own.
+	var plain := _push_hit(defender, attacker, 20, 30)
+	plain.ability = defender.ability_manager.get_node("MeleeAttack")
+	_check(not plain.is_unparryable(), "another pawn's attack of the same kind isn't unparryable (the tag is that pawn's own)")
+	await _test_shared_definition_edit(attacker, defender)
 	stats.remove_all()
 	stats.fill_current(&"Health")
 	stats.apply_effect(load(WINDOW), defender)
@@ -147,15 +152,38 @@ func _blocked(target: Pawn, hit: HitInfo) -> bool:
 	return receiving.blocked_by(hit) == ReceiveHitAbility.BLOCKED_PARRIED
 
 
-# An attack of the attacker's, tagged ability.unparryable (its own copy of the definition).
+# An attack of the attacker's, tagged ability.unparryable (in its own settings: other pawns using its definition don't get it).
+# Claude 2026-12-11: the tag goes into its own variant in place, then settings_changed: the manager must work its settings and masks out
+# again even though its definition is the same object (this edited the shared definition before, and broke when gathering stopped
+# working settings out again).
 func _unparryable_swing(attacker: Pawn) -> AbilityBase:
 	var swing: AbilityBase = attacker.ability_manager.get_node("MeleeAttack")
-	swing.make_definition_unique()
-	var extra: Array[StringName] = swing.definition.extra_categories.duplicate()
+	var own := swing.make_definition_unique()
+	var extra: Array[StringName] = own.extra_categories.duplicate()
 	extra.append(Tags.ABILITY.UNPARRYABLE)
-	swing.definition.extra_categories = extra # its definition: settings is the resolved copy, made again from it
+	own.extra_categories = extra
 	attacker.ability_manager.settings_changed()
 	return swing
+
+
+# Claude 2026-12-11: a shared definition edited in place while playing (a designer's live tweak), then settings_changed on a pawn whose
+# ability runs with it: its masks follow, though its kind's layout (keyed by that same resource) had them cached. Put back after.
+func _test_shared_definition_edit(attacker: Pawn, defender: Pawn) -> void:
+	var swing: AbilityBase = defender.ability_manager.get_node("MeleeAttack")
+	_check(not swing.has_own_settings() and swing.kind_layout() != null, "the defender's swing runs with its kind's shared layout")
+	var shared: AbilityDefinition = swing.definition
+	var before: Array[StringName] = shared.extra_categories.duplicate()
+	var extra: Array[StringName] = before.duplicate()
+	extra.append(Tags.ABILITY.UNPARRYABLE)
+	shared.extra_categories = extra
+	defender.ability_manager.settings_changed()
+	var hit := _push_hit(defender, attacker, 20, 30)
+	hit.ability = swing
+	_check(hit.is_unparryable(), "a shared definition edited in place, then settings_changed: the masks follow, not the kind's cached ones")
+	shared.extra_categories = before
+	defender.ability_manager.settings_changed()
+	_check(not hit.is_unparryable(), "and put back, they follow again")
+	await _ticks(1)
 
 
 func _make_pawn(at: Vector3, team: int) -> Pawn:

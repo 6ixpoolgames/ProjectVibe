@@ -918,7 +918,9 @@ var _settings_batches := 0 # begin_settings_change calls not yet ended
 var _settings_changed_in_batch := false
 
 
-func _collect_abilities() -> void:
+# settings_changed: from settings_changed, so every ability's settings are worked out again and its masks and effects come from them,
+# not from its kind's layout.
+func _collect_abilities(settings_changed := false) -> void:
 	_granted_changed = true
 	_abilities.clear()
 	_add_default_hit_ability()
@@ -926,11 +928,16 @@ func _collect_abilities() -> void:
 		if child is AbilityBase and child.granted: # a revoked one, switched off, is left out of everything
 			child.manager = self
 			child.pawn = pawn
-			child.ensure_settings() # its definition worked out, or its kind's defaults (once: granting worked them out already)
+			# A spawn or a grant works them out once (ensure_settings). settings_changed can follow an edit in place, to a definition or
+			# an own variant, that leaves child.definition the same object, which ensure_settings can't see: it works them out again.
+			if settings_changed:
+				child.prepare_settings()
+			else:
+				child.ensure_settings() # its definition worked out, or its kind's defaults (once: granting worked them out already)
 			child.collect_steps() # finds its kind's layout too (AbilityBase.KindLayout): what every node of its kind shares
-			_set_masks(child)
+			_set_masks(child, settings_changed)
 			child.prepare_record() # its fields in the ability section, once its steps are known
-			_collect_effects(child) # after its steps, which can carry running effects too
+			_collect_effects(child, settings_changed) # after its steps, which can carry running effects too
 			_abilities.append(child)
 	# Highest priority first, then tree order.
 	_abilities.sort_custom(func(a: AbilityBase, b: AbilityBase) -> bool:
@@ -1014,13 +1021,13 @@ func _collect_abilities() -> void:
 	readiness_version += 1
 
 
-## An ability's settings changed while playing ([method AbilityBase.use_definition]): its masks, priority order and lists are worked
-## out again.
+## An ability's settings changed while playing ([method AbilityBase.use_definition], or a definition or own variant edited in place):
+## every ability's settings, masks, priority order and lists are worked out again.
 func settings_changed() -> void:
 	if _settings_batches > 0:
 		_settings_changed_in_batch = true
 		return
-	_collect_abilities()
+	_collect_abilities(true)
 
 
 ## Starts a batch of settings changes (several abilities given new definitions or their own settings): until
@@ -1035,7 +1042,7 @@ func end_settings_change() -> void:
 	_settings_batches = maxi(0, _settings_batches - 1)
 	if _settings_batches == 0 and _settings_changed_in_batch:
 		_settings_changed_in_batch = false
-		_collect_abilities()
+		_collect_abilities(true)
 
 
 # Which abilities on an action have start requirements (so owned-tag changes move readiness_version: the AI only presses actions),
@@ -1055,10 +1062,11 @@ func _note_start_requirements() -> void:
 				break
 
 
-# Its tag masks from its settings, worked out once per kind (its kind's layout) when it has one.
-func _set_masks(ability: AbilityBase) -> void:
+# Its tag masks from its settings, worked out once per kind (its kind's layout) when it has one. After settings_changed they're worked
+# out again and the layout takes them: a kind's layout is keyed by its settings resource, which an edit in place leaves the same object.
+func _set_masks(ability: AbilityBase, settings_changed := false) -> void:
 	var layout := ability.kind_layout()
-	if layout and layout.has_masks:
+	if layout and layout.has_masks and not settings_changed:
 		ability.category_mask = layout.category_mask
 		ability.locks_out_mask = layout.locks_out_mask
 		ability.cancelled_by_mask = layout.cancelled_by_mask
@@ -1077,10 +1085,11 @@ func _set_masks(ability: AbilityBase) -> void:
 
 # Registers the effects its definition can apply (its start and running effects, a parry's reply, its hit's), so an over-time one in
 # the active list is recognised by id on every machine (Effect.register). Effects live in definitions (pawn spec 16.7).
-func _collect_effects(ability: AbilityBase) -> void:
-	# Once per kind: the registry is this machine's, and a kind's effects are its settings' and its default steps'.
+func _collect_effects(ability: AbilityBase, settings_changed := false) -> void:
+	# Once per kind: the registry is this machine's, and a kind's effects are its settings' and its default steps'. Again after
+	# settings_changed, which may have added some (registering is idempotent).
 	var layout := ability.kind_layout() if not ability.hit_swapped() else null
-	if layout and layout.effects_registered:
+	if layout and layout.effects_registered and not settings_changed:
 		return
 	if layout:
 		layout.effects_registered = true
