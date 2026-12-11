@@ -11,6 +11,9 @@ extends Resource
 @export var name_color := Color(1.0, 0.85, 0.45)
 ## How fast their lines reveal, on top of the box's letters a second (2 is a fast talker, 0.5 a slow one).
 @export_range(0.1, 4.0, 0.05, "or_greater") var reveal_speed_scale := 1.0
+## Their picture beside their lines in a box that shows portraits. Empty: none. A live portrait ([LivePortrait]) is given to the
+## box at run time instead ([method DialogueBox.set_portrait]).
+@export var portrait: Texture2D
 ## Their voice. Empty: the default voice, so every speaker talks with nothing set.
 @export var voice: VoiceProfile
 ## Off for a speaker who makes no sound (a narrator, a sign).

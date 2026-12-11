@@ -8,8 +8,13 @@ Dialogue is this folder: lines, their markup, the reveal schedule, and later the
 
 None.
 
+## 2026-12-05
+
+- **Fixed: a line shown from `line_finished` was dropped.** The box sent `line_finished`, then moved its old queue on, so a listener that showed the next line from that signal (as any branching conversation does) had its line cut off mid-reveal and the box went idle. The box now leaves a queue started from inside the signal alone. Found by the Dialogue Manager trial; test in dialogue_box_selftest.
+
 ## 2026-12-04
 
+- **Portraits in the box** (the owner: a talking-portrait test). `dialogue_box.tscn` gets a `Layout` row: a `Portrait` (`PortraitFrame`, hidden for a speaker with none) beside the `Rows`. `DialogueSpeaker.portrait` (a picture); `DialogueBox.set_portrait(speaker, texture)` gives one at run time, such as a `LivePortrait`'s texture; `portrait_for(speaker)`.
 - **Hooks for the face** (the owner: drive character expressions from dialogue; art-face builds the face side in face/, `FaceDialogueLink`). A `[face=smirk]` tag (held for the rest of the line) and `[face=smirk,1.5]` (a reaction for that many seconds), in `ParsedLine.face_cues`; `face_cue_reached(expression, seconds)` and `mood_changed(mood)` on `DialogueTextRevealer` and `DialogueBox` (a line's first mood, then each crossing of a `[mood]` edge); `DialogueVoice.seconds_until(audio_frame)` for keeping a mouth in step with what's heard. No per-sound mouth shapes yet (the owner), but each syllable's vowel and loudness are in its event for later.
 
 - **The voice flows** (the owner: smoother and more natural, less mechanical beeps). New Flow dials on `VoiceProfile`, on by default: `pitch_glide` (each syllable slides in from the last one's pitch, portamento), `legato` (a word's syllables stretch into one another; at 1 they join with no fade between, `VoiceEvent.joins_next`), `syllable_fall` (pitch falls over each syllable), `stress_lift` and `stress_length` (a word's first syllable is higher; stressed and phrase-final syllables may last longer), `jitter` and `shimmer` (a slow, irregular wander in pitch and loudness from three sines, so deterministic). A join snaps the next note onto the last one's end frame, as rounding could leave a one-frame gap that clicks. The Voice lab's port (studio-tools) has the same changes and matches the game's events and frames exactly on the check line. Tests: the old fixed-timing and pitch checks turn the flow off; new checks for joins, stretches, stress and the wander.

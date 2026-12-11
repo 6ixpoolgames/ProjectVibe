@@ -43,10 +43,16 @@ signal mood_changed(mood: StringName)
 @onready var name_label: Label = %NameLabel
 @onready var text_label: RichTextLabel = %TextLabel
 @onready var continue_marker: Control = %ContinueMarker
+## Where the speaker's portrait shows, if the box has one: hidden for a speaker with none.
+@onready var portrait_frame: PortraitFrame = get_node_or_null(^"%Portrait") as PortraitFrame
 ## Its voice, if it has one (a [DialogueVoice] child named Voice).
 @onready var voice: DialogueVoice = get_node_or_null(^"Voice") as DialogueVoice
 
 var _queue: Array[DialogueLine] = []
+# Counts the queues started, so a line finishing can tell whether a listener started a new one meanwhile.
+var _queue_started := 0
+# Portraits given at run time, by speaker: over their own [member DialogueSpeaker.portrait].
+var _portraits: Dictionary[DialogueSpeaker, Texture2D] = {}
 var _active := false
 # The box's own clock, in seconds; the deadlines below are times on it.
 var _clock := 0.0
@@ -58,6 +64,7 @@ var _pressed_at := -1.0
 
 func _ready() -> void:
 	revealer.line_started.connect(func(_line: DialogueLine) -> void: fit_height.call_deferred())
+	revealer.line_started.connect(_show_portrait)
 	revealer.characters_revealed.connect(_follow_reveal)
 	get_viewport().size_changed.connect(fit_height)
 	revealer.drive_itself = false
@@ -78,6 +85,7 @@ func _process(delta: float) -> void:
 
 ## Plays [param lines] in order, from the first. Replaces any queue already playing.
 func show_lines(lines: Array[DialogueLine]) -> void:
+	_queue_started += 1
 	_queue = lines.duplicate()
 	_active = true
 	show()
@@ -87,6 +95,32 @@ func show_lines(lines: Array[DialogueLine]) -> void:
 ## Plays one line.
 func show_line(line: DialogueLine) -> void:
 	show_lines([line] as Array[DialogueLine])
+
+
+## Shows [param picture] beside [param speaker]'s lines from now on, over their own [member DialogueSpeaker.portrait]: a live
+## portrait's texture ([LivePortrait]), or a picture chosen at run time. Null goes back to their own.
+func set_portrait(speaker: DialogueSpeaker, picture: Texture2D) -> void:
+	if picture:
+		_portraits[speaker] = picture
+	else:
+		_portraits.erase(speaker)
+	if revealer.line and revealer.line.speaker == speaker:
+		_show_portrait(revealer.line)
+
+
+## The picture shown beside [param speaker]'s lines: one given with [method set_portrait], or their own. Null: none.
+func portrait_for(speaker: DialogueSpeaker) -> Texture2D:
+	if speaker == null:
+		return null
+	return _portraits.get(speaker, speaker.portrait)
+
+
+func _show_portrait(line: DialogueLine) -> void:
+	if portrait_frame == null:
+		return
+	var picture := portrait_for(line.speaker)
+	portrait_frame.portrait = picture
+	portrait_frame.visible = picture != null
 
 
 ## Stops at once, dropping the rest of the queue, without [signal queue_finished].
@@ -192,8 +226,12 @@ func _start_next() -> void:
 
 func _next() -> void:
 	var finished := revealer.line
+	var queue_before := _queue_started
 	line_finished.emit(finished)
-	_start_next()
+	# Something listening may have started new lines from the signal (a branching conversation showing its next line): that
+	# queue is playing now, so the old one isn't moved on.
+	if _queue_started == queue_before:
+		_start_next()
 
 
 # A deadline only: acting here would start the next line from inside the revealer's own update.

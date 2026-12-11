@@ -50,6 +50,7 @@ Advancing works as most games do: a tap while a line reveals shows the rest of i
 - `name_label: Label` = `<unknown>`
 - `text_label: RichTextLabel` = `<unknown>`
 - `continue_marker: Control` = `<unknown>`
+- `portrait_frame: PortraitFrame` = `<unknown>`: Where the speaker's portrait shows, if the box has one: hidden for a speaker with none.
 - `voice: DialogueVoice` = `<unknown>`: Its voice, if it has one (a [`DialogueVoice`](#dialoguevoice) child named Voice).
 
 ### Signals
@@ -64,6 +65,8 @@ Advancing works as most games do: a tap while a line reveals shows the rest of i
 
 - `show_lines(lines: DialogueLine[]) -> void`: Plays `lines` in order, from the first. Replaces any queue already playing.
 - `show_line(line: DialogueLine) -> void`: Plays one line.
+- `set_portrait(speaker: DialogueSpeaker, picture: Texture2D) -> void`: Shows `picture` beside `speaker`'s lines from now on, over their own `DialogueSpeaker.portrait`: a live portrait's texture ([`LivePortrait`](../ui/REFERENCE.md#liveportrait)), or a picture chosen at run time. Null goes back to their own.
+- `portrait_for(speaker: DialogueSpeaker) -> Texture2D`: The picture shown beside `speaker`'s lines: one given with `set_portrait()`, or their own. Null: none.
 - `stop() -> void`: Stops at once, dropping the rest of the queue, without `queue_finished`.
 - `is_active() -> bool`: True while there's a line on show.
 - `current_line() -> DialogueLine`: The line on show, or null.
@@ -215,6 +218,8 @@ Usually saved as a `.tres` per character, so every line by them points at the sa
 - `display_name: String` = `""`: The name shown over their lines. Empty: no name is shown (a narrator, a sign).
 - `name_color: Color` = `Color(1, 0.85, 0.45, 1)`: The colour their name is drawn in.
 - `reveal_speed_scale: float` = `1.0`: How fast their lines reveal, on top of the box's letters a second (2 is a fast talker, 0.5 a slow one).
+- `portrait: Texture2D`: Their picture beside their lines in a box that shows portraits. Empty: none. A live portrait ([`LivePortrait`](../ui/REFERENCE.md#liveportrait)) is given to the
+  box at run time instead (`DialogueBox.set_portrait()`).
 - `voice: VoiceProfile`: Their voice. Empty: the default voice, so every speaker talks with nothing set.
 - `has_voice: bool` = `true`: Off for a speaker who makes no sound (a narrator, a sign).
 

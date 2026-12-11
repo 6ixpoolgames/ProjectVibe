@@ -9,6 +9,10 @@ UI is this folder: the UI framework (`UIManager`, screens, skins, player setting
 
 None.
 
+## 2026-12-04
+
+- **`LivePortrait`** (the owner: live portraits as a trial; still ones captured from it if live costs too much). A `SubViewport` sharing the game's world, with its own camera framing a character's head from in front (a three-quarter turn, a portrait lens), so the portrait shows exactly what the face is doing. `frame_head()` places any camera the same way (close-ups); `capture()` saves the picture. Renders only while shown.
+
 ## 2026-12-03
 
 - **Glow** (the owner: Meridian was underwhelming, a bit of glow to spice it up). New skin dials under Glow: `glow_size` (0 is off), `glow_rest`, `glow_lit`, `glow_threshold`, `glow_tint`. `UIGlow` bakes a soft bloom around a frame from its own bright parts, in their colours (steel trim glows faintly, the cyan rail cyan, the primary tip orange); the box draws past its edges by the glow's reach, so the art stays put. Panels, buttons, tabs, slots and the menu's chosen-entry plate glow at rest and more when lit; disabled buttons don't. Thin lines are widened a pixel before blurring and the glow brought up to the line's brightness, so hairline trim glows as clearly as a broad band. Baked once per setting (about 0.3 s for Meridian's first build, cached after). The pause menu's scroll area reaches out by the glow's reach (`UIGlow.reach`) so the chosen entry's glow isn't clipped. Meridian uses size 10, rest 0.6, lit 1.8.

@@ -1,23 +1,39 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://assets/scripts/dialogue/DialogueBox.gd" id="1_box"]
 [ext_resource type="Script" path="res://assets/scripts/dialogue/DialogueTextRevealer.gd" id="2_revealer"]
 [ext_resource type="Script" path="res://assets/scripts/dialogue/voice/DialogueVoice.gd" id="3_voice"]
+[ext_resource type="Script" path="res://assets/scripts/ui/hud/PortraitFrame.gd" id="4_portrait"]
 
 [node name="DialogueBox" type="PanelContainer"]
 custom_minimum_size = Vector2(0, 110)
 script = ExtResource("1_box")
 
-[node name="Rows" type="VBoxContainer" parent="."]
+[node name="Layout" type="HBoxContainer" parent="."]
 layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 12
+
+[node name="Portrait" type="Control" parent="Layout"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(96, 96)
+layout_mode = 2
+size_flags_vertical = 0
+mouse_filter = 2
+script = ExtResource("4_portrait")
+
+[node name="Rows" type="VBoxContainer" parent="Layout"]
+layout_mode = 2
+size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_constants/separation = 6
 
-[node name="NameLabel" type="Label" parent="Rows"]
+[node name="NameLabel" type="Label" parent="Layout/Rows"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="TextLabel" type="RichTextLabel" parent="Rows"]
+[node name="TextLabel" type="RichTextLabel" parent="Layout/Rows"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
@@ -27,7 +43,7 @@ fit_content = true
 scroll_active = false
 visible_characters_behavior = 1
 
-[node name="ContinueMarker" type="Label" parent="Rows"]
+[node name="ContinueMarker" type="Label" parent="Layout/Rows"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"Small"
@@ -36,7 +52,7 @@ horizontal_alignment = 2
 
 [node name="Revealer" type="Node" parent="." node_paths=PackedStringArray("label")]
 script = ExtResource("2_revealer")
-label = NodePath("../Rows/TextLabel")
+label = NodePath("../Layout/Rows/TextLabel")
 
 [node name="Voice" type="Node" parent="." node_paths=PackedStringArray("revealer")]
 script = ExtResource("3_voice")

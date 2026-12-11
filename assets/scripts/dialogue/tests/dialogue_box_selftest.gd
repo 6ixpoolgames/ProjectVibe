@@ -133,6 +133,28 @@ func _test_box_taps() -> void:
 	var mira := DialogueSpeaker.make("Mira", Color.RED)
 	box.show_lines(_lines(["one two three", "four"], mira))
 	_check(box.visible and box.is_active(), "showing a queue shows the box")
+	_check(box.portrait_frame != null and not box.portrait_frame.visible, "no portrait for a speaker without one")
+	var picture := ImageTexture.create_from_image(Image.create(8, 8, false, Image.FORMAT_RGBA8))
+	box.set_portrait(mira, picture)
+	_check(box.portrait_frame.visible and box.portrait_frame.portrait == picture, "a portrait given at run time shows at once")
+	box.set_portrait(mira, null)
+	_check(not box.portrait_frame.visible, "and clearing it goes back to the speaker's own (none)")
+	# A branching conversation shows its next line from line_finished: the box must play it, not move the old queue on.
+	var chained := _box()
+	chained.hold_to_fast_forward = false
+	var shown_next := [false]
+	chained.line_finished.connect(func(line: DialogueLine) -> void:
+		if line.text == "first":
+			shown_next[0] = true
+			chained.show_line(DialogueLine.make("second")), CONNECT_ONE_SHOT)
+	chained.show_line(DialogueLine.make("first"))
+	chained.revealer.reveal_all()
+	chained.advance_time(1.0)
+	chained.press_advance()
+	chained.release_advance()
+	_check(shown_next[0] and chained.is_active() and chained.revealer.line.text == "second" and chained.revealer.is_revealing(),
+		"a line shown from line_finished plays (it isn't dropped)")
+	chained.queue_free()
 	_check(box.name_label.visible and box.name_label.text == "Mira", "the speaker's name shows")
 	_check(not box.continue_marker.visible, "no continue marker while revealing")
 	box.advance_time(0.05)
